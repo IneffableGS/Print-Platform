@@ -1,0 +1,405 @@
+/**
+ * Insurance Policy Contract Diff & Diagnostic Types
+ */
+
+export interface ParsedXmlDataset {
+  control: {
+    contType: string;
+    template: string;
+    xmlDataSource: string;
+  };
+  lcCont: {
+    contNo: string;
+    prtNo: string;
+    cValiDate: string;
+    currency: string;
+    payIntv: string;
+    appntName: string;
+    appntIDType: string;
+    appntIDNo: string;
+    appntBirthday: string;
+    appntPostalAddress: string;
+    appntZipCode: string;
+    appntMobile: string;
+    appntBankAccNo: string;
+    manageCom: string;
+    manageName: string;
+    agentGroupName: string;
+    agentName: string;
+    agentCode: string;
+    agentNameAndCode: string;
+    bankAgentName: string;
+    prem: string;
+    shiftPrem: string;
+    shiftPremAndPrem: string;
+    content1: string;
+    signDate: string;
+    servicePhone: string;
+    sumPrem: string;
+    bankName: string;
+    contFoundDate: string;
+    policyVerifyUrl: string;
+  };
+  lcInsured: {
+    insuredName: string;
+    insuredSex: string;
+    insuredAge: string;
+    insuredIDType: string;
+    insuredIDNo: string;
+    relationToAppnt: string;
+    insuredBnfLot: string;
+    occupation: string;
+    mobile: string;
+  };
+  lcBnfAlive: {
+    beneficiaryText: string;
+  };
+  lcPol: {
+    riskCode: string;
+    riskName: string;
+    amnt: string;
+    prem: string;
+    payIntv: string;
+    cValiDate: string;
+    cValiDateToEnd: string;
+    years: string;
+    payYears: string;
+    payMode: string;
+  };
+  cashValues: Array<{
+    years: number;
+    cashValue: string;
+    riskName: string;
+    insuredName: string;
+  }>;
+}
+
+export type DiffSeverity = 'blocker' | 'major' | 'minor';
+
+export type DiffCategory = 
+  | 'XPATH_MAPPING_ERROR'   // XPath路径错误（如指向错误字段或内容注释）
+  | 'FORMAT_TRUNCATION'     // 字符截断/格式化缺失（如大写金额或工号截断）
+  | 'LOOP_PAGINATION_BUG'   // 表格分页/行循环索引丢失
+  | 'ENUM_CONVERSION_ERROR' // 枚举字典转换错误（如缴费方式或长期证件号）
+  | 'FALLBACK_EMPTY_FIELD'; // 默认值缺失或为空
+
+export interface ContractFieldDiff {
+  id: string;
+  fieldKey: string;
+  fieldLabel: string;
+  page: number; // 1: 首页/基本合同, 2: 投保人/险种明细, 3: 现金价值表, 4: 回执联
+  xmlXPath: string;
+  xmlValue: string;
+  oldPlatformValue: string;
+  newPlatformValue: string;
+  severity: DiffSeverity;
+  category: DiffCategory;
+  bbox: {
+    x: number; // percentage from left 0-100
+    y: number; // percentage from top 0-100
+    w: number;
+    h: number;
+  };
+  rootCause: string;
+  fixRecommendation: string;
+  impactAnalysis: string;
+  vtsPatch: string;
+  xslfoPatch: string;
+  javaPatch: string;
+}
+
+export interface ContractPageData {
+  pageNumber: number;
+  title: string;
+  subtitle: string;
+  sections: Array<{
+    title: string;
+    items: Array<{
+      key: string;
+      label: string;
+      oldVal: string;
+      newVal: string;
+      isDiff: boolean;
+      diffId?: string;
+    }>;
+  }>;
+}
+
+export interface BatchTestCase {
+  id: string;
+  policyNo: string;
+  productName: string;
+  branchName: string;
+  applicant: string;
+  insured: string;
+  premium: string;
+  channel: string;
+  status: 'FAIL' | 'PASS';
+  blockerCount: number;
+  majorCount: number;
+  minorCount: number;
+  topDiffs: string[];
+}
+
+export type PageRecognitionMode =
+  | 'VECTOR_TEXT'
+  | 'HYBRID_PENDING'
+  | 'HYBRID'
+  | 'VISION_OCR'
+  | 'LOCAL_OCR'
+  | 'PENDING_OCR';
+
+export type VisualElementType =
+  | 'SEAL'
+  | 'QR_CODE'
+  | 'BARCODE'
+  | 'SIGNATURE'
+  | 'CHECKBOX'
+  | 'WATERMARK'
+  | 'LOGO';
+
+export interface PageKeyValueElement {
+  id: string;
+  label: string;
+  value: string;
+  category:
+    | 'policy'
+    | 'applicant'
+    | 'insured'
+    | 'beneficiary'
+    | 'plan'
+    | 'agent'
+    | 'bank'
+    | 'meta';
+  importance: 'critical' | 'standard';
+  source: 'vector' | 'ocr';
+}
+
+export interface PageTableElement {
+  id: string;
+  title: string;
+  headers: string[];
+  rows: string[][];
+  source: 'vector' | 'ocr';
+}
+
+export interface PageVisualElement {
+  id: string;
+  type: VisualElementType;
+  label: string;
+  detail: string;
+  checked?: boolean;
+  source: 'vector' | 'ocr';
+}
+
+export interface PageComparableElements {
+  pageNumber: number;
+  sectionName: string;
+  pageCode?: string;
+  recognitionMode: PageRecognitionMode;
+  needsVisionOcr: boolean;
+  hasVisualSecurityElements: boolean;
+  hasEmbeddedImages: boolean;
+  imageOpCount: number;
+  vectorCharCount: number;
+  headings: string[];
+  keyValues: PageKeyValueElement[];
+  tables: PageTableElement[];
+  visualElements: PageVisualElement[];
+  paragraphs: string[];
+  fullText: string;
+  ocrNote?: string;
+  ocrEngineType?: 'domestic-llm' | 'local-tesseract';
+}
+
+export interface VisionAttemptTrace {
+  providerId: string;
+  providerName: string;
+  model: string;
+  status: 'SUCCESS' | 'FAILED' | 'SKIPPED';
+  durationMs: number;
+  error?: string;
+}
+
+export interface VisionPageRecognitionResult {
+  pageNumber: number;
+  sectionName: string;
+  pageCode?: string;
+  headings: string[];
+  keyValues: Array<{
+    label: string;
+    value: string;
+    category: PageKeyValueElement['category'];
+    importance: PageKeyValueElement['importance'];
+  }>;
+  tables: Array<{
+    title: string;
+    headers: string[];
+    rows: string[][];
+  }>;
+  visualElements: Array<{
+    type: VisualElementType;
+    label: string;
+    detail: string;
+    checked?: boolean;
+  }>;
+  paragraphs: string[];
+  fullText: string;
+  ocrNote?: string;
+  providerUsed?: string;
+  modelUsed?: string;
+  ocrEngineType?: 'domestic-llm' | 'local-tesseract';
+  fallbackTrace?: VisionAttemptTrace[];
+}
+
+export type PageElementDiffCategory =
+  | 'KEY_VALUE_DIFF'
+  | 'TABLE_CELL_DIFF'
+  | 'CHECKBOX_STATE_DIFF'
+  | 'VISUAL_ELEMENT_DIFF'
+  | 'TEXT_CLAUSE_DIFF';
+
+export interface PageElementDiffItem {
+  id: string;
+  pageNumber: number;
+  sectionName: string;
+  category: PageElementDiffCategory;
+  elementLabel: string;
+  oldValue: string;
+  newValue: string;
+  xmlValue?: string;
+  severity: DiffSeverity;
+  note: string;
+}
+
+export interface PageComparisonSummary {
+  pageNumber: number;
+  sectionName: string;
+  oldMode: PageRecognitionMode;
+  newMode: PageRecognitionMode;
+  comparableCount: number;
+  diffCount: number;
+  blockerCount: number;
+  diffs: PageElementDiffItem[];
+  oldElements?: PageComparableElements;
+  newElements?: PageComparableElements;
+}
+
+export interface PdfTextItem {
+  str: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface PdfPageData {
+  pageNumber: number;
+  lines: string[];
+  fullText: string;
+  items: PdfTextItem[];
+  hasEmbeddedImages?: boolean;
+  imageOpCount?: number;
+  elements?: PageComparableElements;
+}
+
+export interface UploadedPdfDoc {
+  fileName: string;
+  fileSize: number;
+  pageCount: number;
+  pages: PdfPageData[];
+  fullText: string;
+  arrayBuffer: ArrayBuffer;
+}
+
+export type ThreeWayStatus =
+  | 'MATCH'
+  | 'OLD_MATCH_XML_ONLY'
+  | 'NEW_MATCH_XML_ONLY'
+  | 'NEW_PLATFORM_ERR'
+  | 'OLD_PLATFORM_DIFF'
+  | 'BOTH_DIFF'
+  | 'XML_ONLY';
+
+export interface ThreeWayFieldCheck {
+  id: string;
+  fieldKey: string;
+  fieldLabel: string;
+  xmlXPath: string;
+  xmlValue: string;
+  oldPdfValue: string;
+  newPdfValue: string;
+  status: ThreeWayStatus;
+  severity: DiffSeverity;
+  page: number;
+  note: string;
+}
+
+export interface PageLineDiff {
+  pageNumber: number;
+  lineIndex: number;
+  oldLine: string;
+  newLine: string;
+  xmlMatched: boolean;
+  diffType: 'CHANGED' | 'ONLY_OLD' | 'ONLY_NEW';
+}
+
+export interface DomesticVisionProviderInfo {
+  id: string;
+  name: string;
+  vendor: string;
+  model: string;
+  tier: number;
+  envKey: string;
+  configured: boolean;
+  role: string;
+}
+
+export type VerificationVerdict = 'PASS' | 'FAIL' | 'PENDING_RETEST';
+
+export type VerificationMode =
+  | 'THREE_WAY_REAL'
+  | 'OLD_PDF_ONLY'
+  | 'NEW_PDF_ONLY'
+  | 'DEMO_BASELINE';
+
+export interface VerificationRecord {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  policyNo: string;
+  prtNo: string;
+  productName: string;
+  applicantName: string;
+  mode: VerificationMode;
+  xmlFileName: string;
+  oldPdfFileName: string;
+  oldPdfPageCount: number;
+  newPdfFileName: string;
+  newPdfPageCount: number;
+  verdict: VerificationVerdict;
+  reviewer: string;
+  notes: string;
+  stats: {
+    totalChecks: number;
+    matchedCount: number;
+    diffCount: number;
+    blockerCount: number;
+    majorCount: number;
+    minorCount: number;
+    recognizedPages: number;
+    totalPages: number;
+  };
+  visionModelsUsed: string[];
+  checksSnapshot: Array<{
+    fieldKey: string;
+    fieldLabel: string;
+    xmlValue: string;
+    oldPdfValue: string;
+    newPdfValue: string;
+    status: ThreeWayStatus;
+    note: string;
+  }>;
+  topDiffsSummary: string[];
+}
+
