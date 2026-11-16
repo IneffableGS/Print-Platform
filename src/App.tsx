@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { SAMPLE_XML_RAW } from './data/sampleXml';
 import {
   parseInsuranceXml,
-  generateContractDiffs,
   calculateDiffStats,
   generateAuditReport,
 } from './utils/diffEngine';
@@ -24,31 +23,15 @@ import {
   VisionPageRecognitionResult,
 } from './types/contract';
 import { ThreeWayUploadPanel } from './components/ThreeWayUploadPanel';
-import { ContractViewer } from './components/ContractViewer';
 import { RealPdfDualViewer } from './components/RealPdfDualViewer';
 import { AiPageAuditState } from './components/PageElementsInspector';
-import { DiffTable } from './components/DiffTable';
-import { DiagnosticWorkbench } from './components/DiagnosticWorkbench';
 import { MethodologyGuide } from './components/MethodologyGuide';
-import { BatchSimulator } from './components/BatchSimulator';
 import { XmlInspectorModal } from './components/XmlInspectorModal';
 import { VerificationRecordsPanel } from './components/VerificationRecordsPanel';
-import {
-  Columns2,
-  Table,
-  Wrench,
-  BookOpen,
-  BarChart2,
-  FileCode2,
-  Download,
-  AlertTriangle,
-  CheckCircle2,
-  BookmarkCheck,
-  Clock,
-} from 'lucide-react';
+import { UploadedContractsPanel } from './components/UploadedContractsPanel';
+import { FileCode2, Download, BookmarkCheck } from 'lucide-react';
 
 const DEFAULT_XML_NAME = '2026155082668088___faker_-____2fc388cc.xml';
-const SAMPLE_REAL_PDF_URL = '/assets/aistudio/202611120000654091_dc4c682b.pdf';
 
 function applyVisionResultToDoc(
   doc: UploadedPdfDoc,
@@ -79,26 +62,15 @@ function applyVisionResultToDoc(
   };
 }
 
-const SESSION_TOKEN_KEY = 'wb.token';
-
-function authHeaders(json = false): Record<string, string> {
-  const headers: Record<string, string> = {};
-  if (json) headers['Content-Type'] = 'application/json';
-  const token = sessionStorage.getItem(SESSION_TOKEN_KEY);
-  if (token) headers.Authorization = `Bearer ${token}`;
-  return headers;
+function jsonHeaders(): Record<string, string> {
+  return { 'Content-Type': 'application/json' };
 }
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<
-    | 'visual'
-    | 'reconciliation'
-    | 'diagnostics'
-    | 'batch'
-    | 'methodology'
-    | 'records'
+    'visual' | 'uploads' | 'reconciliation' | 'methodology'
   >('visual');
-  const [selectedDiffId, setSelectedDiffId] = useState<string | null>('DIFF-001');
+  const [selectedDiffId, setSelectedDiffId] = useState<string | null>(null);
   const [isXmlModalOpen, setIsXmlModalOpen] = useState<boolean>(false);
   const [xmlSearchKeyword, setXmlSearchKeyword] = useState<string>('');
 
@@ -108,7 +80,6 @@ export default function App() {
     useState<boolean>(false);
   const [modelPlatformModel, setModelPlatformModel] =
     useState<string>('GLM-5.3-Flash');
-  const [samplePdfAvailable, setSamplePdfAvailable] = useState<boolean | null>(null);
   const [visionProviders, setVisionProviders] = useState<
     DomesticVisionProviderInfo[]
   >([]);
@@ -120,12 +91,6 @@ export default function App() {
   >([]);
   const [recordsLoading, setRecordsLoading] = useState<boolean>(false);
   const [recordsError, setRecordsError] = useState<string | null>(null);
-  const [sessionUser, setSessionUser] = useState<string>(
-    () => sessionStorage.getItem('wb.user') || ''
-  );
-  const [loginName, setLoginName] = useState('reviewer');
-  const [loginPassword, setLoginPassword] = useState('');
-  const [loginError, setLoginError] = useState<string | null>(null);
   const [savingRecord, setSavingRecord] = useState<boolean>(false);
   const [saveRecordFormOpen, setSaveRecordFormOpen] = useState<boolean>(false);
 
@@ -160,7 +125,7 @@ export default function App() {
     setRecordsLoading(true);
     setRecordsError(null);
     try {
-      const r = await fetch('/api/v1/verification-records', { headers: authHeaders() });
+      const r = await fetch('/api/v1/verification-records');
       const data = await r.json();
       if (!r.ok || !data?.data?.records) {
         throw new Error(data?.error?.message || '获取对比验证记录失败');
@@ -176,14 +141,6 @@ export default function App() {
   };
 
   useEffect(() => {
-    fetch(SAMPLE_REAL_PDF_URL, { method: 'HEAD' })
-      .then((response) => {
-        setSamplePdfAvailable(response.ok);
-      })
-      .catch(() => {
-        setSamplePdfAvailable(false);
-      });
-
     fetch('/api/v1/pdf/vision-health')
       .then((r) => r.json())
       .then((data) => {
@@ -208,9 +165,7 @@ export default function App() {
         // 视觉服务未启动时保持未配置，页面仍可使用本地 OCR。
       });
 
-    if (sessionStorage.getItem(SESSION_TOKEN_KEY)) {
-      fetchVerificationRecords();
-    }
+    fetchVerificationRecords();
   }, []);
 
   const parsedData = useMemo(() => parseInsuranceXml(xmlContent), [xmlContent]);
@@ -222,7 +177,7 @@ export default function App() {
     if (!hasUploadedPdf) {
       return {
         checks: [],
-        diffs: generateContractDiffs(parsedData),
+        diffs: [] as ContractFieldDiff[],
         lineDiffs: [],
       };
     }
@@ -360,39 +315,6 @@ export default function App() {
     }
   };
 
-  const handleLoadSampleRealPdf = async (target: 'old' | 'new') => {
-    setParseError(null);
-    setOcrError(null);
-    setIsParsing(true);
-    setParseProgress({ current: 0, total: 46 });
-    try {
-      const res = await fetch(SAMPLE_REAL_PDF_URL);
-      if (!res.ok) {
-        throw new Error(`加载内置46页样本失败 (HTTP ${res.status})`);
-      }
-      const buffer = await res.arrayBuffer();
-      const { parsePdfArrayBuffer } = await import('./utils/pdfBrowser');
-      const parsed = await parsePdfArrayBuffer(
-        buffer,
-        '202611120000654091.pdf',
-        buffer.byteLength,
-        (current, total) => setParseProgress({ current, total })
-      );
-      if (target === 'old') {
-        setOldPdf(parsed);
-      } else {
-        setNewPdf(parsed);
-      }
-    } catch (err) {
-      setParseError(
-        err instanceof Error ? err.message : '加载内置46页保单样本失败'
-      );
-    } finally {
-      setIsParsing(false);
-      setParseProgress(null);
-    }
-  };
-
   // Recognize a single PDF page via rendered page image (never upload the PDF file).
   const callBackendRecognizePage = async (
     doc: UploadedPdfDoc,
@@ -403,14 +325,12 @@ export default function App() {
     const pageObj = doc.pages.find((p) => p.pageNumber === pageNumber);
     const { base64, mimeType } = await renderPdfPageToBase64Image(
       doc.arrayBuffer,
-      pageNumber,
-      1.4,
-      0.8
+      pageNumber
     );
 
     const response = await fetch('/api/v1/pdf/recognize-page', {
       method: 'POST',
-      headers: authHeaders(true),
+      headers: jsonHeaders(),
       body: JSON.stringify({
         pageNumber,
         imageBase64: base64,
@@ -650,9 +570,7 @@ export default function App() {
 
             const { base64 } = await renderPdfPageToBase64Image(
               item.doc.arrayBuffer,
-              item.pageNumber,
-              1.2,
-              0.75
+              item.pageNumber
             );
             let ocrRes = dedupResultsByImage.get(base64);
             if (ocrRes) {
@@ -746,9 +664,7 @@ export default function App() {
           );
           const { base64, mimeType } = await renderPdfPageToBase64Image(
             item.doc.arrayBuffer,
-            item.pageNumber,
-            1.3,
-            0.78
+            item.pageNumber
           );
           const cached = dedupResultsByImage.get(base64);
           if (cached) {
@@ -789,7 +705,7 @@ export default function App() {
         try {
           const response = await fetch('/api/v1/pdf/recognize-batch', {
             method: 'POST',
-            headers: authHeaders(true),
+            headers: jsonHeaders(),
             body: JSON.stringify({
               pages: renderedChunk.map((r) => ({
                 pageNumber: r.pageNumber,
@@ -962,7 +878,7 @@ export default function App() {
     try {
       const response = await fetch('/api/v1/pdf/compare-page', {
         method: 'POST',
-        headers: authHeaders(true),
+        headers: jsonHeaders(),
         body: JSON.stringify({
           pageNumber,
           oldElements: oldEl,
@@ -1008,7 +924,7 @@ export default function App() {
     }
   };
 
-  const handleResetToDemo = () => {
+  const handleResetWorkspace = () => {
     setXmlContent(SAMPLE_XML_RAW);
     setXmlFileName(DEFAULT_XML_NAME);
     setXmlSize(SAMPLE_XML_RAW.length);
@@ -1019,12 +935,12 @@ export default function App() {
     setOcrError(null);
     setAiAuditMap({});
     setUsedVisionModels([]);
-    setSelectedDiffId('DIFF-001');
+    setSelectedDiffId(null);
   };
 
   const handleNavigateToFix = (diffId: string) => {
     setSelectedDiffId(diffId);
-    setActiveTab('diagnostics');
+    setActiveTab('visual');
   };
 
   const handleInspectXml = (keyword?: string) => {
@@ -1163,7 +1079,7 @@ export default function App() {
       };
       const res = await fetch('/api/v1/verification-records', {
         method: 'POST',
-        headers: authHeaders(true),
+        headers: jsonHeaders(),
         body: JSON.stringify(payload),
       });
       const data = await res.json();
@@ -1192,7 +1108,7 @@ export default function App() {
     setRecordsError(null);
     const res = await fetch(`/api/v1/verification-records/${id}`, {
       method: 'PATCH',
-      headers: authHeaders(true),
+      headers: jsonHeaders(),
       body: JSON.stringify(patch),
     });
     const data = await res.json();
@@ -1210,7 +1126,6 @@ export default function App() {
     setRecordsError(null);
     const res = await fetch(`/api/v1/verification-records/${id}`, {
       method: 'DELETE',
-      headers: authHeaders(),
     });
     const data = await res.json();
     if (!res.ok || !data?.data?.deleted) {
@@ -1222,45 +1137,34 @@ export default function App() {
   };
 
   const handleQuickSaveRecordClick = () => {
+    setActiveTab('reconciliation');
     setSaveRecordFormOpen(true);
-    setActiveTab('records');
   };
 
-  const isSingleSidePdf = hasUploadedPdf && (!oldPdf || !newPdf);
-  const isReadyForProd = stats.passStatus === 'READY_FOR_PROD';
-  const workspaceKind: 'demo' | 'single' | 'pass' | 'fail' = !hasUploadedPdf
-    ? 'demo'
-    : isSingleSidePdf
-      ? 'single'
-      : isReadyForProd
-        ? 'pass'
-        : 'fail';
+  const tabClass = (active: boolean) =>
+    `wb-nav shrink-0 ${active ? 'wb-nav-active' : ''}`;
 
   return (
-    <div className="min-h-screen bg-[#f4f7fb] text-slate-900 flex flex-col font-sans antialiased">
-      <header className="bg-slate-950 text-white border-b border-slate-800">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-lg bg-white flex items-center justify-center font-black text-slate-950 text-xs shadow-sm tracking-wider shrink-0">
-              RUI
-            </div>
-            <div className="min-w-0">
-              <h1 className="text-sm sm:text-base font-bold text-white tracking-tight">
-                保险电子保单合同比对与排障修复工作台
+    <div className="min-h-screen bg-surface-1 text-ink-700 flex flex-col font-sans antialiased">
+      <header className="sticky top-0 z-30 bg-surface-1">
+        <div className="max-w-7xl mx-auto px-4 sm:px-8 pt-6 pb-4 flex flex-wrap items-start justify-between gap-x-8 gap-y-4">
+          <div className="min-w-0 max-w-xl">
+            <div className="flex items-center gap-2.5">
+              <div className="grid size-8 place-items-center rounded-md bg-brand-600 text-[11px] font-semibold tracking-wide text-white shrink-0">
+                RUI
+              </div>
+              <h1 className="text-[15px] font-medium leading-[22.5px] text-ink-900">
+                保险电子保单比对
               </h1>
-              <p className="text-[11px] text-slate-400 truncate">
-                承保 XML × 旧打印平台 PDF × 新打印平台 PDF
-              </p>
             </div>
           </div>
 
-          {/* Quick Actions & Status */}
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5 flex-wrap justify-end">
             <span
-              className={`px-2 py-1 rounded-md text-[11px] font-medium border ${
+              className={`wb-badge ${
                 modelPlatformConfigured || visionConfigured
-                  ? 'bg-emerald-400/15 text-emerald-200 border-emerald-400/30'
-                  : 'bg-white/5 text-slate-300 border-white/10'
+                  ? 'wb-badge-success'
+                  : 'wb-badge-brand'
               }`}
             >
               {modelPlatformConfigured
@@ -1269,74 +1173,9 @@ export default function App() {
                   ? '视觉模型已配置'
                   : '视觉模型未配置 · 可走本地 OCR'}
             </span>
-            {sessionUser ? (
-              <>
-                <span className="px-2 py-1 rounded-md text-[11px] font-medium border border-white/15 text-slate-200">
-                  {sessionUser}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    sessionStorage.removeItem(SESSION_TOKEN_KEY);
-                    sessionStorage.removeItem('wb.user');
-                    setSessionUser('');
-                    setVerificationRecords([]);
-                  }}
-                  className="px-2 py-1 rounded-md text-[11px] border border-white/20 text-slate-200"
-                >
-                  退出
-                </button>
-              </>
-            ) : (
-              <form
-                className="flex items-center gap-1"
-                onSubmit={async (event) => {
-                  event.preventDefault();
-                  setLoginError(null);
-                  const response = await fetch('/api/v1/auth/login', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ username: loginName, password: loginPassword }),
-                  });
-                  const data = await response.json();
-                  if (!response.ok || !data?.data?.token) {
-                    setLoginError(data?.error?.message || '登录失败');
-                    return;
-                  }
-                  sessionStorage.setItem(SESSION_TOKEN_KEY, data.data.token);
-                  sessionStorage.setItem('wb.user', data.data.username);
-                  setSessionUser(data.data.username);
-                  setLoginPassword('');
-                  await fetchVerificationRecords();
-                }}
-              >
-                <input
-                  aria-label="用户名"
-                  value={loginName}
-                  onChange={(event) => setLoginName(event.target.value)}
-                  className="w-24 rounded-md bg-white px-2 py-1 text-xs text-slate-900"
-                />
-                <input
-                  aria-label="密码"
-                  type="password"
-                  value={loginPassword}
-                  onChange={(event) => setLoginPassword(event.target.value)}
-                  className="w-28 rounded-md bg-white px-2 py-1 text-xs text-slate-900"
-                />
-                <button
-                  type="submit"
-                  className="px-2 py-1 rounded-md bg-white text-xs font-bold text-slate-900"
-                >
-                  登录
-                </button>
-              </form>
-            )}
-            {loginError ? (
-              <span className="text-[11px] text-rose-200">{loginError}</span>
-            ) : null}
             <button
               onClick={handleQuickSaveRecordClick}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-sky-500 hover:bg-sky-400 text-white rounded-md text-xs font-bold shadow-xs transition-colors"
+              className="wb-btn-primary"
             >
               <BookmarkCheck className="w-3.5 h-3.5" />
               <span>保存验证记录</span>
@@ -1344,299 +1183,158 @@ export default function App() {
 
             <button
               onClick={() => handleInspectXml()}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-white/15 hover:bg-white/25 text-white rounded-md text-xs font-medium border border-white/25 transition-colors"
+              className="wb-btn-ghost"
             >
-              <FileCode2 className="w-3.5 h-3.5 text-blue-100" />
+              <FileCode2 className="w-3.5 h-3.5 text-brand-600" />
               <span>查看原始承保XML</span>
             </button>
 
             <button
               onClick={exportAuditReport}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-blue-50 text-blue-700 rounded-md text-xs font-bold shadow-xs transition-colors"
+              className="wb-btn-secondary"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>导出定责报告 (Markdown)</span>
+              <span>导出偏差清单</span>
             </button>
           </div>
         </div>
 
-        {/* Executive KPI / Verdict Ribbon */}
-        <div className="bg-white border-t border-slate-200 px-4 sm:px-6 py-2">
-          <div
-            role="status"
-            className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs"
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              {workspaceKind === 'demo' ? (
-                <>
-                  <span className="flex items-center gap-1 font-bold px-2 py-0.5 rounded bg-slate-800 text-white font-mono text-[11px]">
-                    <BookOpen className="w-3.5 h-3.5" />
-                    样例推演
-                  </span>
-                  <span className="text-slate-700 text-[11px]">
-                    当前差异来自内置示例保单的已知缺陷，用来熟悉排障流程。上传新旧平台 PDF 之后，这里才会给出本次比对的上线结论。
-                  </span>
-                </>
-              ) : workspaceKind === 'single' ? (
-                <>
-                  <span className="flex items-center gap-1 font-bold px-2 py-0.5 rounded bg-sky-600 text-white font-mono text-[11px]">
-                    <Clock className="w-3.5 h-3.5" />
-                    单边预核对模式 (待传对侧PDF)
-                  </span>
-                  <span className="text-slate-700 text-[11px]">
-                    当前仅上传了
-                    {oldPdf ? '【旧打印平台 PDF】' : '【新打印平台 PDF】'}
-                    与 XML 预核对，尚不可判定三方一致（XML 一致{' '}
-                    <strong className="text-emerald-700 font-mono">
-                      {currentSnapshotPreview.stats.matchedCount}
-                    </strong>{' '}
-                    项 · 差异{' '}
-                    <strong className="text-rose-700 font-mono">
-                      {currentSnapshotPreview.stats.diffCount}
-                    </strong>{' '}
-                    项）。
-                  </span>
-                </>
-              ) : workspaceKind === 'pass' ? (
-                <>
-                  <span className="flex items-center gap-1 font-bold px-2 py-0.5 rounded bg-emerald-600 text-white font-mono text-[11px] uppercase">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    上线红线判定: 校验通过
-                  </span>
-                  <span className="text-slate-700 text-[11px]">
-                    三方核对未发现致命或严重缺陷，当前差异项: {stats.total} 项。
-                  </span>
-                </>
-              ) : (
-                <>
-                  <span className="flex items-center gap-1 font-bold px-2 py-0.5 rounded bg-rose-600 text-white font-mono text-[11px] uppercase">
-                    <AlertTriangle className="w-3.5 h-3.5" />
-                    上线红线判定: 严禁上线
-                  </span>
-                  <span className="text-slate-700 text-[11px]">
-                    新旧打印平台存在{' '}
-                    <strong className="text-rose-700 font-mono font-bold">
-                      {stats.total}
-                    </strong>{' '}
-                    项内容不一致，其中包含{' '}
-                    <strong className="text-rose-700 font-mono font-bold">
-                      {stats.blocker}
-                    </strong>{' '}
-                    项核心数据致命阻断缺陷！
-                  </span>
-                </>
-              )}
-            </div>
-
-            <div className="flex items-center gap-3 text-[11px] font-mono">
-              <span className="text-rose-700 font-semibold">
-                ● 致命阻断 (Blocker): {stats.blocker}项
-              </span>
-              <span className="text-amber-700 font-semibold">
-                ● 严重缺陷 (Major): {stats.major}项
-              </span>
-              <span className="text-blue-700 font-semibold">
-                ● 轻微格式 (Minor): {stats.minor}项
-              </span>
-            </div>
+        <div
+          role="status"
+          className="max-w-7xl mx-auto px-4 sm:px-8 pb-1 flex flex-wrap items-baseline justify-end gap-x-6 gap-y-2 text-[15px] font-medium leading-[22.5px]"
+        >
+          <div className="flex items-center gap-4 font-mono text-[12px] font-medium tabular-nums text-ink-600">
+            <span className="text-danger">致命 {stats.blocker}</span>
+            <span className="text-warning">严重 {stats.major}</span>
+            <span className="text-brand-700">轻微 {stats.minor}</span>
           </div>
         </div>
 
-        {/* Tab Navigation Bar */}
-        <div className="bg-slate-50 border-t border-slate-200 px-4 sm:px-6">
-          <nav
-            aria-label="工作台步骤"
-            className="max-w-7xl mx-auto flex space-x-1 sm:space-x-2 overflow-x-auto text-xs py-1.5"
+        <nav
+          aria-label="工作台步骤"
+          className="max-w-7xl mx-auto px-2 sm:px-6 pb-3 flex gap-0.5 overflow-x-auto"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'visual'}
+            title="视觉双屏与逐页对比要素"
+            onClick={() => setActiveTab('visual')}
+            className={tabClass(activeTab === 'visual')}
           >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'visual'}
-              onClick={() => setActiveTab('visual')}
-              className={`flex items-center gap-2 py-2 px-3 rounded-md font-medium transition-all ${
-                activeTab === 'visual'
-                  ? 'bg-blue-600 text-white font-bold shadow-xs'
-                  : 'text-slate-600 hover:text-blue-700 hover:bg-blue-50'
-              }`}
-            >
-              <Columns2 className="w-4 h-4" />
-              <span>1. 视觉双屏与逐页对比要素</span>
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'reconciliation'}
-              onClick={() => setActiveTab('reconciliation')}
-              className={`flex items-center gap-2 py-2 px-3 rounded-md font-medium transition-all ${
-                activeTab === 'reconciliation'
-                  ? 'bg-blue-600 text-white font-bold shadow-xs'
-                  : 'text-slate-600 hover:text-blue-700 hover:bg-blue-50'
-              }`}
-            >
-              <Table className="w-4 h-4" />
-              <span>2. 缺陷清单与三方核对</span>
-              <span
-                className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
-                  activeTab === 'reconciliation'
-                    ? 'bg-white text-blue-700 font-bold'
-                    : 'bg-rose-100 text-rose-700 font-bold'
-                }`}
-              >
-                {diffs.length}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'diagnostics'}
-              onClick={() => setActiveTab('diagnostics')}
-              className={`flex items-center gap-2 py-2 px-3 rounded-md font-medium transition-all ${
-                activeTab === 'diagnostics'
-                  ? 'bg-blue-600 text-white font-bold shadow-xs'
-                  : 'text-slate-600 hover:text-blue-700 hover:bg-blue-50'
-              }`}
-            >
-              <Wrench className="w-4 h-4" />
-              <span>3. 根因排障与模板修复代码</span>
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'batch'}
-              onClick={() => setActiveTab('batch')}
-              className={`flex items-center gap-2 py-2 px-3 rounded-md font-medium transition-all ${
-                activeTab === 'batch'
-                  ? 'bg-blue-600 text-white font-bold shadow-xs'
-                  : 'text-slate-600 hover:text-blue-700 hover:bg-blue-50'
-              }`}
-            >
-              <BarChart2 className="w-4 h-4" />
-              <span>4. 多险种缺陷场景演练</span>
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'methodology'}
-              onClick={() => setActiveTab('methodology')}
-              className={`flex items-center gap-2 py-2 px-3 rounded-md font-medium transition-all shrink-0 ${
-                activeTab === 'methodology'
-                  ? 'bg-blue-600 text-white font-bold shadow-xs'
-                  : 'text-slate-600 hover:text-blue-700 hover:bg-blue-50'
-              }`}
-            >
-              <BookOpen className="w-4 h-4" />
-              <span>5. 技术方案与实施指南</span>
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'records'}
-              onClick={() => setActiveTab('records')}
-              className={`flex items-center gap-2 py-2 px-3 rounded-md font-medium transition-all shrink-0 ${
-                activeTab === 'records'
-                  ? 'bg-blue-600 text-white font-bold shadow-xs'
-                  : 'text-slate-600 hover:text-blue-700 hover:bg-blue-50'
-              }`}
-            >
-              <BookmarkCheck className="w-4 h-4" />
-              <span>6. 对比验证记录</span>
-              <span
-                className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
-                  activeTab === 'records'
-                    ? 'bg-white text-blue-700 font-bold'
-                    : 'bg-blue-100 text-blue-800 font-bold'
-                }`}
-              >
-                {verificationRecords.length}
-              </span>
-            </button>
-          </nav>
-        </div>
+            <span className="wb-nav-dot" aria-hidden="true" />
+            <span>视觉双屏</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'uploads'}
+            title="已上传合同文件一览"
+            onClick={() => setActiveTab('uploads')}
+            className={tabClass(activeTab === 'uploads')}
+          >
+            <span className="wb-nav-dot" aria-hidden="true" />
+            <span>上传合同</span>
+            <span className="wb-count">{verificationRecords.length}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'reconciliation'}
+            title="已验证保单偏差清单"
+            onClick={() => setActiveTab('reconciliation')}
+            className={tabClass(activeTab === 'reconciliation')}
+          >
+            <span className="wb-nav-dot" aria-hidden="true" />
+            <span>偏差清单</span>
+            <span className="wb-count">{verificationRecords.length}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'methodology'}
+            title="技术方案与实施指南"
+            onClick={() => setActiveTab('methodology')}
+            className={tabClass(activeTab === 'methodology')}
+          >
+            <span className="wb-nav-dot" aria-hidden="true" />
+            <span>实施指南</span>
+          </button>
+        </nav>
+        <div className="h-px bg-border-strong" />
       </header>
 
-      {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 space-y-5">
-        {/* Three-Way Upload Bar */}
-        <ThreeWayUploadPanel
-          xmlFileName={xmlFileName}
-          xmlSize={xmlSize}
-          isCustomXml={isCustomXml}
-          oldPdf={oldPdf}
-          newPdf={newPdf}
-          isParsing={isParsing}
-          parseProgress={parseProgress}
-          parseError={parseError}
-          onUploadXml={handleUploadXml}
-          onUploadOldPdf={handleUploadOldPdf}
-          onUploadNewPdf={handleUploadNewPdf}
-          onLoadSampleRealPdf={handleLoadSampleRealPdf}
-          onClearOldPdf={() => setOldPdf(null)}
-          onClearNewPdf={() => setNewPdf(null)}
-          onResetToDemo={handleResetToDemo}
-          samplePdfAvailable={samplePdfAvailable}
-        />
-
-        {activeTab === 'visual' &&
-          (hasUploadedPdf ? (
-            <RealPdfDualViewer
-              parsedXml={parsedData}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-8 py-6 space-y-6">
+        {activeTab === 'visual' && (
+          <>
+            <ThreeWayUploadPanel
+              xmlFileName={xmlFileName}
+              xmlSize={xmlSize}
+              isCustomXml={isCustomXml}
               oldPdf={oldPdf}
               newPdf={newPdf}
-              checks={threeWayResult.checks}
-              diffs={diffs}
-              lineDiffs={threeWayResult.lineDiffs}
-              selectedDiffId={selectedDiffId}
-              visionConfigured={visionConfigured}
-              modelPlatformConfigured={modelPlatformConfigured}
-              modelPlatformModel={modelPlatformModel}
-              visionProviders={visionProviders}
-              ocrInProgress={ocrInProgress}
-              ocrError={ocrError}
-              aiAuditMap={aiAuditMap}
-              onSelectDiff={(id) => setSelectedDiffId(id)}
-              onNavigateToFix={handleNavigateToFix}
-              onRecognizeSinglePage={handleRecognizeSinglePage}
-              onBatchRecognizePending={handleBatchRecognizePending}
-              onRunAiPageAudit={handleRunAiPageAudit}
-              onSaveVerificationRecord={handleQuickSaveRecordClick}
+              isParsing={isParsing}
+              parseProgress={parseProgress}
+              parseError={parseError}
+              onUploadXml={handleUploadXml}
+              onUploadOldPdf={handleUploadOldPdf}
+              onUploadNewPdf={handleUploadNewPdf}
+              onClearOldPdf={() => setOldPdf(null)}
+              onClearNewPdf={() => setNewPdf(null)}
+              onResetWorkspace={handleResetWorkspace}
             />
-          ) : (
-            <ContractViewer
-              data={parsedData}
-              diffs={diffs}
-              selectedDiffId={selectedDiffId}
-              onSelectDiff={(id) => setSelectedDiffId(id)}
-              onNavigateToFix={handleNavigateToFix}
-            />
-          ))}
+
+            {hasUploadedPdf ? (
+              <RealPdfDualViewer
+                parsedXml={parsedData}
+                oldPdf={oldPdf}
+                newPdf={newPdf}
+                checks={threeWayResult.checks}
+                diffs={diffs}
+                lineDiffs={threeWayResult.lineDiffs}
+                selectedDiffId={selectedDiffId}
+                visionConfigured={visionConfigured}
+                modelPlatformConfigured={modelPlatformConfigured}
+                modelPlatformModel={modelPlatformModel}
+                visionProviders={visionProviders}
+                ocrInProgress={ocrInProgress}
+                ocrError={ocrError}
+                aiAuditMap={aiAuditMap}
+                onSelectDiff={(id) => setSelectedDiffId(id)}
+                onNavigateToFix={handleNavigateToFix}
+                onRecognizeSinglePage={handleRecognizeSinglePage}
+                onBatchRecognizePending={handleBatchRecognizePending}
+                onRunAiPageAudit={handleRunAiPageAudit}
+                onSaveVerificationRecord={handleQuickSaveRecordClick}
+              />
+            ) : (
+              <div className="wb-card px-5 py-12 text-center space-y-2">
+                <p className="text-[15px] font-medium text-ink-900">
+                  尚未上传合同 PDF
+                </p>
+                <p className="text-[13px] font-medium text-ink-600">
+                  请在上方上传旧平台与新平台 PDF 后查看双屏对比。不再展示样例双屏。
+                </p>
+              </div>
+            )}
+          </>
+        )}
+
+        {activeTab === 'uploads' && (
+          <UploadedContractsPanel
+            xmlFileName={xmlFileName}
+            xmlSize={xmlSize}
+            isCustomXml={isCustomXml}
+            oldPdf={oldPdf}
+            newPdf={newPdf}
+            records={verificationRecords}
+            loading={recordsLoading}
+            error={recordsError}
+            onRefresh={fetchVerificationRecords}
+          />
+        )}
 
         {activeTab === 'reconciliation' && (
-          <DiffTable
-            diffs={diffs}
-            selectedDiffId={selectedDiffId}
-            onSelectDiff={(id) => setSelectedDiffId(id)}
-            onNavigateToFix={handleNavigateToFix}
-          />
-        )}
-
-        {activeTab === 'diagnostics' && (
-          <DiagnosticWorkbench
-            diffs={diffs}
-            selectedDiffId={selectedDiffId}
-            onSelectDiff={(id) => setSelectedDiffId(id)}
-          />
-        )}
-
-        {activeTab === 'batch' && <BatchSimulator />}
-
-        {activeTab === 'methodology' && <MethodologyGuide />}
-
-        {activeTab === 'records' && (
           <VerificationRecordsPanel
             records={verificationRecords}
             loading={recordsLoading}
@@ -1652,9 +1350,10 @@ export default function App() {
             onRefresh={fetchVerificationRecords}
           />
         )}
+
+        {activeTab === 'methodology' && <MethodologyGuide />}
       </main>
 
-      {/* Raw XML Inspector Modal */}
       <XmlInspectorModal
         isOpen={isXmlModalOpen}
         onClose={() => setIsXmlModalOpen(false)}
@@ -1663,17 +1362,11 @@ export default function App() {
         fileName={xmlFileName}
       />
 
-      {/* Footer */}
-      <footer className="bg-white border-t border-blue-100 py-4 px-6 text-xs text-slate-500 mt-8">
-        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <span className="text-blue-900 font-medium">保险核心承保系统与电子保单新旧打印平台割接工作台</span>
-            <span className="mx-2 text-blue-300">•</span>
-            <span>矢量文本与视觉识别互补；图片页完成识别后才进入要素比对</span>
-          </div>
-          <div className="font-mono text-[11px] text-blue-700">
-            模板版本: {parsedData.control.template} | 诊断规则引擎 V4.0
-          </div>
+      <footer className="mt-10 px-4 sm:px-8 py-8 text-[13px] font-medium text-ink-600">
+        <div className="max-w-7xl mx-auto flex flex-wrap items-baseline justify-end gap-3 border-t border-border-strong pt-6">
+          <p className="font-mono text-[12px] tabular-nums">
+            模板 {parsedData.control.template} · 规则引擎 V4.0
+          </p>
         </div>
       </footer>
     </div>

@@ -34,12 +34,12 @@ export const DiagnosticWorkbench: React.FC<DiagnosticWorkbenchProps> = ({
 
   if (!activeDiff) {
     return (
-      <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-8 text-center space-y-3">
-        <CheckCircle className="w-10 h-10 text-emerald-600 mx-auto" />
-        <h2 className="text-lg font-bold text-emerald-950">
+      <div className="bg-success-soft border border-success-line rounded-xl p-8 text-center space-y-3">
+        <CheckCircle className="w-10 h-10 text-success mx-auto" />
+        <h2 className="text-lg font-bold text-success">
           三方对比全部一致（0 差异）
         </h2>
-        <p className="text-xs text-emerald-800 max-w-lg mx-auto">
+        <p className="text-xs text-success max-w-lg mx-auto">
           当前上传的承保 XML、旧平台基准 PDF 与新平台候选 PDF 在全部核心核对字段上均保持完全一致，未检出模板映射或内容截断缺陷，已满足上线验收标准。
         </p>
       </div>
@@ -119,25 +119,20 @@ ${d.vtsPatch}
   return (
     <div className="space-y-6">
       {/* Top Banner */}
-      <div className="bg-gradient-to-r from-blue-700 via-blue-600 to-blue-800 text-white p-5 rounded-lg border border-blue-800 shadow-md">
+      <div className="wb-card rounded-xl p-5 border-brand-100">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div className="flex items-center gap-2">
-              <span className="px-2 py-0.5 bg-white text-blue-700 text-[10px] font-bold rounded font-mono uppercase">
-                Diagnostic & Patch Engine
-              </span>
-              <h2 className="text-base sm:text-lg font-bold">
-                新打印平台缺陷根因排障与模板修复代码生成器
-              </h2>
-            </div>
-            <p className="text-xs text-blue-100 mt-1">
+            <h2 className="text-[15px] font-medium leading-[22.5px] text-ink-900">
+              新打印平台缺陷根因排障与模板修复代码生成器
+            </h2>
+            <p className="text-[13px] font-medium text-ink-600 mt-2 max-w-3xl">
               结合承保中心原始XML数据模型，自动诊断新打印平台的模板XPath绑定错误、字符截断和表格分页游标丢失，并生成无缝替换代码。
             </p>
           </div>
 
           <button
             onClick={exportAllPatches}
-            className="flex items-center gap-2 px-3.5 py-2 bg-white hover:bg-blue-50 text-blue-700 rounded-md text-xs font-bold shadow-md transition-colors"
+            className="wb-btn-primary gap-2"
           >
             <Download className="w-4 h-4" />
             <span>一键导出全套修复补丁 (.vts)</span>
@@ -148,7 +143,7 @@ ${d.vtsPatch}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left: Defect Selector list */}
         <div className="lg:col-span-4 space-y-2">
-          <div className="text-xs font-bold text-slate-700 uppercase tracking-wider px-1">
+          <div className="text-[12px] font-medium text-ink-600 px-2">
             待修复缺陷列表 ({diffs.length})
           </div>
           <div className="space-y-1.5 max-h-[650px] overflow-y-auto pr-1">
@@ -158,46 +153,32 @@ ${d.vtsPatch}
                 <div
                   key={diff.id}
                   onClick={() => onSelectDiff(diff.id)}
-                  className={`p-3 rounded-lg border text-xs cursor-pointer transition-all ${
+                  className={`rounded-md px-2 py-2 text-[14px] font-medium cursor-pointer transition-colors ${
                     isSelected
-                      ? 'bg-blue-600 text-white border-blue-700 shadow-md'
-                      : 'bg-white text-slate-800 border-blue-100 hover:border-blue-300 hover:bg-blue-50/40'
+                      ? 'bg-surface-2 text-ink-900'
+                      : 'text-ink-700 hover:bg-surface-2'
                   }`}
                 >
-                  <div className="flex items-center justify-between mb-1">
+                  <div className="flex items-center justify-between gap-2 mb-1">
                     <span
-                      className={`font-mono font-bold text-[10px] px-1.5 py-0.5 rounded ${
+                      className={`wb-badge font-mono ${
                         diff.severity === 'blocker'
-                          ? isSelected
-                            ? 'bg-rose-500 text-white'
-                            : 'bg-rose-100 text-rose-800'
+                          ? 'wb-badge-danger'
                           : diff.severity === 'major'
-                          ? isSelected
-                            ? 'bg-amber-500 text-white'
-                            : 'bg-amber-100 text-amber-800'
-                          : isSelected
-                          ? 'bg-blue-800 text-white'
-                          : 'bg-blue-100 text-blue-800'
+                          ? 'wb-badge-warning'
+                          : 'wb-badge-brand'
                       }`}
                     >
                       {diff.severity.toUpperCase()}
                     </span>
-                    <span
-                      className={`text-[10px] font-mono ${
-                        isSelected ? 'text-blue-100' : 'text-slate-400'
-                      }`}
-                    >
+                    <span className="font-mono text-[12px] text-ink-600 tabular-nums">
                       第{diff.page}页
                     </span>
                   </div>
-                  <div className="font-bold text-sm leading-snug">
+                  <div className={`leading-snug ${isSelected ? 'text-brand-700' : 'text-ink-900'}`}>
                     {diff.fieldLabel}
                   </div>
-                  <div
-                    className={`font-mono text-[11px] truncate mt-1 ${
-                      isSelected ? 'text-blue-100' : 'text-slate-500'
-                    }`}
-                  >
+                  <div className="font-mono text-[12px] truncate mt-0.5 text-ink-600">
                     {diff.fieldKey}
                   </div>
                 </div>
@@ -209,26 +190,26 @@ ${d.vtsPatch}
         {/* Right: Detailed Diagnostic & Code Patch View */}
         <div className="lg:col-span-8 space-y-4">
           {/* Header Card */}
-          <div className="bg-white p-5 rounded-lg border border-slate-200 shadow-sm space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
+          <div className="wb-card rounded-xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-3">
               <div>
                 <div className="flex items-center gap-2">
                   <span
                     className={`text-xs px-2 py-0.5 rounded font-bold uppercase font-mono ${
                       activeDiff.severity === 'blocker'
-                        ? 'bg-rose-600 text-white'
+                        ? 'bg-danger text-white'
                         : activeDiff.severity === 'major'
-                        ? 'bg-amber-600 text-white'
-                        : 'bg-blue-600 text-white'
+                        ? 'bg-warning text-white'
+                        : 'bg-brand-600 text-white'
                     }`}
                   >
                     {activeDiff.severity}
                   </span>
-                  <h3 className="text-base font-bold text-slate-900">
+                  <h3 className="text-base font-bold text-ink-900">
                     [{activeDiff.id}] {activeDiff.fieldLabel}
                   </h3>
                 </div>
-                <div className="text-xs text-slate-500 font-mono mt-1">
+                <div className="text-xs text-ink-500 font-mono mt-1">
                   XML源路径: {activeDiff.xmlXPath}
                 </div>
               </div>
@@ -236,29 +217,29 @@ ${d.vtsPatch}
 
             {/* Three-way Data Comparison Box */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-              <div className="bg-slate-50 p-3 rounded border border-slate-200">
-                <span className="text-[10px] font-mono text-slate-500 block">
+              <div className="bg-surface-2 p-3 rounded-lg border border-border-subtle">
+                <span className="text-[10px] font-mono text-ink-500 block">
                   承保中心XML数据真实值
                 </span>
-                <span className="font-bold text-slate-900 text-sm block mt-1 break-all">
+                <span className="font-bold text-ink-900 text-sm block mt-1 break-all">
                   {activeDiff.xmlValue}
                 </span>
               </div>
-              <div className="bg-emerald-50 p-3 rounded border border-emerald-200">
-                <span className="text-[10px] font-mono text-emerald-700 block">
+              <div className="bg-success-soft p-3 rounded border border-success-line">
+                <span className="text-[10px] font-mono text-success block">
                   旧打印平台基准值 (生产正常)
                 </span>
-                <span className="font-bold text-emerald-950 text-sm block mt-1 break-all">
+                <span className="font-bold text-success text-sm block mt-1 break-all">
                   {activeDiff.oldPlatformValue || '(无)'}
                 </span>
               </div>
-              <div className="bg-rose-50 p-3 rounded border border-rose-200">
-                <span className="text-[10px] font-mono text-rose-700 block">
+              <div className="bg-danger-soft p-3 rounded border border-danger-line">
+                <span className="text-[10px] font-mono text-danger block">
                   新外采打印平台错误值 (缺陷)
                 </span>
-                <span className="font-bold text-rose-700 text-sm block mt-1 break-all">
+                <span className="font-bold text-danger text-sm block mt-1 break-all">
                   {activeDiff.newPlatformValue || (
-                    <span className="italic text-rose-400">[空白缺失]</span>
+                    <span className="italic text-danger">[空白缺失]</span>
                   )}
                 </span>
               </div>
@@ -266,22 +247,22 @@ ${d.vtsPatch}
 
             {/* Diagnostic Details */}
             <div className="space-y-3 pt-2">
-              <div className="bg-slate-50 p-3 rounded-md border border-slate-200 space-y-1 text-xs">
-                <div className="flex items-center gap-1.5 font-bold text-slate-800">
-                  <AlertTriangle className="w-4 h-4 text-amber-600" />
+              <div className="bg-surface-2 p-3 rounded-lg border border-border-subtle space-y-1 text-xs">
+                <div className="flex items-center gap-1.5 font-bold text-ink-800">
+                  <AlertTriangle className="w-4 h-4 text-warning" />
                   <span>为什么会出现此缺陷？(根本原因剖析)</span>
                 </div>
-                <p className="text-slate-600 leading-relaxed pl-5">
+                <p className="text-ink-700 leading-relaxed pl-5">
                   {activeDiff.rootCause}
                 </p>
               </div>
 
-              <div className="bg-emerald-50/60 p-3 rounded-md border border-emerald-200 space-y-1 text-xs">
-                <div className="flex items-center gap-1.5 font-bold text-emerald-900">
-                  <Lightbulb className="w-4 h-4 text-emerald-600" />
+              <div className="bg-success-soft p-3 rounded-md border border-success-line space-y-1 text-xs">
+                <div className="flex items-center gap-1.5 font-bold text-success">
+                  <Lightbulb className="w-4 h-4 text-success" />
                   <span>官方修复实施建议</span>
                 </div>
-                <p className="text-emerald-800 leading-relaxed pl-5">
+                <p className="text-success leading-relaxed pl-5">
                   {activeDiff.fixRecommendation}
                 </p>
               </div>
@@ -289,70 +270,55 @@ ${d.vtsPatch}
           </div>
 
           {/* Code Patch Card */}
-          <div className="bg-blue-950 text-white rounded-lg border border-blue-800 shadow-md overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-blue-800 border-b border-blue-700">
-              <div className="flex items-center gap-2">
-                <FileCode className="w-4 h-4 text-blue-200" />
-                <span className="text-xs font-bold text-white">
-                  针对外采打印平台的修复补丁代码 (Patch Script)
-                </span>
+          <div className="wb-code">
+            <div className="wb-code-bar">
+              <div className="flex items-center gap-2 min-w-0">
+                <FileCode className="w-4 h-4 text-brand-600 shrink-0" />
+                <span>外采打印平台修复补丁</span>
               </div>
 
-              {/* Engine selector tabs */}
-              <div className="flex items-center bg-blue-900/80 p-0.5 rounded text-xs">
+              <div className="wb-seg text-[13px]">
                 <button
+                  type="button"
                   onClick={() => setEngineType('vts')}
-                  className={`px-2.5 py-1 rounded transition-colors ${
-                    engineType === 'vts'
-                      ? 'bg-white text-blue-700 font-bold'
-                      : 'text-blue-200 hover:text-white'
-                  }`}
+                  className={`wb-chip h-7 px-2.5 ${engineType === 'vts' ? 'wb-chip-active' : ''}`}
                 >
-                  .VTS 模板配置 (推荐)
+                  .VTS 模板
                 </button>
                 <button
+                  type="button"
                   onClick={() => setEngineType('xslfo')}
-                  className={`px-2.5 py-1 rounded transition-colors ${
-                    engineType === 'xslfo'
-                      ? 'bg-white text-blue-700 font-bold'
-                      : 'text-blue-200 hover:text-white'
-                  }`}
+                  className={`wb-chip h-7 px-2.5 ${engineType === 'xslfo' ? 'wb-chip-active' : ''}`}
                 >
-                  XSL-FO 样式
+                  XSL-FO
                 </button>
                 <button
+                  type="button"
                   onClick={() => setEngineType('java')}
-                  className={`px-2.5 py-1 rounded transition-colors ${
-                    engineType === 'java'
-                      ? 'bg-white text-blue-700 font-bold'
-                      : 'text-blue-200 hover:text-white'
-                  }`}
+                  className={`wb-chip h-7 px-2.5 ${engineType === 'java' ? 'wb-chip-active' : ''}`}
                 >
-                  Java (iText/Jasper)
+                  Java
                 </button>
                 <button
+                  type="button"
                   onClick={() => setEngineType('python')}
-                  className={`px-2.5 py-1 rounded transition-colors ${
-                    engineType === 'python'
-                      ? 'bg-white text-blue-700 font-bold'
-                      : 'text-blue-200 hover:text-white'
-                  }`}
+                  className={`wb-chip h-7 px-2.5 ${engineType === 'python' ? 'wb-chip-active' : ''}`}
                 >
-                  Python 中间件修复
+                  Python
                 </button>
               </div>
             </div>
 
-            {/* Code Block */}
-            <div className="p-4 relative font-mono text-xs overflow-x-auto leading-relaxed bg-slate-950/90">
+            <div className="p-4 relative font-mono text-[13px] leading-relaxed overflow-x-auto bg-surface-2 text-ink-900">
               <button
+                type="button"
                 onClick={() => handleCopy(getCodeSnippet(activeDiff), activeDiff.id)}
-                className="absolute right-4 top-4 flex items-center gap-1.5 px-3 py-1 bg-blue-700 hover:bg-blue-600 text-white rounded text-[11px] border border-blue-500 transition-colors shadow-xs"
+                className="wb-btn-secondary absolute right-4 top-4"
               >
                 {copiedId === activeDiff.id ? (
                   <>
-                    <Check className="w-3.5 h-3.5 text-emerald-300" />
-                    <span className="text-emerald-300">已复制到剪贴板</span>
+                    <Check className="w-3.5 h-3.5" />
+                    <span>已复制</span>
                   </>
                 ) : (
                   <>
@@ -361,14 +327,14 @@ ${d.vtsPatch}
                   </>
                 )}
               </button>
-              <pre className="text-slate-200">
+              <pre className="text-ink-900 pr-28">
                 <code>{getCodeSnippet(activeDiff)}</code>
               </pre>
             </div>
 
-            <div className="px-4 py-2 bg-blue-900/90 text-[11px] text-blue-200 border-t border-blue-800">
-              提示: 将此补丁脚本直接发给打印平台软件供应商工程师，或上传至打印平台模板管理后台，即可立即完成修复并重新渲染验证。
-            </div>
+            <p className="px-4 py-3 text-[13px] font-medium text-ink-600 border-t border-border-strong">
+              把这段补丁交给打印平台供应商，或上传到模板管理后台，然后重新渲染验证。
+            </p>
           </div>
         </div>
       </div>

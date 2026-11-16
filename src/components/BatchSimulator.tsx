@@ -161,21 +161,21 @@ export const BatchSimulator: React.FC = () => {
     <div className="space-y-6">
       <div
         role="note"
-        className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950"
+        className="rounded-xl border border-warning/30 bg-warning-soft px-4 py-3 text-xs text-ink-900"
       >
         <p className="font-bold">这是历史缺陷场景演练，不是正在执行的回归任务。</p>
-        <p className="mt-1 text-amber-900">
+        <p className="mt-1 text-ink-700">
           表格里的 6 份保单是预置的典型缺陷，用来向业务和厂商说明「补丁前 / 补丁后」的预期变化。它不读取当前工作台里的 XML 或 PDF，也不连接打印平台。真实比对请使用「视觉双屏」并保存验证记录。
         </p>
       </div>
-      <div className="bg-white p-5 rounded-lg border border-blue-200 shadow-sm space-y-4">
+      <div className="wb-card rounded-xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
-              <BarChart3 className="w-5 h-5 text-blue-600" />
+            <h2 className="text-base sm:text-lg font-bold text-ink-900 flex items-center gap-2">
+              <BarChart3 className="w-5 h-5 text-brand-600" />
               <span>多险种缺陷场景演练</span>
             </h2>
-            <p className="text-xs text-slate-500 mt-1">
+            <p className="text-xs text-ink-500 mt-1">
               覆盖年金、终身寿、重疾、意外，以及银保、个险、互联网渠道上反复出现的保单号、交费期间和现金价值问题。
             </p>
           </div>
@@ -186,7 +186,7 @@ export const BatchSimulator: React.FC = () => {
               <button
                 onClick={handleApplyPatch}
                 disabled={isRunning}
-                className="flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-xs font-bold shadow-sm transition-colors"
+                className="wb-btn-primary gap-1.5"
               >
                 {isRunning ? (
                   <RefreshCw className="w-4 h-4 animate-spin" />
@@ -198,14 +198,14 @@ export const BatchSimulator: React.FC = () => {
             ) : (
               <button
                 onClick={handleReset}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-xs font-medium transition-colors"
+                className="wb-btn-primary gap-1.5"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 <span>回到补丁前的缺陷场景</span>
               </button>
             )}
 
-            <label className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-md text-xs font-medium border border-blue-200 cursor-pointer transition-colors">
+            <label className="wb-btn-secondary gap-1.5 cursor-pointer relative">
               <Upload className="w-3.5 h-3.5" />
               <span>试解析一份承保 XML</span>
               <input
@@ -219,47 +219,47 @@ export const BatchSimulator: React.FC = () => {
         </div>
 
         {uploadStatus && (
-          <div className="px-3 py-2 bg-slate-50 border border-slate-200 rounded text-xs text-slate-800">
+          <div className="px-3 py-2 bg-surface-2 border border-border-subtle rounded-lg text-xs text-ink-800">
             {uploadStatus}
           </div>
         )}
 
         {/* KPI Stats */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
-          <div className="bg-blue-50/60 p-3 rounded-lg border border-blue-200 text-center">
-            <span className="text-[11px] text-slate-500 block">测试样本保单总数</span>
-            <span className="text-xl font-black text-blue-900 block mt-1">
+          <div className="bg-brand-50/60 p-3 rounded-xl border border-border-subtle text-center">
+            <span className="text-[11px] text-ink-500 block">测试样本保单总数</span>
+            <span className="text-xl font-black text-brand-900 block mt-1">
               {testCases.length} 份
             </span>
           </div>
 
-          <div className="bg-blue-50/60 p-3 rounded-lg border border-blue-200 text-center">
-            <span className="text-[11px] text-slate-500 block">新旧内容一致率</span>
+          <div className="bg-brand-50/60 p-3 rounded-xl border border-border-subtle text-center">
+            <span className="text-[11px] text-ink-500 block">新旧内容一致率</span>
             <span
               className={`text-xl font-black block mt-1 ${
-                passRate === 100 ? 'text-emerald-600' : 'text-rose-600'
+                passRate === 100 ? 'text-success' : 'text-danger'
               }`}
             >
               {passRate}%
             </span>
           </div>
 
-          <div className="bg-blue-50/60 p-3 rounded-lg border border-blue-200 text-center">
-            <span className="text-[11px] text-slate-500 block">当前状态判定</span>
+          <div className="bg-brand-50/60 p-3 rounded-xl border border-border-subtle text-center">
+            <span className="text-[11px] text-ink-500 block">当前状态判定</span>
             <span
               className={`text-xs font-bold inline-block px-2 py-0.5 rounded mt-2 uppercase ${
                 passRate === 100
-                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                  : 'bg-rose-100 text-rose-800 border border-rose-300'
+                  ? 'bg-success-soft text-success border border-success-line'
+                  : 'bg-danger-soft text-danger border border-danger-line'
               }`}
             >
               {passRate === 100 ? '演练通过' : '演练中仍有阻断'}
             </span>
           </div>
 
-          <div className="bg-blue-50/60 p-3 rounded-lg border border-blue-200 text-center">
-            <span className="text-[11px] text-slate-500 block">模板补丁状态</span>
-            <span className="text-xs font-bold text-blue-900 block mt-2">
+          <div className="bg-brand-50/60 p-3 rounded-xl border border-border-subtle text-center">
+            <span className="text-[11px] text-ink-500 block">模板补丁状态</span>
+            <span className="text-xs font-bold text-brand-900 block mt-2">
               {isPatchApplied ? '✅ 已注入 VTS 补丁' : '⚠️ 原生未修复版 (V2)'}
             </span>
           </div>
@@ -267,10 +267,10 @@ export const BatchSimulator: React.FC = () => {
       </div>
 
       {/* Batch Test Case Table */}
-      <div className="bg-white rounded-lg border border-blue-200 shadow-sm overflow-hidden">
-        <div className="px-4 py-3 bg-blue-700 text-white flex items-center justify-between text-xs font-bold">
+      <div className="wb-card rounded-xl overflow-hidden">
+        <div className="px-4 py-3 bg-surface-2 border-b border-border-strong text-ink-900 flex items-center justify-between text-xs font-bold">
           <span>批量保单对账样本列表</span>
-          <span className="text-blue-100 font-normal">
+          <span className="text-ink-500 font-normal">
             涵盖：年金险、寿险、重疾险、意外险 | 银行代理、个人营销、互联网
           </span>
         </div>
@@ -278,7 +278,7 @@ export const BatchSimulator: React.FC = () => {
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse">
             <thead>
-              <tr className="bg-slate-100 border-b border-slate-200 text-slate-600 text-[11px]">
+              <tr className="bg-surface-2 border-b border-border-subtle text-ink-700 text-[11px]">
                 <th className="py-2.5 px-3">用例编号</th>
                 <th className="py-2.5 px-3">保单号</th>
                 <th className="py-2.5 px-3">险种及交费期</th>
@@ -289,57 +289,57 @@ export const BatchSimulator: React.FC = () => {
                 <th className="py-2.5 px-3">主要差异项</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-200">
+            <tbody className="divide-y divide-border-subtle">
               {testCases.map((tc) => (
-                <tr key={tc.id} className="hover:bg-slate-50">
-                  <td className="py-2.5 px-3 font-mono text-slate-600 font-medium">
+                <tr key={tc.id} className="hover:bg-surface-2/60">
+                  <td className="py-2.5 px-3 font-mono text-ink-500 font-medium">
                     {tc.id}
                   </td>
-                  <td className="py-2.5 px-3 font-mono font-bold text-slate-900">
+                  <td className="py-2.5 px-3 font-mono font-bold text-ink-900">
                     {tc.policyNo}
                   </td>
-                  <td className="py-2.5 px-3 font-medium text-slate-800">
+                  <td className="py-2.5 px-3 font-medium text-ink-800">
                     {tc.productName}
                   </td>
-                  <td className="py-2.5 px-3 text-slate-700">
+                  <td className="py-2.5 px-3 text-ink-700">
                     {tc.applicant} / {tc.insured}
                   </td>
-                  <td className="py-2.5 px-3 text-slate-600">
+                  <td className="py-2.5 px-3 text-ink-500">
                     {tc.branchName} · {tc.channel}
                   </td>
-                  <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-900">
+                  <td className="py-2.5 px-3 text-right font-mono font-bold text-ink-900">
                     {tc.premium}
                   </td>
                   <td className="py-2.5 px-3 text-center">
                     <span
                       className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold ${
                         tc.status === 'PASS'
-                          ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                          : 'bg-rose-100 text-rose-800 border border-rose-300'
+                          ? 'bg-success-soft text-success border border-success-line'
+                          : 'bg-danger-soft text-danger border border-danger-line'
                       }`}
                     >
                       {tc.status === 'PASS' ? (
                         <>
-                          <CheckCircle className="w-3 h-3 text-emerald-600" />
+                          <CheckCircle className="w-3 h-3 text-success" />
                           <span>PASS (0差异)</span>
                         </>
                       ) : (
                         <>
-                          <XCircle className="w-3 h-3 text-rose-600" />
+                          <XCircle className="w-3 h-3 text-danger" />
                           <span>FAIL ({tc.blockerCount}阻断)</span>
                         </>
                       )}
                     </span>
                   </td>
-                  <td className="py-2.5 px-3 text-[11px] text-slate-600">
+                  <td className="py-2.5 px-3 text-[11px] text-ink-700">
                     <div className="flex flex-wrap gap-1">
                       {tc.topDiffs.map((diffStr, i) => (
                         <span
                           key={i}
                           className={`px-1.5 py-0.2 rounded text-[10px] ${
                             tc.status === 'PASS'
-                              ? 'bg-emerald-50 text-emerald-700'
-                              : 'bg-rose-50 text-rose-700 border border-rose-200'
+                              ? 'bg-success-soft text-success'
+                              : 'bg-danger-soft text-danger border border-danger-line'
                           }`}
                         >
                           {diffStr}

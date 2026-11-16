@@ -70,22 +70,22 @@ function getModeLabel(mode: VerificationMode): {
     case 'THREE_WAY_REAL':
       return {
         label: '三方全量对比',
-        className: 'bg-blue-100 text-blue-800 border-blue-200',
+        className: 'bg-brand-100 text-brand-800 border-brand-200',
       };
     case 'OLD_PDF_ONLY':
       return {
         label: '仅旧PDF × XML',
-        className: 'bg-sky-100 text-sky-800 border-sky-200',
+        className: 'bg-brand-50 text-brand-800 border-brand-100',
       };
     case 'NEW_PDF_ONLY':
       return {
         label: '仅新PDF × XML',
-        className: 'bg-sky-100 text-sky-800 border-sky-200',
+        className: 'bg-brand-50 text-brand-800 border-brand-100',
       };
     default:
       return {
         label: '演示基线核对',
-        className: 'bg-slate-100 text-slate-700 border-slate-200',
+        className: 'bg-surface-2 text-ink-700 border-border-subtle',
       };
   }
 }
@@ -93,7 +93,7 @@ function getModeLabel(mode: VerificationMode): {
 function getVerdictBadge(verdict: VerificationVerdict) {
   if (verdict === 'PASS') {
     return (
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-bold">
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-success-soft text-success border border-success-line text-[11px] font-bold">
         <CheckCircle2 className="w-3 h-3" />
         校验通过 (PASS)
       </span>
@@ -101,14 +101,14 @@ function getVerdictBadge(verdict: VerificationVerdict) {
   }
   if (verdict === 'FAIL') {
     return (
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200 text-[11px] font-bold">
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-danger-soft text-danger border border-danger-line text-[11px] font-bold">
         <XCircle className="w-3 h-3" />
         存在差异 (FAIL)
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold">
+    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-warning-soft text-warning border border-warning-line text-[11px] font-bold">
       <Clock className="w-3 h-3" />
       待复测 (PENDING)
     </span>
@@ -121,25 +121,25 @@ function renderStatusLabel(status: ThreeWayStatus): {
 } {
   switch (status) {
     case 'MATCH':
-      return { text: '三方一致', cls: 'bg-emerald-100 text-emerald-800' };
+      return { text: '三方一致', cls: 'bg-success-soft text-success' };
     case 'OLD_MATCH_XML_ONLY':
       return {
         text: '旧PDF与XML一致 (待传新PDF)',
-        cls: 'bg-sky-100 text-sky-800',
+        cls: 'bg-brand-50 text-brand-800 border border-brand-100',
       };
     case 'NEW_MATCH_XML_ONLY':
       return {
         text: '新PDF与XML一致 (待传旧PDF)',
-        cls: 'bg-sky-100 text-sky-800',
+        cls: 'bg-brand-50 text-brand-800 border border-brand-100',
       };
     case 'NEW_PLATFORM_ERR':
-      return { text: '新平台差异/错误', cls: 'bg-rose-100 text-rose-800' };
+      return { text: '新平台差异/错误', cls: 'bg-danger-soft text-danger' };
     case 'OLD_PLATFORM_DIFF':
-      return { text: '旧PDF与XML差异', cls: 'bg-amber-100 text-amber-800' };
+      return { text: '旧PDF与XML差异', cls: 'bg-warning-soft text-warning' };
     case 'XML_ONLY':
-      return { text: '仅XML', cls: 'bg-slate-100 text-slate-700' };
+      return { text: '仅XML', cls: 'bg-surface-2 text-ink-700 border border-border-subtle' };
     default:
-      return { text: '双向均不符', cls: 'bg-rose-100 text-rose-800' };
+      return { text: '双向均不符', cls: 'bg-danger-soft text-danger' };
   }
 }
 
@@ -302,15 +302,15 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
   return (
     <div className="space-y-4">
       {/* Header & KPI Cards */}
-      <div className="bg-white rounded-lg border border-blue-200 p-4 shadow-xs space-y-4">
+      <div className="wb-card rounded-xl p-4 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-bold text-blue-950 flex items-center gap-2">
-              <BookmarkCheck className="w-5 h-5 text-blue-600" />
-              <span>三方对比验证记录台账（前后端持久化归档）</span>
+            <h2 className="text-base font-bold text-ink-900 flex items-center gap-2">
+              <BookmarkCheck className="w-5 h-5 text-brand-600" />
+              <span>偏差清单 · 已验证保单合同</span>
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              每次上传 XML、旧平台 PDF、新平台 PDF 完成核对与国产多模态视觉识别后，可将完整字段快照、差异明细与验收结论持久保存至后端台账，支持复测状态流转与报告导出。
+            <p className="text-xs text-ink-500 mt-0.5">
+              列出所有已保存的对比验证记录。选择一个保单合同号后，右侧展示该次验证的字段核对明细与差异摘要；支持更新结论与删除记录。
             </p>
           </div>
 
@@ -318,14 +318,14 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
             <button
               type="button"
               onClick={onRefresh}
-              className="px-3 py-1.5 rounded-md border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-medium"
+              className="wb-btn-secondary px-3 py-1.5 text-xs font-medium"
             >
               刷新台账
             </button>
             <button
               type="button"
               onClick={handleOpenCreateForm}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs transition-colors"
+              className="wb-btn-primary inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold"
             >
               <Plus className="w-4 h-4" />
               <span>保存当前对比为验证记录</span>
@@ -333,43 +333,31 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
           </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-          <div className="p-3 rounded-lg bg-blue-50/70 border border-blue-200">
-            <div className="text-slate-500">累计验证记录</div>
-            <div className="text-xl font-bold font-mono text-blue-900 mt-0.5">
-              {counts.total} 条
-            </div>
-          </div>
-          <div className="p-3 rounded-lg bg-emerald-50/70 border border-emerald-200">
-            <div className="text-emerald-700">校验通过 (PASS)</div>
-            <div className="text-xl font-bold font-mono text-emerald-800 mt-0.5">
-              {counts.pass} 条
-            </div>
-          </div>
-          <div className="p-3 rounded-lg bg-rose-50/70 border border-rose-200">
-            <div className="text-rose-700">检出缺陷 (FAIL)</div>
-            <div className="text-xl font-bold font-mono text-rose-800 mt-0.5">
-              {counts.fail} 条
-            </div>
-          </div>
-          <div className="p-3 rounded-lg bg-amber-50/70 border border-amber-200">
-            <div className="text-amber-700">待复测 / 单边预核对</div>
-            <div className="text-xl font-bold font-mono text-amber-800 mt-0.5">
-              {counts.pending} 条
-            </div>
-          </div>
-        </div>
+        <p className="flex flex-wrap items-baseline gap-x-5 gap-y-1 text-[15px] font-medium">
+          <span className="text-ink-900">
+            累计 <span className="font-mono text-[12px] tabular-nums">{counts.total}</span>
+          </span>
+          <span className="text-success">
+            通过 <span className="font-mono text-[12px] tabular-nums">{counts.pass}</span>
+          </span>
+          <span className="text-danger">
+            缺陷 <span className="font-mono text-[12px] tabular-nums">{counts.fail}</span>
+          </span>
+          <span className="text-warning">
+            待复测 <span className="font-mono text-[12px] tabular-nums">{counts.pending}</span>
+          </span>
+        </p>
       </div>
 
       {/* Save Current Comparison Form Drawer */}
       {saveFormOpen && (
         <form
           onSubmit={handleSubmitCreate}
-          className="bg-blue-50/60 border-2 border-blue-400 rounded-lg p-4 shadow-sm space-y-3 text-xs"
+          className="bg-brand-50/60 border border-brand-200 rounded-xl p-4 shadow-sm space-y-3 text-xs"
         >
           <div className="flex items-center justify-between">
-            <div className="font-bold text-blue-950 flex items-center gap-2 text-sm">
-              <FileCheck2 className="w-4 h-4 text-blue-600" />
+            <div className="font-bold text-ink-900 flex items-center gap-2 text-sm">
+              <FileCheck2 className="w-4 h-4 text-brand-600" />
               <span>归档当前合同对比快照</span>
             </div>
             <span
@@ -381,19 +369,19 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
             </span>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 bg-white p-3 rounded border border-blue-200">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 bg-surface-0 p-3 rounded-xl border border-border-subtle">
             <div>
-              <span className="text-slate-400 block text-[11px]">保单号 / 投保人</span>
-              <span className="font-mono font-bold text-slate-900">
+              <span className="text-ink-400 block text-[11px]">保单号 / 投保人</span>
+              <span className="font-mono font-bold text-ink-900">
                 {currentSnapshotPreview.policyNo}
               </span>{' '}
-              <span className="text-slate-600">
+              <span className="text-ink-500">
                 ({currentSnapshotPreview.applicantName || '-'})
               </span>
             </div>
             <div>
-              <span className="text-slate-400 block text-[11px]">输入样本覆盖情况</span>
-              <span className="text-slate-800">
+              <span className="text-ink-400 block text-[11px]">输入样本覆盖情况</span>
+              <span className="text-ink-800">
                 XML: {currentSnapshotPreview.xmlFileName} | 旧PDF:{' '}
                 {currentSnapshotPreview.oldPdfFileName
                   ? `${currentSnapshotPreview.oldPdfPageCount}P`
@@ -405,14 +393,14 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
               </span>
             </div>
             <div>
-              <span className="text-slate-400 block text-[11px]">核心字段核对统计</span>
+              <span className="text-ink-400 block text-[11px]">核心字段核对统计</span>
               <span className="font-mono">
                 共 {currentSnapshotPreview.stats.totalChecks} 项 · 一致{' '}
-                <strong className="text-emerald-700">
+                <strong className="text-success">
                   {currentSnapshotPreview.stats.matchedCount}
                 </strong>{' '}
                 · 差异{' '}
-                <strong className="text-rose-700">
+                <strong className="text-danger">
                   {currentSnapshotPreview.stats.diffCount}
                 </strong>
               </span>
@@ -421,7 +409,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block font-bold text-slate-700 mb-1">
+              <label className="block font-bold text-ink-700 mb-1">
                 验收结论判定
               </label>
               <select
@@ -429,7 +417,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                 onChange={(e) =>
                   setNewVerdict(e.target.value as VerificationVerdict)
                 }
-                className="w-full px-2.5 py-1.5 rounded border border-blue-300 bg-white text-slate-900 font-medium"
+                className="wb-input w-full px-2.5 py-1.5 font-medium"
               >
                 <option value="PASS">校验通过 (PASS)</option>
                 <option value="FAIL">存在差异 / 退回模板组修复 (FAIL)</option>
@@ -440,7 +428,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
             </div>
 
             <div>
-              <label className="block font-bold text-slate-700 mb-1">
+              <label className="block font-bold text-ink-700 mb-1">
                 审核 / 验证工程师
               </label>
               <input
@@ -448,15 +436,15 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                 value={newReviewer}
                 onChange={(e) => setNewReviewer(e.target.value)}
                 placeholder="输入姓名或工号"
-                className="w-full px-2.5 py-1.5 rounded border border-blue-300 bg-white text-slate-900"
+                className="wb-input w-full px-2.5 py-1.5"
               />
             </div>
 
             <div>
-              <label className="block font-bold text-slate-700 mb-1">
+              <label className="block font-bold text-ink-700 mb-1">
                 国产视觉模型参与情况
               </label>
-              <div className="px-2.5 py-1.5 rounded border border-slate-200 bg-white text-slate-700 truncate font-mono text-[11px]">
+              <div className="px-2.5 py-1.5 rounded-lg border border-border-subtle bg-surface-0 text-ink-700 truncate font-mono text-[11px]">
                 {currentSnapshotPreview.visionModelsUsed.length > 0
                   ? currentSnapshotPreview.visionModelsUsed.join(', ')
                   : `矢量解析 (${armedVisionCount} 级国产视觉模型待命)`}
@@ -465,7 +453,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
           </div>
 
           <div>
-            <label className="block font-bold text-slate-700 mb-1">
+            <label className="block font-bold text-ink-700 mb-1">
               排障记录 / 备注说明
             </label>
             <textarea
@@ -473,7 +461,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
               value={newNotes}
               onChange={(e) => setNewNotes(e.target.value)}
               placeholder="例如：首轮回归验证，已核实旧平台 46 页合同 13 个核心字段与 XML 一致，待新平台修复 XPath 后上传新 PDF 复测..."
-              className="w-full px-2.5 py-1.5 rounded border border-blue-300 bg-white text-slate-900"
+              className="wb-input w-full px-2.5 py-1.5"
             />
           </div>
 
@@ -481,14 +469,14 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
             <button
               type="button"
               onClick={() => onToggleSaveForm(false)}
-              className="px-3 py-1.5 rounded border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-medium"
+              className="wb-btn-secondary px-3 py-1.5 font-medium"
             >
               取消
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-bold shadow-xs"
+              className="wb-btn-primary inline-flex items-center gap-1.5 px-4 py-1.5 disabled:opacity-50 font-bold"
             >
               {saving ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -504,23 +492,23 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
       {error && (
         <div
           role="alert"
-          className="px-3.5 py-2.5 rounded-md bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center gap-2"
+          className="px-3.5 py-2.5 rounded-md bg-danger-soft border border-danger-line text-xs text-danger flex items-center gap-2"
         >
-          <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+          <AlertTriangle className="w-4 h-4 text-danger shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
       {/* Filter Bar */}
-      <div className="bg-white rounded-lg border border-blue-200 p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+      <div className="bg-surface-0 rounded-xl border border-border-subtle p-3 flex flex-wrap items-center justify-between gap-3 text-xs shadow-sm">
         <div className="relative flex-1 min-w-[220px]">
-          <Search className="w-4 h-4 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-ink-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="按记录编号、保单号、文件名、审核人或备注检索..."
-            className="w-full pl-8 pr-3 py-1.5 rounded border border-slate-300 focus:outline-hidden focus:border-blue-500"
+            className="wb-input w-full pl-8 pr-3 py-1.5"
           />
         </div>
 
@@ -537,8 +525,8 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
               onClick={() => setVerdictFilter(opt.id)}
               className={`px-2.5 py-1 rounded font-medium transition-colors ${
                 verdictFilter === opt.id
-                  ? 'bg-blue-600 text-white font-bold'
-                  : 'bg-blue-50 text-blue-800 hover:bg-blue-100'
+                  ? 'wb-chip-active font-bold'
+                  : 'wb-chip'
               }`}
             >
               {opt.label}
@@ -549,31 +537,31 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
 
       {/* Main Master-Detail Area */}
       {loading ? (
-        <div className="bg-white rounded-lg border border-blue-200 p-10 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
-          <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+        <div className="bg-surface-0 rounded-xl border border-border-subtle p-10 text-center text-xs text-ink-500 flex items-center justify-center gap-2">
+          <Loader2 className="w-4 h-4 animate-spin text-brand-600" />
           <span>正在从后端持久化台账加载验证记录...</span>
         </div>
       ) : filteredRecords.length === 0 ? (
-        <div className="bg-white rounded-lg border border-dashed border-blue-300 p-10 text-center space-y-2">
-          <BookmarkCheck className="w-9 h-9 text-blue-300 mx-auto" />
-          <div className="text-sm font-bold text-blue-950">
+        <div className="bg-surface-0 rounded-xl border border-dashed border-brand-200 p-10 text-center space-y-2">
+          <BookmarkCheck className="w-9 h-9 text-brand-300 mx-auto" />
+          <div className="text-sm font-bold text-ink-900">
             暂无符合条件的对比验证记录
           </div>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-ink-500">
             点击右上角「保存当前对比为验证记录」，即可将当前 XML × 旧平台PDF × 新平台PDF 的核对快照、字段差异和审核结论保存到后端台账。
           </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
           {/* Left: Records Table List */}
-          <div className="lg:col-span-5 bg-white rounded-lg border border-blue-200 shadow-xs overflow-hidden">
-            <div className="px-3.5 py-2.5 bg-blue-700 text-white text-xs font-bold flex items-center justify-between">
-              <span>验证台账列表 ({filteredRecords.length})</span>
-              <span className="text-[11px] font-normal text-blue-100">
-                点击任意记录查看完整字段快照
+          <div className="lg:col-span-5 bg-surface-0 rounded-xl border border-border-subtle shadow-sm overflow-hidden">
+            <div className="px-3.5 py-2.5 bg-brand-50 border-b border-border-subtle text-xs font-bold flex items-center justify-between text-ink-900">
+              <span>保单合同号 ({filteredRecords.length})</span>
+              <span className="text-[11px] font-normal text-ink-500">
+                选择保单号查看详细清单
               </span>
             </div>
-            <div className="divide-y divide-slate-200 max-h-[600px] overflow-y-auto">
+            <div className="divide-y divide-border-subtle max-h-[600px] overflow-y-auto">
               {filteredRecords.map((rec) => {
                 const isSelected = selectedRecord?.id === rec.id;
                 const modeBadge = getModeLabel(rec.mode);
@@ -583,20 +571,20 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                     onClick={() => setSelectedId(rec.id)}
                     className={`p-3 cursor-pointer transition-colors space-y-1.5 ${
                       isSelected
-                        ? 'bg-blue-50 border-l-4 border-l-blue-600'
-                        : 'hover:bg-slate-50'
+                        ? 'bg-brand-50 border-l-4 border-l-brand-600'
+                        : 'hover:bg-surface-2'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-xs font-bold text-blue-900">
-                        {rec.id}
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-mono font-bold text-ink-900 truncate">
+                        {rec.policyNo}
                       </span>
                       {getVerdictBadge(rec.verdict)}
                     </div>
 
                     <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="font-bold text-slate-900 truncate">
-                        保单 {rec.policyNo}
+                      <span className="font-mono text-[11px] text-ink-500 truncate">
+                        {rec.id}
                       </span>
                       <span
                         className={`px-1.5 py-0.5 rounded border text-[10px] font-bold shrink-0 ${modeBadge.className}`}
@@ -605,19 +593,19 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                       </span>
                     </div>
 
-                    <div className="text-[11px] text-slate-600 truncate">
+                    <div className="text-[11px] text-ink-500 truncate">
                       {rec.productName || '保单合同'} · 投保人:{' '}
                       {rec.applicantName || '-'}
                     </div>
 
-                    <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1">
+                    <div className="flex items-center justify-between text-[11px] text-ink-500 pt-1">
                       <span className="font-mono">
                         一致{' '}
-                        <strong className="text-emerald-700">
+                        <strong className="text-success">
                           {rec.stats.matchedCount}
                         </strong>{' '}
                         / 差异{' '}
-                        <strong className="text-rose-700">
+                        <strong className="text-danger">
                           {rec.stats.diffCount}
                         </strong>
                       </span>
@@ -639,11 +627,11 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
 
           {/* Right: Selected Record Detail */}
           {selectedRecord && (
-            <div className="lg:col-span-7 bg-white rounded-lg border border-blue-200 shadow-xs overflow-hidden flex flex-col">
-              <div className="px-4 py-3 bg-blue-50 border-b border-blue-200 flex flex-wrap items-center justify-between gap-2">
+            <div className="lg:col-span-7 bg-surface-0 rounded-xl border border-border-subtle shadow-sm overflow-hidden flex flex-col">
+              <div className="px-4 py-3 bg-brand-50 border-b border-border-subtle flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-mono text-sm font-bold text-blue-950">
+                    <span className="font-mono text-sm font-bold text-ink-900">
                       {selectedRecord.id}
                     </span>
                     {getVerdictBadge(selectedRecord.verdict)}
@@ -655,7 +643,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                       {getModeLabel(selectedRecord.mode).label}
                     </span>
                   </div>
-                  <div className="text-[11px] text-slate-500 mt-0.5 font-mono">
+                  <div className="text-[11px] text-ink-500 mt-0.5 font-mono">
                     创建: {new Date(selectedRecord.createdAt).toLocaleString('zh-CN')} · 更新:{' '}
                     {new Date(selectedRecord.updatedAt).toLocaleString('zh-CN')}
                   </div>
@@ -665,7 +653,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                   <button
                     type="button"
                     onClick={() => exportRecordMarkdown(selectedRecord)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-blue-200 bg-white hover:bg-blue-50 text-blue-700 font-medium"
+                    className="wb-btn-secondary inline-flex items-center gap-1 px-2.5 py-1 font-medium"
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>导出记录</span>
@@ -673,7 +661,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                   <button
                     type="button"
                     onClick={() => startEditing(selectedRecord)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-blue-200 bg-white hover:bg-blue-50 text-blue-700 font-medium"
+                    className="wb-btn-secondary inline-flex items-center gap-1 px-2.5 py-1 font-medium"
                   >
                     <Edit3 className="w-3.5 h-3.5" />
                     <span>更新结论</span>
@@ -682,7 +670,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                     type="button"
                     disabled={deletingId === selectedRecord.id}
                     onClick={() => handleDelete(selectedRecord.id)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 font-medium"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-danger-line bg-white hover:bg-danger-soft text-danger font-medium"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>删除</span>
@@ -693,8 +681,8 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
               <div className="p-4 space-y-4 text-xs">
                 {/* Inline edit form */}
                 {editingId === selectedRecord.id && (
-                  <div className="p-3 rounded-lg bg-blue-50/80 border border-blue-300 space-y-2.5">
-                    <div className="font-bold text-blue-950">
+                  <div className="p-3 rounded-xl bg-brand-50 border border-brand-200 space-y-2.5">
+                    <div className="font-bold text-ink-900">
                       编辑审核结论与备注
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -703,7 +691,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                         onChange={(e) =>
                           setEditVerdict(e.target.value as VerificationVerdict)
                         }
-                        className="px-2 py-1.5 rounded border border-blue-300 bg-white"
+                        className="wb-input px-2 py-1.5"
                       >
                         <option value="PASS">PASS (校验通过)</option>
                         <option value="FAIL">FAIL (存在差异)</option>
@@ -716,28 +704,28 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                         value={editReviewer}
                         onChange={(e) => setEditReviewer(e.target.value)}
                         placeholder="审核人"
-                        className="px-2 py-1.5 rounded border border-blue-300 bg-white"
+                        className="wb-input px-2 py-1.5"
                       />
                     </div>
                     <textarea
                       rows={2}
                       value={editNotes}
                       onChange={(e) => setEditNotes(e.target.value)}
-                      className="w-full px-2 py-1.5 rounded border border-blue-300 bg-white"
+                      className="wb-input w-full px-2 py-1.5"
                       placeholder="审核备注..."
                     />
                     <div className="flex justify-end gap-2">
                       <button
                         type="button"
                         onClick={() => setEditingId(null)}
-                        className="px-3 py-1 rounded border border-slate-300 bg-white text-slate-700"
+                        className="wb-btn-secondary px-3 py-1"
                       >
                         取消
                       </button>
                       <button
                         type="button"
                         onClick={() => handleSaveEdit(selectedRecord.id)}
-                        className="px-3 py-1 rounded bg-blue-600 text-white font-bold"
+                        className="wb-btn-primary px-3 py-1 font-bold"
                       >
                         保存更新
                       </button>
@@ -746,106 +734,106 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                 )}
 
                 {/* Record metadata */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-slate-50 p-3 rounded border border-slate-200">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-surface-2 p-3 rounded-xl border border-border-subtle">
                   <div>
-                    <span className="text-slate-400">XML 数据源: </span>
-                    <span className="font-mono text-slate-800 break-all">
+                    <span className="text-ink-400">XML 数据源: </span>
+                    <span className="font-mono text-ink-800 break-all">
                       {selectedRecord.xmlFileName}
                     </span>
                   </div>
                   <div>
-                    <span className="text-slate-400">审核人员: </span>
-                    <span className="font-medium text-slate-900">
+                    <span className="text-ink-400">审核人员: </span>
+                    <span className="font-medium text-ink-900">
                       {selectedRecord.reviewer}
                     </span>
                   </div>
                   <div>
-                    <span className="text-slate-400">旧平台 PDF: </span>
-                    <span className="font-mono text-emerald-800 break-all">
+                    <span className="text-ink-400">旧平台 PDF: </span>
+                    <span className="font-mono text-success break-all">
                       {selectedRecord.oldPdfFileName
                         ? `${selectedRecord.oldPdfFileName} (${selectedRecord.oldPdfPageCount}P)`
                         : '未上传'}
                     </span>
                   </div>
                   <div>
-                    <span className="text-slate-400">新平台 PDF: </span>
-                    <span className="font-mono text-rose-800 break-all">
+                    <span className="text-ink-400">新平台 PDF: </span>
+                    <span className="font-mono text-danger break-all">
                       {selectedRecord.newPdfFileName
                         ? `${selectedRecord.newPdfFileName} (${selectedRecord.newPdfPageCount}P)`
                         : '未上传'}
                     </span>
                   </div>
                   <div className="sm:col-span-2 flex items-center gap-1.5 flex-wrap">
-                    <Cpu className="w-3.5 h-3.5 text-blue-600" />
-                    <span className="text-slate-400">国产视觉大模型记录:</span>
+                    <Cpu className="w-3.5 h-3.5 text-brand-600" />
+                    <span className="text-ink-400">国产视觉大模型记录:</span>
                     {selectedRecord.visionModelsUsed.length > 0 ? (
                       selectedRecord.visionModelsUsed.map((m) => (
                         <span
                           key={m}
-                          className="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-mono text-[10px] font-bold"
+                          className="wb-badge-brand px-1.5 py-0.5 font-mono text-[10px] font-bold"
                         >
                           {m}
                         </span>
                       ))
                     ) : (
-                      <span className="text-slate-600">
+                      <span className="text-ink-500">
                         仅PDF矢量层全量解析（未触发图片OCR）
                       </span>
                     )}
                   </div>
                   {selectedRecord.notes && (
-                    <div className="sm:col-span-2 bg-white p-2 rounded border border-slate-200 text-slate-700">
-                      <strong className="text-slate-900">备注说明：</strong>
+                    <div className="sm:col-span-2 bg-surface-0 p-2 rounded-lg border border-border-subtle text-ink-700">
+                      <strong className="text-ink-900">备注说明：</strong>
                       {selectedRecord.notes}
                     </div>
                   )}
                 </div>
 
                 {/* Snapshot table */}
-                <div className="border border-blue-200 rounded-lg overflow-hidden">
-                  <div className="px-3 py-2 bg-blue-700 text-white font-bold flex items-center justify-between">
+                <div className="border border-border-subtle rounded-xl overflow-hidden shadow-sm">
+                  <div className="px-3 py-2 bg-brand-50 border-b border-border-subtle text-ink-900 font-bold flex items-center justify-between">
                     <span>核对快照字段明细 ({selectedRecord.checksSnapshot.length}项)</span>
-                    <span className="font-mono text-[11px] text-blue-100">
+                    <span className="font-mono text-[11px] text-ink-500">
                       页覆盖: {selectedRecord.stats.recognizedPages} /{' '}
                       {selectedRecord.stats.totalPages} 页
                     </span>
                   </div>
                   <div className="overflow-x-auto max-h-80">
                     <table className="w-full text-left text-[11px] border-collapse">
-                      <thead className="bg-blue-50 text-blue-950 sticky top-0">
+                      <thead className="bg-surface-2 text-ink-900 sticky top-0">
                         <tr>
-                          <th className="py-1.5 px-2.5 border-b border-blue-200">
+                          <th className="py-1.5 px-2.5 border-b border-border-subtle">
                             字段
                           </th>
-                          <th className="py-1.5 px-2.5 border-b border-blue-200">
+                          <th className="py-1.5 px-2.5 border-b border-border-subtle">
                             XML 真实值
                           </th>
-                          <th className="py-1.5 px-2.5 border-b border-blue-200">
+                          <th className="py-1.5 px-2.5 border-b border-border-subtle">
                             旧 PDF
                           </th>
-                          <th className="py-1.5 px-2.5 border-b border-blue-200">
+                          <th className="py-1.5 px-2.5 border-b border-border-subtle">
                             新 PDF
                           </th>
-                          <th className="py-1.5 px-2.5 border-b border-blue-200">
+                          <th className="py-1.5 px-2.5 border-b border-border-subtle">
                             状态
                           </th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-200 font-mono">
+                      <tbody className="divide-y divide-border-subtle font-mono">
                         {selectedRecord.checksSnapshot.map((chk) => {
                           const badge = renderStatusLabel(chk.status);
                           return (
-                            <tr key={chk.fieldKey} className="hover:bg-slate-50">
-                              <td className="py-1.5 px-2.5 font-sans font-bold text-slate-900">
+                            <tr key={chk.fieldKey} className="hover:bg-surface-2">
+                              <td className="py-1.5 px-2.5 font-sans font-bold text-ink-900">
                                 {chk.fieldLabel}
                               </td>
-                              <td className="py-1.5 px-2.5 text-slate-700 break-all max-w-[140px]">
+                              <td className="py-1.5 px-2.5 text-ink-700 break-all max-w-[140px]">
                                 {chk.xmlValue || '-'}
                               </td>
-                              <td className="py-1.5 px-2.5 text-emerald-800 break-all max-w-[140px]">
+                              <td className="py-1.5 px-2.5 text-success break-all max-w-[140px]">
                                 {chk.oldPdfValue || '-'}
                               </td>
-                              <td className="py-1.5 px-2.5 text-rose-800 break-all max-w-[140px]">
+                              <td className="py-1.5 px-2.5 text-danger break-all max-w-[140px]">
                                 {chk.newPdfValue || '-'}
                               </td>
                               <td className="py-1.5 px-2.5 font-sans">

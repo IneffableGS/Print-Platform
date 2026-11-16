@@ -6,8 +6,8 @@
 - 后端是 `backend/` 里的一个 FastAPI 进程，前缀 `/api/v1`。
 - 默认主库是嵌入式 **SQLite**（`.data/print_platform.db`），不依赖 Docker / Postgres。仍可通过 `DATABASE_URL` 切到 PostgreSQL。
 - 服务端归档复核人确认过的快照，不在 Python 里重算差异。
-- 本地账号保存在 `users` 和 `sessions`。写接口和验证记录读取都要登录。默认账号 `reviewer` / `reviewer-local`。
-- 保单原件和识别用的页面图不入库。视觉缓存只在进程内存里。
+- 验证记录与视觉识别接口无需登录。`/api/v1/auth` 仍保留但前端不再使用。
+- 保单原件和识别用的页面图不入库；归档记录保存文件名与字段快照。视觉缓存只在进程内存里。
 - 生产/单机模式：构建前端到 `dist/` 后，由 API 进程托管静态页与接口。
 - 开发模式：Vite 把 `/api` 转到 `http://127.0.0.1:8001`。
 

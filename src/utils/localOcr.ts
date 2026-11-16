@@ -140,12 +140,10 @@ export async function recognizePdfPageLocally(
       };
     }
 
-    onProgress?.(`正在渲染第 ${pageNumber} 页高清图像...`);
-    const { base64, mimeType } = await renderPdfPageToBase64Image(
+    onProgress?.(`正在渲染第 ${pageNumber} 页高保真页图...`);
+    const { base64, mimeType, scaleUsed } = await renderPdfPageToBase64Image(
       doc.arrayBuffer,
-      pageNumber,
-      2.4,
-      0.92
+      pageNumber
     );
 
     const dataUrl = `data:${mimeType};base64,${base64}`;
@@ -157,7 +155,7 @@ export async function recognizePdfPageLocally(
       sourcePage?.placedImages || [],
       sourcePage?.pageWidth || 0,
       sourcePage?.pageHeight || 0,
-      2.4
+      scaleUsed
     );
     const located = dropLinesOverMarks(linesFromOcrBlocks(data), markBoxes);
     const arranged =

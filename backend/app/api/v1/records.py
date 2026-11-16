@@ -3,8 +3,6 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_session
-from app.models.identity import UserRow
-from app.services.auth import require_user
 from app.services.records import (
     ApiError,
     assert_record_id,
@@ -27,7 +25,6 @@ def list_verification_records(
     limit: int = Query(default=100, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     session: Session = Depends(get_session),
-    _user: UserRow = Depends(require_user),
 ) -> dict:
     records, total = list_records(session, verdict=verdict, query=q, limit=limit, offset=offset)
     return {"data": {"records": records, "total": total}}
@@ -37,7 +34,6 @@ def list_verification_records(
 def read_verification_record(
     record_id: str,
     session: Session = Depends(get_session),
-    _user: UserRow = Depends(require_user),
 ) -> dict:
     assert_record_id(record_id)
     record = get_record(session, record_id)
@@ -50,7 +46,6 @@ def read_verification_record(
 def post_verification_record(
     request_body: dict = Body(...),
     session: Session = Depends(get_session),
-    _user: UserRow = Depends(require_user),
 ) -> JSONResponse:
     record = create_record(session, normalize_create(request_body))
     return JSONResponse(status_code=201, content={"data": {"record": record}})
@@ -61,7 +56,6 @@ def patch_verification_record(
     record_id: str,
     request_body: dict = Body(...),
     session: Session = Depends(get_session),
-    _user: UserRow = Depends(require_user),
 ) -> dict:
     assert_record_id(record_id)
     record = update_record(session, record_id, normalize_patch(request_body))
@@ -74,7 +68,6 @@ def patch_verification_record(
 def remove_verification_record(
     record_id: str,
     session: Session = Depends(get_session),
-    _user: UserRow = Depends(require_user),
 ) -> dict:
     assert_record_id(record_id)
     if not delete_record(session, record_id):

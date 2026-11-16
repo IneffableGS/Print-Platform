@@ -2,23 +2,17 @@ from fastapi.testclient import TestClient
 
 from app.core.config import Settings
 from app.main import create_app
-from tests.support import auth_headers
 
 
 def test_verification_records_round_trip():
     app = create_app(Settings(database_url="sqlite+pysqlite:///:memory:"))
     with TestClient(app) as client:
-        anonymous = client.post("/api/v1/verification-records", json={"policyNo": "PYTEST_POL_PHASE2"})
-        assert anonymous.status_code == 401
-
-        headers = auth_headers(client, app)
-        rejected = client.post("/api/v1/verification-records", json={"policyNo": " "}, headers=headers)
+        rejected = client.post("/api/v1/verification-records", json={"policyNo": " "})
         assert rejected.status_code == 400
         assert rejected.json()["error"]["code"] == "validation_error"
 
         created = client.post(
             "/api/v1/verification-records",
-            headers=headers,
             json={
                 "policyNo": "PYTEST_POL_PHASE2",
                 "verdict": "FAIL",
@@ -50,7 +44,6 @@ def test_verification_records_round_trip():
         listed = client.get(
             "/api/v1/verification-records",
             params={"q": "PYTEST_POL_PHASE2", "verdict": "FAIL"},
-            headers=headers,
         )
         assert listed.status_code == 200
         body = listed.json()["data"]
@@ -60,15 +53,14 @@ def test_verification_records_round_trip():
         patched = client.patch(
             f"/api/v1/verification-records/{record['id']}",
             json={"verdict": "PASS", "notes": "复测通过"},
-            headers=headers,
         )
         assert patched.status_code == 200
         assert patched.json()["data"]["record"]["verdict"] == "PASS"
 
-        bad_id = client.get("/api/v1/verification-records/not-an-id", headers=headers)
+        bad_id = client.get("/api/v1/verification-records/not-an-id")
         assert bad_id.status_code == 400
 
-        deleted = client.delete(f"/api/v1/verification-records/{record['id']}", headers=headers)
+        deleted = client.delete(f"/api/v1/verification-records/{record['id']}")
         assert deleted.status_code == 200
-        missing = client.get(f"/api/v1/verification-records/{record['id']}", headers=headers)
+        missing = client.get(f"/api/v1/verification-records/{record['id']}")
         assert missing.status_code == 404

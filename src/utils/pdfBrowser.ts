@@ -236,15 +236,37 @@ export async function renderPdfPageToCanvas(
   return { width: viewport.width, height: viewport.height };
 }
 
+/** pdf.js scale=1 ≈ 72 DPI；3 ≈ 216 DPI，兼顾细字可读与浏览器 Canvas 上限。 */
+export const RECOGNITION_RENDER_SCALE = 3;
+/** 识别链路默认用 PNG，避免 JPEG 有损压缩造成文字边缘失真。 */
+export const RECOGNITION_IMAGE_MIME = 'image/png' as const;
+/** 单边最长像素，避免超大页触发浏览器 Canvas 限制。 */
+export const RECOGNITION_MAX_EDGE_PX = 4096;
+
+export type RenderPageImageOptions = {
+  /** 渲染倍率；默认 RECOGNITION_RENDER_SCALE。过大时会按 MAX_EDGE 自动下调。 */
+  scale?: number;
+  /** 输出格式；识别默认 PNG（无损）。仅预览可用 JPEG。 */
+  mimeType?: 'image/png' | 'image/jpeg';
+  /** 仅 mimeType=image/jpeg 时生效；识别链路不要用。 */
+  jpegQuality?: number;
+  /** 最长边像素上限。 */
+  maxEdgePx?: number;
+};
+
 /**
- * Renders a specific PDF page to an offscreen JPEG base64 image for backend Domestic Multimodal Vision OCR
+ * 将 PDF 单页渲成高保真页图（默认 PNG）。
+ * 矢量页光栅化不可避免，但通过高 DPI + 无损 PNG 最大程度保持版面与文字边缘一致性。
  */
 export async function renderPdfPageToBase64Image(
   arrayBuffer: ArrayBuffer,
   pageNumber: number,
-  scale = 1.45,
-  quality = 0.82
-): Promise<{ base64: string; mimeType: string }> {
+  options: RenderPageImageOptions = {}
+): Promise<{ base64: string; mimeType: string; scaleUsed: number; width: number; height: number }> {
+  const mimeType = options.mimeType || RECOGNITION_IMAGE_MIME;
+  const maxEdgePx = options.maxEdgePx || RECOGNITION_MAX_EDGE_PX;
+  let scale = options.scale ?? RECOGNITION_RENDER_SCALE;
+
   const loadingTask = pdfjsLib.getDocument(
     getDocumentParams(new Uint8Array(arrayBuffer.slice(0)))
   );
@@ -252,18 +274,27 @@ export async function renderPdfPageToBase64Image(
 
   const safePage = Math.min(Math.max(1, pageNumber), pdf.numPages);
   const page = await pdf.getPage(safePage);
+  const baseViewport = page.getViewport({ scale: 1 });
+  const maxEdge = Math.max(baseViewport.width, baseViewport.height);
+  if (maxEdge > 0 && maxEdge * scale > maxEdgePx) {
+    scale = maxEdgePx / maxEdge;
+  }
   const viewport = page.getViewport({ scale });
 
   const offscreen = document.createElement('canvas');
-  offscreen.width = Math.floor(viewport.width);
-  offscreen.height = Math.floor(viewport.height);
+  offscreen.width = Math.max(1, Math.floor(viewport.width));
+  offscreen.height = Math.max(1, Math.floor(viewport.height));
 
-  const context = offscreen.getContext('2d');
+  const context = offscreen.getContext('2d', {
+    alpha: false,
+    willReadFrequently: false,
+  });
   if (!context) {
     await loadingTask.destroy();
     throw new Error('无法创建离屏 Canvas 上下文');
   }
 
+  context.imageSmoothingEnabled = false;
   context.fillStyle = '#ffffff';
   context.fillRect(0, 0, offscreen.width, offscreen.height);
 
@@ -274,9 +305,16 @@ export async function renderPdfPageToBase64Image(
 
   await loadingTask.destroy();
 
-  const dataUrl = offscreen.toDataURL('image/jpeg', quality);
+  const dataUrl =
+    mimeType === 'image/jpeg'
+      ? offscreen.toDataURL('image/jpeg', options.jpegQuality ?? 0.95)
+      : offscreen.toDataURL('image/png');
+
   return {
     base64: dataUrl.replace(/^data:image\/\w+;base64,/, ''),
-    mimeType: 'image/jpeg',
+    mimeType,
+    scaleUsed: scale,
+    width: offscreen.width,
+    height: offscreen.height,
   };
 }

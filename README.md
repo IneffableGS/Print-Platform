@@ -26,12 +26,19 @@ chmod +x start.sh
 ./start.sh
 ```
 
-浏览器打开 `http://127.0.0.1:8001`，登录：
-
-- 用户名：`reviewer`
-- 密码：`reviewer-local`
+浏览器打开 `http://127.0.0.1:8001`。无需登录，可直接上传承保 XML 与新旧平台 PDF 开始比对。
 
 脚本会自动：创建虚拟环境、安装依赖、构建前端、用 SQLite 启动 API，并托管 `dist/` 页面。
+
+### 别的电脑启动失败时
+
+窗口里会留下报错（不要关黑窗）。优先核对：
+
+1. 安装 **Python 3.11+**（python.org，勾选 Add python.exe to PATH），不要只用微软商店占位 `python`
+2. 安装 **Node.js 22+**
+3. 若从别的电脑整包拷贝，先删掉失效的 `backend\.venv`，再重新 `start.bat`
+4. 公司网拦截依赖时，配置 pip / npm 代理后重试
+5. 端口被占用：`powershell -File .\start.ps1 -Port 8010`
 
 已构建过、只想快速再起一次：
 

@@ -1,8 +1,6 @@
-from fastapi import APIRouter, Body, Depends
+from fastapi import APIRouter, Body
 from fastapi.responses import JSONResponse
 
-from app.models.identity import UserRow
-from app.services.auth import require_user
 from app.services.vision import VisionServiceError, audit_page, recognize_batch, recognize_page, vision_health
 
 router = APIRouter(prefix="/pdf")
@@ -29,7 +27,7 @@ def read_vision_health() -> dict:
 
 
 @router.post("/recognize-page")
-def recognize_one(body: dict = Body(...), _user: UserRow = Depends(require_user)) -> JSONResponse:
+def recognize_one(body: dict = Body(...)) -> JSONResponse:
     page_number = body.get("pageNumber")
     image = body.get("imageBase64")
     if not page_number or not image:
@@ -52,7 +50,7 @@ def recognize_one(body: dict = Body(...), _user: UserRow = Depends(require_user)
 
 
 @router.post("/recognize-batch")
-def recognize_many(body: dict = Body(...), _user: UserRow = Depends(require_user)) -> JSONResponse:
+def recognize_many(body: dict = Body(...)) -> JSONResponse:
     pages = body.get("pages")
     if not isinstance(pages, list) or not pages:
         return JSONResponse(
@@ -67,7 +65,7 @@ def recognize_many(body: dict = Body(...), _user: UserRow = Depends(require_user
 
 
 @router.post("/compare-page")
-def compare_page(body: dict = Body(...), _user: UserRow = Depends(require_user)) -> JSONResponse:
+def compare_page(body: dict = Body(...)) -> JSONResponse:
     page_number = body.get("pageNumber")
     if not page_number:
         return JSONResponse(
