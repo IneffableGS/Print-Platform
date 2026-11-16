@@ -1,0 +1,33 @@
+from datetime import datetime
+
+from sqlalchemy import JSON, DateTime, Integer, String, Text
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class VerificationRecordRow(Base):
+    __tablename__ = "verification_records"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    policy_no: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
+    prt_no: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    product_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    applicant_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    mode: Mapped[str] = mapped_column(String(32), nullable=False)
+    xml_file_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    old_pdf_file_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    old_pdf_page_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    new_pdf_file_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    new_pdf_page_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    verdict: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    reviewer: Mapped[str] = mapped_column(String(200), nullable=False)
+    notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    stats: Mapped[dict] = mapped_column(JSON, nullable=False)
+    vision_models_used: Mapped[list] = mapped_column(JSON, nullable=False)
+    checks_snapshot: Mapped[list] = mapped_column(JSON, nullable=False)
+    top_diffs_summary: Mapped[list] = mapped_column(JSON, nullable=False)

@@ -209,7 +209,9 @@ export interface PageComparableElements {
   paragraphs: string[];
   fullText: string;
   ocrNote?: string;
-  ocrEngineType?: 'domestic-llm' | 'local-tesseract';
+  providerUsed?: string;
+  modelUsed?: string;
+  ocrEngineType?: 'domestic-llm' | 'local-tesseract' | 'model_scene';
 }
 
 export interface VisionAttemptTrace {
@@ -248,7 +250,7 @@ export interface VisionPageRecognitionResult {
   ocrNote?: string;
   providerUsed?: string;
   modelUsed?: string;
-  ocrEngineType?: 'domestic-llm' | 'local-tesseract';
+  ocrEngineType?: 'domestic-llm' | 'local-tesseract' | 'model_scene';
   fallbackTrace?: VisionAttemptTrace[];
 }
 
@@ -293,13 +295,27 @@ export interface PdfTextItem {
   height: number;
 }
 
+export type PlacedPdfImageKind = 'qr' | 'seal' | 'signature' | 'logo';
+
+export interface PlacedPdfImage {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  kind: PlacedPdfImageKind;
+  text?: string;
+}
+
 export interface PdfPageData {
   pageNumber: number;
   lines: string[];
   fullText: string;
   items: PdfTextItem[];
+  pageWidth?: number;
+  pageHeight?: number;
   hasEmbeddedImages?: boolean;
   imageOpCount?: number;
+  placedImages?: PlacedPdfImage[];
   elements?: PageComparableElements;
 }
 

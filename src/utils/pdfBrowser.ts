@@ -1,7 +1,15 @@
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { PdfPageData, PdfTextItem, UploadedPdfDoc } from '../types/contract';
+import type { PDFPageProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import jsQR from 'jsqr';
+import {
+  PdfPageData,
+  PdfTextItem,
+  PlacedPdfImage,
+  UploadedPdfDoc,
+} from '../types/contract';
 import { groupPdfItemsIntoLines } from './pdfReconciler';
 import { extractPageElementsFromVector } from './pageElements';
+import { collectPlacedImages, refineSquareMark } from './pdfImagePlacement';
 
 // Configure PDF.js legacy worker for broad browser compatibility
 if (typeof window !== 'undefined' && pdfjsLib.GlobalWorkerOptions) {
@@ -54,26 +62,47 @@ export async function parsePdfArrayBuffer(
       }
     }
 
-    // Inspect operator list to detect rasterized/embedded image pages, seals, QR, barcodes
-    let imageOpCount = 0;
+    const baseViewport = page.getViewport({ scale: 1 });
+    let placedImages: PlacedPdfImage[] = [];
     try {
       const opList = await page.getOperatorList();
       const ops = pdfjsLib.OPS;
-      for (const fnId of opList.fnArray) {
-        if (
-          fnId === ops.paintImageXObject ||
-          fnId === ops.paintInlineImageXObject ||
-          fnId === ops.paintImageMaskXObject
-        ) {
-          imageOpCount += 1;
-        }
-      }
+      placedImages = collectPlacedImages(
+        opList.fnArray,
+        opList.argsArray,
+        {
+          save: ops.save,
+          restore: ops.restore,
+          transform: ops.transform,
+          paintImageXObject: ops.paintImageXObject,
+          paintInlineImageXObject: ops.paintInlineImageXObject,
+          paintImageMaskXObject: ops.paintImageMaskXObject,
+          paintFormXObjectBegin: ops.paintFormXObjectBegin,
+          paintFormXObjectEnd: ops.paintFormXObjectEnd,
+          beginAnnotation: ops.beginAnnotation,
+          endAnnotation: ops.endAnnotation,
+        },
+        baseViewport.width,
+        baseViewport.height
+      );
     } catch {
-      imageOpCount = 0;
+      placedImages = [];
     }
 
     const lines = groupPdfItemsIntoLines(items);
     const fullText = lines.join('\n');
+    const mentionsQr = /保单验真|二维码|微信扫/.test(fullText);
+    if (
+      placedImages.some((image) => image.kind === 'qr') &&
+      typeof document !== 'undefined'
+    ) {
+      placedImages = await decodeQrMarks(page, placedImages, mentionsQr);
+    } else {
+      placedImages = placedImages.map((image) =>
+        refineSquareMark(image, null, mentionsQr)
+      );
+    }
+    const imageOpCount = placedImages.length;
     const hasEmbeddedImages = imageOpCount > 0;
 
     const basePage: PdfPageData = {
@@ -81,8 +110,11 @@ export async function parsePdfArrayBuffer(
       lines,
       fullText,
       items,
+      pageWidth: baseViewport.width,
+      pageHeight: baseViewport.height,
       hasEmbeddedImages,
       imageOpCount,
+      placedImages,
     };
 
     basePage.elements = extractPageElementsFromVector(basePage);
@@ -103,6 +135,52 @@ export async function parsePdfArrayBuffer(
     fullText: pages.map((p) => p.elements?.fullText || p.fullText).join('\n\n'),
     arrayBuffer,
   };
+}
+
+async function decodeQrMarks(
+  page: PDFPageProxy,
+  images: PlacedPdfImage[],
+  pageMentionsQr: boolean
+): Promise<PlacedPdfImage[]> {
+  const viewport = page.getViewport({ scale: 3 });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.floor(viewport.width));
+  canvas.height = Math.max(1, Math.floor(viewport.height));
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  if (!context) {
+    return images.map((image) => refineSquareMark(image, null, pageMentionsQr));
+  }
+  context.fillStyle = '#ffffff';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvasContext: context, viewport }).promise;
+
+  return images.map((image) => {
+    if (image.kind !== 'qr') return image;
+    const rect = viewport.convertToViewportRectangle([
+      image.x,
+      image.y,
+      image.x + image.w,
+      image.y + image.h,
+    ]);
+    const x = Math.max(0, Math.floor(Math.min(rect[0], rect[2])) - 6);
+    const y = Math.max(0, Math.floor(Math.min(rect[1], rect[3])) - 6);
+    const w = Math.min(
+      canvas.width - x,
+      Math.ceil(Math.abs(rect[2] - rect[0])) + 12
+    );
+    const h = Math.min(
+      canvas.height - y,
+      Math.ceil(Math.abs(rect[3] - rect[1])) + 12
+    );
+    if (w < 20 || h < 20) return refineSquareMark(image, null, pageMentionsQr);
+    try {
+      const pixels = context.getImageData(x, y, w, h);
+      const code = jsQR(new Uint8ClampedArray(pixels.data), w, h);
+      return refineSquareMark(image, code?.data ?? null, pageMentionsQr);
+    } catch {
+      return refineSquareMark(image, null, pageMentionsQr);
+    }
+  });
 }
 
 /**

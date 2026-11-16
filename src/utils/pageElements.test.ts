@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  arrangeOcrReadingOrder,
   comparePageElements,
   extractPageElementsFromVector,
+  isUnreliableVectorText,
   mergeVisionOcrIntoPageElements,
+  pageHasReliableVectorText,
   sanitizePdfText,
 } from './pageElements.ts';
 import { PdfPageData } from '../types/contract.ts';
@@ -14,6 +17,34 @@ test('sanitizePdfText strips replacement chars and repairs grid-box digits and s
   assert.ok(!cleaned.includes('\ufffd'));
   assert.ok(cleaned.includes('保险合同'));
   assert.ok(cleaned.includes('140101199010010493'));
+});
+
+test('broken print-engine encodings and watermark overlays are sent to OCR', () => {
+  const garbled = `${'B^^^BĬîĊĊĊîĬ­ĢËĐË'.repeat(8)}\n保险合同编号`;
+  assert.equal(isUnreliableVectorText(garbled), true);
+  const page: PdfPageData = {
+    pageNumber: 3,
+    lines: garbled.split('\n'),
+    fullText: garbled,
+    items: [],
+    hasEmbeddedImages: true,
+    imageOpCount: 2,
+  };
+  const parsed = extractPageElementsFromVector(page);
+  assert.equal(parsed.needsVisionOcr, true);
+  assert.equal(parsed.recognitionMode, 'PENDING_OCR');
+
+  const watermark = '17018342@hualife.cc、田玉莹、2026-11-11';
+  const cover: PdfPageData = {
+    pageNumber: 6,
+    lines: [watermark, watermark, watermark, watermark],
+    fullText: [watermark, watermark, watermark, watermark].join('\n'),
+    items: [],
+    hasEmbeddedImages: true,
+    imageOpCount: 1,
+  };
+  assert.equal(extractPageElementsFromVector(cover).needsVisionOcr, true);
+  assert.equal(isUnreliableVectorText('保险合同编号：8808126719615388\n投保人姓名：夏龙燕\n被保险人姓名：夏龙燕'), false);
 });
 
 test('extractPageElementsFromVector flags image-only and hybrid image-body pages for Vision OCR', () => {
@@ -236,5 +267,103 @@ test('extractPageElementsFromVector accurately classifies P03 HYBRID_PENDING, P0
   };
   const p43El = extractPageElementsFromVector(p43GuidePage);
   assert.equal(p43El.sectionName, '客户服务指南');
+});
+
+test('cash value columns follow text coordinates instead of a concatenated line', () => {
+  const page: PdfPageData = {
+    pageNumber: 8,
+    lines: ['现金价值表', '1 19 1921.00 42240.25'],
+    fullText: '现金价值表\n1 19 1921.00 42240.25',
+    items: [
+      { str: '1', x: 40, y: 700, width: 8, height: 10 },
+      { str: '1921.00', x: 90, y: 700, width: 40, height: 10 },
+      { str: '19', x: 220, y: 700, width: 12, height: 10 },
+      { str: '42240.25', x: 270, y: 700, width: 50, height: 10 },
+    ],
+  };
+  const el = extractPageElementsFromVector(page);
+  assert.deepEqual(el.tables[0]?.rows, [
+    ['1', '1921.00'],
+    ['19', '42240.25'],
+  ]);
+});
+
+test('placed seals are kept once, and QR text comes from the decoder', () => {
+  const page: PdfPageData = {
+    pageNumber: 3,
+    lines: [
+      '个人保险合同',
+      '保险合同编号：202611120000654091',
+      '请使用微信扫一扫进行保单验真。欢迎您成为瑞众人寿的客户，本合同由保险单和条款组成。',
+    ],
+    fullText: '',
+    items: [],
+    hasEmbeddedImages: true,
+    imageOpCount: 3,
+    placedImages: [
+      { x: 400, y: 80, w: 100, h: 100, kind: 'seal' },
+      { x: 402, y: 81, w: 100, h: 100, kind: 'seal' },
+      { x: 80, y: 500, w: 56, h: 56, kind: 'qr', text: 'https://example.test/policy' },
+      { x: 200, y: 40, w: 140, h: 28, kind: 'signature' },
+    ],
+  };
+  page.fullText = page.lines.join('\n');
+  const el = extractPageElementsFromVector(page);
+  const seals = el.visualElements.filter((item) => item.type === 'SEAL');
+  const qr = el.visualElements.find((item) => item.type === 'QR_CODE');
+  const signature = el.visualElements.find((item) => item.type === 'SIGNATURE');
+  assert.equal(seals.length, 1);
+  assert.match(seals[0].detail, /不把章面识别成汉字/);
+  assert.equal(qr?.detail, '解码内容：https://example.test/policy');
+  assert.equal(signature?.label, '手写签名');
+  assert.equal(el.visualElements.some((item) => item.id.endsWith('-CAND')), false);
+});
+
+test('short OCR lines join by column and a vertical title stays intact', () => {
+  const arranged = arrangeOcrReadingOrder([
+    { text: '客', x0: 20, y0: 10, x1: 40, y1: 30 },
+    { text: '户', x0: 22, y0: 34, x1: 42, y1: 54 },
+    { text: '服', x0: 21, y0: 58, x1: 41, y1: 78 },
+    { text: '务', x0: 20, y0: 82, x1: 40, y1: 102 },
+    { text: '犹豫', x0: 120, y0: 10, x1: 180, y1: 30 },
+    { text: '期', x0: 120, y0: 34, x1: 160, y1: 54 },
+    { text: '15日', x0: 120, y0: 58, x1: 180, y1: 78 },
+  ]);
+  assert.ok(arranged.headings.includes('客户服务'));
+  assert.equal(arranged.paragraphs.includes('犹豫期15日'), true);
+  assert.equal(arranged.fullText.includes('客户服务'), true);
+});
+
+test('replacement glyphs are removed before a paragraph is kept', () => {
+  assert.equal(sanitizePdfText('合同\uFFFD编号\uFFFC\uE000 8808'), '合同编号 8808');
+});
+
+test('a reliable text layer is not replaced by a later whole-page OCR transcript', () => {
+  const base = extractPageElementsFromVector({
+    pageNumber: 5,
+    lines: [
+      '保险单 01/02',
+      '保险合同编号：2026509234063588',
+      '投保人姓名：内成亦',
+      '本合同自成立之日起生效，投保人、被保险人及相关权益以保险单和条款记载为准，请妥善保管。',
+    ],
+    fullText: '',
+    items: [],
+    hasEmbeddedImages: false,
+    imageOpCount: 0,
+  });
+  const merged = mergeVisionOcrIntoPageElements(base, {
+    pageNumber: 5,
+    sectionName: '保险单明细',
+    headings: ['整页底图误读'],
+    keyValues: [],
+    tables: [],
+    visualElements: [],
+    paragraphs: ['整页底图误读成另一段文字，不应覆盖文字层。'],
+    fullText: '整页底图误读成另一段文字',
+  });
+  assert.match(merged.fullText, /2026509234063588/);
+  assert.equal(merged.fullText.includes('整页底图误读'), false);
+  assert.equal(pageHasReliableVectorText(base), true);
 });
 

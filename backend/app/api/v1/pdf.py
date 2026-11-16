@@ -1,0 +1,91 @@
+from fastapi import APIRouter, Body, Depends
+from fastapi.responses import JSONResponse
+
+from app.models.identity import UserRow
+from app.services.auth import require_user
+from app.services.vision import VisionServiceError, audit_page, recognize_batch, recognize_page, vision_health
+
+router = APIRouter(prefix="/pdf")
+
+
+def _vision_error(exc: VisionServiceError) -> JSONResponse:
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={
+            "error": {
+                "code": "vision_unavailable" if exc.status_code == 503 else "vision_failed",
+                "message": str(exc),
+                "details": [],
+                "isQuotaExhausted": exc.is_quota_exhausted,
+                "attempts": exc.attempts,
+            }
+        },
+    )
+
+
+@router.get("/vision-health")
+def read_vision_health() -> dict:
+    return {"data": vision_health()}
+
+
+@router.post("/recognize-page")
+def recognize_one(body: dict = Body(...), _user: UserRow = Depends(require_user)) -> JSONResponse:
+    page_number = body.get("pageNumber")
+    image = body.get("imageBase64")
+    if not page_number or not image:
+        return JSONResponse(
+            status_code=400,
+            content={"error": {"code": "validation_error", "message": "缺少必要参数 pageNumber 或 imageBase64", "details": []}},
+        )
+    try:
+        result = recognize_page(
+            int(page_number),
+            str(image),
+            body.get("mimeType"),
+            str(body.get("vectorTextHint") or ""),
+            str(body.get("sectionHint") or ""),
+            str(body.get("engine") or "") or None,
+        )
+    except VisionServiceError as exc:
+        return _vision_error(exc)
+    return JSONResponse(content={"data": {"result": result}})
+
+
+@router.post("/recognize-batch")
+def recognize_many(body: dict = Body(...), _user: UserRow = Depends(require_user)) -> JSONResponse:
+    pages = body.get("pages")
+    if not isinstance(pages, list) or not pages:
+        return JSONResponse(
+            status_code=400,
+            content={"error": {"code": "validation_error", "message": "缺少必要参数 pages 列表", "details": []}},
+        )
+    try:
+        payload = recognize_batch(pages)
+    except VisionServiceError as exc:
+        return _vision_error(exc)
+    return JSONResponse(content={"data": payload})
+
+
+@router.post("/compare-page")
+def compare_page(body: dict = Body(...), _user: UserRow = Depends(require_user)) -> JSONResponse:
+    page_number = body.get("pageNumber")
+    if not page_number:
+        return JSONResponse(
+            status_code=400,
+            content={"error": {"code": "validation_error", "message": "缺少参数 pageNumber", "details": []}},
+        )
+    if not body.get("useAiAudit"):
+        return JSONResponse(
+            content={"data": {"aiAudit": None}},
+        )
+    try:
+        audit = audit_page(
+            int(page_number),
+            body.get("oldElements") if isinstance(body.get("oldElements"), dict) else None,
+            body.get("newElements") if isinstance(body.get("newElements"), dict) else None,
+            body.get("xmlSummary") if isinstance(body.get("xmlSummary"), dict) else None,
+            str(body.get("engine") or "") or None,
+        )
+    except VisionServiceError as exc:
+        return _vision_error(exc)
+    return JSONResponse(content={"data": {"aiAudit": audit}})

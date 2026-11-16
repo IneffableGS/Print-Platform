@@ -1,8 +1,17 @@
 import type {
+  PlacedPdfImage,
   UploadedPdfDoc,
   VisionPageRecognitionResult,
 } from '../types/contract';
-import { extractKeyValuesFromLines, sanitizePdfText } from './pageElements';
+import {
+  arrangeOcrReadingOrder,
+  dropLinesOverMarks,
+  extractKeyValuesFromLines,
+  pageHasReliableVectorText,
+  sanitizePdfText,
+  visualsFromPlacedImages,
+  type OcrLineBox,
+} from './pageElements';
 import { renderPdfPageToBase64Image } from './pdfBrowser';
 
 type TesseractWorker = Awaited<
@@ -43,6 +52,44 @@ async function getSharedOcrWorker(): Promise<TesseractWorker> {
   return workerPromise;
 }
 
+function linesFromOcrBlocks(data: {
+  text?: string | null;
+  blocks?: Array<{
+    paragraphs?: Array<{
+      lines?: Array<{ text?: string; bbox?: { x0: number; y0: number; x1: number; y1: number } }>;
+    }>;
+  }> | null;
+}): OcrLineBox[] {
+  const lines: OcrLineBox[] = [];
+  for (const block of data.blocks || []) {
+    for (const paragraph of block.paragraphs || []) {
+      for (const line of paragraph.lines || []) {
+        if (!line.bbox || !line.text) continue;
+        lines.push({ text: line.text, ...line.bbox });
+      }
+    }
+  }
+  return lines;
+}
+
+function markBoxesOnCanvas(
+  images: PlacedPdfImage[],
+  pageWidth: number,
+  pageHeight: number,
+  scale: number
+): OcrLineBox[] {
+  if (pageWidth <= 0 || pageHeight <= 0) return [];
+  return images
+    .filter((image) => image.kind === 'seal' || image.kind === 'signature' || image.kind === 'qr')
+    .map((image) => ({
+      text: '',
+      x0: image.x * scale,
+      x1: (image.x + image.w) * scale,
+      y0: (pageHeight - image.y - image.h) * scale,
+      y1: (pageHeight - image.y) * scale,
+    }));
+}
+
 /**
  * Built-in browser-side OCR engine (Tesseract.js chi_sim+eng) that runs with zero cloud API keys.
  * Used automatically when no Domestic Multimodal LLM key is configured.
@@ -54,34 +101,87 @@ export async function recognizePdfPageLocally(
 ): Promise<VisionPageRecognitionResult> {
   progressCallback = onProgress || null;
   try {
+    const sourcePage = doc.pages.find((p) => p.pageNumber === pageNumber);
+    if (pageHasReliableVectorText(sourcePage?.elements)) {
+      onProgress?.(`第 ${pageNumber} 页文字层可读，跳过整页识别`);
+      const marks = visualsFromPlacedImages(
+        pageNumber,
+        sourcePage?.placedImages
+      );
+      return {
+        pageNumber,
+        sectionName: sourcePage?.elements?.sectionName || `第 ${pageNumber} 页`,
+        pageCode: sourcePage?.elements?.pageCode,
+        headings: sourcePage?.elements?.headings || [],
+        keyValues: (sourcePage?.elements?.keyValues || []).map((kv) => ({
+          label: kv.label,
+          value: kv.value,
+          category: kv.category,
+          importance: kv.importance,
+        })),
+        tables: (sourcePage?.elements?.tables || []).map((table) => ({
+          title: table.title,
+          headers: table.headers,
+          rows: table.rows,
+        })),
+        visualElements: marks.map((mark) => ({
+          type: mark.type,
+          label: mark.label,
+          detail: mark.detail,
+          checked: mark.checked,
+        })),
+        paragraphs: sourcePage?.elements?.paragraphs || [],
+        fullText: sourcePage?.elements?.fullText || '',
+        providerUsed: '矢量文字层',
+        modelUsed: '跳过整页 OCR',
+        ocrEngineType: 'local-tesseract',
+        ocrNote:
+          '该页文字层可读，已跳过整页图像识别，避免和整页底图抢文字。印章与签名只确认位置，二维码单独解码。',
+      };
+    }
+
     onProgress?.(`正在渲染第 ${pageNumber} 页高清图像...`);
     const { base64, mimeType } = await renderPdfPageToBase64Image(
       doc.arrayBuffer,
       pageNumber,
-      1.8,
-      0.9
+      2.4,
+      0.92
     );
 
     const dataUrl = `data:${mimeType};base64,${base64}`;
     const worker = await getSharedOcrWorker();
 
     onProgress?.(`正在识别第 ${pageNumber} 页图像文字...`);
-    const {
-      data: { text },
-    } = await worker.recognize(dataUrl);
+    const { data } = await worker.recognize(dataUrl, {}, { text: true, blocks: true });
+    const markBoxes = markBoxesOnCanvas(
+      sourcePage?.placedImages || [],
+      sourcePage?.pageWidth || 0,
+      sourcePage?.pageHeight || 0,
+      2.4
+    );
+    const located = dropLinesOverMarks(linesFromOcrBlocks(data), markBoxes);
+    const arranged =
+      located.length > 0
+        ? arrangeOcrReadingOrder(located)
+        : arrangeOcrReadingOrder(
+            ((data.text as string) || '')
+              .split(/\r?\n/)
+              .map((text, index) => ({
+                text,
+                x0: 0,
+                y0: index * 20,
+                x1: 200,
+                y1: index * 20 + 16,
+              }))
+          );
 
-    const rawLines = (text || '')
-      .split(/\r?\n/)
-      .map((l) => sanitizePdfText(l))
-      .filter((l) => l.length > 0);
-
-    const cleanedFullText = rawLines.join('\n');
+    const rawLines = arranged.paragraphs
+      .map((line) => sanitizePdfText(line))
+      .filter((line) => line.length > 0);
+    const cleanedFullText = arranged.fullText || rawLines.join('\n');
     const parsedKv = extractKeyValuesFromLines(rawLines, pageNumber);
-
-    const headings = rawLines
-      .filter((l) => l.length >= 2 && l.length <= 28)
-      .slice(0, 6);
-    const paragraphs = rawLines.filter((l) => l.length > 18);
+    const headings = arranged.headings;
+    const paragraphs = arranged.paragraphs;
 
     const pageEl = doc.pages.find((p) => p.pageNumber === pageNumber)?.elements;
 
@@ -97,7 +197,15 @@ export async function recognizePdfPageLocally(
         importance: kv.importance,
       })),
       tables: [],
-      visualElements: [],
+      visualElements: visualsFromPlacedImages(
+        pageNumber,
+        sourcePage?.placedImages
+      ).map((mark) => ({
+        type: mark.type,
+        label: mark.label,
+        detail: mark.detail,
+        checked: mark.checked,
+      })),
       paragraphs,
       fullText:
         cleanedFullText ||
@@ -107,12 +215,12 @@ export async function recognizePdfPageLocally(
       modelUsed: 'Tesseract.js (chi_sim+eng)',
       ocrEngineType: 'local-tesseract',
       ocrNote:
-        '已由内置本地离线 OCR 引擎（Tesseract 中文+英文）完成图像文字提取（无需配置云端密钥）；若需深度识别电子印章文字、二维码解码与复杂表格结构，可配置国产多模态大模型密钥。',
+        '已由内置本地离线 OCR 按分栏整理图像文字。印章和签名只确认位置，二维码由解码器读取，不把图案强行识别成汉字。',
     };
   } catch (err) {
     const rawMsg = err instanceof Error ? err.message : String(err);
     throw new Error(
-      `本地离线 OCR 识别失败（若处于无外网内网环境导致中文语言包无法拉取，请在环境变量配置企业私有化或国产大模型密钥 CUSTOM_VISION_BASE_URL / DASHSCOPE_API_KEY）：${rawMsg}`
+      `本地离线 OCR 识别失败（若处于无外网内网环境导致中文语言包无法拉取，请在 API 进程配置私有化模型平台 MODEL_CLIENT_KEY / MODEL_BASE_URL）：${rawMsg}`
     );
   } finally {
     progressCallback = null;

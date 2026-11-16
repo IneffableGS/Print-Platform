@@ -131,6 +131,8 @@ interface RealPdfDualViewerProps {
   lineDiffs: PageLineDiff[];
   selectedDiffId: string | null;
   visionConfigured: boolean;
+  modelPlatformConfigured: boolean;
+  modelPlatformModel: string;
   visionProviders: DomesticVisionProviderInfo[];
   ocrInProgress: {
     active: boolean;
@@ -157,6 +159,8 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
   lineDiffs,
   selectedDiffId,
   visionConfigured,
+  modelPlatformConfigured,
+  modelPlatformModel,
   visionProviders,
   ocrInProgress,
   ocrError,
@@ -644,6 +648,8 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
             comparison={currentComparison}
             parsedXml={parsedXml}
             visionConfigured={visionConfigured}
+            modelPlatformConfigured={modelPlatformConfigured}
+            modelPlatformModel={modelPlatformModel}
             visionProviders={visionProviders}
             ocrInProgress={ocrInProgress}
             ocrError={ocrError}

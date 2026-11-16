@@ -8,6 +8,8 @@ import type {
   PageVisualElement,
   ParsedXmlDataset,
   PdfPageData,
+  PdfTextItem,
+  PlacedPdfImage,
   VisionPageRecognitionResult,
 } from '../types/contract.ts';
 
@@ -18,7 +20,8 @@ import type {
 export function sanitizePdfText(raw: string): string {
   if (!raw) return '';
   let text = raw
-    .replace(/\ufffd+/g, '')
+    .replace(/[\uFFFC\uFFFD\uFFFE\uFFFF]+/g, '')
+    .replace(/[\uE000-\uF8FF]/g, '')
     // eslint-disable-next-line no-control-regex
     .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
 
@@ -34,6 +37,159 @@ export function sanitizePdfText(raw: string): string {
   );
 
   return text.replace(/[ \t]+/g, ' ').trim();
+}
+
+const READABLE_CHAR =
+  /[\u4e00-\u9fff0-9A-Za-z，。、；：！？（）()【】《》“”‘’·—\-%/@#.,:;+]/;
+
+/** Share of characters that are normal Chinese, letters, digits, or punctuation. */
+export function readableCharacterRatio(raw: string): number {
+  const compact = raw.replace(/\s+/g, '');
+  if (!compact) return 1;
+  let good = 0;
+  for (const ch of compact) {
+    if (READABLE_CHAR.test(ch)) good += 1;
+  }
+  return good / compact.length;
+}
+
+/**
+ * Inspire/Quadient print PDFs often ship broken ToUnicode maps. The extracted
+ * string is long, but most of it is not readable text, so it must not be
+ * treated as a successful vector parse.
+ */
+export function isUnreliableVectorText(raw: string): boolean {
+  const compact = raw.replace(/\s+/g, '');
+  if (compact.length < 40) return false;
+  return readableCharacterRatio(raw) < 0.62;
+}
+
+/** A page whose text layer can be compared without reading the whole page image. */
+export function pageHasReliableVectorText(
+  elements?: PageComparableElements
+): boolean {
+  if (!elements || elements.needsVisionOcr) return false;
+  if (elements.vectorCharCount < 60) return false;
+  return !isUnreliableVectorText(elements.fullText);
+}
+
+export interface OcrLineBox {
+  text: string;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+export function dropLinesOverMarks(
+  lines: OcrLineBox[],
+  marks: OcrLineBox[]
+): OcrLineBox[] {
+  return lines.filter((line) => {
+    const cx = (line.x0 + line.x1) / 2;
+    const cy = (line.y0 + line.y1) / 2;
+    return !marks.some(
+      (mark) =>
+        cx >= mark.x0 - 4 &&
+        cx <= mark.x1 + 4 &&
+        cy >= mark.y0 - 4 &&
+        cy <= mark.y1 + 4
+    );
+  });
+}
+
+/**
+ * Image pages (cover, service guide) are read column by column. A vertical
+ * run of single characters stays a title; short fragments in the same column
+ * are joined into one paragraph.
+ */
+export function arrangeOcrReadingOrder(lines: OcrLineBox[]): {
+  headings: string[];
+  paragraphs: string[];
+  fullText: string;
+} {
+  const usable = lines
+    .map((line) => ({ ...line, text: sanitizePdfText(line.text) }))
+    .filter((line) => line.text.length > 0);
+  if (usable.length === 0) {
+    return { headings: [], paragraphs: [], fullText: '' };
+  }
+
+  const sorted = [...usable].sort((a, b) => a.x0 - b.x0 || a.y0 - b.y0);
+  const columns: OcrLineBox[][] = [];
+  for (const line of sorted) {
+    const column = columns.find((group) => Math.abs(group[0].x0 - line.x0) <= 42);
+    if (column) column.push(line);
+    else columns.push([line]);
+  }
+  columns.sort((a, b) => a[0].x0 - b[0].x0);
+
+  const headings: string[] = [];
+  const paragraphs: string[] = [];
+
+  for (const column of columns) {
+    column.sort((a, b) => a.y0 - b.y0);
+    let buffer = '';
+    let bufferBottom = 0;
+    let singles: string[] = [];
+    let singleBottom = 0;
+
+    const flushBuffer = () => {
+      const text = buffer.trim();
+      buffer = '';
+      if (!text) return;
+      paragraphs.push(text);
+      if (text.length <= 16 && !/[。！？；]/.test(text)) headings.push(text);
+    };
+    const flushSingles = () => {
+      if (singles.length >= 2) {
+        flushBuffer();
+        const title = singles.join('');
+        headings.push(title);
+        paragraphs.push(title);
+        bufferBottom = singleBottom;
+      } else if (singles.length === 1) {
+        const text = singles[0];
+        const continues = buffer.length > 0 && !/[。！？；]$/.test(buffer);
+        if (continues) buffer += text;
+        else {
+          flushBuffer();
+          buffer = text;
+        }
+        bufferBottom = singleBottom;
+      }
+      singles = [];
+    };
+
+    for (const line of column) {
+      if (/^[\u4e00-\u9fa5]$/.test(line.text)) {
+        singles.push(line.text);
+        singleBottom = line.y1;
+        continue;
+      }
+      flushSingles();
+      const lineHeight = Math.max(8, line.y1 - line.y0);
+      const continues =
+        buffer.length > 0 &&
+        line.text.length <= 18 &&
+        !/[。！？；]$/.test(buffer) &&
+        line.y0 - bufferBottom < lineHeight * 1.8;
+      if (continues) buffer += line.text;
+      else {
+        flushBuffer();
+        buffer = line.text;
+      }
+      bufferBottom = line.y1;
+    }
+    flushSingles();
+    flushBuffer();
+  }
+
+  return {
+    headings: Array.from(new Set(headings)).slice(0, 8),
+    paragraphs,
+    fullText: paragraphs.join('\n'),
+  };
 }
 
 function normalizeKeyLabel(label: string): string {
@@ -274,35 +430,108 @@ export function extractKeyValuesFromLines(
   return results;
 }
 
+function cashRow(
+  label: string,
+  value: string
+): { year: number; label: string; value: string } | null {
+  const year = parseInt(label, 10);
+  if (!Number.isFinite(year) || year < 1 || year > 120) return null;
+  return { year, label, value };
+}
+
+/**
+ * Cash-value pages are several vertical columns, not one left-to-right line.
+ * Pair each year column with the value column immediately to its right.
+ */
+export function extractCashValueRowsFromItems(
+  items: PdfTextItem[]
+): Array<{ year: number; label: string; value: string }> {
+  const cells = items
+    .map((item) => ({
+      text: sanitizePdfText(item.str),
+      x: item.x,
+      y: item.y,
+    }))
+    .filter((cell) => /^(?:\d{1,3}(?:及以上)?|[0-9,]+\.\d{2})$/.test(cell.text));
+  if (cells.length < 4) return [];
+
+  const ordered = [...cells].sort((a, b) => a.x - b.x || b.y - a.y);
+  const columns: Array<typeof ordered> = [];
+  for (const cell of ordered) {
+    const column = columns[columns.length - 1];
+    if (column && Math.abs(column[0].x - cell.x) <= 16) column.push(cell);
+    else columns.push([cell]);
+  }
+
+  const kindOf = (column: typeof ordered): 'year' | 'value' | 'mixed' => {
+    let years = 0;
+    let values = 0;
+    for (const cell of column) {
+      if (cell.text.includes('.')) values += 1;
+      else years += 1;
+    }
+    if (years > 0 && values === 0) return 'year';
+    if (values > 0 && years === 0) return 'value';
+    return 'mixed';
+  };
+
+  const rows: Array<{ year: number; label: string; value: string }> = [];
+  const used = new Set<number>();
+  columns.forEach((column, index) => {
+    if (kindOf(column) !== 'year') return;
+    let valueIndex = -1;
+    for (let next = index + 1; next < columns.length; next++) {
+      const kind = kindOf(columns[next]);
+      if (kind === 'year') break;
+      if (kind === 'value' && !used.has(next)) {
+        valueIndex = next;
+        break;
+      }
+    }
+    if (valueIndex < 0) return;
+    used.add(valueIndex);
+    const valueColumn = columns[valueIndex];
+    for (const yearCell of column) {
+      const valueCell = [...valueColumn].sort(
+        (a, b) => Math.abs(a.y - yearCell.y) - Math.abs(b.y - yearCell.y)
+      )[0];
+      if (!valueCell || Math.abs(valueCell.y - yearCell.y) > 8) continue;
+      const row = cashRow(yearCell.text, valueCell.text);
+      if (row) rows.push(row);
+    }
+  });
+  rows.sort((a, b) => a.year - b.year);
+  return rows;
+}
+
 /**
  * Extracts tabular structures from sanitized PDF lines (Cash Values, Plan Summary, TOC, Age Ratio)
  */
 function extractTablesFromLines(
   lines: string[],
   sectionName: string,
-  pageNumber: number
+  pageNumber: number,
+  items: PdfTextItem[] = []
 ): PageTableElement[] {
   const tables: PageTableElement[] = [];
 
   // 1. Cash Value multi-column table
   if (sectionName.includes('现金价值')) {
-    const cashRows: Array<{ year: number; label: string; value: string }> = [];
-    for (const line of lines) {
-      // Match repeating pairs like "1 1921.00 19 42240.25 37 78863.80 55 129377.70"
-      const pairMatches = Array.from(
-        line.matchAll(/\b(\d{1,3}(?:及以上)?)\s+([0-9,]+\.\d{2})\b/g)
-      );
-      for (const m of pairMatches) {
-        const yrLabel = m[1];
-        const yrNum = parseInt(yrLabel, 10);
-        if (yrNum >= 1 && yrNum <= 120) {
-          cashRows.push({
-            year: yrNum,
-            label: yrLabel,
-            value: m[2],
-          });
+    const fromItems = extractCashValueRowsFromItems(items);
+    const cashRows: Array<{ year: number; label: string; value: string }> =
+      fromItems.length > 0 ? fromItems : [];
+    if (cashRows.length === 0) {
+      for (const line of lines) {
+        // Match repeating pairs like "1 1921.00 19 42240.25 37 78863.80 55 129377.70"
+        const pairMatches = Array.from(
+          line.matchAll(/\b(\d{1,3}(?:及以上)?)\s+([0-9,]+\.\d{2})\b/g)
+        );
+        for (const m of pairMatches) {
+          const row = cashRow(m[1], m[2]);
+          if (row) cashRows.push(row);
         }
       }
+      cashRows.sort((a, b) => a.year - b.year);
     }
     if (cashRows.length > 0) {
       cashRows.sort((a, b) => a.year - b.year);
@@ -378,6 +607,64 @@ function extractTablesFromLines(
   return tables;
 }
 
+export function visualsFromPlacedImages(
+  pageNumber: number,
+  images: PlacedPdfImage[] | undefined
+): PageVisualElement[] {
+  if (!images?.length) return [];
+  const accepted: PlacedPdfImage[] = [];
+  const visuals: PageVisualElement[] = [];
+  for (const image of images) {
+    const duplicate = accepted.some(
+      (previous) =>
+        Math.abs(previous.x - image.x) <= 8 &&
+        Math.abs(previous.y - image.y) <= 8 &&
+        Math.abs(previous.w - image.w) <= 8 &&
+        Math.abs(previous.h - image.h) <= 8
+    );
+    if (duplicate) continue;
+    accepted.push(image);
+    const id = `P${pageNumber}-MARK-${visuals.length + 1}`;
+    if (image.kind === 'qr') {
+      visuals.push({
+        id,
+        type: 'QR_CODE',
+        label: '二维码',
+        detail: image.text
+          ? `解码内容：${image.text}`
+          : '二维码未能解码，未对图案做文字识别',
+        source: 'vector',
+      });
+    } else if (image.kind === 'seal') {
+      visuals.push({
+        id,
+        type: 'SEAL',
+        label: '圆形印章',
+        detail:
+          '已确认印章位置。不把章面识别成汉字，是否为合同专用章需人工确认。',
+        source: 'vector',
+      });
+    } else if (image.kind === 'signature') {
+      visuals.push({
+        id,
+        type: 'SIGNATURE',
+        label: '手写签名',
+        detail: '已确认签名位置，不把笔迹识别成汉字。',
+        source: 'vector',
+      });
+    } else {
+      visuals.push({
+        id,
+        type: 'LOGO',
+        label: '图形标志',
+        detail: '版式图形，不作为正文。',
+        source: 'vector',
+      });
+    }
+  }
+  return visuals;
+}
+
 /**
  * Extracts checkboxes, barcode/QR candidates, and embedded visual element markers
  */
@@ -387,7 +674,8 @@ function extractVisualElements(
   sectionName: string,
   pageNumber: number,
   hasEmbeddedImages: boolean,
-  imageOpCount: number
+  imageOpCount: number,
+  placedImages?: PlacedPdfImage[]
 ): PageVisualElement[] {
   const visuals: PageVisualElement[] = [];
 
@@ -423,23 +711,28 @@ function extractVisualElements(
     });
   }
 
-  // Barcode / verification URL hints
-  if (/保单验真|二维码|微信扫/.test(cleanText)) {
+  const placedVisuals = visualsFromPlacedImages(pageNumber, placedImages);
+  const placedQr = placedVisuals.some((item) => item.type === 'QR_CODE');
+
+  // Barcode / verification URL hints. A decoded QR replaces this placeholder.
+  if (!placedQr && /保单验真|二维码|微信扫/.test(cleanText)) {
     visuals.push({
       id: `P${pageNumber}-QR-1`,
       type: 'QR_CODE',
       label: '核验/服务二维码区域',
-      detail: '文本层包含二维码导引文字（建议通过 AI 视觉识别确认图像清晰完整）',
+      detail: '文本层包含二维码导引文字，图案由解码器读取，不做文字识别',
       source: 'vector',
     });
   }
 
-  if (sectionName.includes('扉页') && hasEmbeddedImages) {
+  if (placedImages) {
+    visuals.push(...placedVisuals);
+  } else if (sectionName.includes('扉页') && hasEmbeddedImages) {
     visuals.push({
       id: `P${pageNumber}-SEAL-CAND`,
       type: 'SEAL',
       label: '合同专用章 / 总经理签章图像',
-      detail: `检测到 ${imageOpCount} 个嵌入图像对象（含印章/签字/二维码），点击「AI 全要素识别」可读取章面文字与核验`,
+      detail: `检测到 ${imageOpCount} 个嵌入图像对象（含印章/签字/二维码）。印章只确认位置，二维码由解码器读取。`,
       source: 'vector',
     });
   } else if (hasEmbeddedImages && imageOpCount > 0 && visuals.length === 0) {
@@ -506,7 +799,8 @@ export function extractPageElementsFromVector(
   const tables = extractTablesFromLines(
     sanitizedLines,
     sectionName,
-    page.pageNumber
+    page.pageNumber,
+    page.items
   );
   const visualElements = extractVisualElements(
     sanitizedLines,
@@ -514,7 +808,8 @@ export function extractPageElementsFromVector(
     sectionName,
     page.pageNumber,
     hasEmbeddedImages,
-    imageOpCount
+    imageOpCount,
+    page.placedImages
   );
 
   const paragraphs = sanitizedLines.filter(
@@ -523,9 +818,18 @@ export function extractPageElementsFromVector(
 
   // Clean char count excluding whitespace
   const vectorCharCount = cleanText.replace(/\s+/g, '').length;
+  const uniqueLines = Array.from(new Set(sanitizedLines));
+  const uniqueCompact = uniqueLines.join('').replace(/\s+/g, '');
+  const repeatedOverlay =
+    sanitizedLines.length >= 4 &&
+    uniqueLines.length <= Math.max(2, Math.floor(sanitizedLines.length / 2)) &&
+    uniqueCompact.length < 90;
 
-  // 1) Pure image / scanned body pages (0 chars or sidebar-only <60 chars) -> must OCR
-  const needsVisionOcr = vectorCharCount < 60;
+  // 1) Image pages, broken font encodings, or a repeated watermark over a picture.
+  const needsVisionOcr =
+    vectorCharCount < 60 ||
+    isUnreliableVectorText(cleanText) ||
+    (repeatedOverlay && hasEmbeddedImages);
 
   // 2) Mixed vector + critical embedded images (seal/QR/signature pages like 扉页 or 投保单签名页)
   //    Exclude short-but-complete pure text pages like 合同目录 and 批注栏
@@ -582,43 +886,49 @@ export function mergeVisionOcrIntoPageElements(
   base: PageComparableElements,
   ocr: VisionPageRecognitionResult
 ): PageComparableElements {
-  const mergedKv: PageKeyValueElement[] = [...base.keyValues];
+  const vectorUnreliable = isUnreliableVectorText(base.fullText);
+  const keepVectorText = !vectorUnreliable && base.vectorCharCount >= 60;
+  const mergedKv: PageKeyValueElement[] = vectorUnreliable ? [] : [...base.keyValues];
   const existingKvKeys = new Set(
     mergedKv.map((kv) => `${normalizeKeyLabel(kv.label)}=${normalizeCompareValue(kv.value)}`)
   );
 
-  for (const item of ocr.keyValues || []) {
-    const k = `${normalizeKeyLabel(item.label)}=${normalizeCompareValue(item.value)}`;
-    if (!existingKvKeys.has(k) && item.label.trim()) {
-      existingKvKeys.add(k);
-      mergedKv.push({
-        id: `P${base.pageNumber}-OCR-KV-${mergedKv.length + 1}`,
-        label: item.label.trim(),
-        value: item.value.trim() || '(空白)',
-        category: item.category || 'meta',
-        importance: item.importance || 'standard',
-        source: 'ocr',
-      });
+  if (!keepVectorText) {
+    for (const item of ocr.keyValues || []) {
+      const k = `${normalizeKeyLabel(item.label)}=${normalizeCompareValue(item.value)}`;
+      if (!existingKvKeys.has(k) && item.label.trim()) {
+        existingKvKeys.add(k);
+        mergedKv.push({
+          id: `P${base.pageNumber}-OCR-KV-${mergedKv.length + 1}`,
+          label: item.label.trim(),
+          value: item.value.trim() || '(空白)',
+          category: item.category || 'meta',
+          importance: item.importance || 'standard',
+          source: 'ocr',
+        });
+      }
     }
   }
 
-  const mergedTables: PageTableElement[] = [...base.tables];
-  for (const t of ocr.tables || []) {
-    if (t.rows && t.rows.length > 0) {
-      mergedTables.push({
-        id: `P${base.pageNumber}-OCR-TBL-${mergedTables.length + 1}`,
-        title: t.title || 'AI 识别表格',
-        headers: t.headers || [],
-        rows: t.rows,
-        source: 'ocr',
-      });
+  const mergedTables: PageTableElement[] = vectorUnreliable ? [] : [...base.tables];
+  if (!keepVectorText) {
+    for (const t of ocr.tables || []) {
+      if (t.rows && t.rows.length > 0) {
+        mergedTables.push({
+          id: `P${base.pageNumber}-OCR-TBL-${mergedTables.length + 1}`,
+          title: t.title || 'AI 识别表格',
+          headers: t.headers || [],
+          rows: t.rows,
+          source: 'ocr',
+        });
+      }
     }
   }
 
   // Prefer detailed OCR visual elements over generic candidate placeholders
-  const keptVectorVisuals = base.visualElements.filter(
-    (v) => !v.id.endsWith('-CAND')
-  );
+  const keptVectorVisuals = vectorUnreliable
+    ? []
+    : base.visualElements.filter((v) => !v.id.endsWith('-CAND'));
   const mergedVisuals: PageVisualElement[] = [...keptVectorVisuals];
   const existingVisKeys = new Set(
     mergedVisuals.map((v) => `${v.type}:${normalizeCompareValue(v.label)}`)
@@ -640,25 +950,34 @@ export function mergeVisionOcrIntoPageElements(
   }
 
   const mergedHeadings = Array.from(
-    new Set([...base.headings, ...(ocr.headings || []).filter(Boolean)])
+    new Set([
+      ...(vectorUnreliable ? [] : base.headings),
+      ...(keepVectorText ? [] : (ocr.headings || []).filter(Boolean)),
+    ])
   );
 
-  const mergedParagraphs =
-    base.paragraphs.length >= (ocr.paragraphs?.length || 0)
+  const mergedParagraphs = vectorUnreliable
+    ? ocr.paragraphs || []
+    : keepVectorText
       ? base.paragraphs
-      : ocr.paragraphs || base.paragraphs;
+      : base.paragraphs.length >= (ocr.paragraphs?.length || 0)
+        ? base.paragraphs
+        : ocr.paragraphs || base.paragraphs;
 
-  const combinedFullText =
-    base.vectorCharCount < 180
-      ? ocr.fullText || base.fullText
-      : `${base.fullText}\n\n[视觉 OCR 补充识别]\n${ocr.fullText || ''}`.trim();
+  const combinedFullText = keepVectorText
+    ? base.fullText
+    : ocr.fullText || base.fullText;
 
   const nextMode: PageComparableElements['recognitionMode'] =
-    base.vectorCharCount >= 60
+    vectorUnreliable
+      ? ocr.ocrEngineType === 'local-tesseract'
+        ? 'LOCAL_OCR'
+        : 'VISION_OCR'
+      : base.vectorCharCount >= 60
       ? 'HYBRID'
       : ocr.ocrEngineType === 'local-tesseract'
-      ? 'LOCAL_OCR'
-      : 'VISION_OCR';
+        ? 'LOCAL_OCR'
+        : 'VISION_OCR';
 
   return {
     ...base,
@@ -676,6 +995,8 @@ export function mergeVisionOcrIntoPageElements(
     paragraphs: mergedParagraphs,
     fullText: combinedFullText,
     ocrNote: ocr.ocrNote,
+    providerUsed: ocr.providerUsed,
+    modelUsed: ocr.modelUsed,
     ocrEngineType: ocr.ocrEngineType,
   };
 }

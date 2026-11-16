@@ -7,3 +7,11 @@ coverage/
 .env*
 !.env.example
 .data/
+backend/.venv/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+*.pyc
+
+*.egg-info/
+

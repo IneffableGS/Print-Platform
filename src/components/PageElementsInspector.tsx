@@ -49,6 +49,8 @@ interface PageElementsInspectorProps {
   comparison: PageComparisonSummary;
   parsedXml: ParsedXmlDataset;
   visionConfigured: boolean;
+  modelPlatformConfigured: boolean;
+  modelPlatformModel: string;
   visionProviders: DomesticVisionProviderInfo[];
   ocrInProgress: {
     active: boolean;
@@ -165,6 +167,8 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
   newElements,
   comparison,
   visionConfigured,
+  modelPlatformConfigured,
+  modelPlatformModel,
   visionProviders,
   ocrInProgress,
   ocrError,
@@ -280,9 +284,11 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
                 <>
                   <Sparkles className="w-3.5 h-3.5 text-blue-600" />
                   <span>
-                    {visionConfigured
-                      ? `一键 AI 识别全部图片页 (${pendingPagesCount}页)`
-                      : `一键本地 OCR 识别全部图片页 (${pendingPagesCount}页)`}
+                    {modelPlatformConfigured
+                      ? `一键 AI 基座识别全部图片页 (${pendingPagesCount}页)`
+                      : visionConfigured
+                        ? `一键 AI 识别全部图片页 (${pendingPagesCount}页)`
+                        : `一键本地 OCR 识别全部图片页 (${pendingPagesCount}页)`}
                   </span>
                 </>
               )}
@@ -295,9 +301,11 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
             onClick={() => onRecognizeSinglePage(currentPage)}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white border border-blue-400/50 text-xs font-medium transition-colors"
             title={
-              visionConfigured
-                ? '调用中国国产多模态视觉大模型深度识别本页文字、印章、二维码与表格'
-                : '调用内置本地离线 OCR 引擎（Tesseract 中文+英文）识别本页图像文字'
+              modelPlatformConfigured
+                ? `本地渲成页图后交给 AI 基座（${modelPlatformModel}）识别，不上传 PDF 文件`
+                : visionConfigured
+                  ? '调用中国国产多模态视觉大模型深度识别本页文字、印章、二维码与表格'
+                  : '调用内置本地离线 OCR 引擎（Tesseract 中文+英文）识别本页图像文字'
             }
           >
             {ocrInProgress.active ? (
@@ -306,9 +314,11 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
               <ScanText className="w-3.5 h-3.5 text-sky-200" />
             )}
             <span>
-              {visionConfigured
-                ? '本页 AI 全要素深度识别'
-                : '本页本地 OCR 识别'}
+              {modelPlatformConfigured
+                ? `本页 AI 基座识别（${modelPlatformModel}）`
+                : visionConfigured
+                  ? '本页 AI 全要素深度识别'
+                  : '本页本地 OCR 识别'}
             </span>
           </button>
 
@@ -324,7 +334,13 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
               ) : (
                 <Sparkles className="w-3.5 h-3.5" />
               )}
-              <span>{visionConfigured ? 'AI 语义核对本页' : '规则预审本页'}</span>
+              <span>
+                {modelPlatformConfigured
+                  ? `AI 基座语义核对本页（${modelPlatformModel}）`
+                  : visionConfigured
+                    ? 'AI 语义核对本页'
+                    : '规则预审本页'}
+              </span>
             </button>
           )}
         </div>
@@ -341,14 +357,16 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
           </div>
           <span
             className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold ${
-              visionConfigured
+              modelPlatformConfigured || visionConfigured
                 ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
                 : 'bg-sky-100 text-sky-800 border border-sky-200'
             }`}
           >
-            {visionConfigured
-              ? `已就绪 ${armedProviders.length} 级国产视觉大模型（优先AI识别）`
-              : '内置本地 OCR 引擎已就绪（免密钥可直接识别图片文字）'}
+            {modelPlatformConfigured
+              ? `识别/对比：AI 基座（${modelPlatformModel}）`
+              : visionConfigured
+                ? `已就绪 ${armedProviders.length} 级国产视觉大模型（优先AI识别）`
+                : '内置本地 OCR 引擎已就绪（免密钥可直接识别图片文字）'}
           </span>
         </div>
 
@@ -385,30 +403,34 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
           </div>
         )}
 
-        {!visionConfigured && (
+        {modelPlatformConfigured && (
+          <div className="text-[11px] text-slate-700 bg-emerald-50/80 border border-emerald-200 rounded px-2.5 py-1.5">
+            AI 基座平台（{modelPlatformModel}）已接入。识别：本地把 PDF
+            渲成页图后上传页图（不传 PDF 文件）；对比：把本页结构化要素以文本交给基座。
+            基座失败时直接报错，不会回退其他外部大模型。
+          </div>
+        )}
+
+        {!visionConfigured && !modelPlatformConfigured && (
           <div className="text-[11px] text-slate-700 bg-sky-50/70 border border-sky-200 rounded px-2.5 py-1.5">
-            当前未配置云端国产大模型密钥，系统将自动使用<strong>内置本地离线 OCR（Tesseract 中文+英文）</strong>识别纯图片页文字；
-            如需升级为<strong>电子印章文字、二维码解码、复选框与复杂表格全要素 AI 深度识别</strong>，请在环境变量配置任意一项：
+            当前未配置大模型。纯图片页使用<strong>内置本地离线 OCR（Tesseract 中文+英文）</strong>。
+            接入 AI 基座平台做对比验证时，在 API 进程配置
             <code className="mx-1 font-mono bg-white px-1 rounded border border-sky-200">
-              DASHSCOPE_API_KEY
+              MODEL_BASE_URL
             </code>
-            /
             <code className="mx-1 font-mono bg-white px-1 rounded border border-sky-200">
-              ZHIPU_API_KEY
+              MODEL_TOKEN_URL
             </code>
-            /
             <code className="mx-1 font-mono bg-white px-1 rounded border border-sky-200">
-              DOUBAO_API_KEY
+              MODEL_DOMAIN
             </code>
-            /
             <code className="mx-1 font-mono bg-white px-1 rounded border border-sky-200">
-              SILICONFLOW_API_KEY
+              MODEL_CLIENT_KEY
             </code>
-            /
             <code className="mx-1 font-mono bg-white px-1 rounded border border-sky-200">
-              CUSTOM_VISION_BASE_URL
+              MODEL_CLIENT_SEC
             </code>
-            。
+            （模型名默认 GLM-5.3-Flash）。
           </div>
         )}
       </div>
@@ -662,10 +684,20 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
             )}
 
             {/* OCR engine provenance banner if this page has been OCR'd */}
-            {activeSingle?.ocrNote && (
-              <div className="p-2.5 rounded-lg bg-sky-50 border border-sky-200 text-xs text-sky-900 flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-sky-600 shrink-0" />
-                <span>{activeSingle.ocrNote}</span>
+            {(activeSingle?.ocrNote || activeSingle?.providerUsed || activeSingle?.modelUsed) && (
+              <div className="p-2.5 rounded-lg bg-sky-50 border border-sky-200 text-xs text-sky-900 flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
+                <div className="space-y-1 min-w-0">
+                  {(activeSingle.providerUsed || activeSingle.modelUsed) && (
+                    <div className="font-mono text-[11px] font-bold text-sky-950">
+                      实际识别引擎：
+                      {[activeSingle.providerUsed, activeSingle.modelUsed]
+                        .filter(Boolean)
+                        .join(' / ')}
+                    </div>
+                  )}
+                  {activeSingle.ocrNote && <div>{activeSingle.ocrNote}</div>}
+                </div>
               </div>
             )}
 

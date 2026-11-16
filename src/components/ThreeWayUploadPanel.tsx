@@ -30,6 +30,7 @@ interface ThreeWayUploadPanelProps {
   onClearOldPdf: () => void;
   onClearNewPdf: () => void;
   onResetToDemo: () => void;
+  samplePdfAvailable: boolean | null;
 }
 
 function formatFileSize(bytes: number): string {
@@ -54,6 +55,7 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
   onClearOldPdf,
   onClearNewPdf,
   onResetToDemo,
+  samplePdfAvailable,
 }) => {
   const [collapsed, setCollapsed] = useState(false);
   const [dragTarget, setDragTarget] = useState<'xml' | 'old' | 'new' | null>(null);
@@ -116,13 +118,23 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
         <div className="flex items-center gap-2 flex-wrap">
           <button
             type="button"
-            disabled={isParsing}
+            disabled={isParsing || samplePdfAvailable !== true}
             onClick={() => onLoadSampleRealPdf('old')}
-            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 border border-blue-700 rounded-md disabled:opacity-50 transition-colors shadow-xs"
-            title="直接加载已上传的 46 页瑞众聚宝盆真实保单合同 (202611120000654091.pdf) 进行逐页识别与元素拆解"
+            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 border border-blue-700 rounded-md disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-xs"
+            title={
+              samplePdfAvailable
+                ? '加载随应用提供的 46 页瑞众聚宝盆电子保单，作为旧平台基准'
+                : '仓库未包含 46 页样本 PDF。请自行上传旧平台导出的合同。'
+            }
           >
             <FileText className="w-3.5 h-3.5" />
-            <span>加载46页真实合同 (基准)</span>
+            <span>
+              {samplePdfAvailable === true
+                ? '加载46页真实合同 (基准)'
+                : samplePdfAvailable === false
+                  ? '46页样本 PDF 未提供'
+                  : '正在检查内置样本'}
+            </span>
           </button>
 
           {(isCustomXml || hasAnyCustomPdf) && (
@@ -197,7 +209,7 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
               }}
               onDragLeave={() => setDragTarget(null)}
               onDrop={(e) => handleDrop(e, 'xml')}
-              className={`mt-1 flex items-center justify-center gap-1.5 px-3 py-2 border border-dashed rounded-md text-xs font-medium cursor-pointer transition-colors ${
+              className={`relative mt-1 flex items-center justify-center gap-1.5 px-3 py-2 border border-dashed rounded-md text-xs font-medium cursor-pointer transition-colors ${
                 dragTarget === 'xml'
                   ? 'border-blue-500 bg-blue-50 text-blue-700'
                   : 'border-blue-300 bg-white text-blue-700 hover:border-blue-500 hover:bg-blue-50/50'
@@ -214,7 +226,7 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
                   if (f) onUploadXml(f);
                   e.target.value = '';
                 }}
-                className="sr-only"
+                className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
               />
             </label>
           </div>
@@ -280,7 +292,7 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
               }}
               onDragLeave={() => setDragTarget(null)}
               onDrop={(e) => handleDrop(e, 'old')}
-              className={`mt-1 flex items-center justify-center gap-1.5 px-3 py-2 border border-dashed rounded-md text-xs font-medium cursor-pointer transition-colors ${
+              className={`relative mt-1 flex items-center justify-center gap-1.5 px-3 py-2 border border-dashed rounded-md text-xs font-medium cursor-pointer transition-colors ${
                 dragTarget === 'old'
                   ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
                   : 'border-slate-300 bg-white text-slate-700 hover:border-emerald-500 hover:bg-emerald-50/40'
@@ -297,7 +309,7 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
                   if (f) onUploadOldPdf(f);
                   e.target.value = '';
                 }}
-                className="sr-only"
+                className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
               />
             </label>
           </div>
@@ -363,7 +375,7 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
               }}
               onDragLeave={() => setDragTarget(null)}
               onDrop={(e) => handleDrop(e, 'new')}
-              className={`mt-1 flex items-center justify-center gap-1.5 px-3 py-2 border border-dashed rounded-md text-xs font-medium cursor-pointer transition-colors ${
+              className={`relative mt-1 flex items-center justify-center gap-1.5 px-3 py-2 border border-dashed rounded-md text-xs font-medium cursor-pointer transition-colors ${
                 dragTarget === 'new'
                   ? 'border-rose-500 bg-rose-50 text-rose-700'
                   : 'border-slate-300 bg-white text-slate-700 hover:border-rose-500 hover:bg-rose-50/40'
@@ -380,7 +392,7 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
                   if (f) onUploadNewPdf(f);
                   e.target.value = '';
                 }}
-                className="sr-only"
+                className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
               />
             </label>
           </div>

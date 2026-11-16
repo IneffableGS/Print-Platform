@@ -375,17 +375,33 @@ export function calculateDiffStats(diffs: ContractFieldDiff[]) {
 /**
  * Formats a comprehensive Markdown audit report for leadership and vendor
  */
-export function generateAuditReport(data: ParsedXmlDataset, diffs: ContractFieldDiff[]): string {
+export function generateAuditReport(
+  data: ParsedXmlDataset,
+  diffs: ContractFieldDiff[],
+  context?: { fileName?: string; illustrative?: boolean; scopeNote?: string }
+): string {
   const stats = calculateDiffStats(diffs);
   const now = new Date().toISOString().split('T')[0];
+  const fileName = context?.fileName || '2026155082668088___faker_-____2fc388cc.xml';
+  const scopeNote =
+    context?.scopeNote ||
+    (context?.illustrative
+      ? '内置样例推演，不能作为生产保单的上线结论'
+      : '基于当前工作台差异清单的规则结论');
+  const headline = context?.illustrative
+    ? '样例推演：下列缺陷用于演示排障流程，不代表当前生产保单的上线结论'
+    : stats.passStatus === 'READY_FOR_PROD'
+      ? '通过验收，具备上线条件'
+      : '严禁上线！存在阻断性(Blocker)核心数据缺陷';
 
   return `# 新旧电子保单打印平台对比分析与排障定责报告
 
 **生成时间**: ${now}
-**被评估XML文件**: 2026155082668088___faker_-____2fc388cc.xml
+**被评估XML文件**: ${fileName}
 **测试保单号**: ${data.lcCont.contNo}
 **模板名称**: ${data.control.template}
-**上线验收结论**: 🚨 **${stats.passStatus === 'READY_FOR_PROD' ? '通过验收，具备上线条件' : '严禁上线！存在阻断性(Blocker)核心数据缺陷'}**
+**结论范围**: ${scopeNote}
+**上线验收结论**: 🚨 **${headline}**
 
 ---
 

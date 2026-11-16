@@ -1,0 +1,161 @@
+import logging
+import os
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy import create_engine, event
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session as OrmSession
+from sqlalchemy.pool import StaticPool
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from app.api.v1.router import router as v1_router
+from app.core.config import Settings
+from app.models.identity import SessionRow, UserRow  # noqa: F401 - register tables
+from app.models.records import Base, VerificationRecordRow  # noqa: F401 - register tables
+from app.services.auth import ensure_bootstrap_admin
+from app.services.records import ApiError
+
+logger = logging.getLogger(__name__)
+
+
+def create_engine_from_settings(settings: Settings) -> Engine:
+    url = settings.database_url
+    if url.startswith("sqlite"):
+        db_path = url.split("sqlite+pysqlite:///", 1)[-1]
+        memory = db_path == ":memory:" or "mode=memory" in db_path
+        if db_path and not memory and not db_path.startswith("file:"):
+            Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+        engine_kwargs: dict = {
+            "connect_args": {"check_same_thread": False},
+        }
+        if memory:
+            # 内存库必须用 StaticPool，否则每个连接都是空库。
+            engine_kwargs["poolclass"] = StaticPool
+        engine = create_engine(url, **engine_kwargs)
+
+        @event.listens_for(engine, "connect")
+        def _sqlite_on_connect(dbapi_connection, _connection_record):  # noqa: ANN001
+            cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.close()
+
+        return engine
+    return create_engine(
+        url,
+        pool_pre_ping=True,
+        connect_args={"connect_timeout": settings.database_connect_timeout_seconds},
+    )
+
+
+def _mount_frontend(app: FastAPI, static_dir: Path) -> None:
+    assets = static_dir / "assets"
+    if assets.is_dir():
+        app.mount("/assets", StaticFiles(directory=assets), name="assets")
+    index_file = static_dir / "index.html"
+    if not index_file.is_file():
+        return
+
+    @app.get("/")
+    async def spa_index() -> FileResponse:
+        return FileResponse(index_file)
+
+    @app.get("/{full_path:path}")
+    async def spa_fallback(full_path: str) -> FileResponse:
+        if full_path.startswith("api/") or full_path in {"docs", "openapi.json", "redoc"}:
+            raise StarletteHTTPException(status_code=404, detail="Not Found")
+        candidate = (static_dir / full_path).resolve()
+        try:
+            candidate.relative_to(static_dir.resolve())
+        except ValueError as exc:
+            raise StarletteHTTPException(status_code=404, detail="Not Found") from exc
+        if candidate.is_file():
+            return FileResponse(candidate)
+        return FileResponse(index_file)
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    resolved = settings or Settings()
+    engine = create_engine_from_settings(resolved)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        Base.metadata.create_all(bind=engine)
+        with OrmSession(engine) as session:
+            try:
+                os.environ.setdefault(
+                    "BOOTSTRAP_ADMIN_USERNAME", resolved.bootstrap_admin_username
+                )
+                os.environ.setdefault(
+                    "BOOTSTRAP_ADMIN_PASSWORD", resolved.bootstrap_admin_password
+                )
+                ensure_bootstrap_admin(session)
+                session.commit()
+            except Exception:
+                session.rollback()
+                logger.warning("bootstrap admin skipped")
+        yield
+        engine.dispose()
+
+    app = FastAPI(
+        title="保险电子保单比对工作台 API",
+        version=resolved.service_version,
+        docs_url="/docs",
+        openapi_url="/openapi.json",
+        lifespan=lifespan,
+    )
+    app.state.settings = resolved
+    app.state.engine = engine
+    app.include_router(v1_router, prefix="/api/v1")
+
+    @app.exception_handler(ApiError)
+    async def api_error(_request: Request, exc: ApiError) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "error": {
+                    "code": exc.code,
+                    "message": exc.message,
+                    "details": exc.details,
+                }
+            },
+        )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(_request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "error": {
+                    "code": "http_error",
+                    "message": str(exc.detail),
+                    "details": [],
+                }
+            },
+        )
+
+    @app.exception_handler(Exception)
+    async def unhandled_error(_request: Request, exc: Exception) -> JSONResponse:
+        logger.error("unhandled error: %s", type(exc).__name__)
+        return JSONResponse(
+            status_code=500,
+            content={
+                "error": {
+                    "code": "internal_error",
+                    "message": "服务内部错误",
+                    "details": [],
+                }
+            },
+        )
+
+    static_dir = Path(resolved.static_dir)
+    if static_dir.is_dir() and (static_dir / "index.html").is_file():
+        _mount_frontend(app, static_dir)
+
+    return app
+
+
+app = create_app()

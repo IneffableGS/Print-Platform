@@ -10,7 +10,9 @@ import { decodeXmlBuffer, reconcileThreeWay } from './utils/pdfReconciler';
 import {
   comparePageElements,
   mergeVisionOcrIntoPageElements,
+  pageHasReliableVectorText,
 } from './utils/pageElements';
+import { contractRecognizer } from './config/newContractRecognizer';
 import { recognizePdfPageLocally } from './utils/localOcr';
 import {
   ContractFieldDiff,
@@ -77,6 +79,16 @@ function applyVisionResultToDoc(
   };
 }
 
+const SESSION_TOKEN_KEY = 'wb.token';
+
+function authHeaders(json = false): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (json) headers['Content-Type'] = 'application/json';
+  const token = sessionStorage.getItem(SESSION_TOKEN_KEY);
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return headers;
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<
     | 'visual'
@@ -92,6 +104,11 @@ export default function App() {
 
   // Backend health / Chinese Domestic Vision OCR failover capability
   const [visionConfigured, setVisionConfigured] = useState<boolean>(false);
+  const [modelPlatformConfigured, setModelPlatformConfigured] =
+    useState<boolean>(false);
+  const [modelPlatformModel, setModelPlatformModel] =
+    useState<string>('GLM-5.3-Flash');
+  const [samplePdfAvailable, setSamplePdfAvailable] = useState<boolean | null>(null);
   const [visionProviders, setVisionProviders] = useState<
     DomesticVisionProviderInfo[]
   >([]);
@@ -103,6 +120,12 @@ export default function App() {
   >([]);
   const [recordsLoading, setRecordsLoading] = useState<boolean>(false);
   const [recordsError, setRecordsError] = useState<string | null>(null);
+  const [sessionUser, setSessionUser] = useState<string>(
+    () => sessionStorage.getItem('wb.user') || ''
+  );
+  const [loginName, setLoginName] = useState('reviewer');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [loginError, setLoginError] = useState<string | null>(null);
   const [savingRecord, setSavingRecord] = useState<boolean>(false);
   const [saveRecordFormOpen, setSaveRecordFormOpen] = useState<boolean>(false);
 
@@ -137,12 +160,12 @@ export default function App() {
     setRecordsLoading(true);
     setRecordsError(null);
     try {
-      const r = await fetch('/api/verification-records');
+      const r = await fetch('/api/v1/verification-records', { headers: authHeaders() });
       const data = await r.json();
-      if (!r.ok || !data?.success) {
-        throw new Error(data?.error || '获取对比验证记录失败');
+      if (!r.ok || !data?.data?.records) {
+        throw new Error(data?.error?.message || '获取对比验证记录失败');
       }
-      setVerificationRecords(data.records || []);
+      setVerificationRecords(data.data.records || []);
     } catch (err) {
       setRecordsError(
         err instanceof Error ? err.message : '加载验证记录失败'
@@ -153,21 +176,41 @@ export default function App() {
   };
 
   useEffect(() => {
-    fetch('/api/health')
+    fetch(SAMPLE_REAL_PDF_URL, { method: 'HEAD' })
+      .then((response) => {
+        setSamplePdfAvailable(response.ok);
+      })
+      .catch(() => {
+        setSamplePdfAvailable(false);
+      });
+
+    fetch('/api/v1/pdf/vision-health')
       .then((r) => r.json())
       .then((data) => {
-        if (typeof data?.visionConfigured === 'boolean') {
-          setVisionConfigured(data.visionConfigured);
+        const health = data?.data;
+        if (typeof health?.visionConfigured === 'boolean') {
+          setVisionConfigured(health.visionConfigured);
         }
-        if (Array.isArray(data?.providers)) {
-          setVisionProviders(data.providers);
+        if (typeof health?.modelPlatformConfigured === 'boolean') {
+          setModelPlatformConfigured(health.modelPlatformConfigured);
+        }
+        if (
+          typeof health?.modelPlatformModel === 'string' &&
+          health.modelPlatformModel
+        ) {
+          setModelPlatformModel(health.modelPlatformModel);
+        }
+        if (Array.isArray(health?.providers)) {
+          setVisionProviders(health.providers);
         }
       })
       .catch(() => {
-        // ignore if health probe fails during cold boot
+        // 视觉服务未启动时保持未配置，页面仍可使用本地 OCR。
       });
 
-    fetchVerificationRecords();
+    if (sessionStorage.getItem(SESSION_TOKEN_KEY)) {
+      fetchVerificationRecords();
+    }
   }, []);
 
   const parsedData = useMemo(() => parseInsuranceXml(xmlContent), [xmlContent]);
@@ -350,10 +393,11 @@ export default function App() {
     }
   };
 
-  // Recognize a single PDF page via backend Gemini Vision OCR
+  // Recognize a single PDF page via rendered page image (never upload the PDF file).
   const callBackendRecognizePage = async (
     doc: UploadedPdfDoc,
-    pageNumber: number
+    pageNumber: number,
+    engine?: 'model_scene'
   ): Promise<VisionPageRecognitionResult> => {
     const { renderPdfPageToBase64Image } = await import('./utils/pdfBrowser');
     const pageObj = doc.pages.find((p) => p.pageNumber === pageNumber);
@@ -364,27 +408,28 @@ export default function App() {
       0.8
     );
 
-    const response = await fetch('/api/pdf/recognize-page', {
+    const response = await fetch('/api/v1/pdf/recognize-page', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders(true),
       body: JSON.stringify({
         pageNumber,
         imageBase64: base64,
         mimeType,
         vectorTextHint: pageObj?.elements?.fullText || pageObj?.fullText || '',
         sectionHint: pageObj?.elements?.sectionName || '',
+        ...(engine ? { engine } : {}),
       }),
     });
 
     const data = await response.json();
-    if (!response.ok || !data?.success || !data?.result) {
-      const err = new Error(data?.error || `第 ${pageNumber} 页 AI 识别失败`) as Error & {
+    if (!response.ok || !data?.data?.result) {
+      const err = new Error(data?.error?.message || `第 ${pageNumber} 页 AI 识别失败`) as Error & {
         isQuotaExhausted?: boolean;
       };
-      err.isQuotaExhausted = Boolean(data?.isQuotaExhausted);
+      err.isQuotaExhausted = Boolean(data?.error?.isQuotaExhausted);
       throw err;
     }
-    const resObj = data.result as VisionPageRecognitionResult;
+    const resObj = data.data.result as VisionPageRecognitionResult;
     if (resObj.modelUsed) {
       const tag = resObj.providerUsed
         ? `${resObj.providerUsed} (${resObj.modelUsed})`
@@ -409,18 +454,39 @@ export default function App() {
       active: true,
       current: 0,
       total: targets.length,
-      label: visionConfigured
-        ? `AI 识别第 ${pageNumber} 页`
-        : `本地 OCR 识别第 ${pageNumber} 页`,
+      label: modelPlatformConfigured
+        ? `AI 基座识别第 ${pageNumber} 页`
+        : visionConfigured
+          ? `AI 识别第 ${pageNumber} 页`
+          : `本地 OCR 识别第 ${pageNumber} 页`,
     });
 
     try {
       for (let i = 0; i < targets.length; i++) {
         const t = targets[i];
         let ocrRes: VisionPageRecognitionResult;
-        if (visionConfigured) {
+        const pageEl = t.doc.pages.find((p) => p.pageNumber === pageNumber)?.elements;
+        const recognizer = contractRecognizer(t.side);
+        if (recognizer === 'model_scene') {
+          setOcrInProgress((st) => ({
+            ...st,
+            label: `AI 基座识别${t.side === 'old' ? '旧' : '新'}合同第 ${pageNumber} 页（页图）`,
+          }));
+          ocrRes = await callBackendRecognizePage(t.doc, pageNumber, 'model_scene');
+        } else if (pageHasReliableVectorText(pageEl)) {
+          ocrRes = await recognizePdfPageLocally(t.doc, pageNumber, (statusText) =>
+            setOcrInProgress((st) => ({
+              ...st,
+              label: `第 ${pageNumber} 页: ${statusText}`,
+            }))
+          );
+        } else if (visionConfigured || modelPlatformConfigured) {
           try {
-            ocrRes = await callBackendRecognizePage(t.doc, pageNumber);
+            ocrRes = await callBackendRecognizePage(
+              t.doc,
+              pageNumber,
+              modelPlatformConfigured ? 'model_scene' : undefined
+            );
           } catch (remoteErr) {
             // If backend vision is unconfigured/quota-unavailable, fallback smoothly to local OCR
             const msg = remoteErr instanceof Error ? remoteErr.message : '';
@@ -496,6 +562,7 @@ export default function App() {
 
     if (queue.length === 0) return;
 
+    const batchTotal = queue.length;
     const BATCH_SIZE = 4;
     let completedCount = 0;
     const failedPages: string[] = [];
@@ -504,14 +571,72 @@ export default function App() {
     setOcrInProgress({
       active: true,
       current: 0,
-      total: queue.length,
-      label: visionConfigured
-        ? '正在渲染图片页并打包提交 AI 识别'
-        : '正在启动内置本地 OCR 批量识别',
+      total: batchTotal,
+      label: modelPlatformConfigured
+        ? '正在渲染页图并提交 AI 基座识别'
+        : visionConfigured
+          ? '正在渲染图片页并打包提交 AI 识别'
+          : '正在启动内置本地 OCR 批量识别',
     });
 
     try {
       const { renderPdfPageToBase64Image } = await import('./utils/pdfBrowser');
+
+      const remoteItems = queue.filter(
+        (item) => contractRecognizer(item.side) === 'model_scene'
+      );
+      if (remoteItems.length > 0) {
+        for (let index = queue.length - 1; index >= 0; index -= 1) {
+          if (contractRecognizer(queue[index].side) === 'model_scene') {
+            queue.splice(index, 1);
+          }
+        }
+        for (const item of remoteItems) {
+          try {
+            setOcrInProgress({
+              active: true,
+              current: completedCount,
+              total: batchTotal,
+              label: `AI 基座识别${item.side === 'old' ? '旧' : '新'}合同第 ${item.pageNumber} 页（页图）`,
+            });
+            const ocrRes = await callBackendRecognizePage(
+              item.doc,
+              item.pageNumber,
+              'model_scene'
+            );
+            if (ocrRes.modelUsed) {
+              const tag = ocrRes.providerUsed
+                ? `${ocrRes.providerUsed} (${ocrRes.modelUsed})`
+                : ocrRes.modelUsed;
+              setUsedVisionModels((prev) => (prev.includes(tag) ? prev : [...prev, tag]));
+            }
+            if (item.side === 'old') {
+              setOldPdf((prev) =>
+                prev ? applyVisionResultToDoc(prev, item.pageNumber, ocrRes) : prev
+              );
+            } else {
+              setNewPdf((prev) =>
+                prev ? applyVisionResultToDoc(prev, item.pageNumber, ocrRes) : prev
+              );
+            }
+            completedCount += 1;
+            setOcrInProgress((st) => ({ ...st, current: completedCount }));
+          } catch (remoteErr) {
+            failedPages.push(`${item.side === 'old' ? '旧' : '新'}第${item.pageNumber}页`);
+            if (failedPages.length === 1) {
+              setOcrError(remoteErr instanceof Error ? remoteErr.message : String(remoteErr));
+            }
+          }
+        }
+        if (queue.length === 0) {
+          if (failedPages.length > 0) {
+            setOcrError(
+              `已完成 ${completedCount}/${batchTotal} 页识别；以下页面未完成：${failedPages.join('、')}`
+            );
+          }
+          return;
+        }
+      }
 
       if (!visionConfigured) {
         for (const item of queue) {
@@ -519,7 +644,7 @@ export default function App() {
             setOcrInProgress({
               active: true,
               current: completedCount,
-              total: queue.length,
+              total: batchTotal,
               label: `本地 OCR 识别 ${item.side === 'old' ? '旧' : '新'}P.${item.pageNumber}`,
             });
 
@@ -540,7 +665,7 @@ export default function App() {
                   setOcrInProgress({
                     active: true,
                     current: completedCount,
-                    total: queue.length,
+                    total: batchTotal,
                     label: `${item.side === 'old' ? '旧' : '新'}P.${item.pageNumber}: ${statusText}`,
                   })
               );
@@ -585,7 +710,7 @@ export default function App() {
 
         if (failedPages.length > 0) {
           setOcrError(
-            `已完成 ${completedCount}/${queue.length} 页本地 OCR 识别；以下页面未完成：${failedPages.join('、')}`
+            `已完成 ${completedCount}/${batchTotal} 页本地 OCR 识别；以下页面未完成：${failedPages.join('、')}`
           );
         }
         return;
@@ -600,7 +725,7 @@ export default function App() {
         setOcrInProgress({
           active: true,
           current: completedCount,
-          total: queue.length,
+          total: batchTotal,
           label: `正在批量识别 (${batchLabel})`,
         });
 
@@ -662,9 +787,9 @@ export default function App() {
 
         // 2. Call multi-page batch endpoint (up to 6 pages per Gemini call)
         try {
-          const response = await fetch('/api/pdf/recognize-batch', {
+          const response = await fetch('/api/v1/pdf/recognize-batch', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: authHeaders(true),
             body: JSON.stringify({
               pages: renderedChunk.map((r) => ({
                 pageNumber: r.pageNumber,
@@ -677,19 +802,19 @@ export default function App() {
           });
           const data = await response.json();
 
-          if (!response.ok || !data?.success || !Array.isArray(data?.results)) {
+          if (!response.ok || !Array.isArray(data?.data?.results)) {
             const err = new Error(
-              data?.error || '批量 AI 视觉识别请求失败'
+              data?.error?.message || '批量 AI 视觉识别请求失败'
             ) as Error & { isQuotaExhausted?: boolean };
-            err.isQuotaExhausted = Boolean(data?.isQuotaExhausted);
+            err.isQuotaExhausted = Boolean(data?.error?.isQuotaExhausted);
             throw err;
           }
 
-          const results = data.results as VisionPageRecognitionResult[];
-          if (data?.modelUsed) {
-            const tag = data.providerUsed
-              ? `${data.providerUsed} (${data.modelUsed})`
-              : String(data.modelUsed);
+          const results = data.data.results as VisionPageRecognitionResult[];
+          if (data.data?.modelUsed) {
+            const tag = data.data.providerUsed
+              ? `${data.data.providerUsed} (${data.data.modelUsed})`
+              : String(data.data.modelUsed);
             setUsedVisionModels((prev) =>
               prev.includes(tag) ? prev : [...prev, tag]
             );
@@ -768,7 +893,7 @@ export default function App() {
 
       if (failedPages.length > 0) {
         setOcrError(
-          `已完成 ${completedCount}/${queue.length} 页识别；以下页面未完成，可点击「本页 AI 全要素深度识别」单独重试：${failedPages.join('、')}`
+          `已完成 ${completedCount}/${batchTotal} 页识别；以下页面未完成，可点击「本页 AI 全要素深度识别」单独重试：${failedPages.join('、')}`
         );
       }
     } catch (err) {
@@ -776,7 +901,7 @@ export default function App() {
         err instanceof Error ? err.message : '批量 AI 视觉识别中途发生异常';
       setOcrError(
         completedCount > 0
-          ? `已成功识别 ${completedCount}/${queue.length} 页，后续暂停：${msg}`
+          ? `已成功识别 ${completedCount}/${batchTotal} 页，后续暂停：${msg}`
           : msg
       );
     } finally {
@@ -789,7 +914,7 @@ export default function App() {
     const newEl = newPdf?.pages.find((p) => p.pageNumber === pageNumber)?.elements;
     if (!oldEl || !newEl) return;
 
-    if (!visionConfigured) {
+    if (!modelPlatformConfigured && !visionConfigured) {
       const cmp = comparePageElements(pageNumber, oldEl, newEl, parsedData);
       const hasBlocker = cmp.diffs.some((d) => d.severity === 'blocker');
       const verdict: 'CONSISTENT' | 'MINOR_DIFF' | 'CRITICAL_DIFF' = hasBlocker
@@ -820,9 +945,9 @@ export default function App() {
             templateFixSuggestion:
               cmp.diffs.length > 0
                 ? `核对新平台第 ${pageNumber} 页（${cmp.sectionName}）涉及差异字段的 XPath 取数、表格循环条件或字典转义配置。`
-                : '本页规则预审通过；如含电子印章/二维码，建议配置国产多模态大模型密钥进一步做语义视觉复核。',
+                : '本页规则预审通过；如含电子印章/二维码，建议配置 AI 基座平台（GLM-5.3-Flash）进一步做语义复核。',
             providerUsed: '本地规则预审引擎',
-            modelUsed: 'Rule Audit (配置国产大模型可升级深度语义分析)',
+            modelUsed: 'Rule Audit (配置 AI 基座可升级深度语义分析)',
           },
         },
       }));
@@ -835,13 +960,14 @@ export default function App() {
     }));
 
     try {
-      const response = await fetch('/api/pdf/compare-page', {
+      const response = await fetch('/api/v1/pdf/compare-page', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders(true),
         body: JSON.stringify({
           pageNumber,
           oldElements: oldEl,
           newElements: newEl,
+          engine: modelPlatformConfigured ? 'model_scene' : undefined,
           xmlSummary: {
             contNo: parsedData.lcCont.contNo,
             prtNo: parsedData.lcCont.prtNo,
@@ -855,17 +981,17 @@ export default function App() {
         }),
       });
       const data = await response.json();
-      if (!response.ok || !data?.success) {
-        throw new Error(data?.error || 'AI 语义核对失败');
+      if (!response.ok || !data?.data) {
+        throw new Error(data?.error?.message || 'AI 语义核对失败');
       }
       setAiAuditMap((prev) => ({
         ...prev,
-        [pageNumber]: { loading: false, result: data.aiAudit },
+        [pageNumber]: { loading: false, result: data.data.aiAudit },
       }));
-      if (data?.aiAudit?.modelUsed) {
-        const tag = data.aiAudit.providerUsed
-          ? `${data.aiAudit.providerUsed} (${data.aiAudit.modelUsed})`
-          : String(data.aiAudit.modelUsed);
+      if (data.data?.aiAudit?.modelUsed) {
+        const tag = data.data.aiAudit.providerUsed
+          ? `${data.data.aiAudit.providerUsed} (${data.data.aiAudit.modelUsed})`
+          : String(data.data.aiAudit.modelUsed);
         setUsedVisionModels((prev) =>
           prev.includes(tag) ? prev : [...prev, tag]
         );
@@ -907,7 +1033,15 @@ export default function App() {
   };
 
   const exportAuditReport = () => {
-    const reportText = generateAuditReport(parsedData, diffs);
+    const reportText = generateAuditReport(parsedData, diffs, {
+      fileName: xmlFileName,
+      illustrative: !hasUploadedPdf,
+      scopeNote: !hasUploadedPdf
+        ? '内置样例推演，不能作为生产保单的上线结论'
+        : oldPdf && newPdf
+          ? '真实三方比对（承保 XML × 旧平台 PDF × 新平台 PDF）'
+          : '单边预核对，缺少对侧 PDF，不能作为上线结论',
+    });
     const blob = new Blob([reportText], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -1027,16 +1161,16 @@ export default function App() {
           .slice(0, 10)
           .map((d) => `[${d.severity}] ${d.fieldLabel}: ${d.rootCause}`),
       };
-      const res = await fetch('/api/verification-records', {
+      const res = await fetch('/api/v1/verification-records', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders(true),
         body: JSON.stringify(payload),
       });
       const data = await res.json();
-      if (!res.ok || !data?.success || !data?.record) {
-        throw new Error(data?.error || '保存对比验证记录失败');
+      if (!res.ok || !data?.data?.record) {
+        throw new Error(data?.error?.message || '保存对比验证记录失败');
       }
-      setVerificationRecords((prev) => [data.record, ...prev]);
+      setVerificationRecords((prev) => [data.data.record, ...prev]);
     } catch (err) {
       setRecordsError(
         err instanceof Error ? err.message : '保存对比验证记录失败'
@@ -1056,30 +1190,31 @@ export default function App() {
     }
   ) => {
     setRecordsError(null);
-    const res = await fetch(`/api/verification-records/${id}`, {
+    const res = await fetch(`/api/v1/verification-records/${id}`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders(true),
       body: JSON.stringify(patch),
     });
     const data = await res.json();
-    if (!res.ok || !data?.success || !data?.record) {
-      const msg = data?.error || '更新验证记录失败';
+    if (!res.ok || !data?.data?.record) {
+      const msg = data?.error?.message || '更新验证记录失败';
       setRecordsError(msg);
       throw new Error(msg);
     }
     setVerificationRecords((prev) =>
-      prev.map((r) => (r.id === id ? data.record : r))
+      prev.map((r) => (r.id === id ? data.data.record : r))
     );
   };
 
   const handleDeleteVerificationRecord = async (id: string) => {
     setRecordsError(null);
-    const res = await fetch(`/api/verification-records/${id}`, {
+    const res = await fetch(`/api/v1/verification-records/${id}`, {
       method: 'DELETE',
+      headers: authHeaders(),
     });
     const data = await res.json();
-    if (!res.ok || !data?.success) {
-      const msg = data?.error || '删除验证记录失败';
+    if (!res.ok || !data?.data?.deleted) {
+      const msg = data?.error?.message || '删除验证记录失败';
       setRecordsError(msg);
       throw new Error(msg);
     }
@@ -1093,26 +1228,112 @@ export default function App() {
 
   const isSingleSidePdf = hasUploadedPdf && (!oldPdf || !newPdf);
   const isReadyForProd = stats.passStatus === 'READY_FOR_PROD';
+  const workspaceKind: 'demo' | 'single' | 'pass' | 'fail' = !hasUploadedPdf
+    ? 'demo'
+    : isSingleSidePdf
+      ? 'single'
+      : isReadyForProd
+        ? 'pass'
+        : 'fail';
 
   return (
-    <div className="min-h-screen bg-blue-50/40 text-slate-900 flex flex-col font-sans antialiased">
-      {/* Top Application Header (Blue & White Corporate Theme) */}
-      <header className="bg-gradient-to-r from-blue-700 via-blue-600 to-blue-700 text-white border-b border-blue-800 shadow-md">
+    <div className="min-h-screen bg-[#f4f7fb] text-slate-900 flex flex-col font-sans antialiased">
+      <header className="bg-slate-950 text-white border-b border-slate-800">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-          {/* Logo & System Title */}
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-white flex items-center justify-center font-black text-blue-700 text-xs shadow-sm tracking-wider">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-lg bg-white flex items-center justify-center font-black text-slate-950 text-xs shadow-sm tracking-wider shrink-0">
               RUI
             </div>
-            <div>
+            <div className="min-w-0">
               <h1 className="text-sm sm:text-base font-bold text-white tracking-tight">
                 保险电子保单合同比对与排障修复工作台
               </h1>
+              <p className="text-[11px] text-slate-400 truncate">
+                承保 XML × 旧打印平台 PDF × 新打印平台 PDF
+              </p>
             </div>
           </div>
 
           {/* Quick Actions & Status */}
           <div className="flex items-center gap-2 flex-wrap">
+            <span
+              className={`px-2 py-1 rounded-md text-[11px] font-medium border ${
+                modelPlatformConfigured || visionConfigured
+                  ? 'bg-emerald-400/15 text-emerald-200 border-emerald-400/30'
+                  : 'bg-white/5 text-slate-300 border-white/10'
+              }`}
+            >
+              {modelPlatformConfigured
+                ? `AI 基座已配置 · ${modelPlatformModel}`
+                : visionConfigured
+                  ? '视觉模型已配置'
+                  : '视觉模型未配置 · 可走本地 OCR'}
+            </span>
+            {sessionUser ? (
+              <>
+                <span className="px-2 py-1 rounded-md text-[11px] font-medium border border-white/15 text-slate-200">
+                  {sessionUser}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    sessionStorage.removeItem(SESSION_TOKEN_KEY);
+                    sessionStorage.removeItem('wb.user');
+                    setSessionUser('');
+                    setVerificationRecords([]);
+                  }}
+                  className="px-2 py-1 rounded-md text-[11px] border border-white/20 text-slate-200"
+                >
+                  退出
+                </button>
+              </>
+            ) : (
+              <form
+                className="flex items-center gap-1"
+                onSubmit={async (event) => {
+                  event.preventDefault();
+                  setLoginError(null);
+                  const response = await fetch('/api/v1/auth/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username: loginName, password: loginPassword }),
+                  });
+                  const data = await response.json();
+                  if (!response.ok || !data?.data?.token) {
+                    setLoginError(data?.error?.message || '登录失败');
+                    return;
+                  }
+                  sessionStorage.setItem(SESSION_TOKEN_KEY, data.data.token);
+                  sessionStorage.setItem('wb.user', data.data.username);
+                  setSessionUser(data.data.username);
+                  setLoginPassword('');
+                  await fetchVerificationRecords();
+                }}
+              >
+                <input
+                  aria-label="用户名"
+                  value={loginName}
+                  onChange={(event) => setLoginName(event.target.value)}
+                  className="w-24 rounded-md bg-white px-2 py-1 text-xs text-slate-900"
+                />
+                <input
+                  aria-label="密码"
+                  type="password"
+                  value={loginPassword}
+                  onChange={(event) => setLoginPassword(event.target.value)}
+                  className="w-28 rounded-md bg-white px-2 py-1 text-xs text-slate-900"
+                />
+                <button
+                  type="submit"
+                  className="px-2 py-1 rounded-md bg-white text-xs font-bold text-slate-900"
+                >
+                  登录
+                </button>
+              </form>
+            )}
+            {loginError ? (
+              <span className="text-[11px] text-rose-200">{loginError}</span>
+            ) : null}
             <button
               onClick={handleQuickSaveRecordClick}
               className="flex items-center gap-1.5 px-3 py-1.5 bg-sky-500 hover:bg-sky-400 text-white rounded-md text-xs font-bold shadow-xs transition-colors"
@@ -1140,10 +1361,23 @@ export default function App() {
         </div>
 
         {/* Executive KPI / Verdict Ribbon */}
-        <div className="bg-blue-50 border-t border-blue-200 px-4 sm:px-6 py-2">
-          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2">
-              {isSingleSidePdf ? (
+        <div className="bg-white border-t border-slate-200 px-4 sm:px-6 py-2">
+          <div
+            role="status"
+            className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              {workspaceKind === 'demo' ? (
+                <>
+                  <span className="flex items-center gap-1 font-bold px-2 py-0.5 rounded bg-slate-800 text-white font-mono text-[11px]">
+                    <BookOpen className="w-3.5 h-3.5" />
+                    样例推演
+                  </span>
+                  <span className="text-slate-700 text-[11px]">
+                    当前差异来自内置示例保单的已知缺陷，用来熟悉排障流程。上传新旧平台 PDF 之后，这里才会给出本次比对的上线结论。
+                  </span>
+                </>
+              ) : workspaceKind === 'single' ? (
                 <>
                   <span className="flex items-center gap-1 font-bold px-2 py-0.5 rounded bg-sky-600 text-white font-mono text-[11px]">
                     <Clock className="w-3.5 h-3.5" />
@@ -1163,7 +1397,7 @@ export default function App() {
                     项）。
                   </span>
                 </>
-              ) : isReadyForProd ? (
+              ) : workspaceKind === 'pass' ? (
                 <>
                   <span className="flex items-center gap-1 font-bold px-2 py-0.5 rounded bg-emerald-600 text-white font-mono text-[11px] uppercase">
                     <CheckCircle2 className="w-3.5 h-3.5" />
@@ -1209,9 +1443,15 @@ export default function App() {
         </div>
 
         {/* Tab Navigation Bar */}
-        <div className="bg-white border-t border-blue-100 px-4 sm:px-6">
-          <nav className="max-w-7xl mx-auto flex space-x-1 sm:space-x-2 overflow-x-auto text-xs py-1.5">
+        <div className="bg-slate-50 border-t border-slate-200 px-4 sm:px-6">
+          <nav
+            aria-label="工作台步骤"
+            className="max-w-7xl mx-auto flex space-x-1 sm:space-x-2 overflow-x-auto text-xs py-1.5"
+          >
             <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'visual'}
               onClick={() => setActiveTab('visual')}
               className={`flex items-center gap-2 py-2 px-3 rounded-md font-medium transition-all ${
                 activeTab === 'visual'
@@ -1224,6 +1464,9 @@ export default function App() {
             </button>
 
             <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'reconciliation'}
               onClick={() => setActiveTab('reconciliation')}
               className={`flex items-center gap-2 py-2 px-3 rounded-md font-medium transition-all ${
                 activeTab === 'reconciliation'
@@ -1245,6 +1488,9 @@ export default function App() {
             </button>
 
             <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'diagnostics'}
               onClick={() => setActiveTab('diagnostics')}
               className={`flex items-center gap-2 py-2 px-3 rounded-md font-medium transition-all ${
                 activeTab === 'diagnostics'
@@ -1257,6 +1503,9 @@ export default function App() {
             </button>
 
             <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'batch'}
               onClick={() => setActiveTab('batch')}
               className={`flex items-center gap-2 py-2 px-3 rounded-md font-medium transition-all ${
                 activeTab === 'batch'
@@ -1265,10 +1514,13 @@ export default function App() {
               }`}
             >
               <BarChart2 className="w-4 h-4" />
-              <span>4. 批量多险种自动化回归</span>
+              <span>4. 多险种缺陷场景演练</span>
             </button>
 
             <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'methodology'}
               onClick={() => setActiveTab('methodology')}
               className={`flex items-center gap-2 py-2 px-3 rounded-md font-medium transition-all shrink-0 ${
                 activeTab === 'methodology'
@@ -1281,6 +1533,9 @@ export default function App() {
             </button>
 
             <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'records'}
               onClick={() => setActiveTab('records')}
               className={`flex items-center gap-2 py-2 px-3 rounded-md font-medium transition-all shrink-0 ${
                 activeTab === 'records'
@@ -1323,6 +1578,7 @@ export default function App() {
           onClearOldPdf={() => setOldPdf(null)}
           onClearNewPdf={() => setNewPdf(null)}
           onResetToDemo={handleResetToDemo}
+          samplePdfAvailable={samplePdfAvailable}
         />
 
         {activeTab === 'visual' &&
@@ -1336,6 +1592,8 @@ export default function App() {
               lineDiffs={threeWayResult.lineDiffs}
               selectedDiffId={selectedDiffId}
               visionConfigured={visionConfigured}
+              modelPlatformConfigured={modelPlatformConfigured}
+              modelPlatformModel={modelPlatformModel}
               visionProviders={visionProviders}
               ocrInProgress={ocrInProgress}
               ocrError={ocrError}
@@ -1411,7 +1669,7 @@ export default function App() {
           <div>
             <span className="text-blue-900 font-medium">保险核心承保系统与电子保单新旧打印平台割接工作台</span>
             <span className="mx-2 text-blue-300">•</span>
-            <span>矢量解析 + AI 视觉全页 OCR 双引擎保障逐页 100% 要素可识别对比</span>
+            <span>矢量文本与视觉识别互补；图片页完成识别后才进入要素比对</span>
           </div>
           <div className="font-mono text-[11px] text-blue-700">
             模板版本: {parsedData.control.template} | 诊断规则引擎 V4.0

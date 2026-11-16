@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { BatchTestCase } from '../types/contract';
+import { parseInsuranceXml } from '../utils/diffEngine';
 import {
   FileCheck,
   AlertTriangle,
@@ -136,12 +137,21 @@ export const BatchSimulator: React.FC = () => {
     setTestCases(INITIAL_BATCH_CASES);
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      setUploadStatus(`已成功加载自定义保单: ${file.name} (解析通过)`);
-      setTimeout(() => setUploadStatus(null), 4000);
+    e.target.value = '';
+    if (!file) return;
+    const text = await file.text();
+    if (!/<\s*(DATASET|LCCont|CONTROL)\b/i.test(text)) {
+      setUploadStatus(
+        `「${file.name}」不像承保 XML（未找到 DATASET / LCCont）。它不会进入本页场景，也不会进入三方比对。`
+      );
+      return;
     }
+    const parsed = parseInsuranceXml(text);
+    setUploadStatus(
+      `已识别「${file.name}」：保单号 ${parsed.lcCont.contNo}，险种 ${parsed.lcPol.riskName}。这只确认文件能被规则引擎读取。下方表格仍是预置演练，请回到「视觉双屏」做真实比对。`
+    );
   };
 
   const passCount = testCases.filter((c) => c.status === 'PASS').length;
@@ -149,16 +159,24 @@ export const BatchSimulator: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Top Banner and KPI */}
+      <div
+        role="note"
+        className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950"
+      >
+        <p className="font-bold">这是历史缺陷场景演练，不是正在执行的回归任务。</p>
+        <p className="mt-1 text-amber-900">
+          表格里的 6 份保单是预置的典型缺陷，用来向业务和厂商说明「补丁前 / 补丁后」的预期变化。它不读取当前工作台里的 XML 或 PDF，也不连接打印平台。真实比对请使用「视觉双屏」并保存验证记录。
+        </p>
+      </div>
       <div className="bg-white p-5 rounded-lg border border-blue-200 shadow-sm space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
               <BarChart3 className="w-5 h-5 text-blue-600" />
-              <span>全量承保保单多险种批量自动化回归测试平台</span>
+              <span>多险种缺陷场景演练</span>
             </h2>
             <p className="text-xs text-slate-500 mt-1">
-              通过真实承保中心保单样本库，模拟执行多险种、多交费期、多机构分公司的批量比对，验证模板修复补丁在各类保单下的有效性。
+              覆盖年金、终身寿、重疾、意外，以及银保、个险、互联网渠道上反复出现的保单号、交费期间和现金价值问题。
             </p>
           </div>
 
@@ -175,7 +193,7 @@ export const BatchSimulator: React.FC = () => {
                 ) : (
                   <Sparkles className="w-4 h-4" />
                 )}
-                <span>应用 SinglePersonMelon.vts 修复补丁并重跑</span>
+                <span>演练：查看补丁生效后的预期结果</span>
               </button>
             ) : (
               <button
@@ -183,13 +201,13 @@ export const BatchSimulator: React.FC = () => {
                 className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-xs font-medium transition-colors"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                <span>重置为补丁前状态 (复现缺陷)</span>
+                <span>回到补丁前的缺陷场景</span>
               </button>
             )}
 
             <label className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-md text-xs font-medium border border-blue-200 cursor-pointer transition-colors">
               <Upload className="w-3.5 h-3.5" />
-              <span>导入其他XML样本</span>
+              <span>试解析一份承保 XML</span>
               <input
                 type="file"
                 accept=".xml"
@@ -201,7 +219,7 @@ export const BatchSimulator: React.FC = () => {
         </div>
 
         {uploadStatus && (
-          <div className="px-3 py-2 bg-emerald-50 border border-emerald-200 rounded text-xs text-emerald-800 font-medium">
+          <div className="px-3 py-2 bg-slate-50 border border-slate-200 rounded text-xs text-slate-800">
             {uploadStatus}
           </div>
         )}
@@ -235,7 +253,7 @@ export const BatchSimulator: React.FC = () => {
                   : 'bg-rose-100 text-rose-800 border border-rose-300'
               }`}
             >
-              {passRate === 100 ? '通过验收·可上线' : '严禁上线·阻断缺陷'}
+              {passRate === 100 ? '演练通过' : '演练中仍有阻断'}
             </span>
           </div>
 
