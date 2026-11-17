@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   parseInsuranceXml,
   calculateDiffStats,
@@ -13,9 +13,11 @@ import {
 import { contractRecognizer } from './config/newContractRecognizer';
 import { recognizePdfPageLocally } from './utils/localOcr';
 import { apiJson } from './utils/api';
+import { resolvePolicyContractNo } from './utils/policyContractNo';
 import {
   ContractFieldDiff,
   DomesticVisionProviderInfo,
+  PageComparableElements,
   UploadedPdfDoc,
   VerificationMode,
   VerificationRecord,
@@ -125,6 +127,12 @@ export default function App() {
   const [aiAuditMap, setAiAuditMap] = useState<
     Record<number, AiPageAuditState>
   >({});
+  const [selectedExportIds, setSelectedExportIds] = useState<string[]>([]);
+
+  const oldPdfRef = useRef(oldPdf);
+  const newPdfRef = useRef(newPdf);
+  oldPdfRef.current = oldPdf;
+  newPdfRef.current = newPdf;
 
   const fetchVerificationRecords = async () => {
     setRecordsLoading(true);
@@ -843,19 +851,19 @@ export default function App() {
     }
   };
 
-  const handleRunAiPageAudit = async (pageNumber: number) => {
-    const oldEl = oldPdf?.pages.find((p) => p.pageNumber === pageNumber)?.elements;
-    const newEl = newPdf?.pages.find((p) => p.pageNumber === pageNumber)?.elements;
-    if (!oldEl || !newEl) return;
-
+  const runAiPageAuditWithElements = async (
+    pageNumber: number,
+    oldEl: PageComparableElements,
+    newEl: PageComparableElements
+  ) => {
     if (!modelPlatformConfigured && !visionConfigured) {
       const cmp = comparePageElements(pageNumber, oldEl, newEl, parsedData);
       const hasBlocker = cmp.diffs.some((d) => d.severity === 'blocker');
       const verdict: 'CONSISTENT' | 'MINOR_DIFF' | 'CRITICAL_DIFF' = hasBlocker
         ? 'CRITICAL_DIFF'
         : cmp.diffCount > 0
-        ? 'MINOR_DIFF'
-        : 'CONSISTENT';
+          ? 'MINOR_DIFF'
+          : 'CONSISTENT';
       setAiAuditMap((prev) => ({
         ...prev,
         [pageNumber]: {
@@ -875,11 +883,13 @@ export default function App() {
                       (d) =>
                         `[${d.category}] ${d.elementLabel}：旧版「${d.oldValue}」vs 新版「${d.newValue}」`
                     )
-                : [`已核对键值对 ${Math.max(oldEl.keyValues.length, newEl.keyValues.length)} 项、表格 ${Math.max(oldEl.tables.length, newEl.tables.length)} 张，未发现异常。`],
+                : [
+                    `已核对键值对 ${Math.max(oldEl.keyValues.length, newEl.keyValues.length)} 项、表格 ${Math.max(oldEl.tables.length, newEl.tables.length)} 张，未发现异常。`,
+                  ],
             templateFixSuggestion:
               cmp.diffs.length > 0
                 ? `核对新平台第 ${pageNumber} 页（${cmp.sectionName}）涉及差异字段的 XPath 取数、表格循环条件或字典转义配置。`
-                : '本页规则预审通过；如含电子印章/二维码，建议配置 AI 基座平台（GLM-5.3-Flash）进一步做语义复核。',
+                : '本页规则预审通过；如含电子印章/二维码，建议配置 AI 基座平台进一步做语义复核。',
             providerUsed: '本地规则预审引擎',
             modelUsed: 'Rule Audit (配置 AI 基座可升级深度语义分析)',
           },
@@ -943,7 +953,183 @@ export default function App() {
           error: err instanceof Error ? err.message : 'AI 语义核对失败',
         },
       }));
-      setOcrError(err instanceof Error ? err.message : 'AI 语义核对失败');
+    }
+  };
+
+  const handleRunAiPageAudit = async (pageNumber: number) => {
+    const oldEl = oldPdf?.pages.find((p) => p.pageNumber === pageNumber)?.elements;
+    const newEl = newPdf?.pages.find((p) => p.pageNumber === pageNumber)?.elements;
+    if (!oldEl || !newEl) return;
+    await runAiPageAuditWithElements(pageNumber, oldEl, newEl);
+  };
+
+  const handleOneClickVerify = async () => {
+    // Without AI 基座: keep local orchestration (全页识别 + 全页核对).
+    if (!modelPlatformConfigured) {
+      await handleBatchRecognizePending();
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      });
+      const latestOld = oldPdfRef.current;
+      const latestNew = newPdfRef.current;
+      const maxPages = Math.max(
+        latestOld?.pageCount ?? 0,
+        latestNew?.pageCount ?? 0,
+        0
+      );
+      if (maxPages === 0) return;
+      setOcrInProgress({
+        active: true,
+        current: 0,
+        total: maxPages,
+        label: '正在逐页语义核对',
+      });
+      try {
+        for (let page = 1; page <= maxPages; page += 1) {
+          const oldEl = latestOld?.pages.find((p) => p.pageNumber === page)
+            ?.elements;
+          const newEl = latestNew?.pages.find((p) => p.pageNumber === page)
+            ?.elements;
+          setOcrInProgress({
+            active: true,
+            current: page,
+            total: maxPages,
+            label: `正在语义核对第 ${page} 页`,
+          });
+          if (oldEl && newEl) {
+            await runAiPageAuditWithElements(page, oldEl, newEl);
+          }
+        }
+      } finally {
+        setOcrInProgress({ active: false, current: 0, total: 0, label: '' });
+      }
+      return;
+    }
+
+    // With AI 基座: 一键核对 → one_click 场景（每页识别+核对）。
+    const maxPages = Math.max(oldPdf?.pageCount ?? 0, newPdf?.pageCount ?? 0, 0);
+    if (maxPages === 0) return;
+
+    setOcrError(null);
+    setOcrInProgress({
+      active: true,
+      current: 0,
+      total: maxPages,
+      label: '一键核对：提交 AI 基座场景',
+    });
+
+    try {
+      const { renderPdfPageToBase64Image } = await import('./utils/pdfBrowser');
+      let workingOld = oldPdf;
+      let workingNew = newPdf;
+
+      for (let page = 1; page <= maxPages; page += 1) {
+        setOcrInProgress({
+          active: true,
+          current: page,
+          total: maxPages,
+          label: `一键核对第 ${page} 页`,
+        });
+
+        let oldImageBase64: string | undefined;
+        let newImageBase64: string | undefined;
+        let mimeType = 'image/jpeg';
+        if (workingOld && page <= workingOld.pageCount) {
+          const rendered = await renderPdfPageToBase64Image(
+            workingOld.arrayBuffer,
+            page
+          );
+          oldImageBase64 = rendered.base64;
+          mimeType = rendered.mimeType;
+        }
+        if (workingNew && page <= workingNew.pageCount) {
+          const rendered = await renderPdfPageToBase64Image(
+            workingNew.arrayBuffer,
+            page
+          );
+          newImageBase64 = rendered.base64;
+          mimeType = rendered.mimeType;
+        }
+        if (!oldImageBase64 && !newImageBase64) continue;
+
+        const oldEl = workingOld?.pages.find((p) => p.pageNumber === page)
+          ?.elements;
+        const newEl = workingNew?.pages.find((p) => p.pageNumber === page)
+          ?.elements;
+
+        const { response, data } = await apiJson<{
+          data?: {
+            oldResult?: VisionPageRecognitionResult;
+            newResult?: VisionPageRecognitionResult;
+            aiAudit?: AiPageAuditState['result'];
+            modelUsed?: string;
+            providerUsed?: string;
+          };
+          error?: { message?: string };
+        }>('/api/v1/pdf/one-click-page', {
+          method: 'POST',
+          headers: jsonHeaders(),
+          body: JSON.stringify({
+            pageNumber: page,
+            oldImageBase64,
+            newImageBase64,
+            mimeType,
+            sectionHint: oldEl?.sectionName || newEl?.sectionName || '',
+            oldElements: oldEl,
+            newElements: newEl,
+            engine: 'model_scene',
+            xmlSummary: {
+              contNo: parsedData.lcCont.contNo,
+              prtNo: parsedData.lcCont.prtNo,
+              appntName: parsedData.lcCont.appntName,
+              insuredName: parsedData.lcInsured.insuredName,
+              riskName: parsedData.lcPol.riskName,
+              amnt: parsedData.lcPol.amnt,
+              prem: parsedData.lcPol.prem,
+            },
+          }),
+        });
+
+        if (!response.ok || !data?.data) {
+          throw new Error(data?.error?.message || `第 ${page} 页一键核对失败`);
+        }
+
+        const payload = data.data;
+        if (payload.oldResult && workingOld) {
+          workingOld = applyVisionResultToDoc(
+            workingOld,
+            page,
+            payload.oldResult
+          );
+          setOldPdf(workingOld);
+        }
+        if (payload.newResult && workingNew) {
+          workingNew = applyVisionResultToDoc(
+            workingNew,
+            page,
+            payload.newResult
+          );
+          setNewPdf(workingNew);
+        }
+        if (payload.aiAudit) {
+          setAiAuditMap((prev) => ({
+            ...prev,
+            [page]: { loading: false, result: payload.aiAudit },
+          }));
+        }
+        if (payload.modelUsed) {
+          const tag = payload.providerUsed
+            ? `${payload.providerUsed} (${payload.modelUsed})`
+            : String(payload.modelUsed);
+          setUsedVisionModels((prev) =>
+            prev.includes(tag) ? prev : [...prev, tag]
+          );
+        }
+      }
+    } catch (err) {
+      setOcrError(err instanceof Error ? err.message : '一键核对失败');
+    } finally {
+      setOcrInProgress({ active: false, current: 0, total: 0, label: '' });
     }
   };
 
@@ -961,24 +1147,50 @@ export default function App() {
     setSelectedDiffId(null);
   };
 
-  const exportAuditReport = () => {
-    const reportText = generateAuditReport(parsedData, diffs, {
-      fileName: xmlFileName || '未命名合同',
-      illustrative: !hasUploadedPdf,
-      scopeNote: !hasUploadedPdf
-        ? '尚未上传 PDF，不能作为生产保单的上线结论'
-        : oldPdf && newPdf
-          ? '真实三方比对（承保 XML × 旧平台 PDF × 新平台 PDF）'
-          : '单边预核对，缺少对侧 PDF，不能作为上线结论',
+  const exportSelectedVerificationRecords = () => {
+    const selected = verificationRecords.filter((r) =>
+      selectedExportIds.includes(r.id)
+    );
+    if (selected.length === 0) return;
+
+    const blocks = selected.map((rec) => {
+      const lines = [
+        `# 电子保单对比验证归档记录 (${rec.id})`,
+        '',
+        `- **保单合同号**: ${rec.policyNo}`,
+        `- **验证时间**: ${new Date(rec.createdAt).toLocaleString('zh-CN')}`,
+        `- **印刷号**: ${rec.prtNo || '-'}`,
+        `- **险种名称**: ${rec.productName || '-'} | **投保人**: ${rec.applicantName || '-'}`,
+        `- **最终结论**: ${rec.verdict} | **审核人**: ${rec.reviewer}`,
+        `- **审核备注**: ${rec.notes || '无'}`,
+        '',
+        '## 核心字段快照',
+        '| 字段名 | XML 值 | 旧PDF值 | 新PDF值 | 比对结论 |',
+        '| --- | --- | --- | --- | --- |',
+        ...rec.checksSnapshot.map(
+          (c) =>
+            `| ${c.fieldLabel} | ${c.xmlValue || '-'} | ${c.oldPdfValue || '-'} | ${c.newPdfValue || '-'} | ${c.status} |`
+        ),
+        '',
+      ];
+      return lines.join('\n');
     });
-    const blob = new Blob([reportText], { type: 'text/markdown;charset=utf-8' });
+
+    const blob = new Blob([blocks.join('\n---\n\n')], {
+      type: 'text/markdown;charset=utf-8',
+    });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `新旧电子保单打印平台对比分析与定责报告_${parsedData.lcCont.contNo || '未命名'}.md`;
+    const stamp = new Date().toISOString().slice(0, 10);
+    link.download =
+      selected.length === 1
+        ? `验证记录_${selected[0].policyNo}_${selected[0].id}.md`
+        : `偏差清单批量导出_${selected.length}份_${stamp}.md`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   // Compute current verification record preview from active workspace state
@@ -1028,8 +1240,16 @@ export default function App() {
         ? 'PASS'
         : 'FAIL';
 
+    const policyNo = resolvePolicyContractNo({
+      xmlContNo: parsedData.lcCont.contNo,
+      xmlFileName,
+      oldPdf,
+      newPdf,
+      checks,
+    });
+
     return {
-      policyNo: parsedData.lcCont.contNo || '未知保单号',
+      policyNo,
       prtNo: parsedData.lcCont.prtNo || '',
       productName: parsedData.lcPol.riskName || '',
       applicantName: parsedData.lcCont.appntName || '',
@@ -1072,8 +1292,21 @@ export default function App() {
     setSavingRecord(true);
     setRecordsError(null);
     try {
+      const policyNo = resolvePolicyContractNo({
+        xmlContNo: parsedData.lcCont.contNo,
+        xmlFileName,
+        oldPdf,
+        newPdf,
+        checks: threeWayResult.checks,
+      });
+      if (!policyNo) {
+        throw new Error(
+          '未能解析保单合同号。请确认承保 XML 含 ContNo，或 PDF/文件名中含合同号。'
+        );
+      }
       const payload = {
         ...currentSnapshotPreview,
+        policyNo,
         verdict: input.verdict,
         reviewer: input.reviewer,
         notes: input.notes,
@@ -1167,7 +1400,7 @@ export default function App() {
   };
 
   const navItems = [
-    { id: 'visual' as const, label: '视觉双屏', count: diffs.length },
+    { id: 'visual' as const, label: '对比验证', count: diffs.length },
     {
       id: 'uploads' as const,
       label: '上传合同',
@@ -1180,6 +1413,15 @@ export default function App() {
     },
     { id: 'methodology' as const, label: '实施指南' },
   ];
+
+  const exportEnabled =
+    activeTab === 'reconciliation' && selectedExportIds.length > 0;
+  const exportTitle =
+    activeTab !== 'reconciliation'
+      ? '仅在「偏差清单」页可导出'
+      : selectedExportIds.length === 0
+        ? '请先勾选保单合同号'
+        : `导出已选 ${selectedExportIds.length} 份记录`;
 
   const collageCards = buildCollageCards({
     xmlFileName: xmlFileName || '尚未上传 XML',
@@ -1262,7 +1504,7 @@ export default function App() {
                       aiAuditMap={aiAuditMap}
                       onSelectDiff={(id) => setSelectedDiffId(id)}
                       onRecognizeSinglePage={handleRecognizeSinglePage}
-                      onBatchRecognizePending={handleBatchRecognizePending}
+                      onOneClickVerify={handleOneClickVerify}
                       onRunAiPageAudit={handleRunAiPageAudit}
                       onSaveVerificationRecord={handleQuickSaveRecordClick}
                     />
@@ -1311,6 +1553,8 @@ export default function App() {
                 onToggleSaveForm={setSaveRecordFormOpen}
                 currentSnapshotPreview={currentSnapshotPreview}
                 visionProviders={visionProviders}
+                selectedExportIds={selectedExportIds}
+                onChangeSelectedExportIds={setSelectedExportIds}
                 onCreateRecord={handleCreateVerificationRecord}
                 onUpdateRecord={handleUpdateVerificationRecord}
                 onDeleteRecord={handleDeleteVerificationRecord}
@@ -1330,8 +1574,10 @@ export default function App() {
 
         <DirectoryStickyCta
           onSaveRecord={handleQuickSaveRecordClick}
-          onExportReport={exportAuditReport}
+          onExportReport={exportSelectedVerificationRecords}
           diffCount={diffs.length}
+          exportEnabled={exportEnabled}
+          exportTitle={exportTitle}
         />
 
         <DirectoryFooter

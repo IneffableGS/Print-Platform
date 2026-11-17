@@ -134,7 +134,7 @@ export const UploadedContractsPanel: React.FC<UploadedContractsPanelProps> = ({
               <table className="wb-table">
                 <thead>
                   <tr>
-                    <th>保单号</th>
+                    <th>保单合同号</th>
                     <th>承保 XML</th>
                     <th>旧平台 PDF</th>
                     <th>新平台 PDF</th>
@@ -145,7 +145,7 @@ export const UploadedContractsPanel: React.FC<UploadedContractsPanelProps> = ({
                   {records.map((record) => (
                     <tr key={record.id}>
                       <td className="font-mono text-[12px] tabular-nums">
-                        {record.policyNo}
+                        {record.policyNo || '—'}
                       </td>
                       <td className="break-all">{record.xmlFileName || '—'}</td>
                       <td className="break-all">

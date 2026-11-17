@@ -177,7 +177,10 @@
 
 - 品牌锁区 `.wb-brand-lockup`：Logo `.wb-brand-logo` 高 52px，右侧 `.wb-display` 产品名「保险电子保单比对」，间距 16px。不放装饰图标。
 - 品牌下方不放严重度摘要句（「承保 XML × … 致命 / 严重 / 轻微」），也不放「当前差异」`DirectoryActionLink`。
-- 视图切换：`DirectoryFloatingPillNav`（视觉双屏 / 上传合同 / 偏差清单 / 实施指南）。
+- 视图切换：`DirectoryFloatingPillNav`（对比验证 / 上传合同 / 偏差清单 / 实施指南）。
+- 「一键核对」= 全页识别 + 全页语义核对；主按钮样式与「本页 AI 识别」相同（`.wb-btn-primary`）。
+- AI 基座三场景：`recognize`（本页 AI 识别）、`audit`（本页 AI 语义核对）、`one_click`（一键核对）。
+- 「导出清单」仅在偏差清单可用，且需多选至少一条保单合同号后才可导出。
 - 不展示「导入 / 切换 XML」快捷气泡，也不展示「视觉模型已配置」状态徽章。
 - 首屏可放 `DirectoryCollage`；XML 不默认载入，在数据源上传区操作。
 - 主 CTA 在 `DirectoryStickyCta`，不放宽屏顶栏按钮条。
@@ -358,6 +361,13 @@ PDF 页码翻页组（`.wb-seg` + 页码 `select`）与「本页 AI 识别」同
 改颜色、字号、间距、阴影、圆角或组件外观时，同步改本文件。
 
 ## Change Log
+
+### 2026-11-17 (nav / one-click verify / export)
+
+- 导航「视觉双屏」改名为「对比验证」。
+- 「一键核对」= 全页识别 + 全页语义核对；与「本页 AI 识别」同为 primary。
+- 上传合同表头改为「保单合同号」，保存时必须解析到非空合同号。
+- 「导出清单」仅偏差清单可点，支持多选批量导出。
 
 ### 2026-11-17 (ocr / ledger / type)
 

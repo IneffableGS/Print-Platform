@@ -61,7 +61,7 @@ interface PageElementsInspectorProps {
   ocrError: string | null;
   aiAudit?: AiPageAuditState;
   onRecognizeSinglePage: (pageNumber: number) => void;
-  onBatchRecognizePending: () => void;
+  onOneClickVerify: () => void;
   onRunAiPageAudit: (pageNumber: number) => void;
 }
 
@@ -174,7 +174,7 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
   ocrError,
   aiAudit,
   onRecognizeSinglePage,
-  onBatchRecognizePending,
+  onOneClickVerify,
   onRunAiPageAudit,
 }) => {
   const [activeGroup, setActiveGroup] = useState<
@@ -265,19 +265,19 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
           <button
             type="button"
             disabled={ocrInProgress.active || totalUploadedPages === 0}
-            onClick={onBatchRecognizePending}
-            className="wb-btn-secondary"
+            onClick={onOneClickVerify}
+            className="wb-btn-primary"
             title={
               totalUploadedPages === 0
                 ? '请先上传合同 PDF'
                 : modelPlatformConfigured
-                  ? `强制识别全部 ${totalUploadedPages} 页合同页（含矢量页），提交 AI 基座`
-                  : '强制识别全部合同页；未配置大模型时走本地 OCR'
+                  ? '调用 AI 基座「一键核对」场景：逐页识别并语义核对'
+                  : '未配置基座：先全页识别，再逐页语义核对'
             }
           >
             {ocrInProgress.active ? (
               <>
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-brand-600" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 <span>
                   {ocrInProgress.label}
                   {ocrInProgress.total > 0
@@ -287,11 +287,8 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
               </>
             ) : (
               <>
-                <Sparkles className="w-3.5 h-3.5 text-brand-600" />
-                <span>
-                  一键识别全部合同页
-                  {totalUploadedPages > 0 ? ` (${totalUploadedPages}页)` : ''}
-                </span>
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>一键核对</span>
               </>
             )}
           </button>
@@ -303,7 +300,7 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
             className="wb-btn-primary"
             title={
               modelPlatformConfigured
-                ? `本地渲成页图后交给 AI 基座（${modelPlatformModel}）识别，不上传 PDF 文件`
+                ? `调用 AI 基座「本页 AI 识别」场景（${modelPlatformModel}），页图本地渲染不上传 PDF`
                 : visionConfigured
                   ? '调用已配置的视觉大模型识别本页'
                   : '大模型未配置：本页将使用内置本地 OCR；配置 AI 基座后自动改走基座'
@@ -326,7 +323,7 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
               !dualMode
                 ? '需同时具备本页旧版与新版要素后才能语义核对'
                 : modelPlatformConfigured
-                  ? `把本页新旧识别结果交给 AI 基座（${modelPlatformModel}）核对`
+                  ? `调用 AI 基座「本页 AI 语义核对」场景（${modelPlatformModel}）`
                   : '大模型未配置：本页将走本地规则预审；配置 AI 基座后自动改走基座语义核对'
             }
           >

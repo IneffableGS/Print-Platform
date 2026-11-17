@@ -1,7 +1,14 @@
 from fastapi import APIRouter, Body
 from fastapi.responses import JSONResponse
 
-from app.services.vision import VisionServiceError, audit_page, recognize_batch, recognize_page, vision_health
+from app.services.vision import (
+    VisionServiceError,
+    audit_page,
+    one_click_verify_page,
+    recognize_batch,
+    recognize_page,
+    vision_health,
+)
 
 router = APIRouter(prefix="/pdf")
 
@@ -87,3 +94,48 @@ def compare_page(body: dict = Body(...)) -> JSONResponse:
     except VisionServiceError as exc:
         return _vision_error(exc)
     return JSONResponse(content={"data": {"aiAudit": audit}})
+
+
+@router.post("/one-click-page")
+def one_click_page(body: dict = Body(...)) -> JSONResponse:
+    """一键核对：单页识别（旧/新图）+ 语义核对，走 one_click 场景。"""
+    page_number = body.get("pageNumber")
+    old_image = body.get("oldImageBase64")
+    new_image = body.get("newImageBase64")
+    if not page_number:
+        return JSONResponse(
+            status_code=400,
+            content={
+                "error": {
+                    "code": "validation_error",
+                    "message": "缺少参数 pageNumber",
+                    "details": [],
+                }
+            },
+        )
+    if not old_image and not new_image:
+        return JSONResponse(
+            status_code=400,
+            content={
+                "error": {
+                    "code": "validation_error",
+                    "message": "缺少 oldImageBase64 或 newImageBase64",
+                    "details": [],
+                }
+            },
+        )
+    try:
+        payload = one_click_verify_page(
+            int(page_number),
+            str(old_image) if old_image else None,
+            str(new_image) if new_image else None,
+            body.get("mimeType"),
+            body.get("oldElements") if isinstance(body.get("oldElements"), dict) else None,
+            body.get("newElements") if isinstance(body.get("newElements"), dict) else None,
+            body.get("xmlSummary") if isinstance(body.get("xmlSummary"), dict) else None,
+            str(body.get("sectionHint") or ""),
+            str(body.get("engine") or "") or None,
+        )
+    except VisionServiceError as exc:
+        return _vision_error(exc)
+    return JSONResponse(content={"data": payload})

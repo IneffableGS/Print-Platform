@@ -143,7 +143,7 @@ interface RealPdfDualViewerProps {
   aiAuditMap: Record<number, AiPageAuditState>;
   onSelectDiff: (id: string) => void;
   onRecognizeSinglePage: (pageNumber: number) => void;
-  onBatchRecognizePending: () => void;
+  onOneClickVerify: () => void;
   onRunAiPageAudit: (pageNumber: number) => void;
   onSaveVerificationRecord?: () => void;
 }
@@ -165,7 +165,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
   aiAuditMap,
   onSelectDiff,
   onRecognizeSinglePage,
-  onBatchRecognizePending,
+  onOneClickVerify,
   onRunAiPageAudit,
   onSaveVerificationRecord,
 }) => {
@@ -426,7 +426,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                   <span className="w-2 h-2 rounded-full bg-brand-400 inline-block" />
                   图文混合·含印章待核验
                 </span>
-                <span className="inline-flex items-center gap-1.5" title="正文为纯图片/扫描页，点击该页的「立即识别」或「一键识别全部合同页」">
+                <span className="inline-flex items-center gap-1.5" title="正文为纯图片/扫描页，点击该页的「立即识别」或「一键核对」">
                   <span className="w-2 h-2 rounded-full bg-warning inline-block" />
                   纯图片页·待OCR
                 </span>
@@ -465,7 +465,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
               </div>
               <span className="wb-meta">
                 操作指引：
-                <strong className="text-warning">橙点页</strong>点「立即识别」或「一键识别全部合同页」；
+                <strong className="text-warning">橙点页</strong>点「立即识别」或「一键核对」；
                 <strong className="text-brand-700">蓝点页</strong>可选验印章；
                 <strong className="text-success">绿点页</strong>已就绪直接比对
               </span>
@@ -640,7 +640,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
             ocrError={ocrError}
             aiAudit={aiAuditMap[currentPage]}
             onRecognizeSinglePage={onRecognizeSinglePage}
-            onBatchRecognizePending={onBatchRecognizePending}
+            onOneClickVerify={onOneClickVerify}
             onRunAiPageAudit={onRunAiPageAudit}
           />
         </div>

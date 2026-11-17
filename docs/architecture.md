@@ -31,13 +31,24 @@ start.bat
 
 ## AI 基座
 
-视觉识别优先走私有化 AI 模型平台：`MODEL_BASE_URL`（须以 `/api/domain/call/` 结尾）、`MODEL_TOKEN_URL`、`MODEL_DOMAIN`、`MODEL_VERSION`、`MODEL_APP_ID`、`MODEL_CLIENT_KEY`、`MODEL_CLIENT_SEC`。
+对接瑞博士场景接口：先 `POST MODEL_TOKEN_URL`（`clientKey` / `clientSec` / `autoFlush: true`）取 token，再 `POST MODEL_BASE_URL/{domainCode}`（Header：`token`、`appId`）。
 
-- 识别：浏览器把 PDF 渲成页图后传 `pageImage`（可用 `MODEL_IMAGE_PARAM` 改名），不上传 PDF 文件。
-- 对比：只传结构化文本。
+共用：`MODEL_BASE_URL`（须以 `/api/domain/call/` 结尾）、`MODEL_TOKEN_URL`、`MODEL_APP_ID`、`MODEL_CLIENT_KEY`、`MODEL_CLIENT_SEC`。默认回落：`MODEL_DOMAIN`、`MODEL_VERSION`。
+
+三个工作台按钮对应三个场景（可分别覆盖 domain/version）：
+
+| 按钮 | 场景 task | 环境变量 | 接口 |
+|---|---|---|---|
+| 本页 AI 识别 | `recognize` | `MODEL_DOMAIN_RECOGNIZE` / `MODEL_VERSION_RECOGNIZE` | `POST /api/v1/pdf/recognize-page` |
+| 本页 AI 语义核对 | `audit` | `MODEL_DOMAIN_AUDIT` / `MODEL_VERSION_AUDIT` | `POST /api/v1/pdf/compare-page` |
+| 一键核对 | `one_click` | `MODEL_DOMAIN_ONE_CLICK` / `MODEL_VERSION_ONE_CLICK` | `POST /api/v1/pdf/one-click-page` |
+
+- 识别 / 一键核对：浏览器渲页图后传 `pageImage`（可用 `MODEL_IMAGE_PARAM` 改名），不上传 PDF 文件。
+- 语义核对：只传结构化文本（`articleContent`），不传图。
+- `promptParams` 的 key 必须与场景提示词里 `{paramname}` 一致；场景角色默认「用户」。
 - 失败直接返回错误，不回退外部大模型。
 
-未配置基座时，才使用公有云视觉密钥或浏览器内 OCR。
+未配置基座时，才使用公有云视觉密钥或浏览器内 OCR；一键核对退化为「全页识别 + 全页核对」本地编排。
 
 ## 本机测试
 

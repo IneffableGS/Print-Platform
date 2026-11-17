@@ -1,7 +1,13 @@
-"""Private AI model platform client.
+"""Private AI model platform client (瑞博士场景接口).
 
-Protocol: get a token, then POST /api/domain/call/{domainCode}.
-Secrets stay in environment variables and are stripped from errors.
+Protocol per handbook:
+1) POST getToken with clientKey / clientSec / autoFlush
+2) POST /api/domain/call/{domainCode} with token + appId headers
+
+Three workbench buttons map to three scenes:
+- recognize  → 本页 AI 识别
+- audit      → 本页 AI 语义核对
+- one_click  → 一键核对（全页识别 + 全页核对编排所用场景）
 """
 
 from __future__ import annotations
@@ -10,10 +16,24 @@ import json
 import os
 import urllib.error
 import urllib.request
-from typing import Any
+from typing import Any, Literal
+
+SceneTask = Literal["recognize", "audit", "one_click"]
 
 _TOKEN: str | None = None
 _CONTENT_LIMIT = 9999
+
+_TASK_ENV = {
+    "recognize": ("MODEL_DOMAIN_RECOGNIZE", "MODEL_VERSION_RECOGNIZE"),
+    "audit": ("MODEL_DOMAIN_AUDIT", "MODEL_VERSION_AUDIT"),
+    "one_click": ("MODEL_DOMAIN_ONE_CLICK", "MODEL_VERSION_ONE_CLICK"),
+}
+
+_TASK_LABEL = {
+    "recognize": "本页AI识别",
+    "audit": "本页AI语义核对",
+    "one_click": "一键核对",
+}
 
 
 class ModelSceneError(RuntimeError):
@@ -53,13 +73,29 @@ def platform_label() -> str:
     return model_name()
 
 
+def scene_config(task: SceneTask) -> dict[str, str]:
+    domain_key, version_key = _TASK_ENV[task]
+    domain = _env(domain_key) or _env("MODEL_DOMAIN")
+    version = _env(version_key) or _env("MODEL_VERSION")
+    return {
+        "task": task,
+        "label": _TASK_LABEL[task],
+        "domain": domain,
+        "version": version,
+        "domainEnv": domain_key if _env(domain_key) else "MODEL_DOMAIN",
+        "versionEnv": version_key if _env(version_key) else "MODEL_VERSION",
+    }
+
+
 def status() -> dict[str, Any]:
+    scenes = {task: scene_config(task) for task in ("recognize", "audit", "one_click")}
     return {
         "configured": configured(),
         "model": model_name(),
         "domain": _env("MODEL_DOMAIN"),
         "version": _env("MODEL_VERSION"),
         "name": "AI 基座平台",
+        "scenes": scenes,
     }
 
 
@@ -101,11 +137,11 @@ def _user_info(app_id: str) -> dict[str, Any]:
     return parsed
 
 
-def _call_url() -> str:
+def _call_url(domain: str) -> str:
     base = _env("MODEL_BASE_URL")
     if not base.endswith("/"):
         base += "/"
-    return base + _env("MODEL_DOMAIN").lstrip("/")
+    return base + domain.lstrip("/")
 
 
 def _post(url: str, body: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
@@ -140,7 +176,11 @@ def _fetch_token() -> str:
     global _TOKEN
     payload = _post(
         _env("MODEL_TOKEN_URL"),
-        {"clientKey": _env("MODEL_CLIENT_KEY"), "clientSec": _env("MODEL_CLIENT_SEC")},
+        {
+            "clientKey": _env("MODEL_CLIENT_KEY"),
+            "clientSec": _env("MODEL_CLIENT_SEC"),
+            "autoFlush": True,
+        },
         {},
     )
     token = payload.get("data", {}).get("token") if isinstance(payload.get("data"), dict) else None
@@ -156,7 +196,12 @@ def _ensure_token() -> str:
     return _fetch_token()
 
 
-def prompt_params(system_instruction: str, user_parts: list[dict[str, Any]]) -> list[dict[str, str]]:
+def prompt_params(
+    system_instruction: str,
+    user_parts: list[dict[str, Any]],
+    task: SceneTask = "recognize",
+) -> list[dict[str, str]]:
+    """Build promptParams; keys must match scene template {paramname}."""
     texts: list[str] = []
     images: list[str] = []
     for part in user_parts:
@@ -169,6 +214,7 @@ def prompt_params(system_instruction: str, user_parts: list[dict[str, Any]]) -> 
     article = "\n".join(piece for piece in [system_instruction, *texts] if piece).strip()
     title = next((line.strip() for line in article.splitlines() if line.strip()), "保险合同页面")
     params = [
+        {"key": "taskType", "value": task},
         {"key": "title", "value": title[:80]},
         {"key": "articleContent", "value": article[:_CONTENT_LIMIT]},
         {
@@ -176,22 +222,26 @@ def prompt_params(system_instruction: str, user_parts: list[dict[str, Any]]) -> 
             "value": _env("MODEL_CONTENT_LENGTH") or "200",
         },
     ]
-    image_key = os.environ.get("MODEL_IMAGE_PARAM", "pageImage")
-    if image_key:
+    # Audit scene is text-only; skip images unless explicitly allowed.
+    image_key = _env("MODEL_IMAGE_PARAM") or "pageImage"
+    if task != "audit" and image_key:
         for index, image in enumerate(images):
             key = image_key if index == 0 else f"{image_key}{index + 1}"
             params.append({"key": key, "value": image})
     return params
 
 
-def _invoke(token: str, params: list[dict[str, str]]) -> str:
+def _invoke(token: str, params: list[dict[str, str]], task: SceneTask) -> str:
     app_id = _env("MODEL_APP_ID")
-    domain = _env("MODEL_DOMAIN")
+    scene = scene_config(task)
+    domain = scene["domain"]
+    if not domain:
+        raise ModelSceneError(f"场景 {task} 未配置 domainCode")
     payload = _post(
-        _call_url(),
+        _call_url(domain),
         {
             "domainCode": domain,
-            "version": _env("MODEL_VERSION"),
+            "version": scene["version"] or "1.0",
             "promptParams": params,
             "userInfo": _user_info(app_id),
         },
@@ -208,23 +258,29 @@ def _invoke(token: str, params: list[dict[str, str]]) -> str:
     return content
 
 
-def complete(system_instruction: str, user_parts: list[dict[str, Any]]) -> str:
+def complete(
+    system_instruction: str,
+    user_parts: list[dict[str, Any]],
+    task: SceneTask = "recognize",
+) -> str:
     if not configured():
         raise ModelSceneError("私有化模型平台未配置")
-    params = prompt_params(system_instruction, user_parts)
+    if task not in _TASK_ENV:
+        raise ModelSceneError(f"未知场景任务：{task}")
+    params = prompt_params(system_instruction, user_parts, task)
     token = _ensure_token()
     try:
-        return _invoke(token, params)
+        return _invoke(token, params, task)
     except ModelSceneError as first:
         if first.http_status in {401, 403}:
             clear_token_cache()
-            return _invoke(_ensure_token(), params)
+            return _invoke(_ensure_token(), params, task)
         if not first.retryable:
             raise
         try:
-            return _invoke(_ensure_token(), params)
+            return _invoke(_ensure_token(), params, task)
         except ModelSceneError as second:
             if second.http_status in {401, 403}:
                 clear_token_cache()
-                return _invoke(_ensure_token(), params)
+                return _invoke(_ensure_token(), params, task)
             raise

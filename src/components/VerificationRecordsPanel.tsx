@@ -46,6 +46,8 @@ interface VerificationRecordsPanelProps {
     visionModelsUsed: string[];
   };
   visionProviders: DomesticVisionProviderInfo[];
+  selectedExportIds: string[];
+  onChangeSelectedExportIds: (ids: string[]) => void;
   onCreateRecord: (input: {
     verdict: VerificationVerdict;
     reviewer: string;
@@ -153,6 +155,8 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
   onToggleSaveForm,
   currentSnapshotPreview,
   visionProviders,
+  selectedExportIds,
+  onChangeSelectedExportIds,
   onCreateRecord,
   onUpdateRecord,
   onDeleteRecord,
@@ -272,7 +276,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
       `# 电子保单对比验证归档记录 (${rec.id})`,
       '',
       `- **验证时间**: ${new Date(rec.createdAt).toLocaleString('zh-CN')}`,
-      `- **保单号**: ${rec.policyNo} | **印刷号**: ${rec.prtNo || '-'}`,
+      `- **保单合同号**: ${rec.policyNo} | **印刷号**: ${rec.prtNo || '-'}`,
       `- **险种名称**: ${rec.productName || '-'} | **投保人**: ${rec.applicantName || '-'}`,
       `- **比对模式**: ${modeInfo.label}`,
       `- **最终结论**: ${rec.verdict} | **审核人**: ${rec.reviewer}`,
@@ -315,7 +319,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
               <span>偏差清单 · 已验证保单合同</span>
             </h2>
             <p className="wb-meta mt-3">
-              每份记录一行；点击行打开详情弹窗，可导出、更新结论或删除。
+              每份记录一行；勾选保单合同号后可批量导出；点击行打开详情。
             </p>
           </div>
 
@@ -376,7 +380,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 bg-surface-0 p-3 rounded-xl border border-border-subtle">
             <div>
-              <span className="text-ink-400 block text-[12px]">保单号 / 投保人</span>
+              <span className="text-ink-400 block text-[12px]">保单合同号 / 投保人</span>
               <span className="font-mono font-bold text-ink-900">
                 {currentSnapshotPreview.policyNo}
               </span>{' '}
@@ -511,7 +515,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="按保单号、文件名、审核人或备注检索..."
+            placeholder="按保单合同号、文件名、审核人或备注检索..."
             className="wb-input w-full pl-9 pr-3"
           />
         </div>
@@ -553,39 +557,86 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
         </div>
       ) : (
         <div className="rounded-md bg-surface-2 p-1 overflow-hidden">
-          <div className="px-3 py-2 wb-meta flex items-center justify-between text-ink-900">
+          <div className="px-3 py-2 wb-meta flex items-center justify-between gap-2 text-ink-900">
             <span>保单合同号 ({filteredRecords.length})</span>
-            <span>点击一行打开详情</span>
-          </div>
-          <div className="dir-list max-h-[480px] overflow-y-auto">
-            {filteredRecords.map((rec) => (
+            <div className="flex items-center gap-2">
               <button
                 type="button"
-                key={rec.id}
-                onClick={() => setSelectedId(rec.id)}
-                className="dir-list-row w-full items-center gap-3"
+                className="wb-btn-ghost h-8 px-2 text-[13px]"
+                onClick={() =>
+                  onChangeSelectedExportIds(filteredRecords.map((r) => r.id))
+                }
               >
-                <span className="dir-list-title wb-data truncate min-w-0 flex-1 text-left">
-                  {rec.policyNo}
-                </span>
-                {getVerdictBadge(rec.verdict)}
-                <span className="wb-data shrink-0 text-ink-600">
-                  一致{' '}
-                  <strong className="text-success">{rec.stats.matchedCount}</strong>
-                  {' · '}
-                  差异{' '}
-                  <strong className="text-danger">{rec.stats.diffCount}</strong>
-                </span>
-                <span className="wb-meta shrink-0 hidden sm:inline">
-                  {new Date(rec.createdAt).toLocaleString('zh-CN', {
-                    month: '2-digit',
-                    day: '2-digit',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
-                </span>
+                全选
               </button>
-            ))}
+              <button
+                type="button"
+                className="wb-btn-ghost h-8 px-2 text-[13px]"
+                onClick={() => onChangeSelectedExportIds([])}
+              >
+                清空
+              </button>
+              <span>已选 {selectedExportIds.length} · 点行开详情</span>
+            </div>
+          </div>
+          <div className="dir-list max-h-[480px] overflow-y-auto">
+            {filteredRecords.map((rec) => {
+              const checked = selectedExportIds.includes(rec.id);
+              return (
+                <div
+                  key={rec.id}
+                  className="dir-list-row w-full items-center gap-3"
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    aria-label={`选择保单合同号 ${rec.policyNo}`}
+                    className="h-4 w-4 shrink-0 accent-[var(--color-brand-600)]"
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        onChangeSelectedExportIds([
+                          ...selectedExportIds,
+                          rec.id,
+                        ]);
+                      } else {
+                        onChangeSelectedExportIds(
+                          selectedExportIds.filter((id) => id !== rec.id)
+                        );
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setSelectedId(rec.id)}
+                    className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                  >
+                    <span className="dir-list-title wb-data truncate min-w-0 flex-1">
+                      {rec.policyNo}
+                    </span>
+                    {getVerdictBadge(rec.verdict)}
+                    <span className="wb-data shrink-0 text-ink-600">
+                      一致{' '}
+                      <strong className="text-success">
+                        {rec.stats.matchedCount}
+                      </strong>
+                      {' · '}
+                      差异{' '}
+                      <strong className="text-danger">
+                        {rec.stats.diffCount}
+                      </strong>
+                    </span>
+                    <span className="wb-meta shrink-0 hidden sm:inline">
+                      {new Date(rec.createdAt).toLocaleString('zh-CN', {
+                        month: '2-digit',
+                        day: '2-digit',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                  </button>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

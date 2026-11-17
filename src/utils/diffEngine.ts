@@ -114,7 +114,7 @@ export function parseInsuranceXml(xml: string): ParsedXmlDataset {
       xmlDataSource: extractXmlTag(controlBlock, 'XmlDataSource') || 'hxlife',
     },
     lcCont: {
-      contNo: extractXmlTag(contBlock, 'ContNo') || '2026155082668088',
+      contNo: extractXmlTag(contBlock, 'ContNo') || '',
       prtNo: extractXmlTag(contBlock, 'PrtNo') || '10058682568252',
       cValiDate: extractXmlTag(contBlock, 'CValiDate') || '2026年09月18日零时',
       currency: extractXmlTag(contBlock, 'Currency') || '人民币（元）',

@@ -717,7 +717,15 @@ export const DirectoryStickyCta: React.FC<{
   onSaveRecord: () => void;
   onExportReport: () => void;
   diffCount: number;
-}> = ({ onSaveRecord, onExportReport, diffCount }) => {
+  exportEnabled?: boolean;
+  exportTitle?: string;
+}> = ({
+  onSaveRecord,
+  onExportReport,
+  diffCount,
+  exportEnabled = true,
+  exportTitle = '导出 Markdown 对比核对清单',
+}) => {
   const pillRef = useRef<HTMLDivElement | null>(null);
   const [offset, setOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
 
@@ -769,10 +777,17 @@ export const DirectoryStickyCta: React.FC<{
         <button
           type="button"
           onClick={onExportReport}
-          title="导出 Markdown 对比核对清单"
-          className="inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium text-ink-700 transition-colors hover:bg-surface-2 hover:text-ink-900"
+          disabled={!exportEnabled}
+          title={exportTitle}
+          className={`inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-colors ${
+            exportEnabled
+              ? 'text-ink-700 hover:bg-surface-2 hover:text-ink-900'
+              : 'cursor-not-allowed text-ink-600 opacity-45'
+          }`}
         >
-          <Download className="w-3.5 h-3.5 text-brand-600" />
+          <Download
+            className={`w-3.5 h-3.5 ${exportEnabled ? 'text-brand-600' : 'text-ink-600'}`}
+          />
           <span className="max-sm:hidden">导出清单</span>
         </button>
       </div>
