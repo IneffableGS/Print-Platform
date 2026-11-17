@@ -169,7 +169,7 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
   visionConfigured,
   modelPlatformConfigured,
   modelPlatformModel,
-  visionProviders,
+  visionProviders: _visionProviders,
   ocrInProgress,
   ocrError,
   aiAudit,
@@ -180,7 +180,6 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
   const [activeGroup, setActiveGroup] = useState<
     'overview' | 'kv' | 'tables' | 'visuals' | 'fulltext'
   >('overview');
-  const armedProviders = visionProviders.filter((p) => p.configured);
 
   // Compute global recognition coverage stats
   const allDocPages = [
@@ -224,19 +223,19 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
   return (
     <div className="space-y-4">
       {/* Recognition Coverage & AI/Local OCR Control Bar */}
-      <div className="bg-surface-0 rounded-xl p-3.5 border border-border-subtle shadow-sm flex flex-wrap items-center justify-between gap-3">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2 flex-wrap">
-            <Cpu className="w-4 h-4 text-brand-600" />
-            <span className="text-xs font-bold text-ink-900">
+      <div className="rounded-md bg-surface-2 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+        <div className="space-y-3 min-w-0">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <Cpu className="w-4 h-4 text-brand-600 shrink-0" />
+            <h3 className="wb-title">
               全合同文字可读率：{recognizedPagesCount} / {totalUploadedPages} 页可直接对比
-            </span>
+            </h3>
             {pendingPagesCount === 0 ? (
-              <span className="px-2 py-0.5 rounded-full bg-success text-white text-[10px] font-bold">
+              <span className="wb-badge wb-badge-success">
                 100% 页面文本已识别
               </span>
             ) : (
-              <span className="px-2 py-0.5 rounded-full bg-brand-50 text-brand-800 border border-brand-100 text-[10px] font-bold">
+              <span className="wb-badge wb-badge-brand">
                 {pendingPagesCount} 页纯图片待 OCR
                 {hybridPendingCount > 0
                   ? ` · ${hybridPendingCount} 页含印章待核验`
@@ -244,19 +243,19 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
               </span>
             )}
           </div>
-          <p className="text-[11px] text-ink-500">
+          <p className="wb-meta">
             第 {currentPage} 页归属章节：
             <strong className="text-ink-900 ml-1">
               {comparison.sectionName}
             </strong>
             {activeSingle?.pageCode && (
-              <span className="ml-2 font-mono text-brand-600">
+              <span className="ml-2 wb-data text-brand-700">
                 [{activeSingle.pageCode}]
               </span>
             )}
-            <span className="mx-2">•</span>
+            <span className="mx-2">·</span>
             本页可比要素数：
-            <strong className="text-success ml-1">
+            <strong className="text-success ml-1 tabular-nums">
               {comparison.comparableCount}
             </strong>
           </p>
@@ -265,15 +264,15 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
         <div className="flex items-center gap-2 flex-wrap">
           <button
             type="button"
-            disabled={ocrInProgress.active || pendingPagesCount === 0}
+            disabled={ocrInProgress.active || totalUploadedPages === 0}
             onClick={onBatchRecognizePending}
-            className="wb-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold disabled:opacity-60"
+            className="wb-btn-secondary"
             title={
-              pendingPagesCount === 0
-                ? '当前没有标记为待识别的纯图片页；可先点「本页 AI 识别」强制识别本页'
+              totalUploadedPages === 0
+                ? '请先上传合同 PDF'
                 : modelPlatformConfigured
-                  ? `将 ${pendingPagesCount} 页待识别图片交给 AI 基座`
-                  : '未配置大模型时，将使用本地 OCR 识别这些图片页'
+                  ? `强制识别全部 ${totalUploadedPages} 页合同页（含矢量页），提交 AI 基座`
+                  : '强制识别全部合同页；未配置大模型时走本地 OCR'
             }
           >
             {ocrInProgress.active ? (
@@ -290,8 +289,8 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
               <>
                 <Sparkles className="w-3.5 h-3.5 text-brand-600" />
                 <span>
-                  一键 AI 识别全部图片页
-                  {pendingPagesCount > 0 ? ` (${pendingPagesCount}页)` : ''}
+                  一键识别全部合同页
+                  {totalUploadedPages > 0 ? ` (${totalUploadedPages}页)` : ''}
                 </span>
               </>
             )}
@@ -301,7 +300,7 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
             type="button"
             disabled={ocrInProgress.active}
             onClick={() => onRecognizeSinglePage(currentPage)}
-            className="wb-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium disabled:opacity-50"
+            className="wb-btn-primary"
             title={
               modelPlatformConfigured
                 ? `本地渲成页图后交给 AI 基座（${modelPlatformModel}）识别，不上传 PDF 文件`
@@ -322,7 +321,7 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
             type="button"
             disabled={aiAudit?.loading || !dualMode}
             onClick={() => onRunAiPageAudit(currentPage)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-brand-600 hover:bg-brand-700 disabled:opacity-50 text-white text-xs font-bold transition-colors shadow-xs"
+            className="wb-btn-primary"
             title={
               !dualMode
                 ? '需同时具备本页旧版与新版要素后才能语义核对'
@@ -339,86 +338,6 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
             <span>本页 AI 语义核对</span>
           </button>
         </div>
-      </div>
-
-      {/* Domestic Multimodal Failover Chain + Built-in Local OCR Status Strip */}
-      <div className="bg-surface-0 rounded-xl border border-border-subtle px-3.5 py-2.5 text-xs space-y-2 shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="font-bold text-ink-900 flex items-center gap-1.5">
-            <Cpu className="w-3.5 h-3.5 text-brand-600" />
-            <span>
-              图片页视觉识别引擎：国产多模态大模型多级降级链路 + 内置本地 OCR 引擎
-            </span>
-          </div>
-          <span
-            className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold ${
-              modelPlatformConfigured || visionConfigured
-                ? 'bg-success-soft text-success border border-success-line'
-                : 'bg-brand-50 text-brand-800 border border-brand-100'
-            }`}
-          >
-            {modelPlatformConfigured
-              ? `识别/对比：AI 基座（${modelPlatformModel}）`
-              : visionConfigured
-                ? `已就绪 ${armedProviders.length} 级国产视觉大模型（优先AI识别）`
-                : '内置本地 OCR 引擎已就绪（免密钥可直接识别图片文字）'}
-          </span>
-        </div>
-
-        {visionProviders.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {visionProviders.map((p, idx) => (
-              <React.Fragment key={p.id}>
-                <div
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-mono ${
-                    p.configured
-                      ? 'bg-brand-50 border-brand-200 text-brand-900 font-bold'
-                      : 'bg-surface-2 border-border-subtle text-ink-500'
-                  }`}
-                  title={`${p.role} | 环境变量: ${p.envKey}`}
-                >
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full ${
-                      p.configured ? 'bg-success' : 'bg-surface-3'
-                    }`}
-                  />
-                  <span>
-                    T{p.tier}: {p.model}
-                  </span>
-                </div>
-                <span className="text-ink-400 text-[10px]">→</span>
-                {idx === visionProviders.length - 1 && (
-                  <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded border bg-brand-50 border-brand-200 text-brand-900 font-bold text-[10px] font-mono">
-                    <span className="w-1.5 h-1.5 rounded-full bg-brand-600" />
-                    <span>兜底: 本地 Tesseract 中文OCR</span>
-                  </div>
-                )}
-              </React.Fragment>
-            ))}
-          </div>
-        )}
-
-        {modelPlatformConfigured && (
-          <div className="text-[11px] text-ink-700 bg-success-soft border border-success-line rounded-lg px-2.5 py-1.5">
-            AI 基座平台（{modelPlatformModel}）已接入。识别：本地把 PDF
-            渲成页图后上传页图（不传 PDF 文件）；对比：把本页结构化要素以文本交给基座。
-            基座失败时直接报错，不会回退其他外部大模型。
-          </div>
-        )}
-
-        {!visionConfigured && !modelPlatformConfigured && (
-          <div className="text-[11px] text-ink-700 bg-brand-50 border border-brand-100 rounded-lg px-2.5 py-1.5">
-            上方「本页 AI 识别 / 一键 AI 识别 / 本页 AI 语义核对」按钮已可用。
-            当前尚未配置大模型：识别会走<strong>内置本地 OCR</strong>，语义核对会走<strong>本地规则预审</strong>。
-            接入 AI 基座后无需改界面，同一组按钮自动改走基座（
-            <code className="mx-0.5 font-mono bg-surface-0 px-1 rounded border border-border-subtle">MODEL_BASE_URL</code>
-            <code className="mx-0.5 font-mono bg-surface-0 px-1 rounded border border-border-subtle">MODEL_TOKEN_URL</code>
-            <code className="mx-0.5 font-mono bg-surface-0 px-1 rounded border border-border-subtle">MODEL_DOMAIN</code>
-            <code className="mx-0.5 font-mono bg-surface-0 px-1 rounded border border-border-subtle">MODEL_CLIENT_KEY</code>
-            <code className="mx-0.5 font-mono bg-surface-0 px-1 rounded border border-border-subtle">MODEL_CLIENT_SEC</code>
-            ，默认 GLM-5.3-Flash）。
-          </div>
-        )}
       </div>
 
       {ocrError && (

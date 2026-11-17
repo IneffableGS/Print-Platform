@@ -25,7 +25,6 @@ import {
   AlignLeft,
   CheckCircle2,
   XCircle,
-  Wrench,
   FileText,
   Layers,
   LayoutGrid,
@@ -143,7 +142,6 @@ interface RealPdfDualViewerProps {
   ocrError: string | null;
   aiAuditMap: Record<number, AiPageAuditState>;
   onSelectDiff: (id: string) => void;
-  onNavigateToFix: (id: string) => void;
   onRecognizeSinglePage: (pageNumber: number) => void;
   onBatchRecognizePending: () => void;
   onRunAiPageAudit: (pageNumber: number) => void;
@@ -166,7 +164,6 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
   ocrError,
   aiAuditMap,
   onSelectDiff,
-  onNavigateToFix,
   onRecognizeSinglePage,
   onBatchRecognizePending,
   onRunAiPageAudit,
@@ -257,18 +254,18 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Toolbar */}
-      <div className="wb-card p-3 sm:p-4 flex flex-wrap items-center justify-between gap-3">
+      {/* Toolbar — page controls share the same 36px control height as「本页 AI 识别」 */}
+      <div className="rounded-md bg-surface-2 p-3 sm:p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-xs text-ink-500 font-medium">
+          <span className="wb-meta whitespace-nowrap">
             PDF页码 (共 {maxPages} 页):
           </span>
-          <div className="wb-seg">
+          <div className="wb-seg h-9 items-stretch">
             <button
               type="button"
               onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
               disabled={currentPage === 1}
-              className="p-1.5 hover:bg-brand-50 disabled:opacity-30 rounded text-ink-700"
+              className="wb-chip h-full min-w-9 px-2"
               aria-label="上一页"
             >
               <ChevronLeft className="w-4 h-4" />
@@ -278,7 +275,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
               aria-label="选择PDF页码"
               value={currentPage}
               onChange={(e) => setCurrentPage(Number(e.target.value))}
-              className="bg-transparent text-ink-900 text-xs font-medium px-2 py-1 focus:outline-hidden cursor-pointer"
+              className="h-full min-w-[220px] max-w-[min(100%,420px)] bg-transparent text-ink-900 text-[15px] font-medium px-3 focus:outline-hidden cursor-pointer"
             >
               {allPageComparisons.map((cmp) => (
                 <option key={cmp.pageNumber} value={cmp.pageNumber}>
@@ -292,7 +289,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
               type="button"
               onClick={() => setCurrentPage((p) => Math.min(maxPages, p + 1))}
               disabled={currentPage === maxPages}
-              className="p-1.5 hover:bg-brand-50 disabled:opacity-30 rounded text-ink-700"
+              className="wb-chip h-full min-w-9 px-2"
               aria-label="下一页"
             >
               <ChevronRight className="w-4 h-4" />
@@ -302,7 +299,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
           <button
             type="button"
             onClick={() => setShowPageMap((s) => !s)}
-            className="wb-btn-secondary inline-flex items-center gap-1 px-2.5 py-1.5 text-xs"
+            className="wb-btn-secondary"
           >
             <LayoutGrid className="w-3.5 h-3.5 text-brand-600" />
             <span>{showPageMap ? '收起全部页码索引' : '展开全部页码索引'}</span>
@@ -310,11 +307,11 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
         </div>
 
         {/* Sub view switcher */}
-        <div className="wb-seg text-[13px]">
+        <div className="wb-seg h-9 items-stretch">
           <button
             type="button"
             onClick={() => setSubView('elements')}
-            className={`wb-chip h-7 ${subView === 'elements' ? 'wb-chip-active' : ''}`}
+            className={`wb-chip h-full ${subView === 'elements' ? 'wb-chip-active' : ''}`}
           >
             <Layers className="w-3.5 h-3.5" />
             <span>逐页要素识别与对比</span>
@@ -322,7 +319,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
           <button
             type="button"
             onClick={() => setSubView('canvas')}
-            className={`wb-chip h-7 ${subView === 'canvas' ? 'wb-chip-active' : ''}`}
+            className={`wb-chip h-full ${subView === 'canvas' ? 'wb-chip-active' : ''}`}
           >
             <Columns2 className="w-3.5 h-3.5" />
             <span>双屏画布对照</span>
@@ -330,7 +327,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
           <button
             type="button"
             onClick={() => setSubView('textDiff')}
-            className={`wb-chip h-7 ${subView === 'textDiff' ? 'wb-chip-active' : ''}`}
+            className={`wb-chip h-full ${subView === 'textDiff' ? 'wb-chip-active' : ''}`}
           >
             <AlignLeft className="w-3.5 h-3.5" />
             <span>文本行 Diff</span>
@@ -411,40 +408,42 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
         });
 
         return (
-          <div className="bg-surface-0 rounded-xl border border-border-subtle p-3 shadow-sm space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="font-bold text-ink-900">
-                全合同逐页章节索引与识别状态（点击页码定位对比；识别状态与差异角标独立显示）
-              </span>
-              <div className="flex flex-wrap items-center gap-3 text-[11px] text-ink-500">
-                <span className="inline-flex items-center gap-1" title="文本与表格已从PDF矢量层无损抽取，无需OCR，可直接对比">
+          <div className="rounded-md bg-surface-2 p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h3 className="wb-title">
+                全合同逐页章节索引与识别状态
+              </h3>
+              <div className="flex flex-wrap items-center gap-3 wb-meta">
+                <span className="inline-flex items-center gap-1.5" title="文本与表格已从PDF矢量层无损抽取，无需OCR，可直接对比">
                   <span className="w-2 h-2 rounded-full bg-success inline-block" />
                   矢量全文已解析
                 </span>
-                <span className="inline-flex items-center gap-1" title="图片/混合页已完成AI视觉或内置本地OCR识别并入库">
+                <span className="inline-flex items-center gap-1.5" title="图片/混合页已完成AI视觉或内置本地OCR识别并入库">
                   <span className="w-2 h-2 rounded-full bg-brand-600 inline-block" />
                   视觉/OCR已识别
                 </span>
-                <span className="inline-flex items-center gap-1" title="矢量文字已有，但含电子印章/二维码/签名图像，建议点击本页核验">
+                <span className="inline-flex items-center gap-1.5" title="矢量文字已有，但含电子印章/二维码/签名图像，建议点击本页核验">
                   <span className="w-2 h-2 rounded-full bg-brand-400 inline-block" />
                   图文混合·含印章待核验
                 </span>
-                <span className="inline-flex items-center gap-1" title="正文为纯图片/扫描页，点击该页的「立即识别」或「一键识别全部图片页」">
+                <span className="inline-flex items-center gap-1.5" title="正文为纯图片/扫描页，点击该页的「立即识别」或「一键识别全部合同页」">
                   <span className="w-2 h-2 rounded-full bg-warning inline-block" />
                   纯图片页·待OCR
                 </span>
-                <span className="inline-flex items-center gap-1" title="独立差异角标：表示双版在该页检出差异">
-                  <span className="px-1 rounded bg-danger text-white text-[9px] font-bold">
-                    N差
-                  </span>
+                <span className="inline-flex items-center gap-1.5" title="独立差异角标：表示双版在该页检出差异">
+                  <span className="wb-badge wb-badge-danger">N差</span>
                   含差异角标
                 </span>
               </div>
             </div>
 
+            <p className="wb-meta">
+              点击页码定位对比；识别状态与差异角标独立显示。
+            </p>
+
             {/* Filter & Action Guide Row */}
-            <div className="flex flex-wrap items-center justify-between gap-2 bg-brand-50 border border-brand-100 rounded-lg px-2.5 py-1.5 text-[11px]">
-              <div className="flex items-center gap-1.5 flex-wrap">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-brand-50 px-3 py-2">
+              <div className="wb-seg">
                 {[
                   { id: 'ALL' as const, label: `全部 (${counts.all})` },
                   { id: 'PENDING_OCR' as const, label: `纯图片待OCR (${counts.pendingOcr})` },
@@ -456,25 +455,23 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                     key={f.id}
                     type="button"
                     onClick={() => setPageFilter(f.id)}
-                    className={`px-2 py-0.5 rounded font-medium transition-colors ${
-                      pageFilter === f.id
-                        ? 'wb-chip-active font-bold'
-                        : 'bg-surface-0 text-ink-700 border border-border-subtle hover:bg-brand-50'
-                    }`}
+                    className={
+                      pageFilter === f.id ? 'wb-chip wb-chip-active' : 'wb-chip'
+                    }
                   >
                     {f.label}
                   </button>
                 ))}
               </div>
-              <span className="text-ink-500">
+              <span className="wb-meta">
                 操作指引：
-                <strong className="text-warning">橙点页</strong>点下方「立即识别」或「一键识别全部」；
+                <strong className="text-warning">橙点页</strong>点「立即识别」或「一键识别全部合同页」；
                 <strong className="text-brand-700">蓝点页</strong>可选验印章；
                 <strong className="text-success">绿点页</strong>已就绪直接比对
               </span>
             </div>
 
-            <div className="grid grid-cols-3 sm:grid-cols-6 md:grid-cols-8 lg:grid-cols-10 gap-1.5 max-h-48 overflow-y-auto pr-1">
+            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2 max-h-56 overflow-y-auto pr-1">
               {visibleEntries.map(({ cmp, statusGroup }) => {
                 const isActive = cmp.pageNumber === currentPage;
                 const dotColor =
@@ -779,179 +776,165 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
       )}
 
       {/* Three-Way Field Matrix Summary right below the viewer */}
-      <div className="bg-surface-0 rounded-xl border border-border-subtle shadow-sm overflow-hidden">
-        <div className="px-4 py-3 bg-brand-50 border-b border-border-subtle flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 flex-wrap">
-            <FileText className="w-4 h-4 text-brand-600" />
-            <h3 className="text-sm font-bold text-ink-900">
-              XML × 旧平台PDF × 新平台PDF 三方核心字段自动核对矩阵
-            </h3>
-            {oldPdf && newPdf ? (
-              <span className="wb-badge-brand px-2 py-0.5 text-[10px] font-bold">
-                三方全量对比中
-              </span>
-            ) : (
-              <span className="wb-badge-brand px-2 py-0.5 text-[10px] font-bold border border-brand-200">
-                {newPdf
-                  ? '单边预核对 (新PDF × XML，旧PDF未上传)'
-                  : '单边预核对 (旧PDF × XML，新PDF未上传)'}
-              </span>
-            )}
-          </div>
-          <div className="flex items-center gap-3 text-xs text-ink-500">
-            <span>
-              共核对 <strong className="text-brand-900">{checks.length}</strong> 项核心字段 ·{' '}
+      <section className="mt-8 space-y-4" aria-label="三方核心字段自动核对矩阵">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 flex-wrap min-w-0">
+              <FileText className="w-4 h-4 text-brand-600 shrink-0" />
+              <h3 className="wb-title">
+                XML × 旧平台PDF × 新平台PDF 三方核心字段自动核对矩阵
+              </h3>
               {oldPdf && newPdf ? (
-                <>
-                  检出 <strong className="text-danger">{diffs.length}</strong> 项差异
-                </>
+                <span className="wb-badge wb-badge-brand">三方全量对比中</span>
               ) : (
-                <>
-                  与XML不一致{' '}
-                  <strong className="text-danger">
-                    {
-                      checks.filter(
-                        (c) =>
-                          c.status === 'NEW_PLATFORM_ERR' ||
-                          c.status === 'OLD_PLATFORM_DIFF' ||
-                          c.status === 'BOTH_DIFF'
-                      ).length
-                    }
-                  </strong>{' '}
-                  项
-                </>
+                <span className="wb-badge wb-badge-brand">
+                  {newPdf
+                    ? '单边预核对（新PDF × XML）'
+                    : '单边预核对（旧PDF × XML）'}
+                </span>
               )}
-            </span>
-            {onSaveVerificationRecord && (
-              <button
-                type="button"
-                onClick={onSaveVerificationRecord}
-                className="wb-btn-primary inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold"
-              >
-                <BookmarkCheck className="w-3.5 h-3.5" />
-                <span>保存为验证记录</span>
-              </button>
-            )}
+            </div>
+            <div className="flex items-center gap-3 wb-meta">
+              <span>
+                共核对{' '}
+                <strong className="font-mono tabular-nums text-brand-900">
+                  {checks.length}
+                </strong>{' '}
+                项 ·{' '}
+                {oldPdf && newPdf ? (
+                  <>
+                    差异{' '}
+                    <strong className="font-mono tabular-nums text-danger">
+                      {diffs.length}
+                    </strong>
+                  </>
+                ) : (
+                  <>
+                    与 XML 不一致{' '}
+                    <strong className="font-mono tabular-nums text-danger">
+                      {
+                        checks.filter(
+                          (c) =>
+                            c.status === 'NEW_PLATFORM_ERR' ||
+                            c.status === 'OLD_PLATFORM_DIFF' ||
+                            c.status === 'BOTH_DIFF'
+                        ).length
+                      }
+                    </strong>
+                  </>
+                )}
+              </span>
+              {onSaveVerificationRecord && (
+                <button
+                  type="button"
+                  onClick={onSaveVerificationRecord}
+                  className="wb-btn-primary"
+                >
+                  <BookmarkCheck className="w-3.5 h-3.5" />
+                  <span>保存为验证记录</span>
+                </button>
+              )}
+            </div>
           </div>
-        </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs border-collapse">
-            <thead>
-              <tr className="bg-brand-50 text-ink-900 text-[11px] border-b border-border-strong">
-                <th className="py-2 px-3 font-bold">核对字段</th>
-                <th className="py-2 px-3 font-bold">承保中心 XML 真实值</th>
-                <th className="py-2 px-3 font-bold text-success bg-success-soft">
-                  旧平台 PDF 抽取值
-                </th>
-                <th className="py-2 px-3 font-bold text-danger bg-danger-soft">
-                  新平台 PDF 抽取值
-                </th>
-                <th className="py-2 px-3">比对结论</th>
-                <th className="py-2 px-3 w-24 text-center">定位修复</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border-subtle">
-              {checks.map((chk) => {
-                const matchedDiff = diffs.find((d) => d.fieldKey === chk.fieldKey);
-                const isErr =
-                  chk.status === 'NEW_PLATFORM_ERR' ||
-                  chk.status === 'BOTH_DIFF' ||
-                  chk.status === 'OLD_PLATFORM_DIFF';
+          <div className="wb-matrix-wrap">
+            <table className="wb-matrix">
+              <thead>
+                <tr>
+                  <th>核对字段</th>
+                  <th>承保中心 XML 真实值</th>
+                  <th className="wb-matrix-col-old">旧平台 PDF 抽取值</th>
+                  <th className="wb-matrix-col-new">新平台 PDF 抽取值</th>
+                  <th>比对结论</th>
+                </tr>
+              </thead>
+              <tbody>
+                {checks.map((chk) => {
+                  const isErr =
+                    chk.status === 'NEW_PLATFORM_ERR' ||
+                    chk.status === 'BOTH_DIFF' ||
+                    chk.status === 'OLD_PLATFORM_DIFF';
 
-                return (
-                  <tr
-                    key={chk.id}
-                    className={isErr ? 'bg-danger-soft' : 'hover:bg-brand-50/40'}
-                  >
-                    <td className="py-2.5 px-3">
-                      <div className="font-bold text-ink-900">{chk.fieldLabel}</div>
-                      <div className="font-mono text-[10px] text-ink-400">
-                        {chk.xmlXPath}
-                      </div>
-                    </td>
-                    <td className="py-2.5 px-3 font-mono text-ink-800 break-all max-w-[200px]">
-                      {chk.xmlValue || '(空)'}
-                    </td>
-                    <td className="py-2.5 px-3 font-mono text-success bg-success-soft break-all max-w-[200px]">
-                      {oldPdf ? (
-                        chk.oldPdfValue || (
-                          <span className="italic text-ink-400">[未检出]</span>
-                        )
-                      ) : (
-                        <span className="text-ink-400">未上传旧PDF</span>
-                      )}
-                    </td>
-                    <td className="py-2.5 px-3 font-mono text-danger bg-danger-soft break-all max-w-[200px]">
-                      {newPdf ? (
-                        chk.newPdfValue || (
-                          <span className="italic text-danger">[未检出]</span>
-                        )
-                      ) : (
-                        <span className="text-ink-400">未上传新PDF</span>
-                      )}
-                    </td>
-                    <td className="py-2.5 px-3">
-                      {chk.status === 'MATCH' ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-success-soft text-success text-[10px] font-bold">
-                          <CheckCircle2 className="w-3 h-3" />
-                          三方一致
-                        </span>
-                      ) : chk.status === 'OLD_MATCH_XML_ONLY' ? (
-                        <span className="wb-badge-brand inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold">
-                          <CheckCircle2 className="w-3 h-3" />
-                          旧PDF与XML一致 (待传新PDF)
-                        </span>
-                      ) : chk.status === 'NEW_MATCH_XML_ONLY' ? (
-                        <span className="wb-badge-brand inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold">
-                          <CheckCircle2 className="w-3 h-3" />
-                          新PDF与XML一致 (待传旧PDF)
-                        </span>
-                      ) : chk.status === 'NEW_PLATFORM_ERR' ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-danger-soft text-danger text-[10px] font-bold">
-                          <XCircle className="w-3 h-3" />
-                          {oldPdf ? '新平台错误' : '新PDF与XML不符'}
-                        </span>
-                      ) : chk.status === 'OLD_PLATFORM_DIFF' ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-warning-soft text-warning text-[10px] font-bold">
-                          <AlertTriangle className="w-3 h-3" />
-                          {newPdf ? '字典/格式差异' : '旧PDF与XML不符 (待传新PDF)'}
-                        </span>
-                      ) : chk.status === 'XML_ONLY' ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-surface-2 text-ink-700 border border-border-subtle text-[10px] font-bold">
-                          仅加载XML
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-danger-soft text-danger text-[10px] font-bold">
-                          <AlertTriangle className="w-3 h-3" />
-                          双向均不符
-                        </span>
-                      )}
-                      <div className="text-[11px] text-ink-500 mt-0.5">
-                        {chk.note}
-                      </div>
-                    </td>
-                    <td className="py-2.5 px-3 text-center">
-                      {matchedDiff ? (
-                        <button
-                          type="button"
-                          onClick={() => onNavigateToFix(matchedDiff.id)}
-                          className="wb-btn-secondary inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium"
-                        >
-                          <Wrench className="w-3 h-3" />
-                          <span>修复</span>
-                        </button>
-                      ) : (
-                        <span className="text-[11px] text-ink-400">—</span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </div>
+                  return (
+                    <tr
+                      key={chk.id}
+                      className={isErr ? 'is-mismatch' : undefined}
+                    >
+                      <td>
+                        <div className="wb-matrix-field">{chk.fieldLabel}</div>
+                        <div className="wb-matrix-xpath">{chk.xmlXPath}</div>
+                      </td>
+                      <td>
+                        <div className="wb-matrix-value text-ink-800">
+                          {chk.xmlValue || '(空)'}
+                        </div>
+                      </td>
+                      <td>
+                        <div className="wb-matrix-value text-success">
+                          {oldPdf ? (
+                            chk.oldPdfValue || (
+                              <span className="italic text-ink-600">[未检出]</span>
+                            )
+                          ) : (
+                            <span className="text-ink-600">未上传旧PDF</span>
+                          )}
+                        </div>
+                      </td>
+                      <td>
+                        <div className="wb-matrix-value text-danger">
+                          {newPdf ? (
+                            chk.newPdfValue || (
+                              <span className="italic text-danger">[未检出]</span>
+                            )
+                          ) : (
+                            <span className="text-ink-600">未上传新PDF</span>
+                          )}
+                        </div>
+                      </td>
+                      <td>
+                        {chk.status === 'MATCH' ? (
+                          <span className="wb-badge wb-badge-success">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            三方一致
+                          </span>
+                        ) : chk.status === 'OLD_MATCH_XML_ONLY' ? (
+                          <span className="wb-badge wb-badge-brand">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            旧PDF与XML一致
+                          </span>
+                        ) : chk.status === 'NEW_MATCH_XML_ONLY' ? (
+                          <span className="wb-badge wb-badge-brand">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            新PDF与XML一致
+                          </span>
+                        ) : chk.status === 'NEW_PLATFORM_ERR' ? (
+                          <span className="wb-badge wb-badge-danger">
+                            <XCircle className="w-3.5 h-3.5" />
+                            {oldPdf ? '新平台错误' : '新PDF与XML不符'}
+                          </span>
+                        ) : chk.status === 'OLD_PLATFORM_DIFF' ? (
+                          <span className="wb-badge wb-badge-warning">
+                            <AlertTriangle className="w-3.5 h-3.5" />
+                            {newPdf ? '字典/格式差异' : '旧PDF与XML不符'}
+                          </span>
+                        ) : chk.status === 'XML_ONLY' ? (
+                          <span className="wb-badge">仅加载XML</span>
+                        ) : (
+                          <span className="wb-badge wb-badge-danger">
+                            <AlertTriangle className="w-3.5 h-3.5" />
+                            双向均不符
+                          </span>
+                        )}
+                        {chk.note ? (
+                          <div className="wb-matrix-note">{chk.note}</div>
+                        ) : null}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+      </section>
     </div>
   );
 };

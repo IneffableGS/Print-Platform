@@ -109,31 +109,32 @@
 
 ## Typography
 
-字体在 `index.html` 引入。
+字体在 `index.html` 引入。Token 在 `src/index.css` 的 `@theme`。
 
-| 角色 | 字体 |
-|---|---|
-| UI | `Public Sans`, `Noto Sans SC`, system-ui |
-| 等宽 | `Geist Mono`, `JetBrains Mono`, ui-monospace |
+| 角色 | 字体栈 | 类名 |
+|---|---|---|
+| 展示 / 模块标题（衬线） | `Noto Serif SC`, Songti SC | `.wb-display` / `.wb-title` |
+| UI / 正文（无衬线） | `Public Sans`, `Noto Sans SC` | `.wb-body` / `.wb-meta` / 默认 |
+| 等宽数据 | `Geist Mono`, `JetBrains Mono` | `.wb-data` / `.wb-matrix-value` |
 
-中文走 Noto Sans SC。Public Sans 不覆盖汉字。
+中文正文走 Noto Sans SC；标题走 Noto Serif SC。不要把衬线铺到按钮、表格正文和导航。
 
 | 角色 | 大小 | 字重 | 行高 | 用途 |
 |---|---|---|---|---|
-| 页面标题 | 15px | 500 | 22.5px | 顶栏产品名、区块标题 |
-| 说明 | 15px | 500 | 22.5px | 顶栏状态句、指南导语 |
-| 控件 | 14px | 500 | 21px | 按钮、导航、输入 |
-| 正文 | 14–15px | 500 | 1.5 | 面板正文 |
-| 元信息 | 12–13px | 500 | 18–20px | 文件名、徽章、表头 |
-| 数据 | 12px | 500 | — | 保单号、XPath、计数，必须 `font-mono` 且 `tabular-nums` |
+| 展示标题 `.wb-display` | 24px | 600 | 1.35 | 系统产品名 |
+| 模块标题 `.wb-title` | 18px | 600 | 1.4 | 数据源上传、验证对比、矩阵标题 |
+| 正文 `.wb-body` | 16px | 500 | 1.55 | 说明句、面板正文 |
+| 控件 | 15px | 500 | — | 按钮、输入、分段 |
+| 元信息 `.wb-meta` | 13px | 500 | 1.45 | 辅助说明、表头 |
+| 数据 `.wb-data` | 13px | 500 | — | 保单号、XPath、计数，必须等宽 + `tabular-nums` |
 
 规则：
 
-- 字重只用 400、500、600。界面默认 500，和参考站一致。不要用 800 做标题。
-- 字距保持 `normal`。不要低于 `-0.04em`。
+- 字重只用 400、500、600。展示标题可用 600，不要用 800。
+- 字距保持 `normal`；展示标题可 `0.01em`。
 - 等宽只用于编号、XPath、代码、计数。
-- 表格和 PDF 叠层里可以把元信息降到 12px。不要新写 `text-[9px]` 或 `text-[10px]`。
-- 标题和它下面的说明之间是 12px（`mt-3`）。说明块和导航之间是 16px。
+- 不要新写 `text-[9px]` / `text-[10px]` / `text-[11px]`。最小可读字号 13px（数据/元信息）。
+- 标题与说明间距 12px；区块间距 32–48px。
 
 ## Spacing System
 
@@ -155,40 +156,44 @@
 
 | 项 | 值 |
 |---|---|
-| 内容最大宽度 | `80rem`（`max-w-7xl`） |
-| 顶栏 | `sticky top-0`，底色 `surface-1`，底部分割 `1px border-strong` |
-| 步骤导航 | 横向文字项，超出时横向滚动，不换行挤爆 |
-| 上传区 | `md` 起 3 列，以下 1 列 |
-| 双屏 PDF | 保持现有并排和横向滚动，不为了留白改画布尺寸 |
+| 内容最大宽度 | `1120px`（`max-w-[1120px]` 居中流） |
+| 氛围 | `DirectoryEdgeScrims` 上下边缘模糊 |
+| 顶导航 | 居中悬浮胶囊 `DirectoryFloatingPillNav`，不是宽屏后台顶栏 |
+| 左侧筛选 | 不使用 |
+| 内容容器 | `.dir-tray`（浅井）包 `.dir-sheet`（抬起白纸），禁止卡片套卡片 |
+| 数据源 / 对比区 | 各自独立 `.wb-title`，区块间距 48px（`space-y-12`），sheet 内边距 20–28px；上传 `lg` 起 3 列 |
+| 底部动作 | `DirectoryStickyCta` 磁吸胶囊：保存验证记录 / 导出清单 |
+| 页脚 | `DirectoryFooter`：顶部分割线 +「XML × 旧平台 × 新平台三方核对 · 模板 … · 时钟 CST」 |
 
-断点沿用 Tailwind：`sm` 640、`md` 768、`lg` 1024。`lg` 以下双屏改为上下堆叠的逻辑保持组件里已有的实现，不要改数据流。
+断点沿用 Tailwind：`sm` 640、`md` 768、`lg` 1024。双屏 PDF 在内容柱内横向滚动，画布尺寸契约不变。
 
-工作台不使用参考站的 540px 居中栏。那个宽度装不下双 PDF。
+禁止新增宽屏 sticky 后台顶栏。
 
 ## Component Design
 
-类名都在 `src/index.css`。新界面优先用这些类，不要再写一套颜色。
+类名都在 `src/index.css`。布局与交互原语在 `src/components/DirectoryPrimitives.tsx`。新界面优先用 `.dir-*` / `.wb-*`，不要再写一套颜色。
 
-### 顶栏
+### 壳层
 
-- 左侧：32px 圆角 6px 的蓝底 `RUI` 标记，旁边 15px 产品名，下面 15px 说明。
-- 右侧：状态徽章、一个主按钮（保存验证记录）、其余为 ghost 或 secondary。无登录控件。导出按钮文案是「导出偏差清单」。
-- 顶栏不要产品说明副标题，也不要样例/单边/上线状态长句。严重度计数放在右侧，12px 等宽。
-- 「三方数据源」上传区只在「视觉双屏」步骤显示。
+- 品牌锁区 `.wb-brand-lockup`：Logo `.wb-brand-logo` 高 52px，右侧 `.wb-display` 产品名「保险电子保单比对」，间距 16px。不放装饰图标。
+- 品牌下方不放严重度摘要句（「承保 XML × … 致命 / 严重 / 轻微」），也不放「当前差异」`DirectoryActionLink`。
+- 视图切换：`DirectoryFloatingPillNav`（视觉双屏 / 上传合同 / 偏差清单 / 实施指南）。
+- 不展示「导入 / 切换 XML」快捷气泡，也不展示「视觉模型已配置」状态徽章。
+- 首屏可放 `DirectoryCollage`；XML 不默认载入，在数据源上传区操作。
+- 主 CTA 在 `DirectoryStickyCta`，不放宽屏顶栏按钮条。
+- 页脚必须清晰可读：三方核对说明、模板链接、实时 CST 时钟。
+- 「全合同文字可读率」「全合同逐页章节索引」标题用 `.wb-title`，与三方核对矩阵同级；章节索引宽屏一行 8 页（`lg:grid-cols-8`）。
+- 「偏差清单」列表每条单行；详情用 `z-50` 遮罩弹窗，不在列表下方展开。
 
-### 步骤导航 `.wb-nav`
+### 托盘与纸面
 
-高 32px，左右 12px，圆角 6px，14px / 500。当前可见步骤：视觉双屏、上传合同、偏差清单、实施指南。
-
-- 默认字色 `ink-600`，无底。
-- 悬停字色变为 `ink-900`。
-- 当前项加 `.wb-nav-active`：字色 `ink-900`，前面的 `.wb-nav-dot` 变成 6px `brand-600`。
-- 计数用 `.wb-count`。当前项的计数变成品牌蓝。
-- 可见标签可以短。完整步骤名放在 `title`，不能删掉。
+- `.dir-tray`：浅底圆角 8px，内边距 10px。
+- `.dir-sheet`：白底、发丝阴影、圆角 4px。业务内容放在 sheet 上。
+- 不要在 `.wb-card` 里再套 `.wb-card` / `.dir-sheet`。
 
 ### 按钮
 
-高 32px，圆角 8px，14px / 500，左右 12px。
+高 36px，圆角 8px，14px / 500，左右 12px。
 
 | 类 | 外观 |
 |---|---|
@@ -198,6 +203,8 @@
 | `.wb-btn-danger` | 仅用于不可恢复的删除 |
 
 一个区域只有一个 primary。禁用是 `opacity: 0.45`，并 `cursor: not-allowed`。
+
+PDF 页码翻页组（`.wb-seg` + 页码 `select`）与「本页 AI 识别」同高 36px，不要再缩成矮控件。
 
 ### 输入 `.wb-input`
 
@@ -225,7 +232,23 @@
 
 ### 表格 `.wb-table`
 
-表头 12px / `ink-600`，无底色，底部分割线 `border-strong`。单元格 14px / `ink-900`，上下 10px、左右 12px。行悬停 `surface-2`。严重级别用语义字色和徽章，不只靠颜色，保留文字。
+表头 13px / `ink-700`，底部分割线 `border-strong`。单元格 15px / `ink-900`，内边距 12–14px。行悬停 `surface-2`。严重级别用语义字色和徽章，不只靠颜色，保留文字。
+
+### 三方核对矩阵 `.wb-matrix`
+
+用于「XML × 旧平台 PDF × 新平台 PDF」字段矩阵。外层 `.wb-matrix-wrap`。列仅为：核对字段、承保中心 XML、旧平台 PDF、新平台 PDF、比对结论。不设「定位修复」列。
+
+| 区域 | 样式 |
+|---|---|
+| 表头 | `brand-100` 底、`brand-900` 字；旧列偏 success 软底，新列偏 danger 软底 |
+| 奇数行 | 白底 `surface-0` |
+| 偶数行 | 极浅蓝 `brand-50` |
+| 悬停 | `brand-100` |
+| 不匹配行 | 左侧 3px `danger` 内描边（`.is-mismatch`），不整行深红底 |
+| 状态 | 只用 `.wb-badge` / `.wb-badge-*`，字号 ≥13px，不与行底色抢对比 |
+| 字段名 | `.wb-matrix-field`；XPath `.wb-matrix-xpath`；值 `.wb-matrix-value` |
+
+禁止在矩阵单元格里再铺大面积 success/danger 底色（会冲掉斑马纹与徽章）。
 
 ### 代码 `.wb-code`
 
@@ -294,11 +317,11 @@
 
 | 宽度 | 行为 |
 |---|---|
-| `< 640px` | 左右 16px。顶栏动作换行。步骤导航横向滚动。上传 1 列 |
-| `640–1023px` | 左右 32px。上传从 `md` 起 3 列 |
-| `≥ 1024px` | 内容仍限制在 80rem。双屏和主从列表使用组件内已有的宽布局 |
+| `< 768px` | 上传区 1 列；悬浮 pill 顶导航保留 |
+| `≥ 768px` | 上传区 3 列；内容柱 `max-w-[1120px]` |
+| 任意宽度 | 双屏 PDF 在 tray/sheet 内横向滚动 |
 
-粘性顶栏在所有宽度保留。不要让步骤名换行成多行块。
+不要恢复宽屏后台 sticky 顶栏或左侧筛选轨。
 
 ## Accessibility
 
@@ -316,8 +339,10 @@
 |---|---|
 | Token | `src/index.css` `@theme` 与 `:root` |
 | 字体 | `index.html` |
-| 顶栏、步骤、状态句 | `src/App.tsx` |
-| 控件类 | `.wb-card` `.wb-btn-*` `.wb-nav` `.wb-chip` `.wb-seg` `.wb-input` `.wb-badge*` `.wb-code` `.wb-row` `.wb-table` `.wb-drop` |
+| 壳层与步骤 | `src/App.tsx` + `DirectoryPrimitives.tsx` |
+| 结构类 | `.dir-tray` `.dir-sheet` `.dir-list` `.dir-badge` `.dir-divider` |
+| 字体类 | `.wb-display` `.wb-title` `.wb-body` `.wb-meta` `.wb-data` `.wb-brand-lockup` `.wb-brand-logo` |
+| 控件类 | `.wb-card` `.wb-btn-*` `.wb-chip` `.wb-seg` `.wb-input` `.wb-badge*` `.wb-code` `.wb-table` `.wb-matrix` `.wb-drop` |
 | 面板 | `src/components/*.tsx` |
 
 新代码使用 token 类：`bg-surface-*`、`text-ink-*`、`bg-brand-*`、`text-success`、`bg-danger-soft`。不要新写 `slate-*`、`emerald-*`、`rose-*`、`amber-*`、`blue-*`、`sky-*`、`indigo-*`。
@@ -333,6 +358,42 @@
 改颜色、字号、间距、阴影、圆角或组件外观时，同步改本文件。
 
 ## Change Log
+
+### 2026-11-17 (ocr / ledger / type)
+
+- 「一键识别全部合同页」改为强制全页识别（含矢量页），不再只跑纯图片页。
+- 可读率与章节索引标题对齐 `.wb-title`；页码网格宽屏一行 8 列。
+- 偏差清单改为单行列表 + 点击弹详情。
+
+### 2026-11-17 (header / matrix trim)
+
+- 删除品牌下方严重度摘要与「当前差异」跳转链。
+- PDF 页码控件与「本页 AI 识别」统一 36px 控件高；按钮规范改为 36px。
+- `.wb-matrix` 去掉「定位修复」列。
+
+### 2026-11-17 (type / brand / matrix)
+
+- 引入衬线展示字体 `Noto Serif SC`；建立 `.wb-display` / `.wb-title` / `.wb-body` / `.wb-meta` / `.wb-data`。
+- 正文字号提到 16px；Logo 高 52px + 衬线产品名锁区。
+- 内容柱加宽到 1120px；上传与对比区加大留白。
+- 新增 `.wb-matrix` 白/浅蓝斑马核对表，状态统一走徽章。
+
+### 2026-11-16 (shell polish)
+
+- Logo 旁放产品名，去掉 `DirectoryMark`；删除左侧筛选轨与「导入/切换 XML」「视觉模型已配置」。
+- 数据源上传与验证对比分区加标题与留白；页脚强化分隔与时钟。
+
+### 2026-11-16 (directory shell)
+
+- 壳层改为居中流 + `DirectoryFloatingPillNav`。
+- 业务内容装入 `.dir-tray` / `.dir-sheet`；底部 `DirectoryStickyCta`，去掉宽屏后台顶栏。
+- 复用 `DirectoryPrimitives.tsx` 与 `index.css` 的 `.dir-*` / `.wb-*`。
+
+### 2026-11-16 (logo / api / trim)
+
+- 顶栏左侧改用瑞众保险 Logo 图片；去掉「查看原始承保XML」与 XML 默认载入。
+- 去掉「图片页视觉识别引擎…」状态模块。
+- 开发态 API 直连 `127.0.0.1:8001`（CORS + `VITE_API_BASE`），避免 Vite 代理返回 HTML 导致 JSON 解析失败。
 
 ### 2026-11-16 (uploads / no-login / ledger)
 

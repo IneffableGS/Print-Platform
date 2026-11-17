@@ -12,11 +12,14 @@ export default defineConfig(() => {
       },
     },
     server: {
+      host: '127.0.0.1',
+      port: 3000,
       allowedHosts: true as const,
       proxy: {
         '/api': {
           target: 'http://127.0.0.1:8001',
           changeOrigin: true,
+          secure: false,
         },
       },
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
@@ -26,11 +29,14 @@ export default defineConfig(() => {
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
     },
     preview: {
+      host: '127.0.0.1',
+      port: 3000,
       allowedHosts: true as const,
       proxy: {
         '/api': {
           target: 'http://127.0.0.1:8001',
           changeOrigin: true,
+          secure: false,
         },
       },
     },
