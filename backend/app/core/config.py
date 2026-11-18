@@ -20,3 +20,20 @@ class Settings(BaseSettings):
     bootstrap_admin_password: str = "reviewer-local"
     host: str = "127.0.0.1"
     port: int = 8001
+
+    # S3（兼容 AWS / MinIO）
+    s3_endpoint_url: str = ""
+    s3_region: str = "cn-north-1"
+    s3_access_key_id: str = ""
+    s3_secret_access_key: str = ""
+    s3_bucket: str = ""
+    s3_prefix: str = "print-verify/"
+    s3_force_path_style: bool = True
+
+    # Batch verification
+    batch_schedule_enabled: bool = False
+    batch_cron: str = "0 8 * * *"
+    batch_timezone: str = "Asia/Shanghai"
+    batch_concurrency: int = 2
+    batch_tmp_dir: str = ""
+    batch_item_stale_minutes: int = 120

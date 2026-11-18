@@ -2,7 +2,7 @@
 
 唯一的前端视觉规范。模式是 **Operate**：保险电子保单三方比对工作台。
 
-最后更新：2026-11-16。
+最后更新：2026-11-17。
 
 视觉测量来自 2026-11-16 在桌面宽度下打开的 https://directoryyy.com/ 亮色主题（计算样式与 CSS 变量，不是文字印象）。工作台翻译这套语言，不复制作品集扇形卡、540px 窄栏和悬浮分类栏。主色是白和蓝。Directoryyy 的强调色本身就是 `#3232ff`。
 
@@ -177,7 +177,7 @@
 
 - 品牌锁区 `.wb-brand-lockup`：Logo `.wb-brand-logo` 高 52px，右侧 `.wb-display` 产品名「保险电子保单比对」，间距 16px。不放装饰图标。
 - 品牌下方不放严重度摘要句（「承保 XML × … 致命 / 严重 / 轻微」），也不放「当前差异」`DirectoryActionLink`。
-- 视图切换：`DirectoryFloatingPillNav`（对比验证 / 上传合同 / 偏差清单 / 实施指南）。
+- 视图切换：`DirectoryFloatingPillNav`（对比验证 / 上传合同 / 偏差清单 / 批量任务 / 实施指南）。
 - 「一键核对」= 全页识别 + 全页语义核对；主按钮样式与「本页 AI 识别」相同（`.wb-btn-primary`）。
 - AI 基座三场景：`recognize`（本页 AI 识别）、`audit`（本页 AI 语义核对）、`one_click`（一键核对）。
 - 「导出清单」仅在偏差清单可用，且需多选至少一条保单合同号后才可导出。
@@ -398,6 +398,11 @@ PDF 页码翻页组（`.wb-seg` + 页码 `select`）与「本页 AI 识别」同
 - 壳层改为居中流 + `DirectoryFloatingPillNav`。
 - 业务内容装入 `.dir-tray` / `.dir-sheet`；底部 `DirectoryStickyCta`，去掉宽屏后台顶栏。
 - 复用 `DirectoryPrimitives.tsx` 与 `index.css` 的 `.dir-*` / `.wb-*`。
+
+### 2026-11-17 (batch jobs)
+
+- 导航增加「批量任务」：列表 + 详情弹窗 + 手动跑批；沿用 `.wb-row` / `.wb-badge` / 详情遮罩，不加新卡片样式。
+- 「偏差清单」行内增加来源徽章（手工 / 批量S3）。
 
 ### 2026-11-16 (logo / api / trim)
 

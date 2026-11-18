@@ -118,6 +118,13 @@ function getVerdictBadge(verdict: VerificationVerdict) {
   );
 }
 
+function getSourceBadge(source?: string) {
+  if (source === 'BATCH_S3') {
+    return <span className="wb-badge">批量S3</span>;
+  }
+  return <span className="wb-badge">手工</span>;
+}
+
 function renderStatusLabel(status: ThreeWayStatus): {
   text: string;
   cls: string;
@@ -613,6 +620,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                     <span className="dir-list-title wb-data truncate min-w-0 flex-1">
                       {rec.policyNo}
                     </span>
+                    {getSourceBadge(rec.source)}
                     {getVerdictBadge(rec.verdict)}
                     <span className="wb-data shrink-0 text-ink-600">
                       一致{' '}
@@ -660,6 +668,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                     {selectedRecord.policyNo}
                   </span>
                   <span className="wb-meta truncate">{selectedRecord.id}</span>
+                  {getSourceBadge(selectedRecord.source)}
                   {getVerdictBadge(selectedRecord.verdict)}
                   <span className="wb-badge wb-badge-brand">
                     {getModeLabel(selectedRecord.mode).label}

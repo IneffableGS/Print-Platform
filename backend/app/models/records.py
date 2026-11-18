@@ -27,6 +27,8 @@ class VerificationRecordRow(Base):
     verdict: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     reviewer: Mapped[str] = mapped_column(String(200), nullable=False)
     notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    source: Mapped[str] = mapped_column(String(32), nullable=False, default="MANUAL")
+    batch_item_id: Mapped[str | None] = mapped_column(String(32), nullable=True, default=None)
     stats: Mapped[dict] = mapped_column(JSON, nullable=False)
     vision_models_used: Mapped[list] = mapped_column(JSON, nullable=False)
     checks_snapshot: Mapped[list] = mapped_column(JSON, nullable=False)

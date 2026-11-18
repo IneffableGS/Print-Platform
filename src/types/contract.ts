@@ -379,6 +379,8 @@ export type VerificationMode =
   | 'NEW_PDF_ONLY'
   | 'DEMO_BASELINE';
 
+export type VerificationSource = 'MANUAL' | 'BATCH_S3';
+
 export interface VerificationRecord {
   id: string;
   createdAt: string;
@@ -396,6 +398,8 @@ export interface VerificationRecord {
   verdict: VerificationVerdict;
   reviewer: string;
   notes: string;
+  source?: VerificationSource;
+  batchItemId?: string | null;
   stats: {
     totalChecks: number;
     matchedCount: number;

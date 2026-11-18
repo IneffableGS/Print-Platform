@@ -16,6 +16,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.api.v1.router import router as v1_router
 from app.core.config import Settings
 from app.models.identity import SessionRow, UserRow  # noqa: F401 - register tables
+from app.models.batch import BatchJobItemRow, BatchJobRow  # noqa: F401 - register tables
 from app.models.records import Base, VerificationRecordRow  # noqa: F401 - register tables
 from app.services.auth import ensure_bootstrap_admin
 from app.services.records import ApiError
@@ -98,7 +99,44 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             except Exception:
                 session.rollback()
                 logger.warning("bootstrap admin skipped")
+
+        def _scheduled_run() -> None:
+            from sqlalchemy.orm import sessionmaker
+
+            from app.services.batch_runner import run_batch
+            from app.services.s3_client import build_s3_storage
+
+            storage = getattr(_app.state, "s3_storage", None) or build_s3_storage(resolved)
+            if not storage.configured():
+                logger.warning("scheduled batch skipped: S3 not configured")
+                return
+            factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+            with factory() as session:
+                job = run_batch(
+                    session,
+                    storage,
+                    resolved,
+                    trigger="SCHEDULE",
+                    prefix=None,
+                    session_factory=factory,
+                )
+                _app.state.last_job_id = job.id
+
+        try:
+            from app.services.batch_scheduler import start_scheduler
+
+            start_scheduler(_app, resolved, _scheduled_run)
+        except Exception:
+            logger.warning("batch scheduler not started", exc_info=True)
+
         yield
+
+        try:
+            from app.services.batch_scheduler import stop_scheduler
+
+            stop_scheduler(_app)
+        except Exception:
+            pass
         engine.dispose()
 
     app = FastAPI(

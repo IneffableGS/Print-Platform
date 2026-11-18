@@ -29,6 +29,7 @@ import { RealPdfDualViewer } from './components/RealPdfDualViewer';
 import { AiPageAuditState } from './components/PageElementsInspector';
 import { MethodologyGuide } from './components/MethodologyGuide';
 import { VerificationRecordsPanel } from './components/VerificationRecordsPanel';
+import { BatchJobsPanel } from './components/BatchJobsPanel';
 import { UploadedContractsPanel } from './components/UploadedContractsPanel';
 import { XmlInspectorModal } from './components/XmlInspectorModal';
 import {
@@ -40,7 +41,12 @@ import {
   buildCollageCards,
 } from './components/DirectoryPrimitives';
 
-type WorkbenchTab = 'visual' | 'uploads' | 'reconciliation' | 'methodology';
+type WorkbenchTab =
+  | 'visual'
+  | 'uploads'
+  | 'reconciliation'
+  | 'batch'
+  | 'methodology';
 
 function applyVisionResultToDoc(
   doc: UploadedPdfDoc,
@@ -1310,6 +1316,7 @@ export default function App() {
         verdict: input.verdict,
         reviewer: input.reviewer,
         notes: input.notes,
+        source: 'MANUAL',
         checksSnapshot: threeWayResult.checks.map((c) => ({
           fieldKey: c.fieldKey,
           fieldLabel: c.fieldLabel,
@@ -1411,6 +1418,7 @@ export default function App() {
       label: '偏差清单',
       count: verificationRecords.length,
     },
+    { id: 'batch' as const, label: '批量任务' },
     { id: 'methodology' as const, label: '实施指南' },
   ];
 
@@ -1560,6 +1568,14 @@ export default function App() {
                 onDeleteRecord={handleDeleteVerificationRecord}
                 onRefresh={fetchVerificationRecords}
               />
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'batch' && (
+          <div className="dir-tray">
+            <div className="dir-sheet p-3 sm:p-4">
+              <BatchJobsPanel />
             </div>
           </div>
         )}
