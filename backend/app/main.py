@@ -15,12 +15,15 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.v1.router import router as v1_router
 from app.core.config import Settings
+from app.models.audit import AuditLogRow  # noqa: F401 - register tables
+from app.models.governance import IgnoreRuleRow  # noqa: F401 - register tables
 from app.models.identity import SessionRow, UserRow  # noqa: F401 - register tables
 from app.models.batch import BatchJobItemRow, BatchJobRow  # noqa: F401 - register tables
-from app.models.workbench_settings import WorkbenchSettingsRow  # noqa: F401 - register tables
+from app.models.pdf_compare import PdfCompareTaskRow  # noqa: F401 - register tables
 from app.models.records import Base, VerificationRecordRow  # noqa: F401 - register tables
 from app.services.auth import ensure_bootstrap_admin
 from app.services.records import ApiError
+from app.services.schema_migrate import ensure_schema
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +36,7 @@ def create_engine_from_settings(settings: Settings) -> Engine:
         if db_path and not memory and not db_path.startswith("file:"):
             Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         engine_kwargs: dict = {
-            "connect_args": {"check_same_thread": False},
+            "connect_args": {"check_same_thread": False, "timeout": 30},
         }
         if memory:
             # 内存库必须用 StaticPool，否则每个连接都是空库。
@@ -44,6 +47,9 @@ def create_engine_from_settings(settings: Settings) -> Engine:
         def _sqlite_on_connect(dbapi_connection, _connection_record):  # noqa: ANN001
             cursor = dbapi_connection.cursor()
             cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.execute("PRAGMA busy_timeout=30000")
+            if not memory:
+                cursor.execute("PRAGMA journal_mode=WAL")
             cursor.close()
 
         return engine
@@ -86,7 +92,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        Base.metadata.create_all(bind=engine)
+        ensure_schema(engine)
+        with OrmSession(engine) as session:
+            try:
+                from app.services.batch_audit import recover_interrupted_jobs
+
+                recover_interrupted_jobs(session)
+            except Exception:
+                session.rollback()
+                logger.warning("batch recovery skipped", exc_info=True)
         with OrmSession(engine) as session:
             try:
                 os.environ.setdefault(
@@ -106,6 +120,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
             from app.services.batch_runner import run_batch
             from app.services.s3_client import build_s3_storage
+            from app.services.workbench_settings import ensure_settings
 
             storage = getattr(_app.state, "s3_storage", None) or build_s3_storage(resolved)
             factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
@@ -122,28 +137,89 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     logger.warning("schedule failure alert skipped", exc_info=True)
                 return
             with factory() as session:
+                stored = ensure_settings(session, resolved)
+                prefix = stored.scan_prefix or None
                 job = run_batch(
                     session,
                     storage,
                     resolved,
                     trigger="SCHEDULE",
-                    prefix=None,
+                    prefix=prefix,
                     session_factory=factory,
+                    actor="scheduler",
                 )
                 _app.state.last_job_id = job.id
 
-        try:
-            from app.services.batch_scheduler import start_scheduler
+        def _apply_schedule(enabled: bool, cron: str) -> None:
+            from app.services.batch_scheduler import apply_schedule
 
-            start_scheduler(_app, resolved, _scheduled_run)
+            apply_schedule(_app, enabled, cron, resolved.batch_timezone, _scheduled_run)
+
+        _app.state.apply_workbench_schedule = _apply_schedule
+
+        def _scheduled_cleanup() -> None:
+            from sqlalchemy.orm import sessionmaker
+
+            from app.services.audit_logs import record_audit_log
+            from app.services.file_cleanup import cleanup_expired_local_files
+            from app.services.workbench_settings import ensure_settings
+
+            factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+            with factory() as session:
+                stored = ensure_settings(session, resolved)
+                days = int(getattr(stored, "file_retention_days", 7) or 0)
+                if days <= 0:
+                    return
+                result = cleanup_expired_local_files(resolved, retention_days=days)
+                _app.state.last_cleanup_result = result
+                if result["deletedFiles"] > 0 or result["deletedDirs"] > 0:
+                    record_audit_log(
+                        session,
+                        operator="scheduler",
+                        action="CLEANUP_FILES",
+                        target_type="system_files",
+                        target_id=f"{days}d",
+                        detail={
+                            "retentionDays": days,
+                            "deletedFiles": result["deletedFiles"],
+                            "deletedDirs": result["deletedDirs"],
+                            "freedBytes": result["freedBytes"],
+                        },
+                    )
+                    session.commit()
+
+        def _apply_cleanup_schedule(retention_days: int) -> None:
+            from app.services.batch_scheduler import apply_cleanup_schedule
+
+            apply_cleanup_schedule(
+                _app,
+                int(retention_days),
+                resolved.batch_timezone,
+                _scheduled_cleanup,
+            )
+
+        _app.state.apply_cleanup_schedule = _apply_cleanup_schedule
+        _app.state.last_cleanup_result = None
+        try:
+            from app.services.workbench_settings import ensure_settings, time_to_cron
+
+            with OrmSession(engine) as session:
+                stored = ensure_settings(session, resolved)
+                session.commit()
+                enabled = bool(stored.schedule_enabled)
+                cron = time_to_cron(stored.schedule_time)
+                retention_days = int(getattr(stored, "file_retention_days", 7) or 0)
+            _apply_schedule(enabled, cron)
+            _apply_cleanup_schedule(retention_days)
         except Exception:
             logger.warning("batch scheduler not started", exc_info=True)
 
         yield
 
         try:
-            from app.services.batch_scheduler import stop_scheduler
+            from app.services.batch_scheduler import stop_cleanup_scheduler, stop_scheduler
 
+            stop_cleanup_scheduler(_app)
             stop_scheduler(_app)
         except Exception:
             pass

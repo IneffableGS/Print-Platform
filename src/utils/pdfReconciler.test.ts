@@ -173,10 +173,14 @@ test('reconcileThreeWay never reports MATCH when only one PDF is uploaded or whe
   const payOldOnly = oldOnly.checks.find((c) => c.fieldKey === 'PayYears');
   assert.equal(payOldOnly?.status, 'OLD_MATCH_XML_ONLY');
 
-  // Both PDFs uploaded but neither contains ZipCode -> must be BOTH_DIFF, NOT MATCH
+  // Both PDFs uploaded but neither contains BankAccNo -> must be BOTH_DIFF, NOT MATCH (both with XML and without XML)
   const emptyBoth = reconcileThreeWay(parsed, SAMPLE_XML_RAW, singleMatchingPage, singleMatchingPage);
-  const zipBoth = emptyBoth.checks.find((c) => c.fieldKey === 'AppntZipCode');
-  assert.equal(zipBoth?.status, 'BOTH_DIFF');
+  const bankBoth = emptyBoth.checks.find((c) => c.fieldKey === 'AppntBankAccNo');
+  assert.equal(bankBoth?.status, 'BOTH_DIFF');
+
+  const emptyBothNoXml = reconcileThreeWay(parsed, '', singleMatchingPage, singleMatchingPage);
+  const bankBothNoXml = emptyBothNoXml.checks.find((c) => c.fieldKey === 'AppntBankAccNo');
+  assert.equal(bankBothNoXml?.status, 'BOTH_DIFF');
 });
 
 test('reconcileThreeWay extracts 5年 PayYears, InsuredIDNo, and concrete ValidDate despite boilerplate terms', () => {
@@ -231,4 +235,50 @@ test('computePageLineDiffs identifies exact differing lines across pages', () =>
   assert.equal(lineDiffs.length, 1);
   assert.equal(lineDiffs[0].oldLine, '保单号: 111');
   assert.equal(lineDiffs[0].newLine, '保单号: 222');
+});
+
+test('reconcileThreeWay normalizes semantically identical PayIntv and Years and excludes removed fields', () => {
+  const parsed = parseInsuranceXml(SAMPLE_XML_RAW);
+  const oldP: PdfPageData[] = [
+    {
+      pageNumber: 6,
+      lines: [
+        '险种名称 基本保险金额 每期保险费 保险期间 交费年期 交费频率',
+        '瑞众传家宝（恒盈版）终身寿险 RMB2746000.00 RMB100000.00 被保险人终身 一次交清 趸交',
+      ],
+      fullText:
+        '险种名称 基本保险金额 每期保险费 保险期间 交费年期 交费频率\n瑞众传家宝（恒盈版）终身寿险 RMB2746000.00 RMB100000.00 被保险人终身 一次交清 趸交',
+      items: [],
+    },
+  ];
+  const newP: PdfPageData[] = [
+    {
+      pageNumber: 6,
+      lines: [
+        '险种名称 基本保险金额 每期保险费 保险期间 交费年期 交费频率',
+        '瑞众传家宝（恒盈版）终身寿险 RMB2746000.00 RMB100000.00 终身 一次交清 一次交清',
+      ],
+      fullText:
+        '险种名称 基本保险金额 每期保险费 保险期间 交费年期 交费频率\n瑞众传家宝（恒盈版）终身寿险 RMB2746000.00 RMB100000.00 终身 一次交清 一次交清',
+      items: [],
+    },
+    {
+      pageNumber: 19,
+      lines: ['三、交费方式：一次交清、3 年交、5 年交、10 年交。'],
+      fullText: '三、交费方式：一次交清、3 年交、5 年交、10 年交。',
+      items: [],
+    },
+  ];
+
+  const res = reconcileThreeWay(parsed, SAMPLE_XML_RAW, oldP, newP);
+  const payIntv = res.checks.find((c) => c.fieldKey === 'PayIntv');
+  const years = res.checks.find((c) => c.fieldKey === 'Years');
+  assert.equal(payIntv?.status, 'MATCH');
+  assert.equal(years?.status, 'MATCH');
+  for (const removed of ['RelationToAppnt', 'RiskCode', 'GetYear', 'BankName', 'AppntZipCode']) {
+    assert.equal(
+      res.checks.some((c) => c.fieldKey === removed),
+      false
+    );
+  }
 });

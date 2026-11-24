@@ -1,9 +1,10 @@
 from fastapi import APIRouter, Body, Depends, Request
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_session
+from app.api.deps import get_operator, get_session, require_admin_access
 from app.core.config import Settings
 from app.services.alert_notify import send_test_email
+from app.services.audit_logs import record_audit_log
 from app.services.workbench_settings import public_settings, time_to_cron, update_settings
 
 router = APIRouter(prefix="/workbench-settings")
@@ -13,29 +14,63 @@ def _settings(request: Request) -> Settings:
     return request.app.state.settings
 
 
+def _admin_required(settings: Settings) -> bool:
+    return bool((getattr(settings, "admin_access_token", "") or "").strip())
+
+
 @router.get("")
 def read_workbench_settings(
     request: Request,
     session: Session = Depends(get_session),
 ) -> dict:
-    return {"data": {"settings": public_settings(session, _settings(request))}}
+    settings = _settings(request)
+    return {
+        "data": {
+            "settings": public_settings(session, settings),
+            "adminTokenRequired": _admin_required(settings),
+        }
+    }
 
 
-@router.put("")
+@router.put("", dependencies=[Depends(require_admin_access)])
 def write_workbench_settings(
     request: Request,
     session: Session = Depends(get_session),
     body: dict = Body(...),
 ) -> dict:
-    row = update_settings(session, _settings(request), body if isinstance(body, dict) else {})
+    settings = _settings(request)
+    payload = body if isinstance(body, dict) else {}
+    operator = get_operator(request)
+    row = update_settings(session, settings, payload)
+    record_audit_log(
+        session,
+        operator=operator,
+        action="UPDATE_SETTINGS",
+        target_type="workbench_settings",
+        target_id="default",
+        detail={
+            "updatedKeys": sorted(payload.keys()),
+            "scheduleEnabled": bool(row.schedule_enabled),
+            "scheduleTime": row.schedule_time,
+            "fileRetentionDays": int(getattr(row, "file_retention_days", 7) or 0),
+        },
+    )
     session.commit()
-    apply = getattr(request.app.state, "apply_workbench_schedule", None)
-    if callable(apply):
-        apply(bool(row.schedule_enabled), time_to_cron(row.schedule_time))
-    return {"data": {"settings": public_settings(session, _settings(request))}}
+    apply_batch = getattr(request.app.state, "apply_workbench_schedule", None)
+    if callable(apply_batch):
+        apply_batch(bool(row.schedule_enabled), time_to_cron(row.schedule_time))
+    apply_cleanup = getattr(request.app.state, "apply_cleanup_schedule", None)
+    if callable(apply_cleanup):
+        apply_cleanup(int(getattr(row, "file_retention_days", 7) or 0))
+    return {
+        "data": {
+            "settings": public_settings(session, settings),
+            "adminTokenRequired": _admin_required(settings),
+        }
+    }
 
 
-@router.post("/test-email")
+@router.post("/test-email", dependencies=[Depends(require_admin_access)])
 def test_workbench_alert_email(
     request: Request,
     session: Session = Depends(get_session),

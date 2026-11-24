@@ -1,439 +1,262 @@
 # Print-Platform Design System
 
-唯一的前端视觉规范。模式是 **Operate**：保险电子保单三方比对工作台。
+唯一的前端视觉规范。模式是 **Operate**：保险电子保单新旧平台双版本比对工作台。
 
-最后更新：2026-11-24。设置页增加「告警与推送」（SMTP、值班收件人、自动识别推送），不新增颜色或字号。
+最后更新：2026-11-24（v2）。在完整保留四字体族栈与冷白纯蓝 `@theme` 色板的前提下，吸收 Nectarline Studio 细节工艺，完成全站动效入场（遮罩文字滑升 + `.is-scrolled` 滚动响应顶导航 + `.wb-reveal`）、4 列发丝边框统计带（`.wb-stats-strip`）、带生长高亮顶线的 3 步流程条（`.wb-steps-strip`）、SVG 立方平滑迷你折线与 `1.75fr / 1fr` 双序列趋势图（`StudioAnalytics`）、`.wb-studio-frame` 顶部镜面高光线与多栏结构化页脚升级；同步移除 `DirectoryPrimitives.tsx` 中已退役的死代码导出。
 
-视觉测量来自 2026-11-16 在桌面宽度下打开的 https://directoryyy.com/ 亮色主题（计算样式与 CSS 变量，不是文字印象）。工作台翻译这套语言，不复制作品集扇形卡、540px 窄栏和悬浮分类栏。主色是白和蓝。Directoryyy 的强调色本身就是 `#3232ff`。
+视觉系统以 `src/index.css` 的冷白与纯蓝 `@theme` 色板为核心（品牌强调色 `#2563eb` / `--color-brand-600`），通过背景光学网格与低对比冰蓝光晕提供真实折射层次，避免“纯白叠纯白”造成的玻璃质感缺失。
 
 ## Design Philosophy
 
-复核人要在一屏里完成上传、比对、定位和归档。界面保持明亮、安静、可扫读。
+复核人要在一屏里完成登录、上传、双版比对、定位和归档。界面保持明亮、安静、可扫读。
 
-- 白底和近白底承担页面，蓝色只承担品牌标记、主按钮、当前步骤、焦点和链接。
-- 灰色承担正文和次要信息。绿、琥珀、红只表达通过、警告、失败，以及旧平台 / 新平台通道。
-- 控件用填充色区分，不用一圈描边。层级靠 0.5px 发丝阴影，不靠厚边框。
-- 步骤导航是文字，不是实心胶囊。当前项是黑色文字加 6px 蓝点。
-- 不把作品集的超大留白套进 PDF 双屏和表格。数据区保持紧凑，区块之间留出呼吸。
+- 冰白底（`#f1f6fe`–`#fbfdff` + 冷蓝柔光网）承担全局折射衬底，纯蓝（`#2563eb`）只承担品牌标记、主按钮、当前步骤、焦点与链接。
+- 旧平台与新平台信息统一使用默认文本色（`ink-900` / `ink-700`）与中性玻璃底色，不再用绿色/红色区分新旧平台；绿、琥珀、红只表达通过、警告/印章页、以及真实存在的差异或错误。
+- 玻璃表面靠校准透明度、1px 顶部镜面高光、冷蓝细发丝边框与柔化冷色调投影建立层级，而非厚重实线框。
+- 悬浮步骤导航为磨砂胶囊；当前项是深色文字加 6px 蓝点。
+- 不把作品集窄栏带进 PDF 双屏和表格；数据区保持紧凑可读，区块之间留出清晰呼吸间距。
 
 ## Visual Direction
 
-场景：质检人员在办公室显示器前长时间扫差异。环境光是普通室内光，所以界面是亮色，不是深色控制台。
+场景：质检人员在办公室显示器前长时间扫差异。环境光是普通室内光，所以界面采用高明度亮色玻璃质感，不使用深色控制台。
 
-从 Directoryyy 带走的规则：
-
-| 测量对象 | 实测 | 工作台用法 |
+| 测量对象 | 实测 / Token 值 | 工作台用法 |
 |---|---|---|
-| 页面底 | `#fbfbfb` | `--color-surface-1` |
-| 正文色 | `#707070` | 大号说明文字可用；14px 以下改用 `#5c5c5c`，因为 `#a3a3a3` 在底色上对比度只有约 2.4:1 |
-| 强文字 | `#000` | 标题、当前导航、主数据 |
-| 搜索井 | `#f2f2f2`，高 36px，圆角 8px，无边框 | 输入框、上传槽 |
-| 次级井 | `#eee`，圆角 6px | 徽章、分段控件轨道 |
-| 强调色 | `#3232ff` | 主按钮、蓝点、焦点环 |
-| 焦点 | `0 0 0 2px color-mix(accent 35%, transparent)` | 全局 `:focus-visible` |
-| 卡片阴影 | `0 0 0 .5px #e4e4e4, 0 1px 2px #00000008, 0 6px 20px -8px #00000012` | `.wb-card` |
-| 抬起阴影 | `0 0 0 .5px #00000014, inset 0 1px 0 #fff, 0 12px 32px -8px #00000030` | 弹窗 |
-| 列表行 | 15px / 500，内边距 8px，间距 12px，圆角 6px | `.wb-row` |
-| 行内名字悬停变强调色 | 150ms | 选中缺陷名使用 `--color-brand-700` |
-| 筛选按钮 | 高 32px，14px / 500，左右 12px，圆角 6px | `.wb-nav`、`.wb-chip` |
-| 日期 | Geist Mono 12px，tabular-nums | `.wb-count`、表格数字 |
-| 缓动 | `cubic-bezier(.645, .045, .355, 1)` | 位移类过渡 |
-| 颜色过渡 | 150ms | 悬停 |
-| 透明度过渡 | 200ms | Directoryyy 列表会把未悬停行降到 0.45。数据表不用这一招，否则数字会被藏住 |
+| 页面折射衬底 | `#f1f6fe` 渐变 + 多点冰蓝径向光晕 + `44px` 极淡冷蓝建筑网格（`body::before`） | 为全站 `backdrop-filter` 提供真实光学折射介质 |
+| 正文色 | `#334155` / `#475569` | 正文与 14px 以下次要文字，对比度满足 WCAG AA ≥ 4.5:1 |
+| 强文字 | `#0b1220` | 标题、当前导航、主数据 |
+| 输入 / 井 | `rgba(235, 243, 254, 0.62)` + 白高光边，高 40px，圆角 8px | `.wb-input` |
+| 次级玻璃井 | `rgba(232, 241, 253, 0.48)` + `blur(12px)`，圆角 10px | `.wb-glass-well`、工具条、设置分区 |
+| 强调色 | `#2563eb` | 主按钮、蓝点、焦点环 |
+| 焦点 | `0 0 0 2px color-mix(in srgb, #2563eb 35%, transparent)` | 全局 `:focus-visible` |
+| 卡片阴影 | `--glass-shadow-sm`（`--glass-inset` 顶部白高光 + 冷蓝外描边 + 柔投影） | `.wb-card` / `.wb-glass-card` / `.wb-glass-kpi` / `.dir-sheet` |
+| 抬起阴影 | `--glass-shadow-md` / `--glass-shadow-lg` | `.wb-glass-panel` / `.wb-glass-nav` / `.wb-glass-modal` |
+| 列表行 | 14px / 500，内边距 10px 12px，间距 12px，圆角 8px | `.wb-row` |
+| 行内名字悬停变强调色 | 150ms | 选中缺陷名使用 `--color-brand-600` / `--color-brand-700` |
+| 筛选按钮 | 高 30–36px，13–14px（`--text-control`）/ 500，圆角 6–8px | `.wb-chip`、`.wb-btn-*` |
+| 数字与指标 | `Inter` `--font-num` 11–34px，`tabular-nums lining-nums` | `.wb-stat-value`、`.wb-kpi-value`、`.wb-count`、`.wb-num`、`.wb-data`、SVG 图表 |
+| 缓动 | `cubic-bezier(.2,.7,.2,1)` / `cubic-bezier(.2,.75,.2,1)` / `cubic-bezier(.22,1,.36,1)` | 滚动显隐、入场滑升、曲线绘制、弹性悬停 |
 
-不带走：居中 540px 内容柱、左侧悬浮分类、封面扇形、主题切换、整页营销首屏。
+不带走：居中 540px 作品集窄栏、左侧悬浮分类、紫色/紫罗兰色板、3D 模型或 WebGL/GLSL 着色器特效。
 
 ## Color System
 
 全部定义在 `src/index.css` 的 `@theme`。Tailwind 用法是去掉 `--color-` 前缀，例如 `bg-surface-1`、`text-ink-900`、`bg-brand-600`。
 
-### 表面
+### 表面与边框基色
 
 | Token | HEX | 用途 |
 |---|---|---|
-| `--color-surface-0` | `#ffffff` | 卡片、弹窗、分段控件的选中块 |
-| `--color-surface-1` | `#fbfbfb` | 页面底、粘性顶栏 |
-| `--color-surface-2` | `#f2f2f2` | 输入、上传槽、代码正文底、行悬停 |
-| `--color-surface-3` | `#eeeeee` | 徽章、次级按钮悬停 |
-
-### 边框
-
-多数控件没有边框。下面两个 token 只用于分隔线，不用于给每个盒子描一圈。
-
-| Token | HEX | 用途 |
-|---|---|---|
-| `--color-border-subtle` | `#e4e4e4` | 卡片发丝色（通常走阴影，不走 border） |
-| `--color-border-strong` | `#e0e0e0` | 表头下划线、页脚分隔、1px 分割 |
+| `--color-surface-0` | `#ffffff` | 高光基底与焦点输入框白底 |
+| `--color-surface-1` | `#fbfdff` | 浅白基调 |
+| `--color-surface-2` | `#f1f5fb` | 输入、代码区底、中性矩阵列头 |
+| `--color-surface-3` | `#e6eef9` | 徽章基底、次级按钮悬停、进度条轨道 |
+| `--color-border-subtle` | `#e2e9f3` | 表格分隔线与内边推导 |
+| `--color-border-strong` | `#d5e0ef` | 表头下划线、页脚分隔、1px 分割 |
 
 ### 文字
 
 | Token | HEX | 用途 |
 |---|---|---|
-| `--color-ink-900` | `#000000` | 标题、当前步骤、主数据 |
-| `--color-ink-800` | `#1a1a1a` | 接近纯黑的正文强调 |
-| `--color-ink-700` | `#3d3d3d` | 15px 正文。比参考站 `#707070` 更深，保证中文长句舒适 |
-| `--color-ink-600` | `#5c5c5c` | 14px 以下的次要文字、占位符。对比度按 `#fbfbfb` 计算高于 4.5:1 |
-| `--color-ink-500` | `#5c5c5c` | 与 ink-600 相同，兼容旧类名 |
-| `--color-ink-400` | `#6b6b6b` | 更弱但仍可读的提示 |
+| `--color-ink-900` | `#0b1220` | 标题、当前步骤、主数据 |
+| `--color-ink-800` | `#182235` | 接近纯黑的正文强调与数字 |
+| `--color-ink-700` | `#334155` | 正文与列表说明 |
+| `--color-ink-600` | `#475569` | 14px 以下次要文字、占位符（对比度 ≥ 4.5:1） |
+| `--color-ink-500` | `#475569` | 与 ink-600 相同，兼容旧类名 |
+| `--color-ink-400` | `#5c687a` | 更弱但仍可读的提示与刻度文字 |
 
 不要用 `#a3a3a3` 做可读文字。
 
-### 蓝色
+### 蓝色与语义色
 
 | Token | HEX | 用途 |
 |---|---|---|
-| `--color-brand-50` | `#f4f4ff` | 极浅的选中底 |
-| `--color-brand-100` | `#e8e8ff` | 品牌徽章底 |
-| `--color-brand-200` | `#c8c8f4` | 浅色伴随 |
-| `--color-brand-400` | `#6a6aff` | 页码状态点等小面积中间蓝 |
-| `--color-brand-600` | `#3232ff` | 主按钮、标记、当前蓝点 |
-| `--color-brand-700` | `#2424d4` | 主按钮悬停、选中名称 |
-| `--color-brand-800` | `#1a1aa8` | 主按钮按下、品牌徽章字 |
-| `--color-brand-900` | `#121270` | 少量深色品牌字 |
+| `--color-brand-50` | `#eff6ff` | 极浅选中底、矩阵偶行 |
+| `--color-brand-100` | `#dbeafe` | 品牌徽章底、矩阵默认表头 |
+| `--color-brand-200` | `#bfdbfe` | 浅色伴随与冷蓝玻璃外发丝边 |
+| `--color-brand-400` | `#3b82f6` | 主按钮高光起色、焦点线 |
+| `--color-brand-600` | `#2563eb` | 主按钮、品牌蓝标记、当前蓝点 |
+| `--color-brand-700` | `#1d4ed8` | 主按钮悬停、选中名称 |
+| `--color-brand-800` | `#1e40af` | 主按钮按下、品牌徽章字 |
+| `--color-brand-900` | `#1e3a8a` | 少量深色品牌字与登录深色渐变底 |
 
-白字放在 `brand-600` 上。不要做大面积饱和蓝底，顶栏和页面底保持白色。
-
-### 语义色
-
-只用于状态和通道，不用于品牌。
-
-| Token | HEX | 软底 | 分隔 | 用途 |
+| 语义 Token | HEX | 软底 | 分隔 | 用途 |
 |---|---|---|---|---|
-| `--color-success` | `#0a7d32` | `#eef8f2` | `#c5e4d0` | 通过、旧平台 PDF |
-| `--color-warning` | `#9a3412` | `#fbf6ee` | `#ead4b4` | 严重、待复测 |
-| `--color-danger` | `#c42323` | `#fdf2f2` | `#f0c8c8` | 失败、致命、新平台缺陷 |
+| `--color-success` | `#0a7d32` | `#eef8f2` | `#c5e4d0` | 通过、一致 |
+| `--color-warning` | `#9a3412` | `#fbf6ee` | `#ead4b4` | 严重、待复测、印章页（非蓝色） |
+| `--color-danger` | `#c42323` | `#fdf2f2` | `#f0c8c8` | 失败、致命、实际比对差异与不一致 |
 
-通道：XML 用品牌蓝，旧平台用 success，新平台缺陷用 danger。软底类名是 `bg-success-soft`、`border-success-line`，warning 和 danger 同理。
+旧平台与新平台信息统一使用中性文本色（`ink-900` / `ink-700`）与中性底色，不以绿/红区分新旧版本。禁止引入紫色/紫罗兰色板、Three.js 3D 物体或 WebGL 特效。
 
-禁止把紫色、粉色、橙色、近黑顶栏当作品牌。不要渐变字、霓虹光、装饰性毛玻璃。
+## Glassmorphism Surface System
+
+为解决高不透明度白卡叠白底“看不出毛玻璃”的问题，全局通过 **「冷蓝环境光网底 + 校准半透表面（46%–82%）+ 镜面白色顶边与发丝蓝框」** 形成清晰可读的光学玻璃层次：
+
+- **光学折射底层（`body` & `body::before`）**：在 `#f1f6fe` 渐变底色之上叠加 4 组径向柔光与 `body::before` 固定蓝调光晕球 + `44px` 极细建筑网格（`rgba(37, 99, 235, 0.032)`）。`< 640px` 移动端改为 `background-attachment: scroll` 并适度收敛模糊半径（`8 / 12 / 16px`）以保持流畅滑动。
+- **模糊与高光 Token**：`--glass-blur-sm`（`blur(12px) saturate(165%)`）、`--glass-blur-md`（`blur(18px) saturate(175%)`）、`--glass-blur-lg`（`blur(24px) saturate(190%)`），搭配 `1px solid var(--glass-border)`（`rgba(255, 255, 255, 0.88–0.95)`）与 `--glass-inset`（顶部 `1px` 高光 + 底部微冷反光），外圈辅以 `0.5px` `--glass-ring-blue`。
+- **五大可复用玻璃表面变体 + 玻璃井 + Studio 镜面框**：
+  1. **标准玻璃卡（`.wb-glass-card` / `.wb-card` / `.wb-feature-card`）**：`--glass-bg-card`（76%→52% 渐变透明）+ `--glass-blur-md` + `--glass-shadow-sm`；`.wb-feature-card` 悬停轻抬 `translateY(-4px)`（450ms `--ease-nectar`）并点亮冷蓝边框。
+  2. **抬起玻璃面板（`.wb-glass-panel` / `.wb-card-lifted`）**：`--glass-bg-elevated`（82%→60%）+ `--glass-blur-lg` + `--glass-shadow-md`，用于**登录右侧表单卡片**、首屏扇形卡、AI 语义审查报告、保存验证记录抽屉与批量单合同详情。
+  3. **玻璃导航胶囊（`.wb-glass-nav` + `.is-scrolled`）**：`--glass-bg-nav`（68%→50%）+ `--glass-blur-lg` + `--glass-shadow-md`，用于顶部悬浮导航 `DirectoryFloatingPillNav`（圆角 `12px` 外框 + `8px` 标签项）；页面滚动超过 `44px` 时自动附加 `.is-scrolled`，加深磨砂背板至 `88%→76%` 并增强冷蓝边缘光晕。
+  4. **玻璃 KPI 指标卡（`.wb-glass-kpi`）**：160° 半透梯度底（78%→46%）+ `--glass-blur-md`，悬停轻抬 `translateY(-2px)`；上传两槽采用中性玻璃 KPI 卡，偏差清单 / 批量统计支持 `-brand` / `-success` / `-warning` / `-danger` 语义微调并内置 `StudioSparkline` 立方平滑迷你曲线。
+  5. **玻璃遮罩与弹窗（`.wb-glass-backdrop` + `.wb-glass-modal`）**：`z-50` 弹窗使用柔焦半透遮罩（`blur(10px)`）与高可读磨砂面板（90%→84%），配合 `wb-fade-in` / `wb-modal-in` 动效。
+  6. **托盘 `.dir-tray`、纸面 `.dir-sheet`、`.wb-studio-frame` 与内凹井 `.wb-glass-well`**：`.dir-tray` 使用 `42%` 冰蓝透光托盘；`.dir-sheet` 与 `.wb-studio-frame` 在顶部 `10%–90%` 区间绘制 `1px` 镜面渐变高光条（`::before`），`.wb-studio-frame` 额外附加 `5px` 极浅品牌光环；`.wb-glass-well` 使用 `48%` 凹陷浅蓝磨砂井（用于工具条、页码索引、右上角账号栏、设置分区与页脚 CST 时钟）。
 
 ## Typography
 
-字体在 `index.html` 引入。Token 在 `src/index.css` 的 `@theme`。
+整体排版定位：**极简现代、专业理性、精致克制，兼具衬线字体的编辑式美感**。全站统一采用「汇文明朝体 + 思源宋体 SC + 思源黑体 SC + Inter」四字体系统（`JetBrains Mono` 仅保留给源码与字段 Key）。
 
-| 角色 | 字体栈 | 类名 |
-|---|---|---|
-| 展示 / 模块标题（衬线） | `Noto Serif SC`, Songti SC | `.wb-display` / `.wb-title` |
-| UI / 正文（无衬线） | `Public Sans`, `Noto Sans SC` | `.wb-body` / `.wb-meta` / 默认 |
-| 等宽数据 | `Geist Mono`, `JetBrains Mono` | `.wb-data` / `.wb-matrix-value` |
+### 字体组合与适用场景
 
-中文正文走 Noto Sans SC；标题走 Noto Serif SC。不要把衬线铺到按钮、表格正文和导航。
+| 字体 | 适用场景 | 对应 Token / 类名 | 约束 |
+|---|---|---|---|
+| **汇文明朝体 (`Huiwen-mincho`)** | 仅用于 Hero / 登录品牌展示名与品牌标语 | `--font-display` / `.wb-display`、`.wb-tagline` | `font-weight: 400; font-synthesis: none`，禁止合成假粗体；不得用于导航、按钮、表格或表单 |
+| **思源宋体 SC (`Source Han Serif SC` / `Noto Serif SC`)** | 页面一级主标题、重要章节标题与弹窗标题 | `--font-serif` / `.wb-title`、`.wb-subtitle` | 统一用于标题与层级锚点，不铺设到常规控件 |
+| **思源黑体 SC (`Source Han Sans SC` / `Noto Sans SC`)** | 正文、顶部导航、卡片文案、表格内容、表单控件及所有常规 UI | `--font-sans` / `.wb-body`、`.wb-card-title`、`.wb-meta`、全局 `body` | 位于 `Inter` 之后作为中文主力字体，兼顾清晰度与长句可读性 |
+| **Inter** | 英文标识、数字、金融指标、KPI 数值、百分比、图表刻度与核对值 | `--font-num` / `.wb-kpi-value`、`.wb-num`、`.wb-data`、`.wb-count`、`.wb-matrix-value` | 置于 `--font-sans` 首位承接西文与数字；全局启用 `tabular-nums lining-nums` 与 `"tnum" 1, "cv05" 1, "cv11" 1` |
+| **JetBrains Mono** | 仅用于代码 `<pre><code>`、字段标识 `.wb-matrix-xpath`、错误堆栈与快捷键徽章 | `--font-mono` / `.wb-code`、`.wb-matrix-xpath`、`.wb-kbd` | 不用于业务数值、页码或 KPI 统计 |
 
-| 角色 | 大小 | 字重 | 行高 | 用途 |
+### 字号、字重、行高与字间距规范
+
+| 角色 / 类名 | 桌面端 (`≥ 640px`) | 平板 / 移动端 (`≤ 820px` / `< 640px`) | 字重 | 行高 | 字间距 | 字体与用途 |
+|---|---|---|---|---|---|---|
+| `.wb-display` | `1.875rem` (30px) | `1.5rem` (24px) `< 640px` | `400` | `1.22` | `0.025em` | 汇文明朝体；Hero 与登录品牌展示名 |
+| `.wb-tagline` | `0.9375rem` (15px) | `0.875rem` (14px) `< 640px` | `400` | `1.5` | `0.035em` | 汇文明朝体；Hero 品牌标语 |
+| `.wb-stat-value` | `2.125rem` (34px) | `1.625rem` (26px) `≤ 820px` | `500` | `1` | `-0.03em` | Inter (`--font-num`)；`.wb-stats-strip` 核心指标 |
+| `.wb-kpi-value` | `1.625rem` (26px) | `1.3125rem` (21px) `≤ 820px` / `1.25rem` (20px) `< 640px` | `600` | `1.1` | `-0.025em` | Inter (`--font-num`)；KPI 卡片主数值 |
+| `.wb-title` | `1.375rem` (22px) | `1.1875rem` (19px) `< 640px` | `600` | `1.34` | `0.005em` | 思源宋体 SC；页面与主要分区标题（`h2`） |
+| `.wb-subtitle` | `1.0625rem` (17px) | `1rem` (16px) `< 640px` | `600` | `1.42` | `0.008em` | 思源宋体 SC；子区块、弹窗与面板标题（`h3`） |
+| `.wb-card-title` | `0.9375rem` (15px) | `0.9375rem` (15px) | `600` | `1.45` | `-0.005em` | Inter + 思源黑体 SC；卡片与清单分组标题 |
+| `.wb-body` / `body` | `0.9375rem` (15px) | `0.875rem` (14px) `< 640px` | `400` | `1.65` | `0.005em` | Inter + 思源黑体 SC；正文与引导说明 |
+| `--text-control` | `0.875rem` (14px) | `0.875rem` (14px) | `500` | `1` / `1.5` | `normal` | 按钮、输入框、分段控件、表格正文 |
+| `.wb-meta` | `0.8125rem` (13px) | `0.75rem` (12px) `< 640px` | `400` | `1.5` | `0.01em` | 次要说明、KPI 标签、表单提示（表头 `600`，`0.02em`） |
+| `.wb-data` | `0.8125rem` (13px) | `0.8125rem` (13px) | `500` | `1.5` | `-0.005em` | Inter (`--font-num`)；保单号、日期时间、核对值 |
+| `.wb-eyebrow` | `0.6875rem` (11px) | `0.6875rem` (11px) | `600` | `1.2` | `0.08em` | Inter (`--font-num`) 大写裸标签（无背景/无边框），用于步骤与卡片编号 |
+| `.wb-badge` / `.wb-count` | `0.75rem` (12px) | `0.75rem` (12px) | `500` | `18px` | `normal` | 状态徽章、计数、图表刻度（最小可读 12px） |
+
+### 字体加载与跨平台回退策略
+
+1. **Preconnect 预连接**：`index.html` 预连接 `https://fonts.googleapis.com`、`https://fonts.gstatic.com`、`https://cdn.jsdelivr.net`。
+2. **异步非阻塞加载**：Google Fonts（`display=swap`）引入 `Inter`、`Noto Sans SC`、`Noto Serif SC`、`JetBrains Mono`；汇文明朝体通过 jsDelivr `@chinese-fonts/hwmct/dist/%E6%B1%87%E6%96%87%E6%98%8E%E6%9C%9D%E4%BD%93/result.css` WOFF2 unicode-range 动态分片加载。
+3. **跨平台系统字体栈**：
+   - `--font-display`：`Huiwen-mincho` -> `Source Han Serif SC` -> `Noto Serif SC` -> `Songti SC` / `STSong` (macOS) -> `SimSun` (Windows) -> `serif`
+   - `--font-serif`：`Source Han Serif SC` -> `Noto Serif SC` -> `Songti SC` / `STSong` -> `SimSun` -> `Georgia` -> `serif`
+   - `--font-sans`：`Inter` 优先（保证拉丁字母与数字先命中）-> `Source Han Sans SC` -> `Noto Sans SC` -> `PingFang SC` / `Hiragino Sans GB` (macOS) -> `Microsoft YaHei` (Windows) -> `sans-serif`
+   - `--font-num`：`Inter` -> `Source Han Sans SC` -> `Noto Sans SC` -> system sans-serif
+   - `--font-mono`：`JetBrains Mono` -> `Inter` -> `SFMono-Regular` / `Menlo` / `Consolas` -> `monospace`
+4. **抗锯齿渲染**：`html` 开启 `-webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale`；`body` 开启 `font-kerning: normal; text-rendering: optimizeLegibility`。
+
+## Spacing System & Layout
+
+| Token / 位置 | 桌面端 (`≥ 1024px`) | 平板 (`640–1023px`) | 移动端 (`< 640px`) | 用途 |
 |---|---|---|---|---|
-| 展示标题 `.wb-display` | 24px | 600 | 1.35 | 系统产品名 |
-| 模块标题 `.wb-title` | 18px | 600 | 1.4 | 数据源上传、验证对比、矩阵标题 |
-| 正文 `.wb-body` | 16px | 500 | 1.55 | 说明句、面板正文 |
-| 控件 | 15px | 500 | — | 按钮、输入、分段 |
-| 元信息 `.wb-meta` | 13px | 500 | 1.45 | 辅助说明、表头 |
-| 数据 `.wb-data` | 13px | 500 | — | 保单号、XPath、计数，必须等宽 + `tabular-nums` |
+| `--layout-max-w` | `1160px` | `100%` | `100%` | 主内容柱最大宽度 |
+| `--space-section` | `3rem` (48px) | `3rem` (48px) | `2.25rem` (36px) | 区块纵向间距（`space-y-9 sm:space-y-12`） |
+| `--space-block` | `1.5rem` (24px) | `1.5rem` (24px) | `1.25rem` (20px) | 区块内子模块间距 |
+| `--space-card-pad` | `1.25rem` (20px) | `1.25rem` (20px) | `0.9375rem` (15px) | 标准卡片内边距 |
+| `--space-sheet-pad` (`.wb-sheet-pad`) | `1.75rem` (28px) | `1.375rem` (22px) | `1rem` (16px) | `.dir-sheet` 统一业务内边距 |
+| `<main>` 外边距 | `px-10 pt-28 pb-24` | `px-8 pt-28 pb-24` | `px-4 pt-24 pb-24` | 适配悬浮顶导航与页脚呼吸 |
+| `.dir-tray` | `12px` | `12px` | `8px` | 浅蓝玻璃外框 |
+| `.wb-glass-kpi` | `16px 18px` | `16px 18px` | `14px` | 指标卡片内部留白 |
+| `.wb-table` / `.wb-matrix` | `13px 16px` / `14px 16px` | `13px 16px` | `10px 12px`（table） | 表格与矩阵单元格内边距 |
 
-规则：
-
-- 字重只用 400、500、600。展示标题可用 600，不要用 800。
-- 字距保持 `normal`；展示标题可 `0.01em`。
-- 等宽只用于编号、XPath、代码、计数。
-- 不要新写 `text-[9px]` / `text-[10px]` / `text-[11px]`。最小可读字号 13px（数据/元信息）。
-- 标题与说明间距 12px；区块间距 32–48px。
-
-## Spacing System
-
-只用这组：`4 / 8 / 12 / 16 / 20 / 24 / 32`，对应 Tailwind 的 `1 / 2 / 3 / 4 / 5 / 6 / 8`。
-
-| 位置 | 值 |
-|---|---|
-| 顶栏上内边距 | 24px（`pt-6`） |
-| 页面左右 | 16px，`sm` 起 32px（`px-4 sm:px-8`） |
-| 主栏区块间距 | 24px（`space-y-6`） |
-| 卡片内边距 | 16px，宽屏 20px |
-| 上传三列间距 | 12px |
-| 列表行内边距 | 8px |
-| 导航项间距 | 2px |
-
-一组控件内部用 8px 或 12px。两个区块之间用 24px。标题上方的空间要大于标题下方。
-
-## Layout System
-
-| 项 | 值 |
-|---|---|
-| 内容最大宽度 | `1120px`（`max-w-[1120px]` 居中流） |
-| 氛围 | `DirectoryEdgeScrims` 上下边缘模糊 |
-| 顶导航 | 居中悬浮胶囊 `DirectoryFloatingPillNav`，不是宽屏后台顶栏 |
-| 左侧筛选 | 不使用 |
-| 内容容器 | `.dir-tray`（浅井）包 `.dir-sheet`（抬起白纸），禁止卡片套卡片 |
-| 数据源 / 对比区 | 各自独立 `.wb-title`，区块间距 48px（`space-y-12`），sheet 内边距 20–28px；上传 `lg` 起 3 列 |
-| 底部动作 | `DirectoryStickyCta` 磁吸胶囊：保存验证记录 / 导出清单 |
-| 页脚 | `DirectoryFooter`：顶部分割线 +「XML × 旧平台 × 新平台三方核对 · 模板 … · 时钟 CST」 |
-
-断点沿用 Tailwind：`sm` 640、`md` 768、`lg` 1024。双屏 PDF 在内容柱内横向滚动，画布尺寸契约不变。
-
-禁止新增宽屏 sticky 后台顶栏。
+布局约定：
+- 顶部导航：`DirectoryFloatingPillNav` 居中悬浮磨砂胶囊（`z-40`），不显示菜单右侧计数，不使用宽屏后台 sticky 顶栏与左侧筛选轨。
+- 顶部边缘氛围：`DirectoryEdgeScrims`（`z-30`），不遮挡 `z-40` 导航与 `z-50` 弹窗。
+- 不使用页面底部悬浮 `DirectoryStickyCta`；「保存为验证记录」入口置于核心字段矩阵标题右侧，批量导出置于「偏差清单」工具区。
+- 业务视图覆盖：对比验证 / 上传合同 / 偏差清单 / 批量任务 / 设置 / 实施指南，双屏 PDF 在内容柱内横向滚动，画布尺寸契约不变。
 
 ## Component Design
 
-类名都在 `src/index.css`。布局与交互原语在 `src/components/DirectoryPrimitives.tsx`。新界面优先用 `.dir-*` / `.wb-*`，不要再写一套颜色。
+### 壳层、统计带与页脚（`DirectoryPrimitives.tsx`、`OperatorIdentityBar.tsx`）
+- 品牌锁区 `.wb-brand-lockup`：瑞众保险 Logo（高 `52px`）+ 桌面端竖线分隔 + `.wb-line-mask` 遮罩滑升入场的汇文明朝体 `.wb-display`「保险电子保单比对」与 `.wb-tagline`「双版比对 · 智能核验 · 归档溯源」；右侧放置 `LiveStatusChip`（`AI 基座已就绪 / 视觉引擎已就绪 / 本地核验就绪`）与轻量复核人身份组件 `OperatorIdentityBar`（`.wb-glass-well` 包裹的桌面胶囊与弹层：维护复核人姓名/工号并写入 `localStorage`，请求头自动携带 `X-Operator-Name`；仅当后端开启 `ADMIN_ACCESS_TOKEN` 时在弹层显式呈现管理口令输入，当启用 `VITE_REQUIRE_LOGIN=true` 时才显示「退出登录」）。
+- 4 列发丝边框统计带 `WorkbenchStatsStrip`（`.wb-stats-strip` + `.wb-stats-cell`）：紧接 5 张 `DirectoryCollage` 扇形卡下方，绑定实时的已归档保单数、验收通过率、当前载入页数与默认关注字段数。
+- 3 步编号流程条 `WorkbenchStepsStrip`（`.wb-steps-strip`）：进入视口时顶部 `1.5px` 蓝色渐变高光线从 `0` 延展至 `62%`（1.4s），用于「对比验证」空态引导及「实施指南」上线路线图。
+- 数据源上传仅保留「旧平台 PDF」与「新平台 PDF」**两列**中性玻璃 KPI 卡片（搭配裸标签 `.wb-eyebrow` 与 `1.4px` 细线图标），支持「单边预核对」与「双版本比对」两种状态，不涉及 XML 上传与三方对比。
+- 多栏工作室页脚 `DirectoryFooter`：左侧展示工作台简介与脉冲状态徽章 `LiveStatusChip`（「系统运行正常」），右侧提供工作台模块、批处理与配置快速跳转及核验体系摘要，底栏展示模板链接与 CST 实时时钟，末行饰以低透明渐变裁剪水印字标 `.wb-footer-wordmark`（「电子保单双版比对」，`aria-hidden="true"`）。
 
-### 壳层
+### 可选登录门禁 `LoginPage.tsx`（`.wb-login-brand` + `.wb-studio-frame`）
+- 默认单机模式（方案 A）免登录直入工作台；仅当构建时显式配置 `VITE_REQUIRE_LOGIN=true` 时才作为前置门禁启用：桌面端（`lg` 起）采用 `1:1` 左右分栏全屏布局（`min-h-screen grid-cols-1 lg:grid-cols-2`），移动端折叠为单栏居中卡片。
+- 左侧品牌展示区 `.wb-login-brand`：深蓝渐变与几何弧线之上放置暗调半透磨砂玻璃品牌框（`.wb-enter-card`），内含 `.wb-line-mask` 滑升入场的瑞众保险 Logo、`.wb-display` 白色主标（`text-white`）与 `.wb-tagline` 标语（`text-white/80`）。
+- 右侧透光表单区：在全局冰蓝折射底衬上居中放置 `.wb-studio-frame.wb-glass-panel` 登录卡片（最大宽度 `420px`），包含 `.wb-title`「登录」、统一认证平台按钮（`.wb-btn-raised`）、分隔线「或」、工号/密码输入（支持 `.wb-input-error` 与密码显隐）、`.wb-btn-primary`「登录」按钮。不含任何注册入口或文案。
 
-- 品牌锁区 `.wb-brand-lockup`：Logo `.wb-brand-logo` 高 52px，右侧 `.wb-display` 产品名「保险电子保单比对」，间距 16px。不放装饰图标。
-- 品牌下方不放严重度摘要句（「承保 XML × … 致命 / 严重 / 轻微」），也不放「当前差异」`DirectoryActionLink`。
-- 视图切换：`DirectoryFloatingPillNav`（对比验证 / 上传合同 / 偏差清单 / 批量任务 / 实施指南）。
-- 「一键核对」= 全页识别 + 全页语义核对；主按钮样式与「本页 AI 识别」相同（`.wb-btn-primary`）。
-- AI 基座三场景：`recognize`（本页 AI 识别）、`audit`（本页 AI 语义核对）、`one_click`（一键核对）。
-- 「导出清单」仅在偏差清单可用，且需多选至少一条保单合同号后才可导出。
-- 不展示「导入 / 切换 XML」快捷气泡，也不展示「视觉模型已配置」状态徽章。
-- 首屏可放 `DirectoryCollage`；XML 不默认载入，在数据源上传区操作。
-- 主 CTA 在 `DirectoryStickyCta`，不放宽屏顶栏按钮条。
-- 页脚必须清晰可读：三方核对说明、模板链接、实时 CST 时钟。
-- 「全合同文字可读率」「全合同逐页章节索引」标题用 `.wb-title`，与三方核对矩阵同级；章节索引宽屏一行 8 页（`lg:grid-cols-8`）。
-- 「偏差清单」列表每条单行；详情用 `z-50` 遮罩弹窗，不在列表下方展开。
+### 对比展示与双版本核心字段矩阵 `.wb-matrix`（`RealPdfDualViewer.tsx`、`QuickExemptControl.tsx`）
+- 页内控制精简为两个按钮：「本页核对」（`.wb-btn-secondary`）与「全部页核对」（`.wb-btn-primary`）；附 `44×44` 全合同文字可读率环形仪表（`.wb-ring-draw`）与全合同页态分布条（`.wb-bar-grow-x`）。
+- 逐页章节索引宽屏 `lg:grid-cols-8`；图片页自动 OCR 识别；印章页使用非蓝色琥珀语义色（`warning` / `warning-soft`）；含引擎逐页差异明细与画布坐标框选/热力图切换。
+- 引擎逐页差异与 `.wb-matrix` 非一致字段均集成共享控件 `QuickExemptControl`（「加入豁免白名单」）：支持就地提交字段级/归一化坐标区域容差规则至 `/api/v1/ignore-rules`，命中白名单的差异移除红框与高风险告警并折叠收入「本页已豁免差异（不计入阻断结论）」审计抽屉。
+- `.wb-matrix` 仅包含 **4 列**：核对字段、旧平台 PDF 抽取值、新平台 PDF 抽取值、比对结论；`wb-matrix-col-old` 与 `wb-matrix-col-new` 统一采用中性表头，不以绿/红区分通道；新旧均未检出时标为「均未检出」（`warning`），不判为一致。
 
-### 托盘与纸面
+### 台账、批量任务、审计与设置（`StudioAnalytics.tsx`、`AuditLogsModal.tsx`）
+- **偏差清单（`VerificationRecordsPanel`）**：顶部包含 4 张语义玻璃 KPI 卡（累计归档 / 通过 / 差异 / 待复测）与 `1.75fr / 1fr` Studio 图表行；数据工具条上方嵌套高信息密度「上线质量评估概览条」（`.wb-glass-well`：实时展示已验证合同数、最新一轮通过率、致命待清零合同数及可点选筛选的高频缺陷 Top 5）；列表支持「最新轮次 / 全部归档」视图切换、`第 N 轮` 复测徽章、多轮合同行内 `历史(N)` 折叠时间线、「正常台账 / 回收站 (`trashedCount`)」视图切换与回收站「恢复记录」、勾选导出「图文 ZIP / HTML 报告」及顶部「操作审计」按钮；每行与详情弹窗均显式标注终验引擎来源徽章（`AI 终验` / `规则降级终验` / `本地 OCR 预览`），对 `local_ocr_preview` 呈现语义化琥珀警告横幅；详情弹窗（`z-50` `.wb-glass-modal`）额外承载同合同多轮演化对比（「已复测关闭 / 仍未修复 / 本轮新增」）、缺陷现场双版局部对比截图（点击开启 `z-50` 放大预览灯箱）、快捷白名单豁免与已豁免审计折叠条，不含 XML 列。
+- **操作审计弹窗（`AuditLogsModal`）**：独立 `z-50` 玻璃弹窗，查询 `/api/v1/audit-logs`，提供全部/新增台账/编辑台账/软删除/恢复台账/批量导出/触发批量/取消批量/修改设置/清理文件等 `.wb-chip` 筛选与关键字过滤，展示操作人、行为、目标 ID 与摘要上下文。
+- **批量任务（`BatchJobsPanel`）**：顶部展示 4 张带 `StudioSparkline` 的玻璃 KPI 统计卡 + `1.75fr / 1fr` 批次合同处理趋势图与状态分布条 + `LiveStatusChip` 与双端源状态徽章（`本地目录` / `青云 S3`） + 内嵌 `.wb-glass-well` 定时调度设置栏；列表与详情头对 `INTERRUPTED` / `FAILED` / `COMPLETED_WITH_ERRORS` 任务呈现「断点续跑 / 重试失败项」操作；明细行标注 `S3旧件` 与「待补齐配对 / 已重配」徽章；异常汇总支持识别 `exempted` 白名单豁免状态。
+- **设置（`WorkbenchSettingsPanel`）**：统一使用 `.wb-glass-well` 包裹「默认关注字段（AI 重点核对字段）」「批量任务（定时开关 + 每天时刻 + 新合同前缀 + 旧合同本地/青云 S3 双模切换与前缀）」「容差与忽略白名单（`ignore_rules` 新增/启停/删除管理区）」「本地保单原件保留与 TTL 清理（天数配置 + `0/3/7/30` 快捷芯片 +「立即清理过期文件」与清理统计回执）」「告警与推送（自动告警开关 + STARTTLS + SMTP 参数 + 值班收件人 + 测试邮件）」五大分区及顶部「查看操作审计日志」入口；异步读取/保存全链路具备 `try / catch / finally` 兜底。
+- **实施指南（`MethodologyGuide`）**：顶部采用 4 列 `.wb-feature-card` 悬浮升起卡片，第 3 节嵌入 `WorkbenchStepsStrip` 展示上线割接三阶段路线图。
 
-- `.dir-tray`：浅底圆角 8px，内边距 10px。
-- `.dir-sheet`：白底、发丝阴影、圆角 4px。业务内容放在 sheet 上。
-- 不要在 `.wb-card` 里再套 `.wb-card` / `.dir-sheet`。
-
-### 按钮
-
-高 36px，圆角 8px，14px / 500，左右 12px。
-
-| 类 | 外观 |
-|---|---|
-| `.wb-btn-primary` | 底 `#3232ff`，白字。悬停 `#2424d4`，按下 `#1a1aa8`。阴影是参考站 badge 的发丝高光 |
-| `.wb-btn-secondary` | 底 `#f2f2f2`，黑字，无边框。悬停 `#eee` |
-| `.wb-btn-ghost` | 透明，`ink-600`。悬停底 `#f2f2f2`、字变黑 |
-| `.wb-btn-danger` | 仅用于不可恢复的删除 |
-
-一个区域只有一个 primary。禁用是 `opacity: 0.45`，并 `cursor: not-allowed`。
-
-PDF 页码翻页组（`.wb-seg` + 页码 `select`）与「本页 AI 识别」同高 36px，不要再缩成矮控件。
-
-### 输入 `.wb-input`
-
-高 36px，圆角 8px，底 `#f2f2f2`，无边框，14px / 500，左右 12px。占位符 `ink-600`。聚焦时底变白，并套 2px 品牌焦点环。搜索图标放在左侧 12px，输入左内边距至少 36px。
-
-### 分段控件 `.wb-seg`
-
-轨道是 `#f2f2f2`，内边距 2px，圆角 8px。子项用 `.wb-chip`。选中项加 `.wb-chip-active`：白底、黑字、`--shadow-xs`。用于 PDF 子视图、模板引擎切换、页码翻页组。不要在这里用实心蓝胶囊。
-
-### 徽章 `.wb-badge`
-
-高 22px，圆角 6px，12px / 500，底 `#eee`。变体：`wb-badge-brand`、`wb-badge-success`、`wb-badge-warning`、`wb-badge-danger`。不要再加 1px 彩色边框。
-
-### 卡片 `.wb-card`
-
-白底，圆角 12px，`--shadow-sm`。不要再加 `border`。卡片里不要套卡片。上传三槽是 `#f2f2f2` 的圆角 8px 井，放在同一张卡片里。
-
-拖放区 `.wb-drop`：白底、`--shadow-xs`、圆角 8px。悬停或 `.is-hot` 时换成焦点环，而不是虚线彩框。
-
-### 列表 `.wb-row`
-
-15px / 500，圆角 6px，内边距 8px，间距 12px。悬停底 `#f2f2f2`。名字用 `ink-900`，说明用 `ink-700`。
-
-缺陷列表的选中项是 `surface-2` 底，字段名变为 `brand-700`。不要用整块蓝底白字。
-
-### 表格 `.wb-table`
-
-表头 13px / `ink-700`，底部分割线 `border-strong`。单元格 15px / `ink-900`，内边距 12–14px。行悬停 `surface-2`。严重级别用语义字色和徽章，不只靠颜色，保留文字。
-
-### 三方核对矩阵 `.wb-matrix`
-
-用于「XML × 旧平台 PDF × 新平台 PDF」字段矩阵。外层 `.wb-matrix-wrap`。列仅为：核对字段、承保中心 XML、旧平台 PDF、新平台 PDF、比对结论。不设「定位修复」列。
-
-| 区域 | 样式 |
-|---|---|
-| 表头 | `brand-100` 底、`brand-900` 字；旧列偏 success 软底，新列偏 danger 软底 |
-| 奇数行 | 白底 `surface-0` |
-| 偶数行 | 极浅蓝 `brand-50` |
-| 悬停 | `brand-100` |
-| 不匹配行 | 左侧 3px `danger` 内描边（`.is-mismatch`），不整行深红底 |
-| 状态 | 只用 `.wb-badge` / `.wb-badge-*`，字号 ≥13px，不与行底色抢对比 |
-| 字段名 | `.wb-matrix-field`；XPath `.wb-matrix-xpath`；值 `.wb-matrix-value` |
-
-禁止在矩阵单元格里再铺大面积 success/danger 底色（会冲掉斑马纹与徽章）。
-
-### 代码 `.wb-code`
-
-白底卡片。顶栏 `.wb-code-bar` 是 14px 黑字加底部分割。代码区底 `#f2f2f2`，字 `#000`，13px Geist Mono。不要用近黑代码主题当品牌。
-
-### 弹窗
-
-遮罩 `rgba(0,0,0,0.4)`，不要毛玻璃。面板白底、圆角 12px、`--shadow-lg`、`z-50`。XML 检查器的开关行为保持不变。
-
-### 空、加载、错误
-
-- 空：一句 `ink-600` 说明，加一个明确动作。
-- 加载：`Loader2` 旋转，颜色 `brand-700`。
-- 错误：`danger-soft` 底、`danger` 字，写清失败原因。
-
-## Border & Radius
-
-| Token | 值 | 用途 |
-|---|---|---|
-| `--radius-sm` / `--radius-md` | 6px | 导航、徽章、列表行、小按钮内的芯片 |
-| `--radius-lg` | 8px | 输入、分段轨道、拖放区 |
-| 卡片 / 弹窗 | 12px | `.wb-card`、`.wb-code`、弹窗，写死 12px，不跟 `--radius-xl` 漂移 |
-| 圆点 | 999px | 当前步骤的 6px 点 |
-
-分割线只有 1px `border-strong`。不要用 3px 以上的色条边。
-
-## Shadow & Elevation
-
-| Token | 值 | 用途 |
-|---|---|---|
-| `--shadow-xs` | `inset 0 .5px 0 #fff, 0 0 0 .5px #e0e0e0, inset 0 -.5px 0 #d0d0d0, 0 2px 5px #00000010` | 选中芯片、拖放区 |
-| `--shadow-sm` | `0 0 0 .5px #e4e4e4, 0 1px 2px #00000008, 0 6px 20px -8px #00000012` | 卡片 |
-| `--shadow-lg` | `0 0 0 .5px #00000014, inset 0 1px 0 #fff, 0 12px 32px -8px #00000030` | 弹窗 |
-| `--wb-focus` | `0 0 0 2px color-mix(in srgb, #3232ff 35%, transparent)` | 键盘焦点、拖放热态 |
-
-阴影必须有偏移或发丝描边。不要用无偏移的彩色光晕当装饰，也不要硬偏移投影。
-
-## Iconography
-
-使用 `lucide-react`，描边图标，同一屏里尺寸只取 14px 或 16px（`w-3.5` / `w-4`）。图标颜色跟随文字，不要给每个图标单独铺一块彩色方底。步骤导航不放图标，标签已经说明步骤。
-
-不要用 emoji 代替图标。
-
-## Interaction States
-
-| 状态 | 规则 |
-|---|---|
-| Hover | 150ms 只改颜色或底色。导航变黑。次级按钮底变 `#eee`。行变 `#f2f2f2` |
-| Focus | 全局 2px 品牌环，35% 混合。不要浏览器默认蓝框 |
-| Active | 主按钮 `#1a1aa8`。导航当前项见上 |
-| Disabled | 不透明度 0.45，禁止指针 |
-| Loading | 按钮内或文字旁的旋转图标，不跳动布局 |
-| Selected | 列表用浅井加品牌色名字。分段控件用白块。页码当前项用 2px 品牌环，不用整块蓝底 |
-
-表单错误贴在控件附近。成功反馈用按钮文案变化（已复制、已保存），不弹无信息的装饰动画。
-
-## Motion & Animation
-
-- 颜色和底色：150ms ease。
-- 较大的位移：`cubic-bezier(.645, .045, .355, 1)`。
-- 不给每个区块做进场动画。
-- 唯一持续运动是加载中的旋转。
-- 数据表不做“悬停时其他行变淡”。
+### 通用控件与数据可视化
+- 按钮 `.wb-btn-*`：高 36px，圆角 8px，`14px` / `500`；主按钮采用微渐变品牌蓝 + 顶高光，悬停轻抬 `-1px`。
+- 输入 `.wb-input`：高 40px，半透浅蓝玻璃底 + 白高光边，搜索框内部不叠加放大镜图标或角标；错误态 `.wb-input-error`。
+- 分段与徽章 `.wb-seg` / `.wb-chip` / `.wb-badge` / `.wb-chip-live` / `.wb-arrow-link`：磨砂轨道 + 抬起白芯片；脉冲 `live` 徽章用 `6px` 绿色微光点标识健康运行；链接箭头 `.wb-arrow-link` 悬停右移 `4px`。
+- 弹窗：`.wb-glass-backdrop`（`blur(10px)`）+ `.wb-glass-modal`（`z-50`，圆角 16px，`--glass-shadow-lg`）。
+- 动效与无障碍：`ScrollReveal`（`.wb-reveal.is-visible { opacity: 1; transform: none; }` 防止阻断 `fixed` 弹窗定位）、`.wb-svg-draw`（`stroke-dashoffset: 1 -> 0`）、`.wb-bar-fill`、`.wb-enter-*`；`@media (prefers-reduced-motion: reduce)` 强制所有文字滑升、折线绘制、步骤高光线与脉动点直接呈现终态并禁用位移过渡。
 
 ## Responsive Design
 
 | 宽度 | 行为 |
 |---|---|
-| `< 768px` | 上传区 1 列；悬浮 pill 顶导航保留 |
-| `≥ 768px` | 上传区 3 列；内容柱 `max-w-[1120px]` |
-| 任意宽度 | 双屏 PDF 在 tray/sheet 内横向滚动 |
-
-不要恢复宽屏后台 sticky 顶栏或左侧筛选轨。
-
-## Accessibility
-
-- 正文和占位符在所在底色上至少 4.5:1。因此次要文字用 `#5c5c5c`，不用参考站的 `#a3a3a3`。
-- 白字在 `#3232ff` 上可用。语义色文字用上表的深色值，不使用 300 段浅色字。
-- 步骤导航保留 `role="tab"` 和 `aria-selected`。短标签配 `title` 全称。
-- 通过 / 失败同时有文字，不只靠颜色。
-- `:focus-visible` 可见。鼠标点击不留下焦点框。
-- 选区底色是品牌蓝 18% 混白，文字保持黑色。
-- 滚动条拇指 `#dedede`，2px 底色描边，圆角。
+| `< 640px` | 启动移动端缩阶排版（`.wb-display` 24px、`.wb-kpi-value` 20px、`.wb-title` 19px、`.wb-body` 14px）与收敛间距（`--space-section` 36px、`--space-sheet-pad` 16px、`.dir-tray` 8px、`.wb-glass-kpi` 14px、表格 `10px 12px`），切换 `background-attachment: scroll` 与降阶玻璃模糊（`8 / 12 / 16px`） |
+| `≤ 820px` | `.wb-stats-strip` 由 4 列自动切换为 `2×2`（第 3 格去除左发丝边框并补上顶边框），`.wb-stat-value` 收敛至 `26px`，`.wb-kpi-value` 收敛至 `21px`，`.wb-steps-strip` 折叠为单列，`StudioDualTrendChart` 高度收敛至 `140px`，页脚链接网格切换 2 列且保持 `0px` 横向溢出 |
+| `640px–1023px` | `.wb-sheet-pad` 自动收敛至 `22px`；Hero 竖线与标语横向排布 |
+| `≥ 1024px` | 上传区 2 列；登录页 1:1 左右分栏；内容柱 `max-w-[1160px]`；`.wb-sheet-pad` `28px`；图表行 `1.75fr / 1fr` 并排 |
+| 任意宽度 | 悬浮 pill 顶导航保留；双屏 PDF 在 tray/sheet 内横向滚动 |
 
 ## Implementation Guidelines
 
 | 规范 | 代码 |
 |---|---|
-| Token | `src/index.css` `@theme` 与 `:root` |
-| 字体 | `index.html` |
-| 壳层与步骤 | `src/App.tsx` + `DirectoryPrimitives.tsx` |
-| 结构类 | `.dir-tray` `.dir-sheet` `.dir-list` `.dir-badge` `.dir-divider` |
-| 字体类 | `.wb-display` `.wb-title` `.wb-body` `.wb-meta` `.wb-data` `.wb-brand-lockup` `.wb-brand-logo` |
-| 控件类 | `.wb-card` `.wb-btn-*` `.wb-chip` `.wb-seg` `.wb-input` `.wb-badge*` `.wb-code` `.wb-table` `.wb-matrix` `.wb-drop` |
+| Token | `src/index.css` `@theme` 与 `:root`（`--font-*`、`--text-*`、`--space-*`、`--layout-max-w`、`--glass-*`、`--ease-nectar`、`--ease-entrance`） |
+| 字体 | `index.html`（Google Fonts `Inter` / `Noto Sans SC` / `Noto Serif SC` / `JetBrains Mono` + jsDelivr `汇文明朝体`） |
+| 壳层与原语 | `src/App.tsx` + `src/components/DirectoryPrimitives.tsx` + `src/components/OperatorIdentityBar.tsx`（已移除未使用的 `DirectoryMark` / `DirectoryFilterRail` / `DirectorySubmitPopover` / `DirectorySearchField` / `DirectoryViewToggle` / `DirectoryHoverPreview` / `DirectoryStickyCta` / `DirectoryActionLink`） |
+| 图表组件 | `src/components/StudioAnalytics.tsx`（`StudioSparkline` / `StudioDualTrendChart` / `StudioDistributionBars`） |
+| 治理与门禁 | `src/components/AuditLogsModal.tsx`（审计弹窗）+ `src/components/QuickExemptControl.tsx`（白名单快捷豁免）+ `src/components/LoginPage.tsx`（默认方案 A 直入，仅 `VITE_REQUIRE_LOGIN=true` 时启用） |
+| 结构类 | `.dir-tray` `.dir-sheet` `.wb-studio-frame` `.wb-sheet-pad` `.dir-divider` `.wb-row` `.wb-stats-strip` `.wb-steps-strip` |
+| 玻璃与动效类 | `.wb-glass-card` `.wb-feature-card` `.wb-glass-panel` `.wb-glass-nav` `.wb-glass-kpi` `.wb-glass-well` `.wb-glass-backdrop` `.wb-glass-modal` `.wb-chip-live` `.wb-arrow-link` `.wb-reveal` `.wb-svg-draw` `.wb-bar-fill` `.wb-enter-*` |
+| 字体类 | `.wb-display` `.wb-tagline` `.wb-title` `.wb-subtitle` `.wb-card-title` `.wb-body` `.wb-meta` `.wb-eyebrow` `.wb-kpi-value` `.wb-stat-value` `.wb-num` `.wb-data` `.wb-count` `.wb-brand-lockup` `.wb-brand-logo` `.wb-footer-wordmark` |
+| 控件类 | `.wb-card` `.wb-btn-*` `.wb-chip` `.wb-seg` `.wb-input` `.wb-input-error` `.wb-badge*` `.wb-code` `.wb-table` `.wb-matrix` `.wb-drop` |
 | 面板 | `src/components/*.tsx` |
 
-新代码使用 token 类：`bg-surface-*`、`text-ink-*`、`bg-brand-*`、`text-success`、`bg-danger-soft`。不要新写 `slate-*`、`emerald-*`、`rose-*`、`amber-*`、`blue-*`、`sky-*`、`indigo-*`。
-
-以下交互尺寸是功能契约，改样式时不要动：
-
-- `pdfBrowser` / `RealPdfDualViewer` 的画布尺寸
+以下交互与功能契约不可破坏：
+- `pdfBrowser` / `RealPdfDualViewer` 的画布尺寸与缩放公式
 - `ThreeWayUploadPanel` 里文件输入的绝对定位遮罩
 - `ContractViewer` 的 `transform: scale(...)`
-- 点击差异后选中诊断项
-- `XmlInspectorModal` 的 `z-50`
-
-改颜色、字号、间距、阴影、圆角或组件外观时，同步改本文件。
+- 点击差异框或明细后定位到对应页码并选中诊断项
+- 详情弹窗的 `z-50` 层次（高于 `z-30` scrim 与 `z-40` 导航）
 
 ## Change Log
 
-### 2026-11-24 (alert email)
+### 2026-11-24 (Stage 2 Enhancement — False Positive Suppression, Evidence Persistence, Decision Strip & Batch Recovery)
 
-- 「设置」增加「告警与推送」：SMTP 与值班收件人用 `.wb-input` / `.wb-chip`，自动告警开关用 `.wb-chip-active`，测试邮件用 `.wb-btn-secondary`；不提供发件人字段与事件勾选（系统自动识别并推送），不新增颜色、字号或卡片变体。
+- **误报治理与差异白名单（`QuickExemptControl.tsx`、`WorkbenchSettingsPanel.tsx`、`ignoreRules.ts`）**：新增共享内联控件 `QuickExemptControl` 及设置页「容差与忽略白名单」管理区；在「对比验证」与「偏差清单」详情实时识别并折叠 `exempted` 合理差异，移除其阻断裁定计数但完整保留审计线索。
+- **BBox 缺陷截图固化与带图导出（`VerificationRecordsPanel.tsx`、`api.ts`）**：在台账详情字段表与引擎差异区并排嵌入 `.data/evidence/{record_id}/` 局部截图缩略图与 `z-50` 放大灯箱，并在列表批量区及弹窗头部接入图文 ZIP 与离线 HTML 报告导出。
+- **上线质量评估概览条与多轮复测串联（`VerificationRecordsPanel.tsx`）**：新增紧凑型评估概览区（总合同数、最新通过率、致命待清零合同与高频缺陷 Top 5 筛选芯片），新增「最新轮次 / 全部归档」切换、行内 `历史(N)` 折叠展开与详情弹窗多轮复测对比（复测关闭 / 仍未修复 / 本轮新增）。
+- **批量双端 S3 对齐与中断续跑交互（`BatchJobsPanel.tsx`、`WorkbenchSettingsPanel.tsx`）**：增加旧合同本地目录 / 青云 S3 前缀双模配置（严格保持凭证仅读环境变量）、任务「断点续跑 / 重试失败项」按钮，以及合同明细的 `S3旧件` / `待补齐配对` / `已重配` 状态标识。
 
-### 2026-11-17 (nav / one-click verify / export)
+### 2026-11-24 (Stage 1 P0 Base & Compliance Governance Hardening)
 
-- 导航「视觉双屏」改名为「对比验证」。
-- 「一键核对」= 全页识别 + 全页语义核对；与「本页 AI 识别」同为 primary。
-- 上传合同表头改为「保单合同号」，保存时必须解析到非空合同号。
-- 「导出清单」仅偏差清单可点，支持多选批量导出。
+- **方案 A 免登录直入与轻量复核人治理（`OperatorIdentityBar.tsx`）**：恢复单机桌面免登录直接进入工作台（保留 `LoginPage.tsx` 置于 `VITE_REQUIRE_LOGIN=true` 可选开关之后）；在顶栏右侧引入 `OperatorIdentityBar`，维护复核人姓名与工号并通过 `X-Operator-Name` 随请求头上报，当服务端启用 `ADMIN_ACCESS_TOKEN` 时自动弹出管理口令录入态。
+- **台账软删除回收站、终验引擎来源与本地 OCR 风险提示（`VerificationRecordsPanel.tsx`）**：新增「正常台账 / 回收站」切换、`恢复记录`、顶栏「操作审计」入口、`批量导出` 交互绑定；每条台账持久化并渲染 `verifyEngine` 来源徽章（`AI 终验` / `规则降级终验` / `本地 OCR 预览`），并对 `local_ocr_preview` 增加语义化琥珀警告条提示其不作双版本一致结论。
+- **操作审计与本地保单原件 TTL 清理（`AuditLogsModal.tsx`、`WorkbenchSettingsPanel.tsx`）**：在 `z-50` 弹窗层级新增操作审计日志查看器，并在「设置」新增「本地保单原件保留与 TTL 清理」分区（支持 `fileRetentionDays` 配置、快捷预设与「立即清理过期文件」触发回执），全程保持既有白色/冷蓝配色与四字体规范。
 
-### 2026-11-17 (ocr / ledger / type)
+### 2026-11-24 (v2 — Nectarline Studio craft × preserved fonts & cool-blue/white palette)
 
-- 「一键识别全部合同页」改为强制全页识别（含矢量页），不再只跑纯图片页。
-- 可读率与章节索引标题对齐 `.wb-title`；页码网格宽屏一行 8 列。
-- 偏差清单改为单行列表 + 点击弹详情。
+- **严格锁定现有字体族与配色 Token**：完整保留 `src/index.css` 中 `@theme` 定义的全部 5 组 `--font-*` 字体族栈及 `--color-*` 品牌与语义色值，未引入紫色调、`Three.js` 3D 物体或 WebGL 着色器特效。
+- **引入 Nectarline Studio 视觉工艺与微交互**：新增导航滚动深化状态 `.is-scrolled`、Hero/登录页文字 `.wb-line-mask` 滑升入场、`.dir-sheet` 与 `.wb-studio-frame` 顶部 `1px` 镜面高光线、4 列发丝边框统计带 `WorkbenchStatsStrip`（`≤ 820px` 自动 `2×2`）、带生长高光线的 3 步流程条 `WorkbenchStepsStrip`、脉冲 `LiveStatusChip` 与箭头微移 `ArrowActionLink`。
+- **升级台账与批量分析图表（`StudioAnalytics.tsx`）**：基于真实台账与批量历史数据构建零依赖立方平滑 SVG `StudioSparkline`、`1.75fr / 1fr` `StudioDualTrendChart` 面积趋势图与 `StudioDistributionBars` 分布条，并全面支持 `prefers-reduced-motion: reduce`。
+- **清理死代码与升级结构化页脚**：重构 `DirectoryFooter` 为多栏工作台导航页脚并附低不透明水印字标 `.wb-footer-wordmark`，移除 `DirectoryPrimitives.tsx` 中已退役的无用旧导出。
 
-### 2026-11-17 (header / matrix trim)
+### 2026-11-24 (restore latest business baseline + calibrated glassmorphism + 4-font typography)
 
-- 删除品牌下方严重度摘要与「当前差异」跳转链。
-- PDF 页码控件与「本页 AI 识别」统一 36px 控件高；按钮规范改为 36px。
-- `.wb-matrix` 去掉「定位修复」列。
-
-### 2026-11-17 (type / brand / matrix)
-
-- 引入衬线展示字体 `Noto Serif SC`；建立 `.wb-display` / `.wb-title` / `.wb-body` / `.wb-meta` / `.wb-data`。
-- 正文字号提到 16px；Logo 高 52px + 衬线产品名锁区。
-- 内容柱加宽到 1120px；上传与对比区加大留白。
-- 新增 `.wb-matrix` 白/浅蓝斑马核对表，状态统一走徽章。
-
-### 2026-11-16 (shell polish)
-
-- Logo 旁放产品名，去掉 `DirectoryMark`；删除左侧筛选轨与「导入/切换 XML」「视觉模型已配置」。
-- 数据源上传与验证对比分区加标题与留白；页脚强化分隔与时钟。
-
-### 2026-11-16 (directory shell)
-
-- 壳层改为居中流 + `DirectoryFloatingPillNav`。
-- 业务内容装入 `.dir-tray` / `.dir-sheet`；底部 `DirectoryStickyCta`，去掉宽屏后台顶栏。
-- 复用 `DirectoryPrimitives.tsx` 与 `index.css` 的 `.dir-*` / `.wb-*`。
-
-### 2026-11-17 (batch jobs)
-
-- 导航增加「批量任务」：列表 + 详情弹窗 + 手动跑批；沿用 `.wb-row` / `.wb-badge` / 详情遮罩，不加新卡片样式。
-- 「偏差清单」行内增加来源徽章（手工 / 批量S3）。
-
-### 2026-11-16 (logo / api / trim)
-
-- 顶栏左侧改用瑞众保险 Logo 图片；去掉「查看原始承保XML」与 XML 默认载入。
-- 去掉「图片页视觉识别引擎…」状态模块。
-- 开发态 API 直连 `127.0.0.1:8001`（CORS + `VITE_API_BASE`），避免 Vite 代理返回 HTML 导致 JSON 解析失败。
-
-### 2026-11-16 (uploads / no-login / ledger)
-
-- 导航增加「上传合同」；「偏差清单」改为已验证保单主从台账（选保单号看明细，可删除）。
-- 去掉顶栏登录；验证记录与视觉接口无需鉴权。
-- 去掉【旧打印平台基准版】/【新外采打印平台候选版】样例双屏；未上传 PDF 时显示空态。
-
-### 2026-11-16 (chrome trim)
-
-- 去掉顶栏说明句、状态长句和页脚说明句。
-- 「缺陷清单」改称「偏差清单」，导出按钮改称「导出偏差清单」。
-- 「三方数据源」仅在视觉双屏显示；样例双屏下的选中缺陷详情卡去掉。
-
-### 2026-11-16
-
-按 Directoryyy 亮色主题的实测值重建规范，并改到代码里。
-
-- 页面底改为 `#fbfbfb`，强调色改为实测的 `#3232ff`。
-- 字体改为 Public Sans、Noto Sans SC、Geist Mono。
-- 顶栏从色条和实心步骤胶囊，改为文字状态句和带蓝点的文字导航。
-- 卡片、输入、按钮改为无边框填充和发丝阴影。
-- 代码块从近黑主题改为浅色井。
-- 次要文字从参考站的 `#a3a3a3` 调整为 `#5c5c5c`，以满足对比度。
-- 建立 `AGENTS.md`：之后的界面改动必须读取并维护本文件。
+- 基于 `stash@{0}` 完整恢复登录页（`LoginPage.tsx` 与会话门禁）、纯双版本 PDF（移除 XML 上传与核对列）、内嵌定时调度与页内审计的 `BatchJobsPanel` 以及邮件告警设置。
+- 加固 `WorkbenchSettingsPanel.tsx` 异步读取/保存/测试邮件的 `try / catch / finally` 与默认关注字段初始化，避免服务异常时停留在“正在读取设置…”。
+- 重构亮色光学玻璃拟态系统：通过 `#f1f6fe` 冰蓝径向光晕与 `body::before` 极细冷蓝网格作为折射介质，搭配 46%–82% 校准透光层与镜面内高光边，为登录右卡、上传卡片、双屏对比、KPI 看板、设置分区与详情弹窗提供真实可读的磨砂层次。
+- 全站应用「汇文明朝体 + 思源宋体 SC + 思源黑体 SC + Inter」四字体体系、响应式字号/间距 Token（`1160px` 内容柱、`.wb-sheet-pad`、`@media (max-width: 639px)`），并修复 `<main>` `z-10` 与 `.wb-reveal.is-visible` 的层叠/定位陷阱。

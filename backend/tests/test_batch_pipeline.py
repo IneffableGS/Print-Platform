@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.models.batch import BatchJobItemRow, BatchJobRow
 from app.models.records import Base
+from app.models.workbench_settings import WorkbenchSettingsRow  # noqa: F401
 from app.services.batch_pipeline import process_policy_bundle
 from app.services.batch_xml import extract_cont_no
 from app.services.s3_client import FakeS3Storage
@@ -18,54 +19,106 @@ def test_extract_cont_no():
     assert extract_cont_no(xml) == "2026155082668088"
 
 
-def test_process_fails_when_xml_contno_mismatch(tmp_path: Path):
+def _job(session: Session) -> None:
+    now = datetime.now(timezone.utc)
+    session.add(
+        BatchJobRow(
+            id="job1",
+            created_at=now,
+            updated_at=now,
+            trigger="MANUAL",
+            status="RUNNING",
+            s3_prefix="ppf/new/",
+        )
+    )
+    session.add(
+        BatchJobItemRow(
+            id="item1",
+            job_id="job1",
+            policy_no="PN1",
+            status="PENDING",
+            s3_uri="local+s3://2026/11/18/PN1",
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    session.commit()
+
+
+def test_process_pairs_local_old_with_qingcloud_new(tmp_path: Path):
     engine = create_engine("sqlite+pysqlite:///:memory:")
     Base.metadata.create_all(engine)
+    old_dir = tmp_path / "old-contracts"
+    old_dir.mkdir()
+    old_pdf = old_dir / "PN1.pdf"
+    old_pdf.write_bytes(b"%PDF-old")
     settings = Settings(
         database_url="sqlite+pysqlite:///:memory:",
         s3_prefix="print-verify/",
         batch_tmp_dir=str(tmp_path / "tmp"),
+        old_contract_dir=str(old_dir),
     )
     fake = FakeS3Storage(prefix="print-verify/")
-    fake.put("print-verify/inbound/old-pdf/2026/11/17/PN1.pdf", b"%PDF")
-    fake.put("print-verify/inbound/new-pdf/2026/11/17/PN1.pdf", b"%PDF")
-    fake.put(
-        "print-verify/inbound/xml/2026/11/17/PN1.xml",
-        b"<DATASET><LCCont><ContNo>OTHER</ContNo></LCCont></DATASET>",
-    )
-    now = datetime.now(timezone.utc)
+    fake.put("ppf/new/2026/11/18/09/PN1.pdf", b"%PDF-new")
     bundle = PolicyBundle(
         yyyy="2026",
         mm="11",
-        dd="17",
+        dd="18",
         policy_no="PN1",
-        old_pdf_key="print-verify/inbound/old-pdf/2026/11/17/PN1.pdf",
-        new_pdf_key="print-verify/inbound/new-pdf/2026/11/17/PN1.pdf",
-        xml_key="print-verify/inbound/xml/2026/11/17/PN1.xml",
+        old_pdf_key=str(old_pdf),
+        new_pdf_key="ppf/new/2026/11/18/09/PN1.pdf",
+        xml_key=None,
+        hour="09",
     )
     with Session(engine) as session:
-        session.add(
-            BatchJobRow(
-                id="job1",
-                created_at=now,
-                updated_at=now,
-                trigger="MANUAL",
-                status="RUNNING",
-                s3_prefix="print-verify/inbound/",
-            )
-        )
-        session.add(
-            BatchJobItemRow(
-                id="item1",
-                job_id="job1",
-                policy_no="PN1",
-                status="PENDING",
-                s3_uri="inbound://2026/11/17/PN1",
-                created_at=now,
-                updated_at=now,
-            )
+        _job(session)
+        status = process_policy_bundle(
+            storage=fake,
+            settings=settings,
+            session=session,
+            job_id="job1",
+            item_id="item1",
+            bundle=bundle,
         )
         session.commit()
+        assert status == "SUCCESS"
+        item = session.get(BatchJobItemRow, "item1")
+        assert item is not None
+        assert item.xml_key == ""
+        assert "old-platform.pdf" in item.old_pdf_key
+        assert not old_pdf.exists()
+        archived = old_dir / "done" / "2026" / "11" / "18" / "PN1" / "old-platform.pdf"
+        assert archived.read_bytes() == b"%PDF-old"
+        assert (archived.parent / "result.json").is_file()
+        assert fake.exists("print-verify/done/2026/11/18/PN1/new-platform.pdf")
+        assert fake.exists("print-verify/done/2026/11/18/PN1/result.json")
+        assert not fake.exists("print-verify/done/2026/11/18/PN1/underwriting.xml")
+
+
+def test_process_fails_when_local_old_missing(tmp_path: Path):
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    old_dir = tmp_path / "old-contracts"
+    old_dir.mkdir()
+    settings = Settings(
+        database_url="sqlite+pysqlite:///:memory:",
+        s3_prefix="print-verify/",
+        batch_tmp_dir=str(tmp_path / "tmp"),
+        old_contract_dir=str(old_dir),
+    )
+    fake = FakeS3Storage(prefix="print-verify/")
+    fake.put("ppf/new/2026/11/18/09/PN1.pdf", b"%PDF-new")
+    bundle = PolicyBundle(
+        yyyy="2026",
+        mm="11",
+        dd="18",
+        policy_no="PN1",
+        old_pdf_key=str(old_dir / "PN1.pdf"),
+        new_pdf_key="ppf/new/2026/11/18/09/PN1.pdf",
+        hour="09",
+    )
+    with Session(engine) as session:
+        _job(session)
         status = process_policy_bundle(
             storage=fake,
             settings=settings,
@@ -78,5 +131,5 @@ def test_process_fails_when_xml_contno_mismatch(tmp_path: Path):
         assert status == "FAILED"
         item = session.get(BatchJobItemRow, "item1")
         assert item is not None
-        assert "合同号不一致" in item.error_message
-        assert fake.exists("print-verify/failed/2026/11/17/PN1/error.json")
+        assert "本地旧合同不存在" in item.error_message
+        assert fake.exists("ppf/new/2026/11/18/09/PN1.pdf")

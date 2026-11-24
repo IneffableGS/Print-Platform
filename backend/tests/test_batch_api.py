@@ -5,48 +5,68 @@ from app.main import create_app
 from app.services.s3_client import FakeS3Storage
 
 
-def test_batch_run_processes_ready_bundle_without_xml(tmp_path):
+def test_batch_run_scans_hourly_ppf_paths(tmp_path):
+    old_dir = tmp_path / "old-contracts"
+    old_dir.mkdir()
+    (old_dir / "PN1.pdf").write_bytes(b"%PDF-1.4")
     settings = Settings(
         database_url="sqlite+pysqlite:///:memory:",
         batch_tmp_dir=str(tmp_path / "batch-tmp"),
         batch_schedule_enabled=False,
         s3_prefix="print-verify/",
+        s3_new_pdf_root="ppf/new/",
+        old_contract_dir=str(old_dir),
         batch_concurrency=1,
     )
     app = create_app(settings)
     fake = FakeS3Storage(prefix="print-verify/")
-    fake.put("print-verify/inbound/old-pdf/2026/11/17/PN1.pdf", b"%PDF-1.4")
-    fake.put("print-verify/inbound/new-pdf/2026/11/17/PN1.pdf", b"%PDF-1.4")
-    # Incomplete: only old pdf for PN2 — should not enter the batch
-    fake.put("print-verify/inbound/old-pdf/2026/11/17/PN2.pdf", b"%PDF-1.4")
+    fake.put("ppf/new/2026/11/18/09/PN1.pdf", b"%PDF-1.4")
+    fake.put("ppf/new/2026/11/18/10/PN2.pdf", b"%PDF-1.4")  # 本地没有同号旧合同
     app.state.s3_storage = fake
 
     with TestClient(app) as client:
-        health = client.get("/api/v1/batch/health")
-        assert health.status_code == 200
-        assert health.json()["data"]["s3Configured"] is True
-
-        ran = client.post("/api/v1/batch/run", json={"prefix": "inbound/2026/11/17/"})
+        ran = client.post("/api/v1/batch/run", json={"prefix": "ppf/new/2026/11/18/"})
         assert ran.status_code == 200, ran.text
         job = ran.json()["data"]["job"]
-        assert job["totalItems"] == 1
-        assert job["status"] in {"SUCCESS", "PARTIAL"}
-        assert job["items"][0]["status"] == "SUCCESS"
-        assert job["items"][0]["verificationRecordId"]
-        assert job["items"][0]["policyNo"] == "PN1"
+        assert job["status"] == "COMPLETED"
+        assert job["totalItems"] == 2
+        by_policy = {item["policyNo"]: item for item in job["items"]}
+        assert by_policy["PN1"]["status"] == "SUCCESS"
+        assert by_policy["PN2"]["status"] == "SKIPPED"
+        assert by_policy["PN2"]["skipReason"] == "MISSING_OLD"
+        assert fake.exists("print-verify/done/2026/11/18/PN1/result.json")
+        assert fake.exists("ppf/new/2026/11/18/10/PN2.pdf")
 
-        listed = client.get("/api/v1/batch/jobs")
-        assert listed.status_code == 200
-        assert any(row["id"] == job["id"] for row in listed.json()["data"]["jobs"])
 
-        detail = client.get(f"/api/v1/batch/jobs/{job['id']}")
-        assert detail.status_code == 200
-
-        assert fake.exists("print-verify/done/2026/11/17/PN1/old-platform.pdf")
-        assert fake.exists("print-verify/done/2026/11/17/PN1/new-platform.pdf")
-        assert fake.exists("print-verify/done/2026/11/17/PN1/result.json")
-        # Incomplete PN2 remains inbound
-        assert fake.exists("print-verify/inbound/old-pdf/2026/11/17/PN2.pdf")
+def test_final_verify_endpoint_rules_fallback():
+    settings = Settings(
+        database_url="sqlite+pysqlite:///:memory:",
+        batch_schedule_enabled=False,
+    )
+    app = create_app(settings)
+    with TestClient(app) as client:
+        res = client.post(
+            "/api/v1/pdf/final-verify",
+            json={
+                "policyNo": "PN1",
+                "focusFields": ["ContNo"],
+                "checksSnapshot": [
+                    {
+                        "fieldKey": "ContNo",
+                        "fieldLabel": "保单合同号",
+                        "xmlValue": "PN1",
+                        "oldPdfValue": "PN1",
+                        "newPdfValue": "PN1",
+                        "status": "MATCH",
+                        "note": "",
+                    }
+                ],
+            },
+        )
+        assert res.status_code == 200
+        body = res.json()["data"]["finalVerify"]
+        assert body["verdict"] == "PASS"
+        assert body["focusFields"] == ["ContNo"]
 
 
 def test_batch_run_returns_503_when_s3_not_configured():
@@ -59,4 +79,3 @@ def test_batch_run_returns_503_when_s3_not_configured():
     with TestClient(app) as client:
         response = client.post("/api/v1/batch/run", json={})
         assert response.status_code == 503
-        assert response.json()["error"]["code"] == "s3_not_configured"

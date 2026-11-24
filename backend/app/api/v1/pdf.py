@@ -1,6 +1,10 @@
-from fastapi import APIRouter, Body
+from fastapi import APIRouter, Body, Depends
 from fastapi.responses import JSONResponse
+from sqlalchemy.orm import Session
 
+from app.api.deps import get_session
+from app.services.final_verify import final_verify_with_ai
+from app.services.ignore_rules import apply_ignore_rules, get_active_ignore_rules
 from app.services.vision import (
     VisionServiceError,
     audit_page,
@@ -139,3 +143,41 @@ def one_click_page(body: dict = Body(...)) -> JSONResponse:
     except VisionServiceError as exc:
         return _vision_error(exc)
     return JSONResponse(content={"data": payload})
+
+
+@router.post("/final-verify")
+def final_verify(
+    body: dict = Body(...),
+    session: Session = Depends(get_session),
+) -> JSONResponse:
+    """核心字段终验：规则快照 + 白名单豁免 + 可选 AI 裁定。"""
+    checks = body.get("checksSnapshot")
+    if not isinstance(checks, list):
+        return JSONResponse(
+            status_code=400,
+            content={
+                "error": {
+                    "code": "validation_error",
+                    "message": "缺少 checksSnapshot 数组",
+                    "details": [],
+                }
+            },
+        )
+    focus = body.get("focusFields")
+    policy_no = str(body.get("policyNo") or "")
+    rules = get_active_ignore_rules(session)
+    filtered_checks, _, _ = apply_ignore_rules(
+        rules,
+        policy_no=policy_no,
+        product_name=str(body.get("productName") or ""),
+        old_name=str(body.get("oldPdfFileName") or ""),
+        new_name=str(body.get("newPdfFileName") or ""),
+        checks=[c for c in checks if isinstance(c, dict)],
+    )
+    result = final_verify_with_ai(
+        checks_snapshot=filtered_checks,
+        focus_fields=focus if isinstance(focus, list) else None,
+        policy_no=policy_no,
+        notes=str(body.get("notes") or ""),
+    )
+    return JSONResponse(content={"data": {"finalVerify": result}})

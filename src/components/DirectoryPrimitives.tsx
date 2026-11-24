@@ -1,22 +1,57 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import {
-  BookmarkCheck,
-  Download,
-  FileCode2,
-  Plus,
-  RotateCcw,
-  Search,
-  Upload,
-  X,
-} from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
 import { UploadedPdfDoc } from '../types/contract';
 
-/* 1. Progressive Edge Blur Scrims (Directoryyy signature top/bottom blur atmosphere) */
+/* 0. Restrained Scroll-Reveal Primitive (respects prefers-reduced-motion) */
+export const ScrollReveal: React.FC<{
+  children: React.ReactNode;
+  className?: string;
+  delayMs?: number;
+}> = ({ children, className = '', delayMs = 0 }) => {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [visible, setVisible] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      return true;
+    }
+    return typeof IntersectionObserver === 'undefined';
+  });
+
+  useEffect(() => {
+    if (visible || !ref.current || typeof IntersectionObserver === 'undefined') {
+      setVisible(true);
+      return;
+    }
+    const el = ref.current;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisible(true);
+          obs.disconnect();
+        }
+      },
+      { rootMargin: '0px 0px -24px 0px', threshold: 0.12 }
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [visible]);
+
+  return (
+    <div
+      ref={ref}
+      style={delayMs > 0 ? { transitionDelay: `${delayMs}ms` } : undefined}
+      className={`wb-reveal ${visible ? 'is-visible' : ''} ${className}`}
+    >
+      {children}
+    </div>
+  );
+};
+
+/* 1. Progressive Edge Blur Scrims */
 export const DirectoryEdgeScrims: React.FC = () => (
   <>
     <div
       aria-hidden="true"
-      className="pointer-events-none fixed inset-x-0 z-40 top-0 h-10 max-sm:h-6 backdrop-blur-[2px] max-sm:backdrop-filter-none"
+      className="pointer-events-none fixed inset-x-0 z-30 top-0 h-10 max-sm:h-6 backdrop-blur-[2px] max-sm:backdrop-filter-none"
       style={{
         backgroundImage:
           'linear-gradient(to bottom, color-mix(in srgb, var(--bg) 85%, transparent), color-mix(in srgb, var(--bg) 35%, transparent), transparent)',
@@ -26,7 +61,7 @@ export const DirectoryEdgeScrims: React.FC = () => (
     />
     <div
       aria-hidden="true"
-      className="pointer-events-none fixed inset-x-0 z-40 top-0 h-20 max-sm:h-12 backdrop-blur-[3px]"
+      className="pointer-events-none fixed inset-x-0 z-30 top-0 h-20 max-sm:h-12 backdrop-blur-[3px]"
       style={{
         backgroundImage:
           'linear-gradient(to bottom, color-mix(in srgb, var(--bg) 85%, transparent), color-mix(in srgb, var(--bg) 35%, transparent), transparent)',
@@ -36,7 +71,7 @@ export const DirectoryEdgeScrims: React.FC = () => (
     />
     <div
       aria-hidden="true"
-      className="pointer-events-none fixed inset-x-0 z-40 bottom-0 h-20 max-sm:h-12 backdrop-blur-[2px] max-sm:backdrop-filter-none"
+      className="pointer-events-none fixed inset-x-0 z-30 bottom-0 h-20 max-sm:h-12 backdrop-blur-[2px] max-sm:backdrop-filter-none"
       style={{
         backgroundImage:
           'linear-gradient(to top, color-mix(in srgb, var(--bg) 85%, transparent), color-mix(in srgb, var(--bg) 35%, transparent), transparent)',
@@ -46,7 +81,7 @@ export const DirectoryEdgeScrims: React.FC = () => (
     />
     <div
       aria-hidden="true"
-      className="pointer-events-none fixed inset-x-0 z-40 bottom-0 h-32 max-sm:h-20 backdrop-blur-[3px]"
+      className="pointer-events-none fixed inset-x-0 z-30 bottom-0 h-32 max-sm:h-20 backdrop-blur-[3px]"
       style={{
         backgroundImage:
           'linear-gradient(to top, color-mix(in srgb, var(--bg) 85%, transparent), color-mix(in srgb, var(--bg) 35%, transparent), transparent)',
@@ -57,7 +92,7 @@ export const DirectoryEdgeScrims: React.FC = () => (
   </>
 );
 
-/* 2. Centered Top Floating Capsule Switcher */
+/* 2. Centered Top Floating Capsule Switcher (scroll-aware glass elevation) */
 export interface FloatingNavItem<T extends string> {
   id: T;
   label: string;
@@ -73,14 +108,25 @@ export function DirectoryFloatingPillNav<T extends string>({
   activeId: T;
   onSelect: (id: T) => void;
 }) {
+  const [scrolled, setScrolled] = useState(false);
+
+  useEffect(() => {
+    const onScroll = () => {
+      setScrolled(window.scrollY > 44);
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
   return (
     <nav
       aria-label="工作台视图切换"
-      className="fixed top-6 left-1/2 z-50 -translate-x-1/2 max-sm:top-4 max-w-[calc(100vw-24px)]"
+      className="fixed top-6 left-1/2 z-40 -translate-x-1/2 max-sm:top-3.5 max-w-[calc(100vw-20px)]"
     >
       <div
         role="tablist"
-        className="flex items-center gap-0.5 rounded-full bg-surface-2/95 p-[3px] shadow-xs overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className={`wb-glass-nav wb-enter-nav ${scrolled ? 'is-scrolled' : ''} flex items-center gap-1 rounded-xl p-1.5 max-sm:p-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden`}
       >
         {items.map((item) => {
           const active = item.id === activeId;
@@ -91,22 +137,22 @@ export function DirectoryFloatingPillNav<T extends string>({
               role="tab"
               aria-selected={active}
               onClick={() => onSelect(item.id)}
-              className={`relative flex h-8 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium whitespace-nowrap shrink-0 outline-none transition-all duration-150 focus-visible:shadow-[var(--wb-focus)] ${
+              className={`relative flex h-8 items-center gap-1.5 rounded-[8px] px-3.5 text-[13px] font-medium max-sm:h-7 max-sm:px-2.5 max-sm:text-[12px] whitespace-nowrap shrink-0 outline-none transition-all duration-200 focus-visible:shadow-[var(--wb-focus)] ${
                 active
-                  ? 'bg-surface-0 text-ink-900 shadow-xs'
-                  : 'text-ink-600 hover:text-ink-900'
+                  ? 'bg-surface-0/95 text-ink-900 shadow-xs'
+                  : 'text-ink-600 hover:bg-surface-0/55 hover:text-ink-900'
               }`}
             >
               {active && (
                 <span
                   aria-hidden="true"
-                  className="size-1.5 rounded-full bg-brand-600 shrink-0"
+                  className="size-1.5 rounded-full bg-brand-600 shrink-0 shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-brand-600)_18%,transparent)]"
                 />
               )}
               <span>{item.label}</span>
               {typeof item.count === 'number' && (
                 <span
-                  className={`font-mono text-[12px] tabular-nums ${
+                  className={`wb-num text-[12px] max-sm:text-[11px] font-medium ${
                     active ? 'text-brand-600' : 'text-ink-400'
                   }`}
                 >
@@ -121,176 +167,140 @@ export function DirectoryFloatingPillNav<T extends string>({
   );
 }
 
-/* 3. Inline Brand Paperclip-Sheet SVG Mark */
-export const DirectoryMark: React.FC = () => (
-  <svg
-    viewBox="0 0 28 28"
-    className="ml-0.5 mr-1 inline-block h-[24px] w-[24px] align-[-6px] shrink-0"
-    fill="none"
-    aria-hidden="true"
-  >
-    <rect x="3" y="2" width="18" height="23" rx="4" fill="#2563eb" />
-    <path
-      d="M8.5 9.5h7M8.5 14h7M8.5 18.5h4.5"
-      stroke="#ffffff"
-      strokeWidth="1.9"
-      strokeLinecap="round"
-    />
-    <circle cx="20.5" cy="20.5" r="5" fill="#ffffff" stroke="#2563eb" strokeWidth="1.6" />
-    <path
-      d="M18.6 20.5l1.3 1.3 2.5-2.6"
-      stroke="#2563eb"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-  </svg>
+/* 3. Pulsing Live Status Chip & Arrow Action Link */
+export const LiveStatusChip: React.FC<{
+  label: string;
+  className?: string;
+}> = ({ label, className = '' }) => (
+  <span className={`wb-chip-live ${className}`}>
+    <span aria-hidden="true" className="wb-live-dot" />
+    <span>{label}</span>
+  </span>
 );
 
-/* 4. Directoryyy Left Fixed Floating Rail + Responsive Horizontal Row */
-export interface RailOption<T extends string> {
-  value: T;
+export const ArrowActionLink: React.FC<{
   label: string;
-  count?: number;
-  title?: string;
+  onClick: () => void;
+  className?: string;
+}> = ({ label, onClick, className = '' }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    className={`wb-arrow-link outline-none focus-visible:shadow-[var(--wb-focus)] rounded-md ${className}`}
+  >
+    <span>{label}</span>
+    <svg
+      viewBox="0 0 16 16"
+      className="wb-arrow-icon size-4 shrink-0"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="M2 8h11M9 4l4 4-4 4"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  </button>
+);
+
+/* 4. Hairline 4-Column Workbench Stats Row (collapses 2x2 <= 820px) */
+export interface WorkbenchStatItem {
+  value: string | number;
+  title: string;
+  subtitle: string;
+  tone?: 'default' | 'brand' | 'success';
 }
 
-export function DirectoryFilterRail<T extends string>({
-  options,
-  value,
-  onChange,
-  ariaLabel = '筛选类别',
-}: {
-  options: RailOption<T>[];
-  value: T;
-  onChange: (val: T) => void;
-  ariaLabel?: string;
-}) {
-  const labelRefs = useRef<(HTMLSpanElement | null)[]>([]);
-  const [dotPos, setDotPos] = useState<{ x: number; y: number; rot: number }>({
-    x: 0,
-    y: 12.5,
-    rot: 0,
-  });
-  const activeIndex = Math.max(
-    0,
-    options.findIndex((o) => o.value === value)
-  );
-  const prevIndexRef = useRef<number>(activeIndex);
-
-  useLayoutEffect(() => {
-    const el = labelRefs.current[activeIndex];
-    if (!el) return;
-    const prev = prevIndexRef.current;
-    const delta = activeIndex - prev;
-    prevIndexRef.current = activeIndex;
-    setDotPos((curr) => ({
-      x: el.offsetLeft + el.offsetWidth + 10,
-      y: activeIndex * 32 + 12.5,
-      rot:
-        delta === 0
-          ? curr.rot
-          : curr.rot + (delta > 0 ? 90 : -90) * Math.min(Math.abs(delta), 2),
-    }));
-  }, [activeIndex, options]);
-
-  return (
-    <>
-      {/* Desktop fixed left floating rail */}
-      <nav
-        aria-label={ariaLabel}
-        className="fixed top-1/2 right-[calc(50%+300px+36px)] z-30 hidden -translate-y-1/2 lg:block"
-      >
-        <div role="group" aria-label={ariaLabel} className="relative flex w-40 flex-col">
-          {dotPos.x > 0 && (
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute top-0 left-0 bg-brand-600 rounded-[1px]"
-              style={{
-                width: 7,
-                height: 7,
-                transform: `translate(${dotPos.x}px, ${dotPos.y}px) rotate(${dotPos.rot}deg)`,
-                transition:
-                  'transform 340ms cubic-bezier(0.22, 1, 0.36, 1)',
-              }}
-            />
-          )}
-          {options.map((opt, idx) => {
-            const active = idx === activeIndex;
-            const disabled = opt.count === 0 && !active;
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                aria-pressed={active}
-                disabled={disabled}
-                title={opt.title}
-                onClick={() => onChange(opt.value)}
-                className={`flex h-8 w-full items-center rounded-md px-3 text-[14px] font-medium outline-none transition-colors duration-150 focus-visible:shadow-[var(--wb-focus)] ${
-                  active
-                    ? 'text-ink-900 font-semibold'
-                    : 'text-ink-400 enabled:hover:text-ink-900 disabled:opacity-40'
-                }`}
-              >
-                <span
-                  ref={(node) => {
-                    labelRefs.current[idx] = node;
-                  }}
-                  className="inline-flex items-baseline gap-1.5 whitespace-nowrap"
-                >
-                  <span>{opt.label}</span>
-                  {typeof opt.count === 'number' && (
-                    <span className="font-mono text-[12px] text-ink-400 tabular-nums">
-                      {opt.count}
-                    </span>
-                  )}
-                </span>
-              </button>
-            );
-          })}
+export const WorkbenchStatsStrip: React.FC<{
+  items: WorkbenchStatItem[];
+  className?: string;
+}> = ({ items, className = '' }) => (
+  <section aria-label="工作台核心运行概览" className={`wb-stats-strip ${className}`}>
+    {items.slice(0, 4).map((item) => (
+      <div key={item.title} className="wb-stats-cell">
+        <div
+          className={`wb-stat-value ${
+            item.tone === 'brand'
+              ? 'text-brand-700'
+              : item.tone === 'success'
+                ? 'text-success'
+                : 'text-ink-900'
+          }`}
+        >
+          {item.value}
         </div>
-      </nav>
-
-      {/* Mobile & Tablet horizontal scrollable row fallback */}
-      <div
-        role="group"
-        aria-label={ariaLabel}
-        className="lg:hidden -mx-4 overflow-x-auto px-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-      >
-        <div className="flex w-max gap-0.5 rounded-lg bg-surface-2 p-[3px]">
-          {options.map((opt, idx) => {
-            const active = idx === activeIndex;
-            const disabled = opt.count === 0 && !active;
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                aria-pressed={active}
-                disabled={disabled}
-                title={opt.title}
-                onClick={() => onChange(opt.value)}
-                className={`relative flex h-[30px] shrink-0 items-center gap-1.5 rounded-[5px] px-3 text-[13px] font-medium whitespace-nowrap outline-none transition-colors duration-150 focus-visible:shadow-[var(--wb-focus)] ${
-                  active
-                    ? 'bg-surface-0 text-ink-900 shadow-xs'
-                    : 'text-ink-600 enabled:hover:text-ink-900'
-                }`}
-              >
-                <span>{opt.label}</span>
-                {typeof opt.count === 'number' && (
-                  <span className="font-mono text-[12px] text-ink-400 tabular-nums">
-                    {opt.count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+        <div className="mt-2.5 wb-meta text-ink-700 leading-[1.4]">
+          <div className="font-semibold text-ink-900">{item.title}</div>
+          <div className="text-ink-500 mt-0.5">{item.subtitle}</div>
         </div>
       </div>
-    </>
-  );
+    ))}
+  </section>
+);
+
+/* 5. 3-Column Numbered Steps Strip with Animated Top-Border Highlight */
+export interface WorkbenchStepItem {
+  index: string;
+  title: string;
+  description: string;
 }
 
-/* 5. Signature 5-Card Interactive Fanned Collage */
+export const WorkbenchStepsStrip: React.FC<{
+  steps: WorkbenchStepItem[];
+  className?: string;
+}> = ({ steps, className = '' }) => {
+  const ref = useRef<HTMLOListElement | null>(null);
+  const [visible, setVisible] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      return true;
+    }
+    return typeof IntersectionObserver === 'undefined';
+  });
+
+  useEffect(() => {
+    if (visible || !ref.current || typeof IntersectionObserver === 'undefined') {
+      setVisible(true);
+      return;
+    }
+    const el = ref.current;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisible(true);
+          obs.disconnect();
+        }
+      },
+      { threshold: 0.15 }
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [visible]);
+
+  return (
+    <ol
+      ref={ref}
+      className={`wb-steps-strip ${visible ? 'is-visible' : ''} ${className}`}
+    >
+      {steps.map((step) => (
+        <li key={step.index} className="wb-step-item">
+          <span className="wb-num text-[12px] font-semibold tracking-wider text-brand-600 shrink-0 pt-0.5">
+            {step.index}
+          </span>
+          <div className="min-w-0 space-y-1">
+            <div className="wb-card-title text-ink-900">{step.title}</div>
+            <p className="wb-meta text-ink-600 leading-relaxed">{step.description}</p>
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+};
+
+/* 6. Signature 5-Card Interactive Fanned Collage */
 interface CollageCardItem {
   id: string;
   title: string;
@@ -328,7 +338,7 @@ export const DirectoryCollage: React.FC<{
 
   return (
     <div
-      className="relative mx-auto h-[196px] w-full max-sm:h-[154px] max-sm:[--scale:0.7] [--scale:1] select-none"
+      className="wb-enter-card relative mx-auto h-[196px] w-full max-sm:h-[154px] max-sm:[--scale:0.7] [--scale:1] select-none"
       onPointerLeave={() => setHoveredIdx(null)}
     >
       {cards.slice(0, FAN_LAYOUT.length).map((card, idx) => {
@@ -370,15 +380,15 @@ export const DirectoryCollage: React.FC<{
               transition:
                 'transform 480ms cubic-bezier(0.22, 1, 0.36, 1)',
             }}
-            className="absolute top-1/2 left-1/2 block w-[210px] rounded-md bg-surface-0 p-[5px] shadow-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
+            className="wb-glass-panel wb-glass-interactive absolute top-1/2 left-1/2 block w-[212px] rounded-xl p-[5px] text-left outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
           >
-            <div className="aspect-[16/10] w-full rounded-[3px] bg-surface-1 p-2.5 flex flex-col justify-between overflow-hidden">
+            <div className="aspect-[16/10] w-full rounded-[8px] bg-surface-0/72 backdrop-blur-sm border border-white/85 p-2.5 flex flex-col justify-between overflow-hidden">
               <div className="flex items-center justify-between gap-1.5">
-                <span className="text-[12px] font-semibold text-ink-900 truncate">
+                <span className="wb-card-title text-[13px] text-ink-900 truncate">
                   {card.subtitle}
                 </span>
                 <span
-                  className={`rounded-[4px] px-1.5 py-0.5 font-mono text-[12px] leading-none font-medium shrink-0 ${accentColor}`}
+                  className={`rounded-[5px] px-1.5 py-0.5 wb-num text-[12px] leading-none font-medium shrink-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.65)] ${accentColor}`}
                 >
                   {card.tag}
                 </span>
@@ -387,11 +397,24 @@ export const DirectoryCollage: React.FC<{
                 {card.lines.slice(0, 3).map((line, li) => (
                   <div
                     key={li}
-                    className="truncate font-mono text-[12px] leading-[15px] text-ink-600 tabular-nums"
+                    className="truncate wb-num text-[12px] leading-[16px] text-ink-600"
                   >
                     {line}
                   </div>
                 ))}
+              </div>
+              <div className="h-[2px] w-full overflow-hidden rounded-full bg-brand-100/80">
+                <div
+                  className={`h-full rounded-full ${
+                    card.accent === 'danger'
+                      ? 'w-4/5 bg-danger'
+                      : card.accent === 'success'
+                        ? 'w-full bg-success'
+                        : card.accent === 'brand'
+                          ? 'w-5/6 bg-brand-600'
+                          : 'w-1/2 bg-ink-400'
+                  }`}
+                />
               </div>
             </div>
           </button>
@@ -403,7 +426,7 @@ export const DirectoryCollage: React.FC<{
         className="pointer-events-none absolute inset-x-0 -bottom-2 flex h-6 justify-center max-sm:-bottom-4"
       >
         {hoveredIdx !== null && cards[hoveredIdx] && (
-          <p className="text-[13px] font-medium whitespace-nowrap text-ink-900">
+          <p className="wb-glass-well rounded-full px-3 py-0.5 wb-card-title text-[13px] whitespace-nowrap text-ink-900 shadow-xs">
             {cards[hoveredIdx].title}
           </p>
         )}
@@ -412,394 +435,20 @@ export const DirectoryCollage: React.FC<{
   );
 };
 
-/* 6. Inline Submit / Quick XML Import Popover (Directoryyy SubmitPill pattern) */
-export const DirectorySubmitPopover: React.FC<{
-  xmlFileName: string;
-  hasWorkspaceFiles: boolean;
-  onUploadXml: (file: File) => void;
-  onInspectXml: () => void;
-  onResetWorkspace: () => void;
-}> = ({
-  xmlFileName,
-  hasWorkspaceFiles,
-  onUploadXml,
-  onInspectXml,
-  onResetWorkspace,
-}) => {
-  const [open, setOpen] = useState(false);
-  const wrapRef = useRef<HTMLSpanElement | null>(null);
+/* 7. Structured Multi-Column Studio Footer with Live CST Clock & Ghosted Wordmark */
+export type FooterNavTab =
+  | 'visual'
+  | 'uploads'
+  | 'reconciliation'
+  | 'batch'
+  | 'settings'
+  | 'methodology';
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    const onClickOutside = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    document.addEventListener('mousedown', onClickOutside);
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      document.removeEventListener('mousedown', onClickOutside);
-    };
-  }, [open]);
-
-  return (
-    <span ref={wrapRef} className="relative inline-block align-baseline">
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        aria-expanded={open}
-        className="inline-flex items-center gap-1 rounded-full bg-surface-0 px-2.5 py-0.5 text-[13px] font-medium text-ink-900 shadow-xs transition-colors hover:text-brand-600 focus-visible:shadow-[var(--wb-focus)]"
-      >
-        <Plus className="w-3.5 h-3.5 text-brand-600" />
-        <span>导入 / 切换 XML</span>
-      </button>
-
-      {open && (
-        <div
-          role="dialog"
-          aria-label="承保 XML 快捷操作"
-          className="absolute left-0 top-full mt-2 z-50 w-72 rounded-xl bg-surface-0 p-2.5 shadow-lg space-y-2"
-        >
-          <div className="flex items-center justify-between px-1.5 pt-0.5">
-            <span className="text-[13px] font-semibold text-ink-900">
-              承保数据源快捷操作
-            </span>
-            <button
-              type="button"
-              onClick={() => setOpen(false)}
-              className="grid size-6 place-items-center rounded-md text-ink-600 hover:bg-surface-2 hover:text-ink-900"
-              aria-label="关闭气泡"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <div className="rounded-md bg-surface-2 p-2 space-y-1.5">
-            <label className="wb-drop w-full justify-start px-2.5">
-              <Upload className="w-3.5 h-3.5 text-brand-600 shrink-0" />
-              <span className="truncate">选择或替换本地 XML 文件</span>
-              <input
-                type="file"
-                accept=".xml,text/xml,application/xml"
-                aria-label="快捷上传承保中心XML文件"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) {
-                    onUploadXml(f);
-                    setOpen(false);
-                  }
-                  e.target.value = '';
-                }}
-                className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
-              />
-            </label>
-
-            <button
-              type="button"
-              onClick={() => {
-                setOpen(false);
-                onInspectXml();
-              }}
-              className="wb-btn-raised w-full justify-start px-2.5"
-            >
-              <FileCode2 className="w-3.5 h-3.5 text-brand-600 shrink-0" />
-              <span>浏览 XML 原始节点全文</span>
-            </button>
-
-            {hasWorkspaceFiles && (
-              <button
-                type="button"
-                onClick={() => {
-                  setOpen(false);
-                  onResetWorkspace();
-                }}
-                className="wb-btn-ghost w-full justify-start px-2.5 text-danger hover:bg-danger-soft"
-              >
-                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                <span>清空当前工作台文件</span>
-              </button>
-            )}
-          </div>
-
-          <p className="px-1.5 pb-0.5 text-[12px] text-ink-600 truncate tabular-nums">
-            当前：{xmlFileName}
-          </p>
-        </div>
-      )}
-    </span>
-  );
-};
-
-/* 7. Directoryyy Search Field + '/' Shortcut */
-export const DirectorySearchField: React.FC<{
-  value: string;
-  onChange: (value: string) => void;
-  placeholder?: string;
-  inputRef?: React.RefObject<HTMLInputElement | null>;
-}> = ({
-  value,
-  onChange,
-  placeholder = '搜索字段、保单值、差异或节点名...',
-  inputRef,
-}) => {
-  const localRef = useRef<HTMLInputElement | null>(null);
-  const resolvedRef = inputRef || localRef;
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const activeTag = document.activeElement?.tagName;
-      if (e.key === 'Escape' && document.activeElement === resolvedRef.current) {
-        onChange('');
-        resolvedRef.current?.blur();
-        return;
-      }
-      if (
-        e.key === '/' &&
-        activeTag !== 'INPUT' &&
-        activeTag !== 'TEXTAREA' &&
-        activeTag !== 'SELECT'
-      ) {
-        e.preventDefault();
-        resolvedRef.current?.focus();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onChange, resolvedRef]);
-
-  return (
-    <label className="relative flex-1 min-w-[200px]">
-      <span className="sr-only">{placeholder}</span>
-      <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-400" />
-      <input
-        ref={resolvedRef}
-        type="search"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-        className="wb-input w-full pl-9 pr-9 [&::-webkit-search-cancel-button]:appearance-none"
-      />
-      {!value && (
-        <kbd className="wb-kbd pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 max-sm:hidden">
-          /
-        </kbd>
-      )}
-    </label>
-  );
-};
-
-/* 8. Directoryyy List vs Grid View Toggle */
-export const DirectoryViewToggle: React.FC<{
-  view: 'list' | 'grid';
-  onChange: (view: 'list' | 'grid') => void;
-}> = ({ view, onChange }) => (
-  <div className="flex gap-0.5 rounded-lg bg-surface-2 p-[3px] shrink-0">
-    <button
-      type="button"
-      aria-label="列表视图"
-      aria-pressed={view === 'list'}
-      onClick={() => onChange('list')}
-      className={`grid size-[30px] place-items-center rounded-[5px] outline-none transition-all duration-150 focus-visible:shadow-[var(--wb-focus)] ${
-        view === 'list'
-          ? 'bg-surface-0 text-ink-900 shadow-xs'
-          : 'text-ink-400 hover:text-ink-900'
-      }`}
-    >
-      <svg viewBox="0 0 16 16" className="size-4" fill="currentColor" aria-hidden="true">
-        <rect x="2" y="3" width="12" height="1.75" rx="0.875" />
-        <rect x="2" y="7.125" width="12" height="1.75" rx="0.875" />
-        <rect x="2" y="11.25" width="12" height="1.75" rx="0.875" />
-      </svg>
-    </button>
-    <button
-      type="button"
-      aria-label="网格视图"
-      aria-pressed={view === 'grid'}
-      onClick={() => onChange('grid')}
-      className={`grid size-[30px] place-items-center rounded-[5px] outline-none transition-all duration-150 focus-visible:shadow-[var(--wb-focus)] ${
-        view === 'grid'
-          ? 'bg-surface-0 text-ink-900 shadow-xs'
-          : 'text-ink-400 hover:text-ink-900'
-      }`}
-    >
-      <svg viewBox="0 0 16 16" className="size-4" fill="currentColor" aria-hidden="true">
-        <rect x="2" y="2" width="5.25" height="5.25" rx="1.5" />
-        <rect x="8.75" y="2" width="5.25" height="5.25" rx="1.5" />
-        <rect x="2" y="8.75" width="5.25" height="5.25" rx="1.5" />
-        <rect x="8.75" y="8.75" width="5.25" height="5.25" rx="1.5" />
-      </svg>
-    </button>
-  </div>
-);
-
-/* 9. Pointer-Following Floating HoverPreview Frame */
-export interface HoverPreviewPayload {
-  id: string;
-  title: string;
-  badgeText?: string;
-  badgeTone?: 'danger' | 'success' | 'brand';
-  xmlValue?: string;
-  oldValue?: string;
-  newValue?: string;
-  note?: string;
-}
-
-export const DirectoryHoverPreview: React.FC<{
-  item: HoverPreviewPayload | null;
-  pos: { x: number; y: number } | null;
-}> = ({ item, pos }) => {
-  if (!item || !pos) return null;
-
-  const badgeCls =
-    item.badgeTone === 'danger'
-      ? 'text-danger bg-danger-soft'
-      : item.badgeTone === 'success'
-        ? 'text-success bg-success-soft'
-        : 'text-brand-700 bg-brand-100';
-
-  return (
-    <div
-      aria-hidden="true"
-      style={{
-        transform: `translate3d(${pos.x}px, ${pos.y}px, 0)`,
-        width: 330,
-        transition: 'transform 120ms cubic-bezier(0.22, 1, 0.36, 1)',
-      }}
-      className="pointer-events-none fixed top-0 left-0 z-50 hidden md:block rounded-md bg-surface-0 p-[5px] shadow-lg"
-    >
-      <div className="rounded-[2px] bg-surface-1 p-3 space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[13px] font-semibold text-ink-900 truncate">
-            {item.title}
-          </span>
-          {item.badgeText && (
-            <span
-              className={`rounded-[4px] px-1.5 py-0.5 text-[12px] font-medium shrink-0 ${badgeCls}`}
-            >
-              {item.badgeText}
-            </span>
-          )}
-        </div>
-
-        <div className="space-y-1 font-mono text-[12px] tabular-nums">
-          {item.xmlValue !== undefined && (
-            <div className="truncate text-ink-600">
-              <span className="text-brand-600">XML:</span> {item.xmlValue || '(空)'}
-            </div>
-          )}
-          {item.oldValue !== undefined && (
-            <div className="truncate text-success">
-              <span>旧版:</span> {item.oldValue || '[未检出]'}
-            </div>
-          )}
-          {item.newValue !== undefined && (
-            <div className="truncate text-danger">
-              <span>新版:</span> {item.newValue || '[未检出]'}
-            </div>
-          )}
-        </div>
-
-        {item.note && (
-          <p className="text-[12px] text-ink-600 line-clamp-2">{item.note}</p>
-        )}
-      </div>
-    </div>
-  );
-};
-
-/* 10. Sticky Bottom Centered Magnetic CTA Pill */
-export const DirectoryStickyCta: React.FC<{
-  onSaveRecord: () => void;
-  onExportReport: () => void;
-  diffCount: number;
-  exportEnabled?: boolean;
-  exportTitle?: string;
-}> = ({
-  onSaveRecord,
-  onExportReport,
-  diffCount,
-  exportEnabled = true,
-  exportTitle = '导出 Markdown 对比核对清单',
-}) => {
-  const pillRef = useRef<HTMLDivElement | null>(null);
-  const [offset, setOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-
-  useEffect(() => {
-    const onMove = (e: PointerEvent) => {
-      if (e.pointerType !== 'mouse' || !pillRef.current) return;
-      const rect = pillRef.current.getBoundingClientRect();
-      const dx = e.clientX - (rect.left + rect.width / 2);
-      const dy = e.clientY - (rect.top + rect.height / 2);
-      const inside =
-        Math.abs(dx) < rect.width / 2 + 120 && Math.abs(dy) < rect.height / 2 + 60;
-      if (inside) {
-        setOffset({
-          x: Math.max(-7, Math.min(7, dx * 0.08)),
-          y: Math.max(-7, Math.min(7, dy * 0.08)),
-        });
-      } else {
-        setOffset({ x: 0, y: 0 });
-      }
-    };
-    window.addEventListener('pointermove', onMove, { passive: true });
-    return () => window.removeEventListener('pointermove', onMove);
-  }, []);
-
-  return (
-    <div className="pointer-events-none sticky bottom-7 z-40 mt-12 flex justify-center max-sm:bottom-4">
-      <div
-        ref={pillRef}
-        style={{
-          transform: `translate3d(${offset.x}px, ${offset.y}px, 0)`,
-          transition: 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)',
-        }}
-        className="pointer-events-auto flex items-center gap-1 rounded-full bg-surface-0 p-1 shadow-lg"
-      >
-        <button
-          type="button"
-          onClick={onSaveRecord}
-          className="inline-flex h-9 items-center gap-2 rounded-full bg-brand-600 px-4 text-[13px] font-medium text-white shadow-xs transition-colors hover:bg-brand-700 active:scale-[0.98]"
-        >
-          <BookmarkCheck className="w-3.5 h-3.5" />
-          <span>保存验证记录</span>
-          {diffCount > 0 && (
-            <span className="font-mono text-[12px] opacity-90 tabular-nums">
-              ({diffCount}差)
-            </span>
-          )}
-        </button>
-
-        <button
-          type="button"
-          onClick={onExportReport}
-          disabled={!exportEnabled}
-          title={exportTitle}
-          className={`inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-colors ${
-            exportEnabled
-              ? 'text-ink-700 hover:bg-surface-2 hover:text-ink-900'
-              : 'cursor-not-allowed text-ink-600 opacity-45'
-          }`}
-        >
-          <Download
-            className={`w-3.5 h-3.5 ${exportEnabled ? 'text-brand-600' : 'text-ink-600'}`}
-          />
-          <span className="max-sm:hidden">导出清单</span>
-        </button>
-      </div>
-    </div>
-  );
-};
-
-/* 11. Minimalist Footer with Live Tabular Clock */
 export const DirectoryFooter: React.FC<{
   templateCode: string;
   onOpenMethodology: () => void;
-}> = ({ templateCode, onOpenMethodology }) => {
+  onSelectTab?: (tab: FooterNavTab) => void;
+}> = ({ templateCode, onOpenMethodology, onSelectTab }) => {
   const [nowText, setNowText] = useState<string>('');
 
   useEffect(() => {
@@ -816,100 +465,168 @@ export const DirectoryFooter: React.FC<{
     return () => clearInterval(timer);
   }, []);
 
+  const go = (tab: FooterNavTab) => {
+    if (onSelectTab) {
+      onSelectTab(tab);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else if (tab === 'methodology') {
+      onOpenMethodology();
+    }
+  };
+
   return (
-    <footer className="mt-16 border-t border-border-strong pt-6 pb-2">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-3 px-1 text-[14px] font-medium">
-        <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-ink-700">
-          <span>XML × 旧平台 × 新平台三方核对</span>
+    <footer className="mt-16 sm:mt-20 border-t border-border-strong/75 pt-8 pb-4 space-y-6">
+      <div className="grid grid-cols-2 lg:grid-cols-[1.6fr_1fr_1fr_1fr] gap-8 pb-6 border-b border-border-subtle/80">
+        <div className="col-span-2 lg:col-span-1 space-y-3">
+          <div className="wb-subtitle text-ink-900">保险电子保单比对</div>
+          <p className="wb-meta text-ink-600 max-w-[300px] leading-relaxed">
+            瑞众保险电子保单新旧打印平台双版本差异核验、坐标溯源与批量自动化回归工作台。
+          </p>
+          <div className="pt-1">
+            <LiveStatusChip label="系统运行正常" />
+          </div>
+        </div>
+
+        <div className="space-y-2.5">
+          <div className="wb-eyebrow">工作台模块</div>
+          <ul className="space-y-2 text-[14px]">
+            <li>
+              <button
+                type="button"
+                onClick={() => go('visual')}
+                className="text-ink-600 hover:text-brand-600 transition-colors"
+              >
+                对比验证
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                onClick={() => go('uploads')}
+                className="text-ink-600 hover:text-brand-600 transition-colors"
+              >
+                上传合同
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                onClick={() => go('reconciliation')}
+                className="text-ink-600 hover:text-brand-600 transition-colors"
+              >
+                偏差清单
+              </button>
+            </li>
+          </ul>
+        </div>
+
+        <div className="space-y-2.5">
+          <div className="wb-eyebrow">批处理与配置</div>
+          <ul className="space-y-2 text-[14px]">
+            <li>
+              <button
+                type="button"
+                onClick={() => go('batch')}
+                className="text-ink-600 hover:text-brand-600 transition-colors"
+              >
+                批量任务
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                onClick={() => go('settings')}
+                className="text-ink-600 hover:text-brand-600 transition-colors"
+              >
+                系统设置
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                onClick={onOpenMethodology}
+                className="text-ink-600 hover:text-brand-600 transition-colors"
+              >
+                实施指南
+              </button>
+            </li>
+          </ul>
+        </div>
+
+        <div className="space-y-2.5">
+          <div className="wb-eyebrow">核验体系</div>
+          <ul className="space-y-2 text-[14px] text-ink-600">
+            <li>双版文本与表格坐标比对</li>
+            <li>核心字段重点终验</li>
+            <li>SMTP 值班异常推送</li>
+          </ul>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 wb-body text-[13px] font-medium">
+        <p className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 text-ink-600">
+          <span>旧平台 PDF × 新平台 PDF 双版本核对</span>
           <span aria-hidden="true" className="text-ink-400">
             ·
           </span>
           <button
             type="button"
             onClick={onOpenMethodology}
-            className="text-ink-900 underline decoration-border-strong underline-offset-4 transition-colors hover:decoration-ink-900"
+            className="text-ink-900 underline decoration-border-strong underline-offset-4 transition-colors hover:text-brand-600 hover:decoration-brand-600"
           >
             模板 {templateCode || '标准保单'}
           </button>
         </p>
-        <p className="font-mono text-[13px] text-ink-900 tabular-nums tracking-wide">
+        <p className="wb-glass-well rounded-full px-3 py-1 wb-data tracking-wide">
           {nowText || '--:--:--'} CST
         </p>
+      </div>
+
+      <div aria-hidden="true" className="wb-footer-wordmark pt-2">
+        电子保单双版比对
       </div>
     </footer>
   );
 };
 
-/* Helper Status Line Component for Intro Links (Directoryyy SponsorLink style) */
-export const DirectoryActionLink: React.FC<{
-  icon: React.ReactNode;
-  title: string;
-  detail: string;
-  onClick: () => void;
-}> = ({ icon, title, detail, onClick }) => (
-  <button
-    type="button"
-    onClick={onClick}
-    className="group/link -mx-1 flex w-fit max-w-full items-center gap-2.5 rounded-md px-1 py-0.5 text-left outline-none focus-visible:shadow-[var(--wb-focus)]"
-  >
-    <span className="grid size-8 shrink-0 place-items-center rounded-md bg-surface-0 shadow-xs text-brand-600">
-      {icon}
-    </span>
-    <span className="text-[14px] truncate">
-      <span className="font-semibold text-ink-900">{title}</span>
-      <span className="text-ink-600 transition-colors group-hover/link:text-ink-900">
-        : {detail}
-      </span>
-    </span>
-    <span
-      aria-hidden="true"
-      className="text-[13px] text-ink-400 transition-transform duration-200 ease-out group-hover/link:translate-x-0.5 group-hover/link:-translate-y-0.5 shrink-0"
-    >
-      ↗
-    </span>
-  </button>
-);
-
 export function buildCollageCards(params: {
-  xmlFileName: string;
   contNo: string;
   oldPdf: UploadedPdfDoc | null;
   newPdf: UploadedPdfDoc | null;
   checksCount: number;
   diffCount: number;
   recordsCount: number;
-  onOpenXml: () => void;
   onGoVisual: () => void;
   onGoUploads: () => void;
   onGoRecords: () => void;
+  onGoBatch?: () => void;
 }): CollageCardItem[] {
   const {
-    xmlFileName,
     contNo,
     oldPdf,
     newPdf,
     checksCount,
     diffCount,
     recordsCount,
-    onOpenXml,
     onGoVisual,
     onGoUploads,
     onGoRecords,
+    onGoBatch,
   } = params;
 
   return [
     {
-      id: 'xml',
-      title: '承保中心 XML 黄金真值',
-      subtitle: '承保 XML',
-      tag: '基准',
+      id: 'policy',
+      title: '当前对比保单合同',
+      subtitle: '保单合同',
+      tag: contNo ? '已识别' : '待导入',
       accent: 'brand',
       lines: [
-        contNo || '未解析保单号',
-        xmlFileName,
-        '<LCCont> · <LCPol>',
+        contNo || '待从 PDF 解析保单号',
+        oldPdf && newPdf ? '新旧双版本已配对' : '请上传新旧平台 PDF',
+        '点击进入上传管理',
       ],
-      onClick: onOpenXml,
+      onClick: onGoUploads,
     },
     {
       id: 'old-pdf',
@@ -923,15 +640,15 @@ export function buildCollageCards(params: {
       onClick: onGoVisual,
     },
     {
-      id: 'three-way',
-      title: '三方交叉比对核验中心',
-      subtitle: '三方核对',
+      id: 'dual-check',
+      title: '新旧双版本交叉核验中心',
+      subtitle: '双版本核对',
       tag: diffCount > 0 ? `${diffCount}差` : checksCount > 0 ? '一致' : '待核对',
       accent: diffCount > 0 ? 'danger' : 'brand',
       lines: [
         `核心核对 ${checksCount} 项`,
         `差异检出 ${diffCount} 项`,
-        oldPdf && newPdf ? '三方全量模式' : '单边 / 准备中',
+        oldPdf && newPdf ? '双版本全量模式' : '单边 / 准备中',
       ],
       onClick: onGoVisual,
     },
@@ -957,7 +674,7 @@ export function buildCollageCards(params: {
         '支持 PASS / FAIL 追溯',
         '点击管理对比记录',
       ],
-      onClick: onGoRecords,
+      onClick: onGoBatch || onGoRecords,
     },
   ];
 }

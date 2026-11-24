@@ -4,27 +4,38 @@
 
 ## 布局
 
-默认逻辑前缀 `print-verify/`（`S3_PREFIX` 可改）。**多上游分通道入库**，归档按合同号合并：
+新合同 PDF 仍按**日+小时**投到青云对象存储。旧合同放到本机目录，不上传对象存储。批量**不读取 XML**。
 
 ```text
-s3://{bucket}/print-verify/
-  inbound/
-    xml/{yyyy}/{mm}/{dd}/{policyNo}.xml       # 可选
-    old-pdf/{yyyy}/{mm}/{dd}/{policyNo}.pdf   # 齐套必填
-    new-pdf/{yyyy}/{mm}/{dd}/{policyNo}.pdf   # 齐套必填
-  work/{jobId}/{policyNo}/                    # 跑批临时
+s3://{bucket}/
+  ppf/new/{yyyy}/{MM}/{dd}/{HH}/{policyNo}.pdf     # 新平台 PDF（必有）
+
+  print-verify/                                    # 本系统归档前缀（S3_PREFIX），只归档新合同
+    work/{jobId}/{policyNo}/
+      new-platform.pdf
+    done/{yyyy}/{mm}/{dd}/{policyNo}/
+      new-platform.pdf
+      result.json
+    failed/{yyyy}/{mm}/{dd}/{policyNo}/
+      new-platform.pdf
+      error.json
+
+{仓库}/old-contracts/                              # 旧平台 PDF（必有，可改 OLD_CONTRACT_DIR）
+  {policyNo}.pdf                                   # 直接放在这一层，不要放进子目录
   done/{yyyy}/{mm}/{dd}/{policyNo}/
-    underwriting.xml                          # 有则保留
     old-platform.pdf
-    new-platform.pdf
     result.json
   failed/{yyyy}/{mm}/{dd}/{policyNo}/
+    old-platform.pdf
     error.json
 ```
 
+文件名需含合同号（优先提取连续 10–25 位数字，否则用去掉扩展名后的文件名）。同一天内新合同多小时投递时，取**最晚小时**。本地同号多份时，取**修改时间最新**的一份。
+
 ## 规则摘要
 
-- 配对键：同日 + `policyNo`（文件名）。
-- **旧 PDF + 新 PDF 都必须有**才领取跑批；缺一侧继续留在 `inbound`。
-- **XML 可选**；有则校验 `ContNo` 与 `policyNo` 一致。
-- 领取后进 `work/`，结束进 `done/` 或 `failed/`。
+- 配对键：新合同当天日期 + 合同号，对上本地旧合同的合同号。
+- **旧 PDF 与新 PDF 都必须有**才领取。缺旧合同的新 PDF 留在青云；缺新合同的旧 PDF 留在 `old-contracts/`。
+- **不做 XML 对比**，也不扫描 `ppf/old/`、`ppf/xml/`。
+- 批量与手工保存前都会做**核心字段终验**（AI 优先，未配置则规则降级）。
+- 处理成功后，旧合同从投递目录移到 `old-contracts/done/`，新合同移到对象存储 `done/`。失败则各自进入 `failed/`。领取前就失败（例如旧文件刚被拿走）时，新合同留在原处，下次再配。

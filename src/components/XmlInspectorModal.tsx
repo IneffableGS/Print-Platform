@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { SAMPLE_XML_RAW } from '../data/sampleXml';
-import { X, Search, Copy, Check, FileCode } from 'lucide-react';
+import { X, Copy, Check, FileCode } from 'lucide-react';
 
 interface XmlInspectorModalProps {
   isOpen: boolean;
@@ -76,14 +76,13 @@ export const XmlInspectorModal: React.FC<XmlInspectorModalProps> = ({
 
         {/* Search bar */}
         <div className="px-5 py-2.5 bg-surface-2 border-b border-border-subtle flex items-center gap-3">
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-brand-600 absolute left-3 top-2.5" />
+          <div className="flex-1">
             <input
               type="text"
               placeholder="在XML中搜索节点名或数值 (例如: ContNo, 2026155082668088, Content1, Prem)..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="wb-input w-full pl-9 pr-3 py-1.5"
+              className="wb-input w-full py-1.5"
             />
           </div>
           {searchTerm && (

@@ -199,6 +199,33 @@ function normalizeKeyLabel(label: string): string {
     .trim();
 }
 
+function canonicalizeKvCompareValue(label: string, val: string): string {
+  const norm = normalizeCompareValue(val).replace(/[。，、；.,;]+$/, '');
+  if (!norm) return '';
+  if (/交费方式|交费频率|缴费方式/.test(label)) {
+    if (['一次交清', '趸交', '一次缴清', '一次性交清'].includes(norm)) return '一次交清';
+    if (['年交', '年缴', '按年交纳'].includes(norm)) return '年交';
+    if (['半年交', '半年缴'].includes(norm)) return '半年交';
+    if (['季交', '季缴'].includes(norm)) return '季交';
+    if (['月交', '月缴'].includes(norm)) return '月交';
+  }
+  if (/保险期间|保障期间/.test(label)) {
+    if (['终身', '被保险人终身', '保至终身', '至终身'].includes(norm)) return '终身';
+    const ageM = norm.match(
+      /^(?:保?至)?(?:被保险人)?(?:年满)?(\d{1,3})周?岁(?:后的首个(?:保单|保险)周年日(?:零时)?)?$/
+    );
+    if (ageM) return `至${ageM[1]}周岁`;
+    const yrM = norm.match(/^(\d{1,3})年(?:期)?$/);
+    if (yrM) return `${yrM[1]}年`;
+  }
+  if (/交费期间|交费年期|缴费期间/.test(label)) {
+    if (['一次交清', '趸交', '一次缴清', '一次性交清'].includes(norm)) return '一次交清';
+    const yrM = norm.match(/^(\d{1,2})年(?:交|期)?$/);
+    if (yrM) return `${yrM[1]}年`;
+  }
+  return norm;
+}
+
 function normalizeCompareValue(val: string): string {
   return val.replace(/[\s\u00A0]+/g, '').trim();
 }
@@ -847,7 +874,7 @@ export function extractPageElementsFromVector(
     needsVisionOcr
       ? 'PENDING_OCR'
       : isHybridPending
-      ? 'HYBRID_PENDING'
+      ? 'SEAL_PAGE'
       : 'VECTOR_TEXT';
 
   const hasVisualSecurityElements =
@@ -1097,7 +1124,7 @@ export function comparePageElements(
     const label = o?.label || n?.label || key;
     const oldVal = o?.value ?? '(缺失)';
     const newVal = n?.value ?? '(缺失)';
-    if (normalizeCompareValue(oldVal) !== normalizeCompareValue(newVal)) {
+    if (canonicalizeKvCompareValue(label, oldVal) !== canonicalizeKvCompareValue(label, newVal)) {
       const importance = o?.importance || n?.importance || 'standard';
       const sev: DiffSeverity =
         importance === 'critical' ? 'blocker' : 'major';

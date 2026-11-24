@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import json
 import os
+import threading
+import time
 import urllib.error
 import urllib.request
 from typing import Any, Literal
@@ -21,6 +23,9 @@ from typing import Any, Literal
 SceneTask = Literal["recognize", "audit", "one_click"]
 
 _TOKEN: str | None = None
+_TOKEN_EXPIRES_AT: float | None = None
+_TOKEN_LOCK = threading.Lock()
+_DEFAULT_TOKEN_TTL_SECONDS = 86400
 _CONTENT_LIMIT = 9999
 
 _TASK_ENV = {
@@ -37,19 +42,64 @@ _TASK_LABEL = {
 
 
 class ModelSceneError(RuntimeError):
-    def __init__(self, message: str, http_status: int | None = None, retryable: bool = False):
+    def __init__(
+        self,
+        message: str,
+        http_status: int | None = None,
+        retryable: bool = False,
+        auth_expired: bool = False,
+    ):
         super().__init__(message)
         self.http_status = http_status
         self.retryable = retryable
+        self.auth_expired = auth_expired or http_status in {401, 403}
 
 
 def clear_token_cache() -> None:
-    global _TOKEN
-    _TOKEN = None
+    global _TOKEN, _TOKEN_EXPIRES_AT
+    with _TOKEN_LOCK:
+        _TOKEN = None
+        _TOKEN_EXPIRES_AT = None
+
+
+def _invalidate_token(failed_token: str) -> None:
+    """Only invalidate the cached token if another thread has not already refreshed it."""
+    global _TOKEN, _TOKEN_EXPIRES_AT
+    with _TOKEN_LOCK:
+        if _TOKEN == failed_token:
+            _TOKEN = None
+            _TOKEN_EXPIRES_AT = None
+
+
+# 内网 AI 基座。机器不访问公网时仍走这里；.env 里的同名变量可以覆盖。
+_BUILTIN = {
+    "MODEL_BASE_URL": "http://10.0.131.90/api/domain/call/",
+    "MODEL_TOKEN_URL": "http://10.0.131.90/api/getToken",
+    "MODEL_DOMAIN": "dypthtyz161794814353626",
+    "MODEL_VERSION": "1.0",
+    "MODEL_APP_ID": "aikb",
+    "MODEL_CLIENT_KEY": "0db58f73",
+    "MODEL_CLIENT_SEC": "fc757f09",
+    "MODEL_NAME": "GLM-5.3-Flash",
+    "MODEL_IMAGE_PARAM": "pageImage",
+}
+
+
+def _raw_env(name: str) -> str:
+    return os.environ.get(name, "").strip()
+
+
+def builtin_disabled() -> bool:
+    return _raw_env("MODEL_DISABLE_BUILTIN").lower() in {"1", "true", "yes"}
 
 
 def _env(name: str) -> str:
-    return os.environ.get(name, "").strip()
+    value = _raw_env(name)
+    if value:
+        return value
+    if builtin_disabled():
+        return ""
+    return _BUILTIN.get(name, "")
 
 
 def configured() -> bool:
@@ -172,8 +222,32 @@ def _post(url: str, body: dict[str, Any], headers: dict[str, str]) -> dict[str, 
     return payload
 
 
+def _compute_expires_at(data: dict[str, Any]) -> float:
+    """Compute monotonic deadline with a proactive refresh safety buffer."""
+    ttl_seconds = float(_DEFAULT_TOKEN_TTL_SECONDS)
+    for key in ("ttl", "expiresIn", "expires_in", "expire"):
+        raw = data.get(key)
+        if isinstance(raw, (int, float)) and raw > 0:
+            ttl_seconds = float(raw)
+            break
+        if isinstance(raw, str) and raw.strip():
+            try:
+                parsed = float(raw.strip())
+                if parsed > 0:
+                    ttl_seconds = parsed
+                    break
+            except ValueError:
+                pass
+    buffer_seconds = (
+        min(1800.0, max(60.0, ttl_seconds * 0.1))
+        if ttl_seconds > 120.0
+        else max(0.0, ttl_seconds * 0.2)
+    )
+    return time.monotonic() + max(1.0, ttl_seconds - buffer_seconds)
+
+
 def _fetch_token() -> str:
-    global _TOKEN
+    global _TOKEN, _TOKEN_EXPIRES_AT
     payload = _post(
         _env("MODEL_TOKEN_URL"),
         {
@@ -183,17 +257,39 @@ def _fetch_token() -> str:
         },
         {},
     )
-    token = payload.get("data", {}).get("token") if isinstance(payload.get("data"), dict) else None
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+    token = data.get("token")
     if not isinstance(token, str) or not token.strip():
         raise ModelSceneError("模型平台未返回 data.token", None, True)
     _TOKEN = token.strip()
+    _TOKEN_EXPIRES_AT = _compute_expires_at(data)
     return _TOKEN
 
 
+def _token_usable() -> bool:
+    if not _TOKEN:
+        return False
+    if _TOKEN_EXPIRES_AT is None:
+        return True
+    return time.monotonic() < _TOKEN_EXPIRES_AT
+
+
 def _ensure_token() -> str:
-    if _TOKEN:
-        return _TOKEN
-    return _fetch_token()
+    with _TOKEN_LOCK:
+        if _token_usable() and _TOKEN is not None:
+            return _TOKEN
+        return _fetch_token()
+
+
+def _is_auth_error_payload(code: Any, message: str) -> bool:
+    if code in {401, 403, "401", "403", -401}:
+        return True
+    lowered = message.lower()
+    if "token" in lowered and any(
+        kw in lowered for kw in ("过期", "无效", "失效", "expired", "invalid")
+    ):
+        return True
+    return any(kw in message for kw in ("鉴权失败", "未登录", "登录已过期", "认证失败"))
 
 
 def prompt_params(
@@ -249,8 +345,13 @@ def _invoke(token: str, params: list[dict[str, str]], task: SceneTask) -> str:
     )
     code = payload.get("code")
     if code not in {1, "1"}:
-        message = payload.get("message") or "模型平台业务失败"
-        raise ModelSceneError(f"模型平台业务失败：{_redact(str(message))}", None, True)
+        message = str(payload.get("message") or "模型平台业务失败")
+        raise ModelSceneError(
+            f"模型平台业务失败：{_redact(message)}",
+            None,
+            True,
+            auth_expired=_is_auth_error_payload(code, message),
+        )
     data = payload.get("data")
     content = data.get("content") if isinstance(data, dict) else None
     if not isinstance(content, str) or not content.strip():
@@ -272,15 +373,17 @@ def complete(
     try:
         return _invoke(token, params, task)
     except ModelSceneError as first:
-        if first.http_status in {401, 403}:
-            clear_token_cache()
-            return _invoke(_ensure_token(), params, task)
+        if first.auth_expired:
+            _invalidate_token(token)
+            token = _ensure_token()
+            return _invoke(token, params, task)
         if not first.retryable:
             raise
         try:
-            return _invoke(_ensure_token(), params, task)
+            token = _ensure_token()
+            return _invoke(token, params, task)
         except ModelSceneError as second:
-            if second.http_status in {401, 403}:
-                clear_token_cache()
+            if second.auth_expired:
+                _invalidate_token(token)
                 return _invoke(_ensure_token(), params, task)
             raise

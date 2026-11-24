@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, String
+from sqlalchemy import JSON, Boolean, DateTime, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.records import Base
@@ -15,4 +15,7 @@ class WorkbenchSettingsRow(Base):
     schedule_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     schedule_time: Mapped[str] = mapped_column(String(5), nullable=False, default="08:00")
     scan_prefix: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    old_source_mode: Mapped[str] = mapped_column(String(32), nullable=False, default="LOCAL_DIR")
+    old_scan_prefix: Mapped[str] = mapped_column(String(300), nullable=False, default="")
     alerts_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    file_retention_days: Mapped[int] = mapped_column(Integer, nullable=False, default=7)

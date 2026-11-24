@@ -8,18 +8,16 @@ import {
   Loader2,
   ChevronDown,
   ChevronUp,
+  FileText,
 } from 'lucide-react';
 
 interface ThreeWayUploadPanelProps {
-  xmlFileName: string;
-  xmlSize: number;
-  isCustomXml: boolean;
   oldPdf: UploadedPdfDoc | null;
   newPdf: UploadedPdfDoc | null;
   isParsing: boolean;
   parseProgress?: { current: number; total: number } | null;
   parseError: string | null;
-  onUploadXml: (file: File) => void;
+  engineNote?: string | null;
   onUploadOldPdf: (file: File) => void;
   onUploadNewPdf: (file: File) => void;
   onClearOldPdf: () => void;
@@ -34,15 +32,12 @@ function formatFileSize(bytes: number): string {
 }
 
 export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
-  xmlFileName,
-  xmlSize,
-  isCustomXml,
   oldPdf,
   newPdf,
   isParsing,
   parseProgress,
   parseError,
-  onUploadXml,
+  engineNote,
   onUploadOldPdf,
   onUploadNewPdf,
   onClearOldPdf,
@@ -50,41 +45,60 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
   onResetWorkspace,
 }) => {
   const [collapsed, setCollapsed] = useState(false);
-  const [dragTarget, setDragTarget] = useState<'xml' | 'old' | 'new' | null>(null);
+  const [dragTarget, setDragTarget] = useState<'old' | 'new' | null>(null);
 
-  const isRealThreeWay = Boolean(oldPdf && newPdf);
+  const isDualReady = Boolean(oldPdf && newPdf);
   const hasAnyCustomPdf = Boolean(oldPdf || newPdf);
-  const hasWorkspaceFiles = isCustomXml || hasAnyCustomPdf;
 
   const handleDrop = (
     e: React.DragEvent<HTMLLabelElement>,
-    target: 'xml' | 'old' | 'new'
+    target: 'old' | 'new'
   ) => {
     e.preventDefault();
     setDragTarget(null);
     const file = e.dataTransfer.files?.[0];
     if (!file) return;
-    if (target === 'xml') onUploadXml(file);
-    else if (target === 'old') onUploadOldPdf(file);
+    if (target === 'old') onUploadOldPdf(file);
     else onUploadNewPdf(file);
   };
 
+  const readyCount = Number(Boolean(oldPdf)) + Number(Boolean(newPdf));
+
   return (
     <section aria-label="数据源上传" className="space-y-4">
-      <h2 className="wb-title">数据源上传</h2>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="wb-title">数据源上传</h2>
+        <div className="wb-glass-well inline-flex items-center gap-2.5 rounded-full px-3.5 py-1.5">
+          <span className="wb-meta text-ink-700">
+            已就绪 <strong className="wb-num font-semibold text-ink-900">{readyCount} / 2</strong> 份 PDF
+          </span>
+          <span className="h-1.5 w-16 overflow-hidden rounded-full bg-surface-3">
+            <span
+              className="wb-bar-grow-x block h-full rounded-full bg-brand-600 transition-all duration-300"
+              style={{ width: `${readyCount * 50}%` }}
+            />
+          </span>
+        </div>
+      </div>
+
       <div className="dir-tray">
-      <div className="dir-sheet p-5 sm:p-7 space-y-6">
+      <div className="dir-sheet wb-studio-frame wb-sheet-pad space-y-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0 space-y-2">
-            <p className="wb-meta">
-              {isRealThreeWay
-                ? 'XML 与两侧 PDF 都已就绪，可以做三方比对。'
+            <p className="wb-body text-ink-600">
+              {isDualReady
+                ? '旧平台与新平台 PDF 都已就绪，可以做双版本比对。'
                 : hasAnyCustomPdf
                   ? '目前只有一侧 PDF。上传另一侧之后才能判定新旧平台是否一致。'
-                  : '请上传承保 XML、旧平台 PDF 与新平台 PDF，上传后才会出现双屏对比。'}
+                  : '请上传旧平台 PDF 与新平台 PDF，上传后才会出现双屏对比。'}
             </p>
+            {engineNote && (
+              <div className="wb-glass-well inline-flex items-center gap-2 rounded-lg px-3 py-1.5 wb-meta font-medium text-ink-900">
+                {engineNote}
+              </div>
+            )}
             {isParsing && (
-              <p className="inline-flex items-center gap-1.5 text-[13px] font-medium text-brand-700">
+              <p className="inline-flex items-center gap-1.5 text-[13px] font-medium text-brand-700 wb-num">
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 {parseProgress
                   ? `正在解析 PDF 第 ${parseProgress.current} / ${parseProgress.total} 页`
@@ -94,7 +108,7 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-            {hasWorkspaceFiles && (
+            {hasAnyCustomPdf && (
               <button
                 type="button"
                 onClick={onResetWorkspace}
@@ -128,7 +142,7 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
         {parseError && (
           <div
             role="alert"
-            className="px-3 py-2 rounded-md bg-danger-soft text-[13px] font-medium text-danger flex items-center gap-2"
+            className="px-3.5 py-2.5 rounded-lg border border-danger-line bg-danger-soft text-[13px] font-medium text-danger flex items-center gap-2"
           >
             <AlertCircle className="w-4 h-4 text-danger shrink-0" />
             <span>{parseError}</span>
@@ -136,81 +150,41 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
         )}
 
         {!collapsed && (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-            <div className="rounded-lg bg-surface-2 p-5 flex flex-col justify-between gap-5 min-h-[148px]">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-[15px] font-medium text-ink-900">承保 XML</div>
-                  {isCustomXml && xmlFileName ? (
-                    <div
-                      className="mt-0.5 text-[12px] font-medium text-ink-600 truncate"
-                      title={xmlFileName}
-                    >
-                      {xmlFileName} · {formatFileSize(xmlSize)}
-                    </div>
-                  ) : (
-                    <div className="mt-0.5 text-[12px] font-medium text-ink-600">
-                      未上传
-                    </div>
-                  )}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
+            <div className="wb-glass-kpi wb-feature-card flex flex-col justify-between gap-5 min-h-[164px]">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="wb-eyebrow">01 · Baseline PDF</span>
+                  <FileText className="w-4 h-4 text-ink-500" strokeWidth={1.4} aria-hidden="true" />
                 </div>
-                <span className={`wb-badge shrink-0 ${isCustomXml ? 'wb-badge-brand' : ''}`}>
-                  {isCustomXml ? '已上传' : '待上传'}
-                </span>
-              </div>
-              <label
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setDragTarget('xml');
-                }}
-                onDragLeave={() => setDragTarget(null)}
-                onDrop={(e) => handleDrop(e, 'xml')}
-                className={`wb-drop ${dragTarget === 'xml' ? 'is-hot' : ''}`}
-              >
-                <Upload className="w-3.5 h-3.5" />
-                <span>上传或替换 XML 文件 (.xml)</span>
-                <input
-                  type="file"
-                  accept=".xml,text/xml,application/xml"
-                  aria-label="上传上游承保中心XML文件"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) onUploadXml(f);
-                    e.target.value = '';
-                  }}
-                  className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
-                />
-              </label>
-            </div>
-
-            <div className="rounded-lg bg-surface-2 p-5 flex flex-col justify-between gap-5 min-h-[148px]">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-[15px] font-medium text-ink-900">旧平台 PDF</div>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="wb-card-title text-ink-900">旧平台 PDF</div>
+                    {oldPdf ? (
+                      <div
+                        className="mt-1 wb-data text-[12px] text-ink-700 truncate"
+                        title={oldPdf.fileName}
+                      >
+                        {oldPdf.fileName} · {oldPdf.pageCount} 页 · {formatFileSize(oldPdf.fileSize)}
+                      </div>
+                    ) : (
+                      <div className="mt-1 wb-meta">未上传基准文件</div>
+                    )}
+                  </div>
                   {oldPdf ? (
-                    <div
-                      className="mt-0.5 text-[12px] font-medium text-success truncate"
-                      title={oldPdf.fileName}
+                    <button
+                      type="button"
+                      onClick={onClearOldPdf}
+                      className="p-1.5 text-ink-400 hover:text-danger rounded-md hover:bg-danger-soft transition-colors"
+                      aria-label="移除旧平台PDF"
+                      title="移除旧平台PDF"
                     >
-                      {oldPdf.fileName} · {oldPdf.pageCount} 页 · {formatFileSize(oldPdf.fileSize)}
-                    </div>
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   ) : (
-                    <div className="mt-0.5 text-[12px] font-medium text-ink-600">未上传</div>
+                    <span className="wb-badge shrink-0">待上传</span>
                   )}
                 </div>
-                {oldPdf ? (
-                  <button
-                    type="button"
-                    onClick={onClearOldPdf}
-                    className="p-1 text-ink-400 hover:text-danger rounded hover:bg-danger-soft transition-colors"
-                    aria-label="移除旧平台PDF"
-                    title="移除旧平台PDF"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                ) : (
-                  <span className="wb-badge shrink-0">待上传</span>
-                )}
               </div>
               <label
                 onDragOver={(e) => {
@@ -237,34 +211,40 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
               </label>
             </div>
 
-            <div className="rounded-lg bg-surface-2 p-5 flex flex-col justify-between gap-5 min-h-[148px]">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-[15px] font-medium text-ink-900">新平台 PDF</div>
+            <div className="wb-glass-kpi wb-feature-card flex flex-col justify-between gap-5 min-h-[164px]">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="wb-eyebrow">02 · Candidate PDF</span>
+                  <FileText className="w-4 h-4 text-ink-500" strokeWidth={1.4} aria-hidden="true" />
+                </div>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="wb-card-title text-ink-900">新平台 PDF</div>
+                    {newPdf ? (
+                      <div
+                        className="mt-1 wb-data text-[12px] text-ink-700 truncate"
+                        title={newPdf.fileName}
+                      >
+                        {newPdf.fileName} · {newPdf.pageCount} 页 · {formatFileSize(newPdf.fileSize)}
+                      </div>
+                    ) : (
+                      <div className="mt-1 wb-meta">未上传待验收文件</div>
+                    )}
+                  </div>
                   {newPdf ? (
-                    <div
-                      className="mt-0.5 text-[12px] font-medium text-danger truncate"
-                      title={newPdf.fileName}
+                    <button
+                      type="button"
+                      onClick={onClearNewPdf}
+                      className="p-1.5 text-ink-400 hover:text-danger rounded-md hover:bg-danger-soft transition-colors"
+                      aria-label="移除新平台PDF"
+                      title="移除新平台PDF"
                     >
-                      {newPdf.fileName} · {newPdf.pageCount} 页 · {formatFileSize(newPdf.fileSize)}
-                    </div>
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   ) : (
-                    <div className="mt-0.5 text-[12px] font-medium text-ink-600">未上传</div>
+                    <span className="wb-badge shrink-0">待上传</span>
                   )}
                 </div>
-                {newPdf ? (
-                  <button
-                    type="button"
-                    onClick={onClearNewPdf}
-                    className="p-1 text-ink-400 hover:text-danger rounded hover:bg-danger-soft transition-colors"
-                    aria-label="移除新平台PDF"
-                    title="移除新平台PDF"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                ) : (
-                  <span className="wb-badge shrink-0">待上传</span>
-                )}
               </div>
               <label
                 onDragOver={(e) => {

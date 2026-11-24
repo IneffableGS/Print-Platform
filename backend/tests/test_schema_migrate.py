@@ -1,0 +1,70 @@
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session
+
+from app.models.records import Base, VerificationRecordRow
+from app.services.schema_migrate import ensure_schema
+
+
+def test_ensure_schema_adds_source_columns_to_legacy_table(tmp_path):
+    db = tmp_path / "legacy.db"
+    engine = create_engine(f"sqlite+pysqlite:///{db.as_posix()}")
+    # Simulate pre-migration table without source/batch_item_id.
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                CREATE TABLE verification_records (
+                  id VARCHAR(32) PRIMARY KEY,
+                  created_at DATETIME NOT NULL,
+                  updated_at DATETIME NOT NULL,
+                  policy_no VARCHAR(200) NOT NULL,
+                  prt_no VARCHAR(200) NOT NULL DEFAULT '',
+                  product_name VARCHAR(200) NOT NULL DEFAULT '',
+                  applicant_name VARCHAR(200) NOT NULL DEFAULT '',
+                  mode VARCHAR(32) NOT NULL,
+                  xml_file_name VARCHAR(200) NOT NULL DEFAULT '',
+                  old_pdf_file_name VARCHAR(200) NOT NULL DEFAULT '',
+                  old_pdf_page_count INTEGER NOT NULL DEFAULT 0,
+                  new_pdf_file_name VARCHAR(200) NOT NULL DEFAULT '',
+                  new_pdf_page_count INTEGER NOT NULL DEFAULT 0,
+                  verdict VARCHAR(32) NOT NULL,
+                  reviewer VARCHAR(200) NOT NULL,
+                  notes TEXT NOT NULL DEFAULT '',
+                  stats JSON NOT NULL,
+                  vision_models_used JSON NOT NULL,
+                  checks_snapshot JSON NOT NULL,
+                  top_diffs_summary JSON NOT NULL
+                )
+                """
+            )
+        )
+
+    ensure_schema(engine)
+    from sqlalchemy import inspect
+
+    cols = {c["name"] for c in inspect(engine).get_columns("verification_records")}
+    assert "source" in cols
+    assert "batch_item_id" in cols
+
+    from datetime import datetime, timezone
+
+    now = datetime.now(timezone.utc)
+    with Session(engine) as session:
+        session.add(
+            VerificationRecordRow(
+                id="VR-20261118-AAAAAA",
+                created_at=now,
+                updated_at=now,
+                policy_no="PN1",
+                mode="THREE_WAY_REAL",
+                verdict="PASS",
+                reviewer="t",
+                source="MANUAL",
+                stats={},
+                vision_models_used=[],
+                checks_snapshot=[],
+                top_diffs_summary=[],
+            )
+        )
+        session.commit()
+        assert session.get(VerificationRecordRow, "VR-20261118-AAAAAA").source == "MANUAL"

@@ -1,5 +1,138 @@
 const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/$/, '') ?? '';
 
+export const AUTH_TOKEN_KEY = 'wb.auth.token';
+export const AUTH_USER_KEY = 'wb.auth.user';
+export const OPERATOR_IDENTITY_KEY = 'wb.operator.identity';
+export const ADMIN_TOKEN_KEY = 'wb.admin.token';
+
+export interface AuthSession {
+  token: string;
+  username: string;
+  role: string;
+}
+
+export interface OperatorIdentity {
+  name: string;
+  employeeId: string;
+}
+
+const DEFAULT_OPERATOR: OperatorIdentity = {
+  name: '质检复核员',
+  employeeId: '',
+};
+
+export function getStoredOperatorIdentity(): OperatorIdentity {
+  try {
+    const raw = localStorage.getItem(OPERATOR_IDENTITY_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<OperatorIdentity>;
+      const name = (parsed.name || '').trim();
+      const employeeId = (parsed.employeeId || '').trim();
+      if (name || employeeId) {
+        return {
+          name: name || DEFAULT_OPERATOR.name,
+          employeeId,
+        };
+      }
+    }
+    const auth = getStoredAuthSession();
+    if (auth?.username) {
+      return { name: DEFAULT_OPERATOR.name, employeeId: auth.username };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { ...DEFAULT_OPERATOR };
+}
+
+export function saveOperatorIdentity(identity: OperatorIdentity): OperatorIdentity {
+  const clean: OperatorIdentity = {
+    name: identity.name.trim() || DEFAULT_OPERATOR.name,
+    employeeId: identity.employeeId.trim(),
+  };
+  try {
+    localStorage.setItem(OPERATOR_IDENTITY_KEY, JSON.stringify(clean));
+  } catch {
+    // ignore storage errors
+  }
+  return clean;
+}
+
+export function formatOperatorDisplay(identity?: OperatorIdentity): string {
+  const resolved = identity || getStoredOperatorIdentity();
+  const name = resolved.name.trim();
+  const employeeId = resolved.employeeId.trim();
+  if (name && employeeId) return `${name} (${employeeId})`;
+  return name || employeeId || DEFAULT_OPERATOR.name;
+}
+
+export function getStoredAdminToken(): string {
+  try {
+    return sessionStorage.getItem(ADMIN_TOKEN_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveAdminToken(token: string): void {
+  try {
+    const cleaned = token.trim();
+    if (cleaned) {
+      sessionStorage.setItem(ADMIN_TOKEN_KEY, cleaned);
+    } else {
+      sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getStoredAuthToken(): string {
+  try {
+    return localStorage.getItem(AUTH_TOKEN_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function getStoredAuthSession(): AuthSession | null {
+  try {
+    const token = localStorage.getItem(AUTH_TOKEN_KEY) || '';
+    const rawUser = localStorage.getItem(AUTH_USER_KEY);
+    if (!token || !rawUser) return null;
+    const parsed = JSON.parse(rawUser) as Partial<AuthSession>;
+    if (!parsed.username) return null;
+    return {
+      token,
+      username: parsed.username,
+      role: parsed.role || 'reviewer',
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveAuthSession(session: AuthSession): void {
+  try {
+    localStorage.setItem(AUTH_TOKEN_KEY, session.token);
+    localStorage.setItem(
+      AUTH_USER_KEY,
+      JSON.stringify({ username: session.username, role: session.role })
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearAuthSession(): void {
+  try {
+    localStorage.removeItem(AUTH_TOKEN_KEY);
+    localStorage.removeItem(AUTH_USER_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function apiUrl(path: string): string {
   const normalized = path.startsWith('/') ? path : `/${path}`;
   return `${API_BASE}${normalized}`;
@@ -9,7 +142,24 @@ export async function apiJson<T = unknown>(
   path: string,
   init?: RequestInit
 ): Promise<{ response: Response; data: T }> {
-  const response = await fetch(apiUrl(path), init);
+  const headers = new Headers(init?.headers);
+  const token = getStoredAuthToken();
+  if (token && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+  if (!headers.has('X-Operator-Name')) {
+    const operatorLabel = formatOperatorDisplay();
+    headers.set('X-Operator-Name', encodeURIComponent(operatorLabel));
+  }
+  const adminToken = getStoredAdminToken();
+  if (adminToken && !headers.has('X-Admin-Token')) {
+    headers.set('X-Admin-Token', adminToken);
+  }
+
+  const response = await fetch(apiUrl(path), {
+    ...init,
+    headers,
+  });
   const contentType = response.headers.get('content-type') || '';
   const raw = await response.text();
 
@@ -28,5 +178,83 @@ export async function apiJson<T = unknown>(
     throw new Error('接口返回了无效 JSON');
   }
 
+  if (
+    response.status === 401 &&
+    typeof window !== 'undefined' &&
+    (data as { error?: { code?: string } })?.error?.code === 'admin_token_required'
+  ) {
+    window.dispatchEvent(new CustomEvent('wb-admin-token-required'));
+  }
+
   return { response, data };
+}
+
+export function recordExportAuditEvent(payload: {
+  count: number;
+  policyNos: string[];
+  format?: string;
+}): void {
+  void apiJson('/api/v1/audit-logs/export-event', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      count: payload.count,
+      policyNos: payload.policyNos,
+      format: payload.format || 'markdown',
+    }),
+  }).catch(() => {
+    // 审计留痕请求失败不阻断本地文件下载
+  });
+}
+
+export function evidenceImageUrl(relPath?: string | null): string | null {
+  const clean = (relPath || '').trim().replace(/^\/+/, '');
+  if (!clean) return null;
+  return apiUrl(`/api/v1/evidence/${clean}`);
+}
+
+export async function downloadRecordsExport(
+  recordIds: string[],
+  format: 'zip' | 'html' | 'markdown' = 'zip'
+): Promise<void> {
+  if (!recordIds.length) return;
+  const headers = new Headers({ 'Content-Type': 'application/json' });
+  const token = getStoredAuthToken();
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  headers.set('X-Operator-Name', encodeURIComponent(formatOperatorDisplay()));
+  const adminToken = getStoredAdminToken();
+  if (adminToken) headers.set('X-Admin-Token', adminToken);
+
+  const response = await fetch(apiUrl('/api/v1/records/export'), {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ recordIds, format }),
+  });
+
+  if (response.status === 401 && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('wb-admin-token-required'));
+  }
+
+  if (!response.ok) {
+    let msg = `导出失败 (HTTP ${response.status})`;
+    try {
+      const errJson = (await response.json()) as { error?: { message?: string } };
+      if (errJson?.error?.message) msg = errJson.error.message;
+    } catch {
+      // ignore non-json error body
+    }
+    throw new Error(msg);
+  }
+
+  const blob = await response.blob();
+  const stamp = new Date().toISOString().slice(0, 10);
+  const ext = format === 'zip' ? 'zip' : format === 'html' ? 'html' : 'md';
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `电子保单对比证据_${recordIds.length}份_${stamp}.${ext}`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 }

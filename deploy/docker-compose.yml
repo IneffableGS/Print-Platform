@@ -39,6 +39,8 @@ services:
       MODEL_IMAGE_PARAM: ${MODEL_IMAGE_PARAM:-pageImage}
     ports:
       - "8001:8000"
+    volumes:
+      - print_diag:/app/.data
     depends_on:
       postgres:
         condition: service_healthy
@@ -67,3 +69,4 @@ services:
 
 volumes:
   print_pg:
+  print_diag:

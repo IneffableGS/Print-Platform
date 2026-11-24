@@ -1,16 +1,28 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, time, timezone
 
-from fastapi import APIRouter, Body, Depends, Request
-from sqlalchemy import select
+from fastapi import APIRouter, Body, Depends, Header, Query, Request
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.api.deps import get_session
+from app.api.deps import get_operator, get_session, require_admin_access
 from app.core.config import Settings
-from app.models.batch import BatchJobItemRow, BatchJobRow
-from app.services.batch_runner import run_batch
-from app.services.records import ApiError
+from app.models.batch import BatchJobEventRow, BatchJobFindingRow, BatchJobItemRow, BatchJobRow
+from app.services.audit_logs import record_audit_log
+from app.services.batch_audit import (
+    add_event,
+    public_status,
+    recover_stale_running_jobs,
+    stored_statuses,
+    summarize_counts_only,
+    summarize_job,
+    transition_item_status,
+    transition_job_status,
+)
+from app.services.batch_runner import resume_batch_job, run_batch
+from app.services.pdf_compare_store import get_task as get_compare_task
+from app.services.records import ApiError, get_record
 from app.services.s3_client import S3Storage, build_s3_storage
 
 router = APIRouter(prefix="/batch")
@@ -30,7 +42,50 @@ def get_s3_storage(request: Request) -> S3Storage:
 def _iso(value: datetime | None) -> str | None:
     if value is None:
         return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
     return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _item_to_api(item: BatchJobItemRow) -> dict:
+    return {
+        "id": item.id,
+        "jobId": item.job_id,
+        "policyNo": item.policy_no,
+        "status": item.status,
+        "s3Uri": item.s3_uri,
+        "xmlKey": item.xml_key,
+        "oldPdfKey": item.old_pdf_key,
+        "newPdfKey": item.new_pdf_key,
+        "mode": item.mode,
+        "verificationRecordId": item.verification_record_id,
+        "compareTaskId": getattr(item, "compare_task_id", None),
+        "errorMessage": item.error_message,
+        "createdAt": _iso(item.created_at),
+        "updatedAt": _iso(item.updated_at),
+        "finishedAt": _iso(item.finished_at),
+        "startedAt": _iso(item.started_at),
+        "durationMs": item.duration_ms or 0,
+        "contractName": getattr(item, "contract_name", "") or "",
+        "contractVersion": getattr(item, "contract_version", "") or "",
+        "oldPdfName": item.old_pdf_name or "",
+        "newPdfName": item.new_pdf_name or "",
+        "oldSha256": item.old_sha256 or "",
+        "newSha256": item.new_sha256 or "",
+        "oldPageCount": getattr(item, "old_page_count", 0) or 0,
+        "newPageCount": getattr(item, "new_page_count", 0) or 0,
+        "diffCount": item.diff_count or 0,
+        "issueCount": item.issue_count or 0,
+        "blockerCount": getattr(item, "blocker_count", 0) or 0,
+        "majorCount": getattr(item, "major_count", 0) or 0,
+        "minorCount": getattr(item, "minor_count", 0) or 0,
+        "severity": item.severity or "none",
+        "skipReason": item.skip_reason or "",
+        "outcome": item.outcome or "",
+        "oldSourceKind": getattr(item, "old_source_kind", None) or "LOCAL",
+        "pairingState": getattr(item, "pairing_state", None) or "PAIRED",
+        "repairedByJobId": getattr(item, "repaired_by_job_id", None) or None,
+    }
 
 
 def _job_to_api(job: BatchJobRow, items: list[BatchJobItemRow] | None = None) -> dict:
@@ -41,68 +96,86 @@ def _job_to_api(job: BatchJobRow, items: list[BatchJobItemRow] | None = None) ->
         "startedAt": _iso(job.started_at),
         "finishedAt": _iso(job.finished_at),
         "trigger": job.trigger,
-        "status": job.status,
         "s3Prefix": job.s3_prefix,
         "totalItems": job.total_items,
         "successItems": job.success_items,
         "failedItems": job.failed_items,
         "errorSummary": job.error_summary,
+        "name": job.name or job.id,
+        "jobType": job.job_type or "CONTRACT_COMPARE",
+        "actor": job.actor or "",
+        "source": job.source or "",
+        "pendingItems": job.pending_items or 0,
+        "runningItems": job.running_items or 0,
+        "skippedItems": job.skipped_items or 0,
+        "interruptedItems": job.interrupted_items or 0,
+        "diffCount": job.diff_count or 0,
+        "issueCount": job.issue_count or 0,
+        "progress": job.progress or 0,
+        "durationMs": job.duration_ms or 0,
+        "rulesVersion": job.rules_version or "",
+        "execVersion": getattr(job, "exec_version", "") or "1.0.0",
+        "configJson": job.config_json or {},
+        "status": public_status(job.status),
     }
     if items is not None:
-        payload["items"] = [
-            {
-                "id": item.id,
-                "jobId": item.job_id,
-                "policyNo": item.policy_no,
-                "status": item.status,
-                "s3Uri": item.s3_uri,
-                "xmlKey": item.xml_key,
-                "oldPdfKey": item.old_pdf_key,
-                "newPdfKey": item.new_pdf_key,
-                "mode": item.mode,
-                "verificationRecordId": item.verification_record_id,
-                "errorMessage": item.error_message,
-                "createdAt": _iso(item.created_at),
-                "updatedAt": _iso(item.updated_at),
-                "finishedAt": _iso(item.finished_at),
-            }
-            for item in items
-        ]
+        payload["items"] = [_item_to_api(item) for item in items]
     return payload
 
 
 @router.get("/health")
 def batch_health(
     request: Request,
+    session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
     storage: S3Storage = Depends(get_s3_storage),
 ) -> dict:
+    from app.services.workbench_settings import public_settings
+
+    stored = public_settings(session, settings)
+    s3_ok = storage.configured()
     return {
         "data": {
-            "s3Configured": storage.configured(),
-            "scheduleEnabled": settings.batch_schedule_enabled,
-            "cron": settings.batch_cron,
+            "s3Configured": s3_ok,
+            "batchReady": s3_ok,
+            "scheduleEnabled": stored["scheduleEnabled"],
+            "scheduleTime": stored["scheduleTime"],
+            "cron": stored["scheduleCron"],
+            "scanPrefix": stored["scanPrefix"],
+            "oldSourceMode": stored.get("oldSourceMode", "LOCAL_DIR"),
+            "oldScanPrefix": stored.get("oldScanPrefix") or settings.resolved_old_s3_root,
+            "oldContractDir": settings.old_contract_dir,
             "lastScheduledAt": getattr(request.app.state, "last_scheduled_at", None),
             "lastJobId": getattr(request.app.state, "last_job_id", None),
         }
     }
 
 
-@router.post("/run")
+@router.post("/run", dependencies=[Depends(require_admin_access)])
 def batch_run(
     request: Request,
     body: dict | None = Body(default=None),
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
     storage: S3Storage = Depends(get_s3_storage),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> dict:
     if not storage.configured():
-        raise ApiError(503, "s3_not_configured", "S3 未配置，无法执行批量任务")
+        raise ApiError(503, "s3_not_configured", "青云 S3 未配置，无法执行批量任务")
     payload = body or {}
     prefix = payload.get("prefix") if isinstance(payload, dict) else None
     if prefix is not None and not isinstance(prefix, str):
         raise ApiError(400, "validation_error", "prefix 必须为字符串")
-    factory = sessionmaker(bind=request.app.state.engine, autoflush=False, autocommit=False)
+    actor_body = payload.get("actor") if isinstance(payload, dict) and isinstance(payload.get("actor"), str) else ""
+    operator = get_operator(request, fallback=actor_body.strip() or "manual")
+    if idempotency_key is not None and len(idempotency_key) > 128:
+        raise ApiError(400, "validation_error", "Idempotency-Key 过长")
+    factory = sessionmaker(
+        bind=request.app.state.engine,
+        autoflush=False,
+        autocommit=False,
+        expire_on_commit=False,
+    )
     job = run_batch(
         session,
         storage,
@@ -110,18 +183,119 @@ def batch_run(
         trigger="MANUAL",
         prefix=prefix,
         session_factory=factory,
+        actor=operator,
+        idempotency_key=(idempotency_key or "").strip() or None,
+    )
+    record_audit_log(
+        session,
+        operator=operator,
+        action="TRIGGER_BATCH",
+        target_type="batch_job",
+        target_id=job.id,
+        detail={
+            "trigger": "MANUAL",
+            "status": public_status(job.status),
+            "totalItems": job.total_items,
+            "prefix": prefix or "",
+        },
     )
     request.app.state.last_job_id = job.id
-    items = list(session.scalars(select(BatchJobItemRow).where(BatchJobItemRow.job_id == job.id)).all())
+    items = list(
+        session.scalars(
+            select(BatchJobItemRow)
+            .where(BatchJobItemRow.job_id == job.id)
+            .order_by(BatchJobItemRow.policy_no)
+        ).all()
+    )
     return {"data": {"job": _job_to_api(job, items)}}
 
 
+def _clamp_limit(limit: int, max_limit: int = 100) -> int:
+    return max(1, min(limit, max_limit))
+
+
+def _parse_date(raw: str | None, *, end_of_day: bool = False) -> datetime | None:
+    if not raw or not raw.strip():
+        return None
+    try:
+        parsed = datetime.strptime(raw.strip(), "%Y-%m-%d").date()
+    except ValueError as exc:
+        raise ApiError(400, "validation_error", f"日期格式须为 YYYY-MM-DD：{raw}") from exc
+    return datetime.combine(parsed, time.max if end_of_day else time.min, tzinfo=timezone.utc)
+
+
 @router.get("/jobs")
-def batch_jobs(session: Session = Depends(get_session)) -> dict:
+def batch_jobs(
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+    status: str | None = Query(default=None),
+    job_type: str | None = Query(default=None, alias="jobType"),
+    source: str | None = Query(default=None),
+    trigger: str | None = Query(default=None),
+    date_from: str | None = Query(default=None, alias="dateFrom"),
+    date_to: str | None = Query(default=None, alias="dateTo"),
+    q: str | None = Query(default=None),
+    sort_by: str = Query(default="createdAt", alias="sortBy"),
+    sort_order: str = Query(default="desc", alias="sortOrder"),
+    limit: int = Query(default=20),
+    offset: int = Query(default=0),
+) -> dict:
+    recover_stale_running_jobs(session, settings.batch_item_stale_minutes)
+    stmt = select(BatchJobRow)
+    aliases = stored_statuses(status)
+    if aliases:
+        stmt = stmt.where(BatchJobRow.status.in_(aliases))
+    if job_type and job_type.strip():
+        stmt = stmt.where(BatchJobRow.job_type == job_type.strip())
+    if source and source.strip():
+        stmt = stmt.where(BatchJobRow.source == source.strip())
+    if trigger and trigger.strip():
+        stmt = stmt.where(BatchJobRow.trigger == trigger.strip())
+    start_dt = _parse_date(date_from, end_of_day=False)
+    if start_dt is not None:
+        stmt = stmt.where(BatchJobRow.created_at >= start_dt)
+    end_dt = _parse_date(date_to, end_of_day=True)
+    if end_dt is not None:
+        stmt = stmt.where(BatchJobRow.created_at <= end_dt)
+    if q and q.strip():
+        needle = f"%{q.strip()}%"
+        matching_job_ids = select(BatchJobItemRow.job_id).where(BatchJobItemRow.policy_no.like(needle))
+        stmt = stmt.where(
+            or_(
+                BatchJobRow.id.like(needle),
+                BatchJobRow.name.like(needle),
+                BatchJobRow.actor.like(needle),
+                BatchJobRow.s3_prefix.like(needle),
+                BatchJobRow.error_summary.like(needle),
+                BatchJobRow.id.in_(matching_job_ids),
+            )
+        )
+    sort_col_map = {
+        "createdAt": BatchJobRow.created_at,
+        "durationMs": BatchJobRow.duration_ms,
+        "totalItems": BatchJobRow.total_items,
+        "diffCount": BatchJobRow.diff_count,
+        "issueCount": BatchJobRow.issue_count,
+        "progress": BatchJobRow.progress,
+    }
+    sort_col = sort_col_map.get(sort_by, BatchJobRow.created_at)
+    ordered = sort_col.asc() if sort_order.lower() == "asc" else sort_col.desc()
+    total = int(session.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
+    clamped = _clamp_limit(limit)
+    safe_offset = max(0, offset)
     rows = list(
-        session.scalars(select(BatchJobRow).order_by(BatchJobRow.created_at.desc()).limit(100)).all()
+        session.scalars(
+            stmt.order_by(ordered, BatchJobRow.created_at.desc()).limit(clamped).offset(safe_offset)
+        ).all()
     )
-    return {"data": {"jobs": [_job_to_api(row) for row in rows]}}
+    return {
+        "data": {
+            "jobs": [_job_to_api(row) for row in rows],
+            "total": total,
+            "limit": clamped,
+            "offset": safe_offset,
+        }
+    }
 
 
 @router.get("/jobs/{job_id}")
@@ -129,5 +303,310 @@ def batch_job_detail(job_id: str, session: Session = Depends(get_session)) -> di
     job = session.get(BatchJobRow, job_id)
     if job is None:
         raise ApiError(404, "not_found", "未找到批量任务")
+    return {"data": {"job": _job_to_api(job)}}
+
+
+@router.get("/jobs/{job_id}/items")
+def batch_job_items(
+    job_id: str,
+    session: Session = Depends(get_session),
+    status: str | None = Query(default=None),
+    severity: str | None = Query(default=None),
+    outcome: str | None = Query(default=None),
+    q: str | None = Query(default=None),
+    sort_by: str = Query(default="policyNo", alias="sortBy"),
+    sort_order: str = Query(default="asc", alias="sortOrder"),
+    limit: int = Query(default=50),
+    offset: int = Query(default=0),
+) -> dict:
+    if session.get(BatchJobRow, job_id) is None:
+        raise ApiError(404, "not_found", "未找到批量任务")
+    stmt = select(BatchJobItemRow).where(BatchJobItemRow.job_id == job_id)
+    if status and status.strip():
+        stmt = stmt.where(BatchJobItemRow.status == status.strip())
+    if severity and severity.strip():
+        stmt = stmt.where(BatchJobItemRow.severity == severity.strip())
+    if outcome and outcome.strip():
+        stmt = stmt.where(BatchJobItemRow.outcome == outcome.strip())
+    if q and q.strip():
+        needle = f"%{q.strip()}%"
+        stmt = stmt.where(
+            or_(
+                BatchJobItemRow.policy_no.like(needle),
+                BatchJobItemRow.contract_name.like(needle),
+                BatchJobItemRow.old_pdf_name.like(needle),
+                BatchJobItemRow.new_pdf_name.like(needle),
+                BatchJobItemRow.error_message.like(needle),
+            )
+        )
+    sort_col_map = {
+        "policyNo": BatchJobItemRow.policy_no,
+        "diffCount": BatchJobItemRow.diff_count,
+        "issueCount": BatchJobItemRow.issue_count,
+        "durationMs": BatchJobItemRow.duration_ms,
+        "status": BatchJobItemRow.status,
+        "severity": BatchJobItemRow.severity,
+    }
+    sort_col = sort_col_map.get(sort_by, BatchJobItemRow.policy_no)
+    ordered = sort_col.desc() if sort_order.lower() == "desc" else sort_col.asc()
+    total = int(session.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
+    clamped = _clamp_limit(limit)
+    safe_offset = max(0, offset)
+    rows = list(
+        session.scalars(
+            stmt.order_by(ordered, BatchJobItemRow.policy_no).limit(clamped).offset(safe_offset)
+        ).all()
+    )
+    return {
+        "data": {
+            "items": [_item_to_api(item) for item in rows],
+            "total": total,
+            "limit": clamped,
+            "offset": safe_offset,
+        }
+    }
+
+
+@router.get("/jobs/{job_id}/findings")
+def batch_job_findings(
+    job_id: str,
+    session: Session = Depends(get_session),
+    severity: str | None = Query(default=None),
+    diff_type: str | None = Query(default=None, alias="diffType"),
+    item_id: str | None = Query(default=None, alias="itemId"),
+    policy_no: str | None = Query(default=None, alias="policyNo"),
+    needs_review: bool | None = Query(default=None, alias="needsReview"),
+    q: str | None = Query(default=None),
+    limit: int = Query(default=200),
+    offset: int = Query(default=0),
+) -> dict:
+    if session.get(BatchJobRow, job_id) is None:
+        raise ApiError(404, "not_found", "未找到批量任务")
+    items = list(
+        session.scalars(select(BatchJobItemRow).where(BatchJobItemRow.job_id == job_id)).all()
+    )
+    item_map = {item.id: item for item in items}
+
+    stmt = select(BatchJobFindingRow).where(BatchJobFindingRow.job_id == job_id)
+    if severity and severity.strip():
+        stmt = stmt.where(BatchJobFindingRow.severity == severity.strip())
+    if diff_type and diff_type.strip():
+        stmt = stmt.where(BatchJobFindingRow.diff_type == diff_type.strip())
+    if item_id and item_id.strip():
+        stmt = stmt.where(BatchJobFindingRow.item_id == item_id.strip())
+    if policy_no and policy_no.strip():
+        matched_ids = [item.id for item in items if policy_no.strip() in item.policy_no]
+        if not matched_ids:
+            return {"data": {"findings": [], "total": 0}}
+        stmt = stmt.where(BatchJobFindingRow.item_id.in_(matched_ids))
+    if needs_review is not None:
+        stmt = stmt.where(BatchJobFindingRow.needs_review == (1 if needs_review else 0))
+    if q and q.strip():
+        needle = f"%{q.strip()}%"
+        stmt = stmt.where(
+            or_(
+                BatchJobFindingRow.field_label.like(needle),
+                BatchJobFindingRow.field_key.like(needle),
+                BatchJobFindingRow.section.like(needle),
+                BatchJobFindingRow.old_value.like(needle),
+                BatchJobFindingRow.new_value.like(needle),
+                BatchJobFindingRow.basis.like(needle),
+            )
+        )
+    total = int(session.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
+    clamped = _clamp_limit(limit, 500)
+    safe_offset = max(0, offset)
+    rows = list(session.scalars(stmt.limit(clamped).offset(safe_offset)).all())
+    return {
+        "data": {
+            "findings": [_finding_to_api(row, item_map.get(row.item_id)) for row in rows],
+            "total": total,
+        }
+    }
+
+
+@router.get("/jobs/{job_id}/events")
+def batch_job_events(
+    job_id: str,
+    session: Session = Depends(get_session),
+    level: str | None = Query(default=None),
+    stage: str | None = Query(default=None),
+    item_id: str | None = Query(default=None, alias="itemId"),
+) -> dict:
+    if session.get(BatchJobRow, job_id) is None:
+        raise ApiError(404, "not_found", "未找到批量任务")
+    stmt = select(BatchJobEventRow).where(BatchJobEventRow.job_id == job_id)
+    if level and level.strip():
+        stmt = stmt.where(BatchJobEventRow.level == level.strip())
+    if stage and stage.strip():
+        stmt = stmt.where(BatchJobEventRow.stage == stage.strip())
+    if item_id and item_id.strip():
+        stmt = stmt.where(BatchJobEventRow.item_id == item_id.strip())
+    rows = list(session.scalars(stmt.order_by(BatchJobEventRow.at)).all())
+    return {"data": {"events": [_event_to_api(row) for row in rows]}}
+
+
+@router.get("/items/{item_id}")
+def batch_item_detail(item_id: str, session: Session = Depends(get_session)) -> dict:
+    item = session.get(BatchJobItemRow, item_id)
+    if item is None:
+        raise ApiError(404, "not_found", "未找到合同明细")
+    job = session.get(BatchJobRow, item.job_id)
+    findings = list(
+        session.scalars(select(BatchJobFindingRow).where(BatchJobFindingRow.item_id == item_id)).all()
+    )
+    events = list(
+        session.scalars(
+            select(BatchJobEventRow)
+            .where(BatchJobEventRow.item_id == item_id)
+            .order_by(BatchJobEventRow.at)
+        ).all()
+    )
+    verification_record = (
+        get_record(session, item.verification_record_id)
+        if item.verification_record_id
+        else None
+    )
+    compare_task = (
+        get_compare_task(session, item.compare_task_id)
+        if getattr(item, "compare_task_id", None)
+        else None
+    )
+    return {
+        "data": {
+            "item": _item_to_api(item),
+            "job": _job_to_api(job) if job is not None else None,
+            "findings": [_finding_to_api(row, item) for row in findings],
+            "events": [_event_to_api(row) for row in events],
+            "verificationRecord": verification_record,
+            "compareTask": compare_task,
+        }
+    }
+
+
+@router.post("/jobs/{job_id}/cancel", dependencies=[Depends(require_admin_access)])
+def batch_cancel(job_id: str, request: Request, session: Session = Depends(get_session)) -> dict:
+    operator = get_operator(request)
+    job = session.get(BatchJobRow, job_id)
+    if job is None:
+        raise ApiError(404, "not_found", "未找到批量任务")
+    if public_status(job.status) not in {"PENDING", "RUNNING", "CANCELLING"}:
+        raise ApiError(409, "invalid_state", "任务已结束，不能取消")
+    transition_job_status(job, "CANCELLING")
     items = list(session.scalars(select(BatchJobItemRow).where(BatchJobItemRow.job_id == job_id)).all())
+    now = datetime.now(timezone.utc)
+    for item in items:
+        if item.status == "PENDING":
+            transition_item_status(item, "SKIPPED")
+            item.skip_reason = "CANCELLED"
+            item.error_message = "任务已取消，该合同未开始"
+            item.finished_at = now
+            item.updated_at = now
+    running = any(item.status == "RUNNING" for item in items)
+    if running:
+        summarize_counts_only(job, items)
+        job.updated_at = now
+        add_event(session, job.id, "finish", "已请求取消，等待正在处理的合同结束", level="warning")
+    else:
+        summarize_job(job, items)
+        add_event(session, job.id, "finish", "任务已取消", level="warning")
+    record_audit_log(
+        session,
+        operator=operator,
+        action="CANCEL_BATCH",
+        target_type="batch_job",
+        target_id=job.id,
+        detail={"status": public_status(job.status)},
+    )
+    session.commit()
     return {"data": {"job": _job_to_api(job, items)}}
+
+
+@router.post("/jobs/{job_id}/resume", dependencies=[Depends(require_admin_access)])
+def batch_resume(
+    job_id: str,
+    request: Request,
+    body: dict | None = Body(default=None),
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+    storage: S3Storage = Depends(get_s3_storage),
+) -> dict:
+    operator = get_operator(request)
+    payload = body if isinstance(body, dict) else {}
+    include_skipped = bool(payload.get("includeSkipped", False))
+    factory = sessionmaker(
+        bind=request.app.state.engine,
+        autoflush=False,
+        autocommit=False,
+        expire_on_commit=False,
+    )
+    job = resume_batch_job(
+        session,
+        storage,
+        settings,
+        job_id=job_id,
+        session_factory=factory,
+        actor=operator,
+        include_skipped=include_skipped,
+    )
+    record_audit_log(
+        session,
+        operator=operator,
+        action="RESUME_BATCH",
+        target_type="batch_job",
+        target_id=job.id,
+        detail={
+            "status": public_status(job.status),
+            "successItems": job.success_items,
+            "failedItems": job.failed_items,
+            "includeSkipped": include_skipped,
+        },
+    )
+    items = list(
+        session.scalars(
+            select(BatchJobItemRow)
+            .where(BatchJobItemRow.job_id == job.id)
+            .order_by(BatchJobItemRow.policy_no)
+        ).all()
+    )
+    return {"data": {"job": _job_to_api(job, items)}}
+
+
+def _finding_to_api(row: BatchJobFindingRow, item: BatchJobItemRow | None = None) -> dict:
+    return {
+        "id": row.id,
+        "jobId": row.job_id,
+        "itemId": row.item_id,
+        "policyNo": item.policy_no if item is not None else "",
+        "contractName": (getattr(item, "contract_name", "") if item is not None else "") or "",
+        "verificationRecordId": row.verification_record_id,
+        "compareDiffId": getattr(row, "compare_diff_id", "") or "",
+        "fieldKey": row.field_key,
+        "fieldLabel": row.field_label,
+        "section": row.section,
+        "oldValue": row.old_value,
+        "newValue": row.new_value,
+        "xmlValue": row.xml_value,
+        "diffType": row.diff_type,
+        "severity": row.severity,
+        "oldPage": getattr(row, "old_page", None),
+        "newPage": getattr(row, "new_page", None),
+        "positionJson": getattr(row, "position_json", None) or {},
+        "isRuleException": bool(getattr(row, "is_rule_exception", 0)),
+        "needsReview": bool(row.needs_review),
+        "basis": row.basis,
+        "status": row.status,
+    }
+
+
+def _event_to_api(row: BatchJobEventRow) -> dict:
+    return {
+        "id": row.id,
+        "jobId": row.job_id,
+        "itemId": row.item_id,
+        "at": _iso(row.at),
+        "level": row.level,
+        "stage": row.stage,
+        "message": row.message,
+        "detail": row.detail,
+    }

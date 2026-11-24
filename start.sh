@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 一键启动：无需 Docker / 无需独立数据库。
-# 依赖：Python 3.11+、Node.js 22+
+# Linux 服务器启动：检测环境、安装固定依赖、用 SQLite 拉起 API。
+# 失败详情在 .data/diagnostics/latest.txt，不包含密钥内容。
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
@@ -8,50 +8,184 @@ cd "$ROOT"
 HOST_ADDRESS="${HOST_ADDRESS:-127.0.0.1}"
 PORT="${PORT:-8001}"
 SKIP_BUILD="${SKIP_BUILD:-0}"
+CHECK_ONLY=0
+if [ "${1:-}" = "--check" ]; then
+  CHECK_ONLY=1
+fi
 
-command -v python3 >/dev/null || { echo "未找到 python3"; exit 1; }
-command -v npm >/dev/null || { echo "未找到 npm"; exit 1; }
-
-PY_VER="$(python3 -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")')"
-python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' || {
-  echo "需要 Python 3.11 或更高，当前为 ${PY_VER}"
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "未找到 python3。请安装 Python 3.11 或更高，并安装 python3-venv。"
   exit 1
+fi
+
+export PYTHONIOENCODING=utf-8
+export PYTHONUTF8=1
+
+doctor() {
+  python3 "$ROOT/scripts/doctor.py" "$@"
 }
 
-mkdir -p "$ROOT/.data"
-DB_PATH="$ROOT/.data/print_platform.db"
-VENV_PY="$ROOT/backend/.venv/bin/python"
+load_env_file() {
+  local file="$1"
+  [ -f "$file" ] || return 0
+  local line key val
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line#"${line%%[![:space:]]*}"}"
+    case "$line" in
+      ""|\#*) continue ;;
+    esac
+    case "$line" in
+      export\ *) line="${line#export }" ;;
+    esac
+    case "$line" in
+      [A-Za-z_]*=*)
+        key="${line%%=*}"
+        val="${line#*=}"
+        if [ "${#val}" -ge 2 ]; then
+          if [ "${val#\"}" != "$val" ] && [ "${val%\"}" != "$val" ]; then
+            val="${val#\"}"
+            val="${val%\"}"
+          elif [ "${val#\'}" != "$val" ] && [ "${val%\'}" != "$val" ]; then
+            val="${val#\'}"
+            val="${val%\'}"
+          fi
+        fi
+        if [ -z "${!key+x}" ]; then
+          export "$key=$val"
+        fi
+        ;;
+    esac
+  done < "$file"
+}
 
-if [[ ! -x "$VENV_PY" ]]; then
+run_and_record() {
+  local title="$1"
+  local severity="$2"
+  shift 2
+  local log code
+  log="$(mktemp)"
+  set +e
+  "$@" >"$log" 2>&1
+  code=$?
+  set -e
+  if [ "$code" -ne 0 ]; then
+    cat "$log"
+  fi
+  set +e
+  doctor append --root "$ROOT" --title "$title" --exit-code "$code" --severity "$severity" --log-file "$log"
+  local recorded=$?
+  set -e
+  rm -f "$log"
+  if [ "$severity" = "blocker" ] && [ "$code" -ne 0 ]; then
+    echo "失败：${title}。请把 .data/diagnostics/latest.txt 带回来。"
+    exit "$recorded"
+  fi
+}
+
+SKIP_ARGS=()
+if [ "$SKIP_BUILD" = "1" ]; then
+  SKIP_ARGS+=(--skip-build)
+fi
+
+doctor pre --root "$ROOT" --port "$PORT" --host "$HOST_ADDRESS" --profile standalone "${SKIP_ARGS[@]}" \
+  || { echo "环境检测未通过。请把 .data/diagnostics/latest.txt 带回来。"; exit 1; }
+
+set -a
+# shellcheck disable=SC1091
+. "$ROOT/.data/diagnostics/actions.env"
+set +a
+
+load_env_file "$ROOT/.env"
+load_env_file "$ROOT/backend/.env"
+
+VENV_PY="$ROOT/backend/.venv/bin/python"
+if [ "${REBUILD_VENV:-0}" = "1" ] && [ -d "$ROOT/backend/.venv" ]; then
+  echo "虚拟环境不可用，正在重建 backend/.venv"
+  rm -rf "$ROOT/backend/.venv"
+fi
+if [ ! -x "$VENV_PY" ]; then
   echo "创建 Python 虚拟环境..."
   (cd "$ROOT/backend" && python3 -m venv .venv)
 fi
 
-echo "安装后端依赖..."
-(cd "$ROOT/backend" && "$VENV_PY" -m pip install -q -e '.[dev]')
-
-if [[ ! -d "$ROOT/node_modules" ]]; then
-  echo "安装前端依赖..."
-  npm ci
+WHEEL_DIR="$ROOT/backend/vendor/wheels"
+if "$VENV_PY" -c "import fastapi, uvicorn, sqlalchemy, pydantic_settings, pymupdf, cv2, numpy, rapidfuzz, paddleocr, paddle" >/dev/null 2>&1; then
+  echo "后端依赖和 PaddleOCR 已在虚拟环境里，跳过安装。"
+elif compgen -G "$WHEEL_DIR/*.whl" > /dev/null; then
+  echo "从本地安装包安装后端依赖和 PaddleOCR..."
+  OFF_LOG="$(mktemp)"
+  set +e
+  (cd "$ROOT/backend" && "$VENV_PY" -m pip install --no-index --find-links "$WHEEL_DIR" -e ".[dev,mysql,s3,batch,pdf,ocr]") 2>&1 | tee "$OFF_LOG"
+  OFF_CODE=${PIPESTATUS[0]}
+  set -e
+  doctor append --root "$ROOT" --title "从本地安装包安装" --exit-code "$OFF_CODE" --severity blocker --log-file "$OFF_LOG"
+  rm -f "$OFF_LOG"
+  if [ "$OFF_CODE" -ne 0 ]; then
+    echo "本地安装失败。"
+    exit 1
+  fi
+else
+  run_and_record "升级 pip" warning "$VENV_PY" -m pip install -U pip
+  CORE_LOG="$(mktemp)"
+  set +e
+  (cd "$ROOT/backend" && "$VENV_PY" -m pip install -e ".[dev,mysql,s3,batch,pdf,ocr]") 2>&1 | tee "$CORE_LOG"
+  CORE_CODE=${PIPESTATUS[0]}
+  set -e
+  doctor append --root "$ROOT" --title "安装后端依赖和 PaddleOCR" --exit-code "$CORE_CODE" --severity blocker --log-file "$CORE_LOG"
+  rm -f "$CORE_LOG"
+  if [ "$CORE_CODE" -ne 0 ]; then
+    echo "安装后端依赖和 PaddleOCR 失败。"
+    exit 1
+  fi
 fi
 
-if [[ "$SKIP_BUILD" != "1" || ! -f "$ROOT/dist/index.html" ]]; then
-  echo "构建前端..."
-  npm run build
+if [ "${NEED_NODE:-1}" = "1" ]; then
+  if [ ! -d "$ROOT/node_modules" ]; then
+    run_and_record "安装前端依赖" blocker npm ci
+  fi
+  if [ "$SKIP_BUILD" != "1" ] || [ ! -f "$ROOT/dist/index.html" ]; then
+    run_and_record "构建前端" blocker npm run build
+  fi
 fi
 
-export DATABASE_URL="sqlite+pysqlite:///${DB_PATH}"
-export STATIC_DIR="$ROOT/dist"
+if [ -z "${DATABASE_URL:-}" ]; then
+  export DATABASE_URL="sqlite+pysqlite:///${ROOT}/.data/print_platform.db"
+fi
+if [ -z "${STATIC_DIR:-}" ]; then
+  export STATIC_DIR="${ROOT}/dist"
+fi
 export BOOTSTRAP_ADMIN_USERNAME="${BOOTSTRAP_ADMIN_USERNAME:-reviewer}"
 export BOOTSTRAP_ADMIN_PASSWORD="${BOOTSTRAP_ADMIN_PASSWORD:-reviewer-local}"
 
+doctor post --root "$ROOT" --python "$VENV_PY" --profile standalone \
+  || { echo "依赖导入未通过。请把 .data/diagnostics/latest.txt 带回来。"; exit 1; }
+
+if [ "$CHECK_ONLY" = "1" ]; then
+  echo "检测完成，未启动服务。"
+  exit 0
+fi
+
 echo
-echo "启动完成："
+echo "准备启动："
 echo "  打开 http://${HOST_ADDRESS}:${PORT}"
-echo "  登录账号 ${BOOTSTRAP_ADMIN_USERNAME} / ${BOOTSTRAP_ADMIN_PASSWORD}"
-echo "  数据文件 ${DB_PATH}"
+case "$DATABASE_URL" in
+  sqlite*) echo "  数据文件 ${DATABASE_URL}" ;;
+  *) echo "  数据库：使用已配置的 DATABASE_URL" ;;
+esac
+echo "  诊断 .data/diagnostics/latest.txt"
 echo "  Ctrl+C 停止"
 echo
 
-cd "$ROOT/backend"
-exec "$VENV_PY" -m uvicorn app.main:app --host "$HOST_ADDRESS" --port "$PORT"
+mkdir -p "$ROOT/.data/diagnostics"
+: > "$ROOT/.data/diagnostics/server.log"
+set +e
+(cd "$ROOT/backend" && "$VENV_PY" -m uvicorn app.main:app --host "$HOST_ADDRESS" --port "$PORT") 2>&1 \
+  | tee -a "$ROOT/.data/diagnostics/server.log"
+SERVER_CODE=${PIPESTATUS[0]}
+set -e
+if [ "$SERVER_CODE" -ne 0 ]; then
+  doctor append --root "$ROOT" --title "API 进程退出" --exit-code "$SERVER_CODE" --severity blocker \
+    --log-file "$ROOT/.data/diagnostics/server.log" || true
+  echo "服务退出。请把 .data/diagnostics/latest.txt 带回来。"
+  exit "$SERVER_CODE"
+fi

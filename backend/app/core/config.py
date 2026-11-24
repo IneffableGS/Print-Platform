@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -16,8 +17,12 @@ class Settings(BaseSettings):
     database_connect_timeout_seconds: int = 3
     # 构建后的前端目录。存在时由 API 进程直接托管页面。
     static_dir: str = str(_REPO_ROOT / "dist")
-    bootstrap_admin_username: str = "reviewer"
-    bootstrap_admin_password: str = "reviewer-local"
+    # 双版本 PDF 比对的本地文件目录。任务与结果仍写入主库。
+    pdf_compare_dir: str = str(_REPO_ROOT / ".data" / "pdf-compare")
+    # 缺陷局部截图独立固化目录（严禁纳入 TTL 自动清理）
+    evidence_dir: str = str(_REPO_ROOT / ".data" / "evidence")
+    bootstrap_admin_username: str = "17018690"
+    bootstrap_admin_password: str = "123"
     host: str = "127.0.0.1"
     port: int = 8001
 
@@ -29,6 +34,20 @@ class Settings(BaseSettings):
     s3_bucket: str = ""
     s3_prefix: str = "print-verify/"
     s3_force_path_style: bool = True
+    # 新合同在青云对象存储，按小时目录。
+    s3_new_pdf_root: str = "ppf/new/"
+    # 旧合同青云前缀（可通过环境变量 OLD_S3_PREFIX 覆盖）。
+    s3_old_pdf_root: str = "ppf/old/"
+    old_s3_prefix: str = Field(
+        default="",
+        validation_alias=AliasChoices("OLD_S3_PREFIX", "old_s3_prefix"),
+    )
+
+    @property
+    def resolved_old_s3_root(self) -> str:
+        return (self.old_s3_prefix or self.s3_old_pdf_root or "ppf/old/").strip()
+    # 旧合同投递目录。默认仓库下的 oldContracts，处理完移入 done/ 或 failed/。
+    old_contract_dir: str = str(_REPO_ROOT / "oldContracts")
 
     # Batch verification
     batch_schedule_enabled: bool = False
@@ -37,3 +56,9 @@ class Settings(BaseSettings):
     batch_concurrency: int = 2
     batch_tmp_dir: str = ""
     batch_item_stale_minutes: int = 120
+    # 批量终验默认关注字段（逗号分隔 fieldKey）；空则用内置核心清单
+    batch_core_fields: str = ""
+    # 可选管理员写操作口令（留空时不启用拦截）
+    admin_access_token: str = ""
+    # 本地敏感保单 PDF 保留天数（0 表示关闭自动清理）
+    file_retention_days: int = 7

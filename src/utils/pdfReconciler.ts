@@ -37,7 +37,8 @@ export function decodeXmlBuffer(buffer: ArrayBuffer): string {
 }
 
 /**
- * Groups raw PDF.js text items into reading-order lines based on Y coordinates
+ * Groups raw PDF.js text items into reading-order lines based on Y coordinates,
+ * deduplicating overlapping multi-stroke items rendered by PDF print engines.
  */
 export function groupPdfItemsIntoLines(items: PdfTextItem[]): string[] {
   if (!items || items.length === 0) return [];
@@ -66,12 +67,25 @@ export function groupPdfItemsIntoLines(items: PdfTextItem[]): string[] {
       row.sort((a, b) => a.x - b.x);
       let line = '';
       let prevEnd = -1;
+      let prevX = -9999;
+      let prevNormStr = '';
       for (const item of row) {
+        const cleanStr = sanitizePdfText(item.str);
+        if (!cleanStr) continue;
+        // Skip duplicate multi-stroke text drawn at the same or overlapping X position
+        if (
+          cleanStr === prevNormStr &&
+          (Math.abs(item.x - prevX) <= 18 || item.x < prevEnd + 2)
+        ) {
+          continue;
+        }
         if (prevEnd >= 0 && item.x - prevEnd > 4) {
           line += ' ';
         }
         line += item.str;
-        prevEnd = item.x + item.width;
+        prevX = item.x;
+        prevNormStr = cleanStr;
+        prevEnd = Math.max(prevEnd, item.x + (item.width || cleanStr.length * 8));
       }
       return sanitizePdfText(line);
     })
@@ -150,15 +164,6 @@ const CORE_FIELD_SPECS: FieldSpec[] = [
     fuzzyPrefixLen: 6,
     severity: 'blocker',
     category: 'XPATH_MAPPING_ERROR',
-  },
-  {
-    fieldKey: 'AppntZipCode',
-    fieldLabel: '投保人邮政编码',
-    xmlXPath: '/DATASET/LCCont/AppntZipCode',
-    getXmlValue: (d) => d.lcCont.appntZipCode,
-    labelPatterns: [/邮政编码[：:\s]*([0-9]{6})/, /邮编[：:\s]*([0-9]{6})/],
-    severity: 'minor',
-    category: 'FALLBACK_EMPTY_FIELD',
   },
   {
     fieldKey: 'InsuredName',
@@ -269,6 +274,78 @@ const CORE_FIELD_SPECS: FieldSpec[] = [
     severity: 'major',
     category: 'FORMAT_TRUNCATION',
   },
+  {
+    fieldKey: 'PayIntv',
+    fieldLabel: '交费方式',
+    xmlXPath: '/DATASET/LCCont/PayIntv',
+    getXmlValue: (d) => d.lcCont.payIntv,
+    labelPatterns: [
+      /交费(?:频率|方式)[：:\s]*(?:□[\u4e00-\u9fa5]+\s*)*(?:[✓✔☑√R]\s*)?(一次交清|趸交|年交|半年交|季交|月交|不定期交)(?=[\s□。，、；]|$)/,
+    ],
+    severity: 'blocker',
+    category: 'ENUM_CONVERSION_ERROR',
+    oldExpectedAlias: (v) => {
+      const n = normalizeForMatch(v);
+      if (['一次交清', '趸交', '一次缴清', '一次性交清', '0'].includes(n)) {
+        return ['一次交清', '趸交', '一次缴清', '一次性交清'];
+      }
+      if (['年交', '年缴', '按年交纳', '12'].includes(n)) {
+        return ['年交', '年缴', '按年交纳'];
+      }
+      return [];
+    },
+  },
+  {
+    fieldKey: 'Years',
+    fieldLabel: '保险期间',
+    xmlXPath: '/DATASET/LCPol/ROW/Years',
+    getXmlValue: (d) => d.lcPol.years,
+    labelPatterns: [
+      /(?:保险期间|保障期间)[：:\s]*(被保险人终身|保至终身|终身|[0-9]{1,3}\s*年|至被保险人年满\s*[0-9]{1,3}\s*周?岁[^\s。，；]*|至\s*[0-9]{1,3}\s*周?岁[^\s。，；]*)(?=[\s。，、；]|$)/,
+    ],
+    severity: 'blocker',
+    category: 'XPATH_MAPPING_ERROR',
+    oldExpectedAlias: (v) => {
+      const n = normalizeForMatch(v).replace(/[。，、；.,;]+$/, '');
+      if (['终身', '被保险人终身', '保至终身', '至终身'].includes(n)) {
+        return ['终身', '被保险人终身', '保至终身', '至终身'];
+      }
+      const ageM = n.match(/^(?:保?至)?(?:被保险人)?(?:年满)?(\d{1,3})周?岁(?:后的首个保单周年日(?:零时)?)?$/);
+      if (ageM) {
+        const age = ageM[1];
+        return [`至${age}周岁`, `至${age}岁`, `保至${age}周岁`, `至被保险人年满${age}周岁`];
+      }
+      return [];
+    },
+  },
+  {
+    fieldKey: 'AppntBankAccNo',
+    fieldLabel: '银行账号',
+    xmlXPath: '/DATASET/LCCont/AppntBankAccNo',
+    getXmlValue: (d) => d.lcCont.appntBankAccNo,
+    labelPatterns: [/银行账号[：:\s]*([0-9*]{8,30})/, /账号[：:\s]*([0-9*]{8,30})/],
+    fuzzyPrefixLen: 6,
+    severity: 'blocker',
+    category: 'XPATH_MAPPING_ERROR',
+  },
+  {
+    fieldKey: 'BnfNames',
+    fieldLabel: '身故受益人',
+    xmlXPath: '/DATASET/LCBnf/ROW/BnfName',
+    getXmlValue: (_d, rawXml) => {
+      const names: string[] = [];
+      const re = /<BnfName>([\s\S]*?)<\/BnfName>/gi;
+      let match: RegExpExecArray | null;
+      while ((match = re.exec(rawXml)) !== null) {
+        const name = match[1].trim();
+        if (name && !names.includes(name)) names.push(name);
+      }
+      return names.join('、');
+    },
+    labelPatterns: [/身故受益人[：:\s]*([^\n]{2,40})/, /受益人[：:\s]*([^\n]{2,40})/],
+    severity: 'blocker',
+    category: 'XPATH_MAPPING_ERROR',
+  },
 ];
 
 function isPlaceholderExtractedValue(val: string): boolean {
@@ -282,6 +359,57 @@ function isHighEntropyToken(val: string): boolean {
   if (!val) return false;
   // Numbers/dates/IDs with >=3 digits or long strings >= 8 chars (avoids false positives on generic words like "一次交清" or "长期")
   return /\d{3,}/.test(val) || val.length >= 8;
+}
+
+function canonicalizeFieldValue(fieldKey: string, val: string): string {
+  const norm = normalizeForMatch(val).replace(/[。，、；.,;]+$/, '');
+  if (!norm) return '';
+  if (fieldKey === 'PayIntv') {
+    if (['一次交清', '趸交', '一次缴清', '一次性交清', '0'].includes(norm)) {
+      return '一次交清';
+    }
+    if (['年交', '年缴', '按年交纳', '12'].includes(norm)) {
+      return '年交';
+    }
+    if (['半年交', '半年缴', '6'].includes(norm)) {
+      return '半年交';
+    }
+    if (['季交', '季缴', '3'].includes(norm)) {
+      return '季交';
+    }
+    if (['月交', '月缴', '1'].includes(norm)) {
+      return '月交';
+    }
+  }
+  if (fieldKey === 'Years') {
+    if (['终身', '被保险人终身', '保至终身', '至终身'].includes(norm)) {
+      return '终身';
+    }
+    const ageM = norm.match(
+      /^(?:保?至)?(?:被保险人)?(?:年满)?(\d{1,3})周?岁(?:后的首个(?:保单|保险)周年日(?:零时)?)?$/
+    );
+    if (ageM) {
+      return `至${ageM[1]}周岁`;
+    }
+    const yrM = norm.match(/^(\d{1,3})年(?:期)?$/);
+    if (yrM) {
+      return `${yrM[1]}年`;
+    }
+  }
+  if (fieldKey === 'PayYears') {
+    if (['一次交清', '趸交', '一次缴清', '一次性交清'].includes(norm)) {
+      return '一次交清';
+    }
+    const yrM = norm.match(/^(\d{1,2})年(?:交|期)?$/);
+    if (yrM) {
+      return `${yrM[1]}年`;
+    }
+    const ageM = norm.match(/^(?:交?至)?(?:被保险人)?(?:年满)?(\d{1,3})周?岁$/);
+    if (ageM) {
+      return `至${ageM[1]}周岁`;
+    }
+  }
+  return norm;
 }
 
 function extractValueFromPdfPages(
@@ -302,10 +430,19 @@ function extractValueFromPdfPages(
       ) {
         continue;
       }
+      const compactLine = line.replace(/\s+/g, '');
+      if (
+        (spec.fieldKey === 'PayIntv' || spec.fieldKey === 'Years' || spec.fieldKey === 'PayYears') &&
+        (/^[一二三四五六七八九十]+、/.test(compactLine) ||
+          (/[、，]/.test(compactLine) && /年交|一次交清/.test(compactLine)))
+      ) {
+        // Skip product guide option lists like "三、交费方式：一次交清、3 年交、5 年交..."
+        continue;
+      }
       for (const rx of spec.labelPatterns) {
         const m = line.match(rx);
         if (m && m[1]) {
-          const val = m[1].trim();
+          const val = m[1].trim().replace(/[。，、；.,;]+$/, '');
           if (isPlaceholderExtractedValue(val)) {
             if (!placeholderMatch) placeholderMatch = { value: val, page: p.pageNumber };
             continue;
@@ -318,7 +455,7 @@ function extractValueFromPdfPages(
     for (const rx of spec.labelPatterns) {
       const m = p.fullText.match(rx);
       if (m && m[1]) {
-        const val = m[1].trim();
+        const val = m[1].trim().replace(/[。，、；.,;]+$/, '');
         if (
           spec.fieldKey === 'InsuredIdTypeValidDate' &&
           val === '长期' &&
@@ -335,12 +472,12 @@ function extractValueFromPdfPages(
     }
   }
 
-  // 2. Tabular layout extraction for Amnt, PayYears, RiskName (header line -> data row below)
+  // 2. Tabular layout extraction for Amnt, PayYears, Years, PayIntv, RiskName (header line -> data row below)
   if (spec.fieldKey === 'Amnt') {
     for (const p of pages) {
       for (let i = 0; i < p.lines.length; i++) {
         if (/基本保险金额/.test(p.lines[i])) {
-          for (let j = i; j <= Math.min(i + 3, p.lines.length - 1); j++) {
+          for (let j = i; j <= Math.min(i + 5, p.lines.length - 1); j++) {
             const candidateLine = p.lines[j];
             if (j === i && !/[0-9]/.test(candidateLine)) continue;
             const amtMatch = candidateLine.match(
@@ -362,13 +499,78 @@ function extractValueFromPdfPages(
     for (const p of pages) {
       for (let i = 0; i < p.lines.length; i++) {
         if (/交费(?:期间|年期)/.test(p.lines[i])) {
-          for (let j = i + 1; j <= Math.min(i + 3, p.lines.length - 1); j++) {
+          for (let j = i + 1; j <= Math.min(i + 5, p.lines.length - 1); j++) {
             const candidateLine = p.lines[j];
             const pyMatch = candidateLine.match(
-              /(一次交清|趸交|—————————|[0-9]{1,2}年(?=(?:年|月|季|半年)?交|\s|$)|至[0-9]{1,3}周?岁)/
+              /(一次交清|趸交|—————————|[0-9]{1,2}\s*年(?=(?:\s*(?:年|月|季|半年)?交|\s|$))|至\s*[0-9]{1,3}\s*周?岁)/
             );
             if (pyMatch) {
-              return { value: pyMatch[1], page: p.pageNumber };
+              return { value: pyMatch[1].replace(/\s+/g, ''), page: p.pageNumber };
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (spec.fieldKey === 'Years') {
+    for (const p of pages) {
+      for (let i = 0; i < p.lines.length; i++) {
+        if (/(?:保险期间|保障期间)/.test(p.lines[i]) && !/[。；]/.test(p.lines[i])) {
+          for (let j = i + 1; j <= Math.min(i + 5, p.lines.length - 1); j++) {
+            const candidateLine = p.lines[j];
+            if (/首期保险费|特别约定/.test(candidateLine)) break;
+            const yrMatch = candidateLine.match(
+              /(被保险人终身|保至终身|终身|至\s*[0-9]{1,3}\s*周?岁)(?=\s|RMB|¥|￥|[0-9]|一次交清|趸交|$)/
+            );
+            if (yrMatch) {
+              return { value: yrMatch[1].replace(/\s+/g, ''), page: p.pageNumber };
+            }
+            // If no 终身/至XX周岁, check if line has both insurance period and pay years (e.g. "RMB100000.00 RMB25.95 1年 一次交清")
+            const allPeriods = Array.from(
+              candidateLine.matchAll(/(?<![0-9.])([0-9]{1,3}\s*年)(?!\s*[0-9]{1,2}\s*月)/g)
+            ).map((m) => m[1].replace(/\s+/g, ''));
+            if (
+              allPeriods.length >= 2 ||
+              (allPeriods.length === 1 && /一次交清|趸交/.test(candidateLine))
+            ) {
+              return { value: allPeriods[0], page: p.pageNumber };
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (spec.fieldKey === 'PayIntv') {
+    for (const p of pages) {
+      for (let i = 0; i < p.lines.length; i++) {
+        if (/交费(?:频率|方式)/.test(p.lines[i]) && !/[。；]/.test(p.lines[i])) {
+          for (let j = i; j <= Math.min(i + 5, p.lines.length - 1); j++) {
+            const candidateLine = p.lines[j];
+            if (j === i && !/一次交清|趸交|年交|半年交|季交|月交/.test(candidateLine)) continue;
+            // Ignore unchecked checkbox options like "□一次交清"
+            const cleanedLine = candidateLine.replace(/□\s*(?:一次交清|趸交|年交|半年交|季交|月交|其他[_—\s]*)/g, ' ');
+            const piMatch = cleanedLine.match(/(?:^|\s|[✓✔☑√R]|年)(一次交清|趸交|年交|半年交|季交|月交)(?=\s|$)/);
+            if (piMatch) {
+              return { value: piMatch[1].trim(), page: p.pageNumber };
+            }
+          }
+        }
+      }
+    }
+    // Fallback: infer from tabular PayYears if PayYears is "一次交清"/"趸交" or "N年" in plan table
+    for (const p of pages) {
+      for (let i = 0; i < p.lines.length; i++) {
+        if (/交费(?:期间|年期)/.test(p.lines[i]) && /险种名称|基本保险金额|每期保险费/.test(p.lines.slice(Math.max(0, i - 2), i + 2).join(' '))) {
+          for (let j = i + 1; j <= Math.min(i + 5, p.lines.length - 1); j++) {
+            const candidateLine = p.lines[j];
+            if (/一次交清|趸交/.test(candidateLine)) {
+              return { value: '一次交清', page: p.pageNumber };
+            }
+            if (/(?:^|\s)(?:[0-9]{1,2}\s*年)\s*(年交|半年交|季交|月交)?/.test(candidateLine)) {
+              const m = candidateLine.match(/(?:^|\s)[0-9]{1,2}\s*年\s*(年交|半年交|季交|月交)?/);
+              return { value: (m && m[1]) ? m[1] : '年交', page: p.pageNumber };
             }
           }
         }
@@ -379,14 +581,22 @@ function extractValueFromPdfPages(
   if (spec.fieldKey === 'RiskName') {
     for (const p of pages) {
       for (let i = 0; i < p.lines.length; i++) {
-        if (/险种名称/.test(p.lines[i]) && /保险金额|保险费|保障期间|保险期间/.test(p.lines[i])) {
-          for (let j = i + 1; j <= Math.min(i + 3, p.lines.length - 1); j++) {
+        if (/险种名称/.test(p.lines[i])) {
+          for (let j = i + 1; j <= Math.min(i + 5, p.lines.length - 1); j++) {
             const candidateLine = p.lines[j];
             const riskMatch = candidateLine.match(
-              /(?:^(?:\d{4,8}|主险|附加险)?\s*)([^\s\d]+(?:终身寿险|年金保险|重大疾病保险|两全保险|意外伤害保险|医疗保险|养老年金保险)[^\s]*)/
+              /(?:^(?:\d{4,8}|主险|附加险|险)?\s*)([^\s]+(?:终身寿险|年金保险|重大疾病保险|两全保险|意外伤害保险|医疗保险|养老年金保险|年金)(?:（[^）]+）|\([^)]+\))*)/
             );
             if (riskMatch) {
-              return { value: riskMatch[1].replace(/^保险/, ''), page: p.pageNumber };
+              let rName = riskMatch[1].replace(/^保险(?=瑞众|华夏)/, '');
+              if (
+                !rName.endsWith('）') &&
+                j + 1 < p.lines.length &&
+                /(?:^|\s)保险（[^）]+）/.test(p.lines[j + 1].trim())
+              ) {
+                rName += p.lines[j + 1].trim().match(/(?:^|\s)(保险（[^）]+）)/)?.[1] || '';
+              }
+              return { value: rName, page: p.pageNumber };
             }
           }
         }
@@ -443,8 +653,8 @@ function extractValueFromPdfPages(
 }
 
 /**
- * Performs real 3-way reconciliation across XML, Old Platform PDF, and New Platform PDF.
- * Strictly distinguishes single-side PDF comparison vs true 3-way comparison.
+ * Performs core field reconciliation across Old Platform PDF and New Platform PDF
+ * (with optional XML baseline if rawXml is non-empty).
  */
 export function reconcileThreeWay(
   parsedXml: ParsedXmlDataset,
@@ -458,9 +668,10 @@ export function reconcileThreeWay(
 } {
   const checks: ThreeWayFieldCheck[] = [];
   const diffs: ContractFieldDiff[] = [];
+  const hasXml = rawXml.trim().length > 0;
 
   CORE_FIELD_SPECS.forEach((spec, idx) => {
-    const xmlVal = spec.getXmlValue(parsedXml, rawXml);
+    const xmlVal = hasXml ? spec.getXmlValue(parsedXml, rawXml) : '';
     const oldRes =
       oldPages.length > 0
         ? extractValueFromPdfPages(oldPages, xmlVal, spec)
@@ -470,11 +681,11 @@ export function reconcileThreeWay(
         ? extractValueFromPdfPages(newPages, xmlVal, spec)
         : { value: '', page: 1 };
 
-    const normXml = normalizeForMatch(xmlVal);
-    const normOld = normalizeForMatch(oldRes.value);
-    const normNew = normalizeForMatch(newRes.value);
-    const aliases = (spec.oldExpectedAlias ? spec.oldExpectedAlias(xmlVal) : []).map(
-      normalizeForMatch
+    const normXml = canonicalizeFieldValue(spec.fieldKey, xmlVal);
+    const normOld = canonicalizeFieldValue(spec.fieldKey, oldRes.value);
+    const normNew = canonicalizeFieldValue(spec.fieldKey, newRes.value);
+    const aliases = (spec.oldExpectedAlias ? spec.oldExpectedAlias(xmlVal || newRes.value) : []).map(
+      (a) => canonicalizeFieldValue(spec.fieldKey, a)
     );
 
     const oldMatchesExact = normOld !== '' && normOld === normXml;
@@ -486,9 +697,41 @@ export function reconcileThreeWay(
     const newMatchesXml = newMatchesExact || newMatchesAlias;
 
     let status: ThreeWayStatus = 'XML_ONLY';
-    let note = '仅加载了XML，尚未上传旧/新平台PDF';
+    let note = '尚未上传旧/新平台PDF';
 
-    if (oldPages.length > 0 && newPages.length > 0) {
+    if (!hasXml) {
+      if (oldPages.length > 0 && newPages.length > 0) {
+        if (normOld !== '' && normOld === normNew) {
+          status = 'MATCH';
+          note = '旧平台PDF与新平台PDF核对一致';
+        } else if (normOld === '' && normNew === '') {
+          status = 'BOTH_DIFF';
+          note = '新旧平台PDF均未检出该字段，无法判定一致';
+        } else if (normOld !== '' && normNew === '') {
+          status = 'NEW_PLATFORM_ERR';
+          note = `新平台PDF未检出该字段（旧平台为 ${oldRes.value}）`;
+        } else if (normOld === '' && normNew !== '') {
+          status = 'OLD_PLATFORM_DIFF';
+          note = `旧平台PDF未检出该字段（新平台为 ${newRes.value}）`;
+        } else if (aliases.includes(normOld)) {
+          status = 'OLD_PLATFORM_DIFF';
+          note = `旧平台PDF(${oldRes.value})与新平台PDF(${newRes.value})存在字典格式差异`;
+        } else {
+          status = 'NEW_PLATFORM_ERR';
+          note = `新平台PDF(${newRes.value})与旧平台PDF(${oldRes.value})不一致`;
+        }
+      } else if (newPages.length > 0) {
+        status = 'NEW_MATCH_XML_ONLY';
+        note = normNew
+          ? `新平台PDF已提取(${newRes.value})，待上传旧平台PDF比对`
+          : '新平台PDF未检出该字段，待上传旧平台PDF比对';
+      } else if (oldPages.length > 0) {
+        status = 'OLD_MATCH_XML_ONLY';
+        note = normOld
+          ? `旧平台PDF已提取(${oldRes.value})，待上传新平台PDF比对`
+          : '旧平台PDF未检出该字段，待上传新平台PDF比对';
+      }
+    } else if (oldPages.length > 0 && newPages.length > 0) {
       if (oldMatchesXml && newMatchesXml && normOld === normNew) {
         status = 'MATCH';
         note = 'XML、旧平台PDF、新平台PDF 三方一致';
@@ -575,14 +818,14 @@ export function reconcileThreeWay(
         bbox: { x: 20, y: 20, w: 30, h: 4 },
         rootCause:
           status === 'OLD_PLATFORM_DIFF'
-            ? `旧平台对该字段做了业务字典/格式转换（如 ${xmlVal} → ${oldRes.value}），而新平台直接输出了原始XML内容（${newRes.value}）。`
+            ? `旧平台对该字段做了业务字典/格式转换（${oldRes.value}），而新平台输出了不同格式（${newRes.value}）。`
             : newRes.value === ''
-            ? `新打印平台模板未能成功渲染或抽取到节点 ${spec.xmlXPath}（XML真实值为 "${xmlVal}"），导致PDF对应位置缺失或空白。`
-            : `新打印平台模板绑定路径或格式化逻辑异常：XML节点 ${spec.xmlXPath} 值为 "${xmlVal}"，旧平台输出 "${oldRes.value}"，但新平台错误输出 "${newRes.value}"。`,
-        fixRecommendation: `核对新打印平台模板字段 ${spec.fieldKey} 的数据源路径，严格绑定至 ${spec.xmlXPath}，并保持与旧平台一致的字典转换与宽度自适应规则。`,
+            ? `新打印平台模板未能成功渲染或抽取到字段 ${spec.fieldLabel}（旧平台值为 "${oldRes.value || xmlVal}"），导致PDF对应位置缺失或空白。`
+            : `新打印平台模板字段输出异常：旧平台输出 "${oldRes.value}"，但新平台错误输出 "${newRes.value}"。`,
+        fixRecommendation: `核对新打印平台模板字段 ${spec.fieldKey} 的数据源绑定路径，并保持与旧平台一致的字典转换与宽度自适应规则。`,
         impactAnalysis:
           spec.severity === 'blocker'
-            ? '致命阻断(Blocker)：核心保单凭据数据与承保中心XML不一致，直接影响合同法律效力与理赔核验，严禁上线。'
+            ? '致命阻断(Blocker)：核心保单凭据数据在新旧平台间不一致，直接影响合同法律效力与理赔核验，严禁上线。'
             : spec.severity === 'major'
             ? '严重缺陷(Major)：违反保单凭证规范或影响佣金/单证核销，上线前必须修复。'
             : '轻微格式差异(Minor)：建议对齐旧平台字典格式化规范以提升客户体验。',

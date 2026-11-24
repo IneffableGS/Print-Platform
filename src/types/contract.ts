@@ -143,6 +143,7 @@ export interface BatchTestCase {
 
 export type PageRecognitionMode =
   | 'VECTOR_TEXT'
+  | 'SEAL_PAGE'
   | 'HYBRID_PENDING'
   | 'HYBRID'
   | 'VISION_OCR'
@@ -349,6 +350,111 @@ export interface ThreeWayFieldCheck {
   severity: DiffSeverity;
   page: number;
   note: string;
+  oldPage?: number | null;
+  newPage?: number | null;
+  oldBBox?: { x: number; y: number; w: number; h: number } | null;
+  newBBox?: { x: number; y: number; w: number; h: number } | null;
+  exempted?: boolean;
+  exemptRuleId?: string;
+  exemptRuleName?: string;
+  exemptReason?: string;
+  evidenceOldPath?: string;
+  evidenceNewPath?: string;
+}
+
+export type IgnoreRuleType = 'field' | 'region';
+
+export interface IgnoreRule {
+  id: string;
+  name: string;
+  ruleType: IgnoreRuleType;
+  templatePrefix: string;
+  fieldKey: string;
+  page: number | null;
+  x1: number | null;
+  y1: number | null;
+  x2: number | null;
+  y2: number | null;
+  tolerance: number;
+  enabled: boolean;
+  reason: string;
+  createdBy: string;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface QuickExemptDraft {
+  name: string;
+  ruleType: IgnoreRuleType;
+  templatePrefix?: string;
+  fieldKey?: string;
+  page?: number | null;
+  x1?: number | null;
+  y1?: number | null;
+  x2?: number | null;
+  y2?: number | null;
+  tolerance?: number;
+  reason: string;
+}
+
+export interface CompareDiffSnapshotItem {
+  id: string;
+  diffType: string;
+  risk: 'high' | 'medium' | 'low' | string;
+  confidence?: number;
+  needsReview?: boolean;
+  oldPage?: number | null;
+  newPage?: number | null;
+  fieldKey?: string;
+  fieldLabel?: string;
+  oldText?: string;
+  newText?: string;
+  oldBBox?: { x: number; y: number; w: number; h: number } | null;
+  newBBox?: { x: number; y: number; w: number; h: number } | null;
+  evidence?: Record<string, unknown>;
+  exempted?: boolean;
+  exemptRuleId?: string;
+  exemptRuleName?: string;
+  exemptReason?: string;
+  evidenceOldPath?: string;
+  evidenceNewPath?: string;
+}
+
+export interface VerificationRoundSummary {
+  id: string;
+  roundNo: number;
+  previousRecordId: string | null;
+  verdict: VerificationVerdict;
+  source: VerificationSource;
+  verifyEngine: VerifyEngineSource;
+  reviewer: string;
+  createdAt: string | null;
+  stats: VerificationRecord['stats'];
+}
+
+export interface RoundDefectItem {
+  signature: string;
+  kind: 'field' | 'compare_diff';
+  fieldKey: string;
+  label: string;
+  oldValue: string;
+  newValue: string;
+  status: string;
+  exemptRuleName?: string;
+  exemptReason?: string;
+}
+
+export interface RoundComparisonResult {
+  recordId: string;
+  policyNo: string;
+  roundNo: number;
+  previousRecordId: string | null;
+  previousRoundNo: number | null;
+  historyRounds: VerificationRoundSummary[];
+  fixed: RoundDefectItem[];
+  persisting: RoundDefectItem[];
+  new: RoundDefectItem[];
+  exempted: RoundDefectItem[];
 }
 
 export interface PageLineDiff {
@@ -381,6 +487,18 @@ export type VerificationMode =
 
 export type VerificationSource = 'MANUAL' | 'BATCH_S3';
 
+export type VerifyEngineSource = 'ai_final' | 'rule_fallback' | 'local_ocr_preview';
+
+export interface AuditLogEntry {
+  id: string;
+  operator: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  detail: Record<string, unknown>;
+  createdAt: string;
+}
+
 export interface VerificationRecord {
   id: string;
   createdAt: string;
@@ -400,6 +518,13 @@ export interface VerificationRecord {
   notes: string;
   source?: VerificationSource;
   batchItemId?: string | null;
+  verifyEngine?: VerifyEngineSource;
+  deletedAt?: string | null;
+  deletedBy?: string | null;
+  roundNo?: number;
+  previousRecordId?: string | null;
+  compareTaskId?: string | null;
+  compareDiffsSnapshot?: CompareDiffSnapshotItem[];
   stats: {
     totalChecks: number;
     matchedCount: number;
@@ -407,6 +532,7 @@ export interface VerificationRecord {
     blockerCount: number;
     majorCount: number;
     minorCount: number;
+    exemptedCount?: number;
     recognizedPages: number;
     totalPages: number;
   };
@@ -419,6 +545,14 @@ export interface VerificationRecord {
     newPdfValue: string;
     status: ThreeWayStatus;
     note: string;
+    oldPage?: number | null;
+    newPage?: number | null;
+    exempted?: boolean;
+    exemptRuleId?: string;
+    exemptRuleName?: string;
+    exemptReason?: string;
+    evidenceOldPath?: string;
+    evidenceNewPath?: string;
   }>;
   topDiffsSummary: string[];
 }

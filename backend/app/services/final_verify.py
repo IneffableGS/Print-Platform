@@ -49,15 +49,20 @@ def parse_core_fields(raw: str | list[str] | None) -> list[str]:
 
 def _rule_final(checks: list[dict[str, Any]], focus: list[str]) -> dict[str, Any]:
     focused = [c for c in checks if str(c.get("fieldKey") or "") in focus] or checks
+    exempted_count = sum(1 for c in focused if bool(c.get("exempted")))
     bad = [
         c
         for c in focused
-        if str(c.get("status") or "")
+        if not bool(c.get("exempted"))
+        and str(c.get("status") or "")
         not in {"MATCH", "OLD_MATCH_XML_ONLY", "NEW_MATCH_XML_ONLY", "XML_ONLY"}
     ]
     if not bad:
         verdict = "PASS"
-        summary = f"规则终验：关注字段 {len(focused)} 项未见阻断差异。"
+        if exempted_count:
+            summary = f"规则终验：关注字段 {len(focused)} 项未见阻断差异（含 {exempted_count} 项白名单已豁免）。"
+        else:
+            summary = f"规则终验：关注字段 {len(focused)} 项未见阻断差异。"
     else:
         verdict = "FAIL"
         labels = [str(c.get("fieldLabel") or c.get("fieldKey") or "?") for c in bad[:8]]
@@ -67,12 +72,15 @@ def _rule_final(checks: list[dict[str, Any]], focus: list[str]) -> dict[str, Any
         "summary": summary,
         "focusFields": focus,
         "engine": "rules",
+        "verifyEngine": "rule_fallback",
         "aiUsed": False,
+        "exemptedCount": exempted_count,
         "fieldFindings": [
             {
                 "fieldKey": c.get("fieldKey"),
                 "fieldLabel": c.get("fieldLabel"),
-                "status": c.get("status"),
+                "status": "exempted" if bool(c.get("exempted")) else c.get("status"),
+                "exempted": bool(c.get("exempted")),
                 "note": c.get("note") or "",
             }
             for c in focused
@@ -94,14 +102,24 @@ def final_verify_with_ai(
     focus = parse_core_fields(focus_fields)
     checks = [c for c in checks_snapshot if isinstance(c, dict)]
     focused = [c for c in checks if str(c.get("fieldKey") or "") in focus] or checks
+    active_focused = [c for c in focused if not bool(c.get("exempted"))]
+    exempted_count = len(focused) - len(active_focused)
 
     if not configured():
+        return _rule_final(checks, focus)
+
+    if not active_focused or all(
+        str(c.get("status") or "")
+        in {"MATCH", "OLD_MATCH_XML_ONLY", "NEW_MATCH_XML_ONLY", "XML_ONLY"}
+        for c in active_focused
+    ):
         return _rule_final(checks, focus)
 
     payload = {
         "policyNo": policy_no,
         "focusFields": focus,
-        "checks": focused,
+        "checks": active_focused,
+        "exemptedCount": exempted_count,
         "notes": notes,
     }
     prompt = (
@@ -123,6 +141,7 @@ def final_verify_with_ai(
         fallback = _rule_final(checks, focus)
         fallback["summary"] = f"AI 终验不可用，已降级规则终验：{exc}"
         fallback["engine"] = "rules-fallback"
+        fallback["verifyEngine"] = "rule_fallback"
         return fallback
 
     from app.services.vision import _parse_json, _unwrap_scene_fields
@@ -145,6 +164,7 @@ def final_verify_with_ai(
         "summary": str(data.get("summary") or "AI 终验完成"),
         "focusFields": focus,
         "engine": "ai-audit",
+        "verifyEngine": "ai_final",
         "aiUsed": True,
         "fieldFindings": data.get("fieldFindings")
         if isinstance(data.get("fieldFindings"), list)

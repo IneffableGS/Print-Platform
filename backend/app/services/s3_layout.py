@@ -2,24 +2,21 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-
-INBOUND_CHANNELS = ("xml", "old-pdf", "new-pdf")
-ARCHIVE_STAGES = ("done", "failed")
-WORK_STAGE = "work"
+from datetime import datetime
+from pathlib import Path
 
 ARCHIVE_XML = "underwriting.xml"
 ARCHIVE_OLD_PDF = "old-platform.pdf"
 ARCHIVE_NEW_PDF = "new-platform.pdf"
-
-# Backward-compatible aliases used by verify/pipeline archive naming
 REQUIRED_XML = ARCHIVE_XML
 OLD_PDF = ARCHIVE_OLD_PDF
 NEW_PDF = ARCHIVE_NEW_PDF
+ARCHIVE_STAGES = ("done", "failed")
 
-_INBOUND_FILE_RE = re.compile(
-    r"^(?P<prefix>.*/)?inbound/(?P<channel>xml|old-pdf|new-pdf)/"
-    r"(?P<yyyy>\d{4})/(?P<mm>\d{2})/(?P<dd>\d{2})/"
-    r"(?P<policy>[^/]+)\.(?P<ext>xml|pdf)$",
+# ppf/new/2026/11/18/09/xxx.pdf  or ppf/xml/2026/11/18/09/xxx.xml
+_HOURLY_FILE_RE = re.compile(
+    r"^(?P<root>.+?)/(?P<yyyy>\d{4})/(?P<mm>\d{2})/(?P<dd>\d{2})/(?P<hh>\d{2})/"
+    r"(?P<filename>[^/]+)\.(?P<ext>pdf|xml)$",
     re.IGNORECASE,
 )
 
@@ -28,15 +25,19 @@ _ARCHIVE_DIR_RE = re.compile(
     r"(?P<yyyy>\d{4})/(?P<mm>\d{2})/(?P<dd>\d{2})/(?P<policy>[^/]+)/(?P<file>[^/]+)?$"
 )
 
+_POLICY_DIGITS_RE = re.compile(r"(\d{10,25})")
+
 
 @dataclass(frozen=True)
-class InboundArtifact:
-    channel: str
+class HourlyArtifact:
+    channel: str  # new-pdf | old-pdf | xml
     yyyy: str
     mm: str
     dd: str
+    hh: str
     policy_no: str
     key: str
+    filename: str
 
     @property
     def date_parts(self) -> tuple[str, str, str]:
@@ -44,13 +45,12 @@ class InboundArtifact:
 
     @property
     def pair_key(self) -> tuple[str, str, str, str]:
+        # Pair by calendar day + policy (across hours within the day).
         return (self.yyyy, self.mm, self.dd, self.policy_no)
 
 
 @dataclass(frozen=True)
 class PolicyBundle:
-    """A ready-to-run contract: both PDFs present; XML optional."""
-
     yyyy: str
     mm: str
     dd: str
@@ -58,6 +58,8 @@ class PolicyBundle:
     old_pdf_key: str
     new_pdf_key: str
     xml_key: str | None = None
+    hour: str = "00"
+    old_source_kind: str = "LOCAL"
 
     @property
     def date_parts(self) -> tuple[str, str, str]:
@@ -66,8 +68,6 @@ class PolicyBundle:
 
 @dataclass(frozen=True)
 class PolicyDir:
-    """Archive/work directory under done|failed|legacy incoming."""
-
     stage: str
     yyyy: str
     mm: str
@@ -87,46 +87,52 @@ def _normalize_prefix(prefix: str) -> str:
     return value if value.endswith("/") else f"{value}/"
 
 
-def parse_inbound_key(key: str, prefix: str = "") -> InboundArtifact | None:
-    del prefix  # keys are absolute under logical layout
+def extract_policy_no_from_filename(filename: str) -> str:
+    stem = filename.rsplit(".", 1)[0] if "." in filename else filename
+    match = _POLICY_DIGITS_RE.search(stem)
+    if match:
+        return match.group(1)
+    # Fallback: whole stem without spaces
+    cleaned = re.sub(r"[^\w\-]+", "", stem).strip("-_")
+    return cleaned or stem
+
+
+def parse_hourly_artifact(
+    key: str,
+    *,
+    channel: str,
+    root: str,
+) -> HourlyArtifact | None:
     raw = (key or "").lstrip("/")
-    match = _INBOUND_FILE_RE.match(raw)
+    root_n = _normalize_prefix(root).rstrip("/")
+    if root_n and not raw.startswith(root_n + "/") and raw != root_n:
+        return None
+    # Match from root onward
+    relative = raw
+    match = _HOURLY_FILE_RE.match(relative)
     if not match:
         return None
-    channel = match.group("channel").lower()
+    # Ensure matched root aligns with configured root (allow exact root path)
+    matched_root = match.group("root").rstrip("/")
+    if root_n and matched_root != root_n:
+        return None
+    filename = f"{match.group('filename')}.{match.group('ext')}"
     ext = match.group("ext").lower()
+    if channel in {"new-pdf", "old-pdf"} and ext != "pdf":
+        return None
     if channel == "xml" and ext != "xml":
         return None
-    if channel in {"old-pdf", "new-pdf"} and ext != "pdf":
-        return None
-    return InboundArtifact(
+    policy_no = extract_policy_no_from_filename(filename)
+    return HourlyArtifact(
         channel=channel,
         yyyy=match.group("yyyy"),
         mm=match.group("mm"),
         dd=match.group("dd"),
-        policy_no=match.group("policy"),
+        hh=match.group("hh"),
+        policy_no=policy_no,
         key=raw,
+        filename=filename,
     )
-
-
-def build_inbound_key(
-    prefix: str,
-    channel: str,
-    yyyy: str,
-    mm: str,
-    dd: str,
-    policy_no: str,
-) -> str:
-    if channel not in INBOUND_CHANNELS:
-        raise ValueError(f"unknown inbound channel: {channel}")
-    base = _normalize_prefix(prefix)
-    ext = "xml" if channel == "xml" else "pdf"
-    return f"{base}inbound/{channel}/{yyyy}/{mm}/{dd}/{policy_no}.{ext}"
-
-
-def build_work_prefix(prefix: str, job_id: str, policy_no: str) -> str:
-    base = _normalize_prefix(prefix)
-    return f"{base}work/{job_id}/{policy_no}/"
 
 
 def build_stage_prefix(
@@ -137,16 +143,18 @@ def build_stage_prefix(
     dd: str,
     policy_no: str,
 ) -> str:
-    if stage not in ARCHIVE_STAGES and stage != "processing":
-        # processing kept for backward-compatible tests/helpers
-        if stage not in {"incoming", "processing", "done", "failed"}:
-            raise ValueError(f"unknown stage: {stage}")
+    if stage not in ARCHIVE_STAGES and stage not in {"incoming", "processing", "done", "failed"}:
+        raise ValueError(f"unknown stage: {stage}")
     base = _normalize_prefix(prefix)
     return f"{base}{stage}/{yyyy}/{mm}/{dd}/{policy_no}/"
 
 
+def build_work_prefix(prefix: str, job_id: str, policy_no: str) -> str:
+    base = _normalize_prefix(prefix)
+    return f"{base}work/{job_id}/{policy_no}/"
+
+
 def parse_policy_dir_key(key: str, prefix: str = "") -> PolicyDir | None:
-    """Parse done/failed (or legacy incoming) directory keys."""
     del prefix
     raw = (key or "").lstrip("/")
     match = _ARCHIVE_DIR_RE.match(raw)
@@ -172,17 +180,196 @@ def parse_policy_dir_key(key: str, prefix: str = "") -> PolicyDir | None:
     )
 
 
-def assemble_policy_bundles(artifacts: list[InboundArtifact]) -> list[PolicyBundle]:
-    """Keep only contracts that have both old and new PDFs. XML is optional."""
-    grouped: dict[tuple[str, str, str, str], dict[str, str]] = {}
+@dataclass(frozen=True)
+class LocalOldPdf:
+    """旧合同只存在本地投递目录，不进入对象存储。"""
+
+    policy_no: str
+    path: str
+    filename: str
+    mtime: float
+
+
+def scan_local_old_pdfs(directory: Path) -> list[LocalOldPdf]:
+    """List PDFs in the drop folder (including subdirectories). Subfolders done/failed/work/tmp are ignored."""
+    directory.mkdir(parents=True, exist_ok=True)
+    found: dict[str, LocalOldPdf] = {}
+    for entry in sorted(directory.rglob("*.pdf")):
+        if not entry.is_file() or entry.suffix.lower() != ".pdf":
+            continue
+        rel_parts = {p.lower() for p in entry.relative_to(directory).parts[:-1]}
+        if rel_parts & {"done", "failed", "work", "tmp"}:
+            continue
+        policy_no = extract_policy_no_from_filename(entry.name)
+        if not policy_no:
+            continue
+        item = LocalOldPdf(
+            policy_no=policy_no,
+            path=str(entry.resolve()),
+            filename=entry.name,
+            mtime=entry.stat().st_mtime,
+        )
+        prev = found.get(policy_no)
+        if prev is None or item.mtime >= prev.mtime:
+            found[policy_no] = item
+    return sorted(found.values(), key=lambda item: item.policy_no)
+
+
+def parse_old_s3_pdf_key(key: str, *, root: str) -> HourlyArtifact | None:
+    """Parse either hourly {root}/{yyyy}/{mm}/{dd}/{hh}/{file}.pdf or dated/flat {root}/[yyyy/mm/dd/]{file}.pdf."""
+    hourly = parse_hourly_artifact(key, channel="old-pdf", root=root)
+    if hourly is not None:
+        return hourly
+    raw = (key or "").lstrip("/")
+    root_n = _normalize_prefix(root)
+    if root_n and not raw.startswith(root_n):
+        return None
+    if not raw.lower().endswith(".pdf"):
+        return None
+    rel = raw[len(root_n) :] if root_n else raw
+    rel_parts = [p for p in rel.split("/") if p]
+    if not rel_parts:
+        return None
+    if any(part.lower() in {"done", "failed", "work", "tmp"} for part in rel_parts[:-1]):
+        return None
+    filename = rel_parts[-1]
+    policy_no = extract_policy_no_from_filename(filename)
+    if not policy_no:
+        return None
+    date_match = re.match(r"^(?P<yyyy>\d{4})/(?P<mm>\d{2})/(?P<dd>\d{2})/", rel)
+    if date_match:
+        yyyy, mm, dd = date_match.group("yyyy"), date_match.group("mm"), date_match.group("dd")
+    else:
+        today = datetime.now()
+        yyyy, mm, dd = f"{today.year:04d}", f"{today.month:02d}", f"{today.day:02d}"
+    return HourlyArtifact(
+        channel="old-pdf",
+        yyyy=yyyy,
+        mm=mm,
+        dd=dd,
+        hh="00",
+        policy_no=policy_no,
+        key=raw,
+        filename=filename,
+    )
+
+
+@dataclass(frozen=True)
+class ContractIntake:
+    """One discovered contract, including a side that cannot be compared."""
+
+    policy_no: str
+    yyyy: str
+    mm: str
+    dd: str
+    old_pdf_key: str
+    new_pdf_key: str
+    old_name: str
+    new_name: str
+    skip_reason: str
+    hour: str = "00"
+    old_source_kind: str = "LOCAL"
+
+
+def _latest_by_policy(artifacts: list[HourlyArtifact], channel: str) -> dict[str, HourlyArtifact]:
+    latest: dict[str, HourlyArtifact] = {}
     for art in artifacts:
-        bucket = grouped.setdefault(art.pair_key, {})
-        bucket[art.channel] = art.key
+        if art.channel != channel:
+            continue
+        prev = latest.get(art.policy_no)
+        if prev is None or (art.yyyy, art.mm, art.dd, art.hh) >= (
+            prev.yyyy,
+            prev.mm,
+            prev.dd,
+            prev.hh,
+        ):
+            latest[art.policy_no] = art
+    return latest
+
+
+def intake_contracts(
+    new_artifacts: list[HourlyArtifact],
+    local_olds: list[LocalOldPdf],
+    *,
+    s3_olds: list[HourlyArtifact] | None = None,
+    old_source_kind: str = "LOCAL",
+) -> list[ContractIntake]:
+    """Every scanned new or old file becomes one intake row. A missing side is skip_reason."""
+    latest_new = _latest_by_policy(new_artifacts, "new-pdf")
+    old_entries: dict[str, tuple[str, str]] = {}
+    if old_source_kind == "S3":
+        for art in _latest_by_policy(s3_olds or [], "old-pdf").values():
+            old_entries[art.policy_no] = (art.key, art.filename)
+    else:
+        old_by_policy: dict[str, LocalOldPdf] = {}
+        for old in local_olds:
+            prev = old_by_policy.get(old.policy_no)
+            if prev is None or old.mtime >= prev.mtime:
+                old_by_policy[old.policy_no] = old
+        for pol, old in old_by_policy.items():
+            old_entries[pol] = (old.path, old.filename)
+
+    today = datetime.now()
+    rows: list[ContractIntake] = []
+    for policy_no in sorted(set(latest_new) | set(old_entries)):
+        new = latest_new.get(policy_no)
+        old_entry = old_entries.get(policy_no)
+        if new is not None:
+            yyyy, mm, dd, hour = new.yyyy, new.mm, new.dd, new.hh
+        else:
+            yyyy, mm, dd, hour = f"{today.year:04d}", f"{today.month:02d}", f"{today.day:02d}", "00"
+        if new is None:
+            reason = "MISSING_NEW"
+        elif old_entry is None:
+            reason = "MISSING_OLD"
+        else:
+            reason = ""
+        rows.append(
+            ContractIntake(
+                policy_no=policy_no,
+                yyyy=yyyy,
+                mm=mm,
+                dd=dd,
+                old_pdf_key=old_entry[0] if old_entry else "",
+                new_pdf_key=new.key if new else "",
+                old_name=old_entry[1] if old_entry else "",
+                new_name=new.filename if new else "",
+                skip_reason=reason,
+                hour=hour,
+                old_source_kind=old_source_kind,
+            )
+        )
+    return rows
+
+
+def pair_new_pdfs_with_local_old(
+    new_artifacts: list[HourlyArtifact],
+    local_olds: list[LocalOldPdf],
+) -> list[PolicyBundle]:
+    """Pair QingCloud new PDFs with local old PDFs by policy number.
+
+    Same-day duplicate hours keep the latest hour. Duplicate local files keep
+    the newest mtime. XML is not part of the pair. A side missing either file
+    is left in place.
+    """
+    latest: dict[tuple[str, str, str, str], HourlyArtifact] = {}
+    for art in new_artifacts:
+        if art.channel != "new-pdf":
+            continue
+        prev = latest.get(art.pair_key)
+        if prev is None or art.hh >= prev.hh:
+            latest[art.pair_key] = art
+
+    old_by_policy: dict[str, LocalOldPdf] = {}
+    for old in local_olds:
+        prev = old_by_policy.get(old.policy_no)
+        if prev is None or old.mtime >= prev.mtime:
+            old_by_policy[old.policy_no] = old
+
     bundles: list[PolicyBundle] = []
-    for (yyyy, mm, dd, policy_no), channels in sorted(grouped.items()):
-        old_key = channels.get("old-pdf")
-        new_key = channels.get("new-pdf")
-        if not old_key or not new_key:
+    for (yyyy, mm, dd, policy_no), new in sorted(latest.items()):
+        old = old_by_policy.get(policy_no)
+        if old is None:
             continue
         bundles.append(
             PolicyBundle(
@@ -190,9 +377,47 @@ def assemble_policy_bundles(artifacts: list[InboundArtifact]) -> list[PolicyBund
                 mm=mm,
                 dd=dd,
                 policy_no=policy_no,
-                old_pdf_key=old_key,
-                new_pdf_key=new_key,
-                xml_key=channels.get("xml"),
+                old_pdf_key=old.path,
+                new_pdf_key=new.key,
+                xml_key=None,
+                hour=new.hh,
+            )
+        )
+    return bundles
+
+
+def assemble_policy_bundles(artifacts: list[HourlyArtifact]) -> list[PolicyBundle]:
+    """Require both old+new PDFs for same day+policyNo. XML optional.
+
+    If multiple hours exist for a side, pick the latest hour's object.
+    Batch discovery no longer uses this for inbound files; new PDFs come from
+    QingCloud and old PDFs come from the local drop folder.
+    """
+    grouped: dict[tuple[str, str, str, str], dict[str, HourlyArtifact]] = {}
+    for art in artifacts:
+        bucket = grouped.setdefault(art.pair_key, {})
+        prev = bucket.get(art.channel)
+        if prev is None or art.hh >= prev.hh:
+            bucket[art.channel] = art
+
+    bundles: list[PolicyBundle] = []
+    for (yyyy, mm, dd, policy_no), channels in sorted(grouped.items()):
+        old = channels.get("old-pdf")
+        new = channels.get("new-pdf")
+        if not old or not new:
+            continue
+        xml = channels.get("xml")
+        hour = max(old.hh, new.hh)
+        bundles.append(
+            PolicyBundle(
+                yyyy=yyyy,
+                mm=mm,
+                dd=dd,
+                policy_no=policy_no,
+                old_pdf_key=old.key,
+                new_pdf_key=new.key,
+                xml_key=xml.key if xml else None,
+                hour=hour,
             )
         )
     return bundles
@@ -202,3 +427,27 @@ def validate_policy_match(dir_policy_no: str, xml_cont_no: str) -> bool:
     left = (dir_policy_no or "").strip()
     right = (xml_cont_no or "").strip()
     return bool(left) and left == right
+
+
+# Backward-compatible aliases used by older tests/helpers
+InboundArtifact = HourlyArtifact
+
+
+def parse_inbound_key(key: str, prefix: str = "") -> HourlyArtifact | None:
+    """Legacy helper — prefer parse_hourly_artifact with explicit root/channel."""
+    del prefix
+    for channel, marker in (
+        ("new-pdf", "/new/"),
+        ("old-pdf", "/old/"),
+        ("xml", "/xml/"),
+    ):
+        if marker in f"/{key}":
+            # Infer root as everything before /yyyy/
+            match = re.search(
+                r"^(?P<root>.+)/(?P<yyyy>\d{4})/(?P<mm>\d{2})/(?P<dd>\d{2})/(?P<hh>\d{2})/",
+                key.lstrip("/"),
+            )
+            if not match:
+                return None
+            return parse_hourly_artifact(key, channel=channel, root=match.group("root") + "/")
+    return None

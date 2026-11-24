@@ -48,21 +48,26 @@ export async function parsePdfArrayBuffer(
     const page = await pdf.getPage(pageNum);
     const textContent = await page.getTextContent();
 
+    const baseViewport = page.getViewport({ scale: 1 });
     const items: PdfTextItem[] = [];
     for (const rawItem of textContent.items) {
       if ('str' in rawItem && typeof rawItem.str === 'string') {
         const tx = rawItem.transform;
+        const [vx, vy] = pdfjsLib.Util.applyTransform(
+          [tx[4] ?? 0, tx[5] ?? 0],
+          baseViewport.transform
+        );
+        const fontHeight =
+          Math.hypot(tx[2] ?? 0, tx[3] ?? 0) || rawItem.height || 12;
         items.push({
           str: rawItem.str,
-          x: tx[4] ?? 0,
-          y: tx[5] ?? 0,
+          x: vx,
+          y: baseViewport.height - vy,
           width: rawItem.width ?? 0,
-          height: rawItem.height ?? Math.abs(tx[3] ?? 12),
+          height: fontHeight,
         });
       }
     }
-
-    const baseViewport = page.getViewport({ scale: 1 });
     let placedImages: PlacedPdfImage[] = [];
     try {
       const opList = await page.getOperatorList();

@@ -1,16 +1,19 @@
 from datetime import datetime
 
-from sqlalchemy import DateTime, Integer, String, Text
+from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.records import Base
+
+RULES_VERSION = "batch-audit-2"
+EXEC_VERSION = "1.0.0"
 
 
 class BatchJobRow(Base):
     __tablename__ = "batch_jobs"
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -21,13 +24,29 @@ class BatchJobRow(Base):
     success_items: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     failed_items: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     error_summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    job_type: Mapped[str] = mapped_column(String(64), nullable=False, default="CONTRACT_COMPARE")
+    actor: Mapped[str] = mapped_column(String(64), nullable=False, default="system")
+    source: Mapped[str] = mapped_column(String(32), nullable=False, default="QINGCLOUD")
+    pending_items: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    running_items: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    skipped_items: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    interrupted_items: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    diff_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    issue_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    progress: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    duration_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    rules_version: Mapped[str] = mapped_column(String(64), nullable=False, default=RULES_VERSION)
+    exec_version: Mapped[str] = mapped_column(String(64), nullable=False, default=EXEC_VERSION)
+    config_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True, unique=True)
 
 
 class BatchJobItemRow(Base):
     __tablename__ = "batch_job_items"
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
-    job_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("batch_jobs.id"), nullable=False, index=True)
     policy_no: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     s3_uri: Mapped[str] = mapped_column(String(1024), nullable=False, default="")
@@ -35,8 +54,68 @@ class BatchJobItemRow(Base):
     old_pdf_key: Mapped[str] = mapped_column(String(1024), nullable=False, default="")
     new_pdf_key: Mapped[str] = mapped_column(String(1024), nullable=False, default="")
     mode: Mapped[str] = mapped_column(String(32), nullable=False, default="")
-    verification_record_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    verification_record_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    compare_task_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
     error_message: Mapped[str] = mapped_column(Text, nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    duration_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    contract_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    contract_version: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    old_pdf_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    new_pdf_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    old_sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    new_sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    old_page_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    new_page_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    diff_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    issue_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    blocker_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    major_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    minor_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    severity: Mapped[str] = mapped_column(String(16), nullable=False, default="none")
+    skip_reason: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    outcome: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    old_source_kind: Mapped[str] = mapped_column(String(16), nullable=False, default="LOCAL")
+    pairing_state: Mapped[str] = mapped_column(String(32), nullable=False, default="PAIRED", index=True)
+    repaired_by_job_id: Mapped[str | None] = mapped_column(String(32), nullable=True, default=None)
+
+
+class BatchJobEventRow(Base):
+    __tablename__ = "batch_job_events"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("batch_jobs.id"), nullable=False, index=True)
+    item_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    level: Mapped[str] = mapped_column(String(16), nullable=False, default="info")
+    stage: Mapped[str] = mapped_column(String(32), nullable=False)
+    message: Mapped[str] = mapped_column(String(500), nullable=False)
+    detail: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+
+class BatchJobFindingRow(Base):
+    __tablename__ = "batch_job_findings"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("batch_jobs.id"), nullable=False, index=True)
+    item_id: Mapped[str] = mapped_column(ForeignKey("batch_job_items.id"), nullable=False, index=True)
+    verification_record_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    compare_diff_id: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    field_key: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    field_label: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    section: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    old_value: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    new_value: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    xml_value: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    diff_type: Mapped[str] = mapped_column(String(32), nullable=False, default="modified")
+    severity: Mapped[str] = mapped_column(String(16), nullable=False, default="major")
+    old_page: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    new_page: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    position_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    is_rule_exception: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    needs_review: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    basis: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="open")

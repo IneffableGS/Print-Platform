@@ -5,9 +5,11 @@ from typing import Protocol
 
 from app.core.config import Settings
 from app.services.s3_layout import (
-    InboundArtifact,
+    HourlyArtifact,
     PolicyDir,
-    parse_inbound_key,
+    _normalize_prefix,
+    parse_hourly_artifact,
+    parse_old_s3_pdf_key,
     parse_policy_dir_key,
 )
 
@@ -15,7 +17,15 @@ from app.services.s3_layout import (
 class S3Storage(Protocol):
     def configured(self) -> bool: ...
 
-    def list_inbound_artifacts(self, date_prefix: str | None = None) -> list[InboundArtifact]: ...
+    def list_hourly_artifacts(
+        self,
+        *,
+        channel: str,
+        root: str,
+        date_prefix: str | None = None,
+    ) -> list[HourlyArtifact]: ...
+
+    def list_prefix_keys(self, prefix: str) -> list[str]: ...
 
     def list_policy_dirs(self, stage: str, date_prefix: str | None = None) -> list[PolicyDir]: ...
 
@@ -57,14 +67,24 @@ class FakeS3Storage:
                     names.append(rest)
         return sorted(names)
 
-    def list_inbound_artifacts(self, date_prefix: str | None = None) -> list[InboundArtifact]:
-        needle = f"{self.prefix}inbound/"
+    def list_prefix_keys(self, prefix: str) -> list[str]:
+        base = _normalize_prefix(prefix)
+        return sorted(key for key in self.objects if not base or key.startswith(base))
+
+    def list_hourly_artifacts(
+        self,
+        *,
+        channel: str,
+        root: str,
+        date_prefix: str | None = None,
+    ) -> list[HourlyArtifact]:
+        root_n = _normalize_prefix(root)
         date_prefix = date_prefix.strip("/") if date_prefix else None
-        found: list[InboundArtifact] = []
+        found: list[HourlyArtifact] = []
         for key in self.objects:
-            if not key.startswith(needle):
+            if root_n and not key.startswith(root_n):
                 continue
-            art = parse_inbound_key(key, self.prefix)
+            art = parse_hourly_artifact(key, channel=channel, root=root_n)
             if art is None:
                 continue
             if date_prefix and "/".join(art.date_parts) != date_prefix:
@@ -177,10 +197,36 @@ class BotoS3Storage:
             token = resp.get("NextContinuationToken")
         return sorted(names)
 
-    def list_inbound_artifacts(self, date_prefix: str | None = None) -> list[InboundArtifact]:
+    def list_prefix_keys(self, prefix: str) -> list[str]:
         client = self._get_client()
-        needle = f"{self.prefix}inbound/"
-        found: dict[str, InboundArtifact] = {}
+        base = _normalize_prefix(prefix)
+        keys: list[str] = []
+        token = None
+        while True:
+            kwargs = {"Bucket": self.settings.s3_bucket, "Prefix": base}
+            if token:
+                kwargs["ContinuationToken"] = token
+            resp = client.list_objects_v2(**kwargs)
+            for item in resp.get("Contents") or []:
+                keys.append(item["Key"])
+            if not resp.get("IsTruncated"):
+                break
+            token = resp.get("NextContinuationToken")
+        return sorted(keys)
+
+    def list_hourly_artifacts(
+        self,
+        *,
+        channel: str,
+        root: str,
+        date_prefix: str | None = None,
+    ) -> list[HourlyArtifact]:
+        client = self._get_client()
+        root_n = _normalize_prefix(root)
+        needle = root_n
+        if date_prefix:
+            needle = f"{root_n}{date_prefix.strip('/')}/"
+        found: dict[str, HourlyArtifact] = {}
         token = None
         while True:
             kwargs = {"Bucket": self.settings.s3_bucket, "Prefix": needle}
@@ -188,10 +234,8 @@ class BotoS3Storage:
                 kwargs["ContinuationToken"] = token
             resp = client.list_objects_v2(**kwargs)
             for item in resp.get("Contents") or []:
-                art = parse_inbound_key(item["Key"], self.prefix)
+                art = parse_hourly_artifact(item["Key"], channel=channel, root=root_n)
                 if art is None:
-                    continue
-                if date_prefix and "/".join(art.date_parts) != date_prefix.strip("/"):
                     continue
                 found[art.key] = art
             if not resp.get("IsTruncated"):
@@ -268,3 +312,49 @@ class BotoS3Storage:
 
 def build_s3_storage(settings: Settings) -> S3Storage:
     return BotoS3Storage(settings)
+
+
+def collect_day_artifacts(storage: S3Storage, settings: Settings, date_prefix: str) -> list[HourlyArtifact]:
+    """List new-contract PDFs on QingCloud for one calendar day (all hours)."""
+    return storage.list_hourly_artifacts(
+        channel="new-pdf", root=settings.s3_new_pdf_root, date_prefix=date_prefix
+    )
+
+
+def collect_day_old_artifacts(
+    storage: S3Storage,
+    old_root: str,
+    date_prefix: str | None = None,
+) -> list[HourlyArtifact]:
+    """List old-contract PDFs on QingCloud under old_root (hourly, dated, or flat prefix)."""
+    root_n = _normalize_prefix(old_root)
+    hourly = storage.list_hourly_artifacts(
+        channel="old-pdf", root=root_n, date_prefix=date_prefix
+    )
+    by_key = {art.key: art for art in hourly}
+    # Also scan flat or date-prefixed PDFs under old_root that do not carry /HH/ subdirs.
+    for key in storage.list_prefix_keys(root_n):
+        if key in by_key:
+            continue
+        parsed = parse_old_s3_pdf_key(key, root=root_n)
+        if parsed is None:
+            continue
+        if date_prefix and re_has_date(parsed.key, root_n):
+            if "/".join(parsed.date_parts) != date_prefix.strip("/"):
+                continue
+        by_key[parsed.key] = parsed
+    return sorted(by_key.values(), key=lambda item: item.key)
+
+
+def re_has_date(key: str, root_n: str) -> bool:
+    rel = key[len(root_n) :] if root_n and key.startswith(root_n) else key
+    parts = rel.split("/")
+    return (
+        len(parts) >= 4
+        and len(parts[0]) == 4
+        and parts[0].isdigit()
+        and len(parts[1]) == 2
+        and parts[1].isdigit()
+        and len(parts[2]) == 2
+        and parts[2].isdigit()
+    )

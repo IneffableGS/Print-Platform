@@ -1,0 +1,100 @@
+from fastapi import APIRouter, Body, Depends, File, Query, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
+from sqlalchemy.orm import Session
+
+from app.api.deps import get_session
+from app.services.pdf_compare_store import get_heatmap_file, get_task, list_tasks, run_task, set_review
+from app.services.records import ApiError
+
+router = APIRouter(prefix="/pdf-compare")
+
+
+@router.post("/tasks", status_code=201)
+def create_compare_task(
+    request: Request,
+    old_pdf: UploadFile = File(...),
+    new_pdf: UploadFile = File(...),
+    session: Session = Depends(get_session),
+) -> JSONResponse:
+    task = run_task(
+        session,
+        request.app.state.settings,
+        old_name=old_pdf.filename or "old.pdf",
+        new_name=new_pdf.filename or "new.pdf",
+        old_bytes=old_pdf.file.read(),
+        new_bytes=new_pdf.file.read(),
+    )
+    return JSONResponse(status_code=201, content={"data": {"task": task}})
+
+
+@router.get("/tasks")
+def read_compare_tasks(
+    limit: int = Query(default=20, ge=1, le=50),
+    session: Session = Depends(get_session),
+) -> dict:
+    return {"data": {"tasks": list_tasks(session, limit)}}
+
+
+@router.get("/tasks/{task_id}")
+def read_compare_task(task_id: str, session: Session = Depends(get_session)) -> dict:
+    task = get_task(session, task_id)
+    if task is None:
+        raise ApiError(404, "not_found", "未找到比对任务")
+    return {"data": {"task": task}}
+
+
+@router.get("/tasks/{task_id}/heatmaps/{name}")
+def read_compare_heatmap(
+    task_id: str,
+    name: str,
+    request: Request,
+    session: Session = Depends(get_session),
+) -> FileResponse:
+    path = get_heatmap_file(session, request.app.state.settings, task_id, name)
+    return FileResponse(path, media_type="image/png")
+
+
+@router.get("/tasks/{task_id}/report")
+def read_compare_report(task_id: str, session: Session = Depends(get_session)) -> dict:
+    task = get_task(session, task_id)
+    if task is None:
+        raise ApiError(404, "not_found", "未找到比对任务")
+    summary = task.get("summary") or {}
+    return {
+        "data": {
+            "report": {
+                "taskId": task.get("id"),
+                "status": task.get("status"),
+                "verdict": task.get("verdict"),
+                "statement": task.get("statement"),
+                "createdAt": task.get("createdAt"),
+                "finishedAt": task.get("finishedAt"),
+                "files": {"old": task.get("oldFile"), "new": task.get("newFile")},
+                "preflight": task.get("preflight") or {},
+                "pageMatches": task.get("pageMatches") or [],
+                "diffs": task.get("diffs") or [],
+                "visualPages": task.get("visualPages") or [],
+                "summary": summary,
+                "coverage": summary.get("coverage") or {},
+                "reviews": task.get("reviews") or {},
+                "limitations": task.get("limitations") or [],
+            }
+        }
+    }
+
+
+@router.patch("/tasks/{task_id}/diffs/{diff_id}")
+def review_diff(
+    task_id: str,
+    diff_id: str,
+    session: Session = Depends(get_session),
+    body: dict = Body(...),
+) -> dict:
+    task = set_review(
+        session,
+        task_id,
+        diff_id,
+        str(body.get("status") or ""),
+        str(body.get("note") or ""),
+    )
+    return {"data": {"task": task}}

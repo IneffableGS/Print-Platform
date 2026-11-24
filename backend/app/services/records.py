@@ -2,7 +2,7 @@ import re
 import secrets
 from datetime import datetime, timezone
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.records import VerificationRecordRow
@@ -10,6 +10,8 @@ from app.models.records import VerificationRecordRow
 VERDICTS = ("PASS", "FAIL", "PENDING_RETEST")
 MODES = ("THREE_WAY_REAL", "OLD_PDF_ONLY", "NEW_PDF_ONLY", "DEMO_BASELINE")
 SOURCES = ("MANUAL", "BATCH_S3")
+VERIFY_ENGINES = ("ai_final", "rule_fallback", "local_ocr_preview")
+DELETED_FILTERS = ("exclude", "only", "all")
 STATUSES = (
     "MATCH",
     "OLD_MATCH_XML_ONLY",
@@ -75,31 +77,100 @@ def _stats(value: object) -> dict[str, int]:
         "blockerCount",
         "majorCount",
         "minorCount",
+        "exemptedCount",
         "recognizedPages",
         "totalPages",
     )
     return {key: _nonneg(raw.get(key)) for key in keys}
 
 
-def _checks(value: object) -> list[dict[str, str]]:
+def _checks(value: object) -> list[dict]:
     if not isinstance(value, list):
         return []
-    rows: list[dict[str, str]] = []
+    rows: list[dict] = []
     for entry in value:
         if not isinstance(entry, dict):
             continue
         status = entry.get("status")
-        rows.append(
-            {
-                "fieldKey": _clip(entry.get("fieldKey"), SHORT),
-                "fieldLabel": _clip(entry.get("fieldLabel"), SHORT),
-                "xmlValue": _clip(entry.get("xmlValue"), SNAPSHOT_CELL),
-                "oldPdfValue": _clip(entry.get("oldPdfValue"), SNAPSHOT_CELL),
-                "newPdfValue": _clip(entry.get("newPdfValue"), SNAPSHOT_CELL),
-                "status": status if isinstance(status, str) and status in STATUSES else "XML_ONLY",
-                "note": _clip(entry.get("note"), SNAPSHOT_CELL),
-            }
-        )
+        item: dict = {
+            "fieldKey": _clip(entry.get("fieldKey"), SHORT),
+            "fieldLabel": _clip(entry.get("fieldLabel"), SHORT),
+            "xmlValue": _clip(entry.get("xmlValue"), SNAPSHOT_CELL),
+            "oldPdfValue": _clip(entry.get("oldPdfValue"), SNAPSHOT_CELL),
+            "newPdfValue": _clip(entry.get("newPdfValue"), SNAPSHOT_CELL),
+            "status": status if isinstance(status, str) and status in STATUSES else "XML_ONLY",
+            "note": _clip(entry.get("note"), SNAPSHOT_CELL),
+        }
+        if entry.get("oldPage") is not None:
+            item["oldPage"] = _nonneg(entry.get("oldPage"))
+        if entry.get("newPage") is not None:
+            item["newPage"] = _nonneg(entry.get("newPage"))
+        if isinstance(entry.get("oldBBox"), dict):
+            item["oldBBox"] = entry["oldBBox"]
+        if isinstance(entry.get("newBBox"), dict):
+            item["newBBox"] = entry["newBBox"]
+        if bool(entry.get("exempted")):
+            item["exempted"] = True
+            if entry.get("exemptRuleId"):
+                item["exemptRuleId"] = _clip(entry.get("exemptRuleId"), 64)
+            if entry.get("exemptRuleName"):
+                item["exemptRuleName"] = _clip(entry.get("exemptRuleName"), SHORT)
+            if entry.get("exemptReason"):
+                item["exemptReason"] = _clip(entry.get("exemptReason"), 500)
+        if isinstance(entry.get("evidenceOldPath"), str) and entry.get("evidenceOldPath"):
+            item["evidenceOldPath"] = _clip(entry["evidenceOldPath"], 300)
+        if isinstance(entry.get("evidenceNewPath"), str) and entry.get("evidenceNewPath"):
+            item["evidenceNewPath"] = _clip(entry["evidenceNewPath"], 300)
+        rows.append(item)
+        if len(rows) >= SNAPSHOT_ROWS:
+            break
+    return rows
+
+
+def _compare_diffs(value: object) -> list[dict]:
+    if not isinstance(value, list):
+        return []
+    rows: list[dict] = []
+    for entry in value:
+        if not isinstance(entry, dict):
+            continue
+        item: dict = {
+            "id": _clip(entry.get("id"), 64),
+            "diffType": _clip(entry.get("diffType") or "text", 32),
+            "risk": _clip(entry.get("risk") or "low", 16),
+            "confidence": entry.get("confidence"),
+            "needsReview": bool(entry.get("needsReview", True)),
+            "oldPage": entry.get("oldPage"),
+            "newPage": entry.get("newPage"),
+            "fieldKey": _clip(entry.get("fieldKey"), SHORT),
+            "fieldLabel": _clip(entry.get("fieldLabel"), SHORT),
+            "oldText": _clip(entry.get("oldText"), SNAPSHOT_CELL),
+            "newText": _clip(entry.get("newText"), SNAPSHOT_CELL),
+            "method": _clip(entry.get("method"), 64),
+        }
+        if isinstance(entry.get("oldBBox"), dict):
+            item["oldBBox"] = entry["oldBBox"]
+        if isinstance(entry.get("newBBox"), dict):
+            item["newBBox"] = entry["newBBox"]
+        if isinstance(entry.get("oldBBoxPdf"), dict):
+            item["oldBBoxPdf"] = entry["oldBBoxPdf"]
+        if isinstance(entry.get("newBBoxPdf"), dict):
+            item["newBBoxPdf"] = entry["newBBoxPdf"]
+        if isinstance(entry.get("evidence"), dict):
+            item["evidence"] = entry["evidence"]
+        if bool(entry.get("exempted")):
+            item["exempted"] = True
+            if entry.get("exemptRuleId"):
+                item["exemptRuleId"] = _clip(entry.get("exemptRuleId"), 64)
+            if entry.get("exemptRuleName"):
+                item["exemptRuleName"] = _clip(entry.get("exemptRuleName"), SHORT)
+            if entry.get("exemptReason"):
+                item["exemptReason"] = _clip(entry.get("exemptReason"), 500)
+        if isinstance(entry.get("evidenceOldPath"), str) and entry.get("evidenceOldPath"):
+            item["evidenceOldPath"] = _clip(entry.get("evidenceOldPath"), 300)
+        if isinstance(entry.get("evidenceNewPath"), str) and entry.get("evidenceNewPath"):
+            item["evidenceNewPath"] = _clip(entry.get("evidenceNewPath"), 300)
+        rows.append(item)
         if len(rows) >= SNAPSHOT_ROWS:
             break
     return rows
@@ -128,6 +199,18 @@ def normalize_create(payload: object) -> dict:
     batch_item_id = payload.get("batchItemId")
     if batch_item_id is not None and not isinstance(batch_item_id, str):
         raise ApiError(400, "validation_error", "请求参数不合法", ["batchItemId 必须为字符串"])
+    vision_models = _string_list(payload.get("visionModelsUsed"), MODELS, SHORT)
+    raw_engine = payload.get("verifyEngine")
+    if isinstance(raw_engine, str) and raw_engine.strip():
+        verify_engine = raw_engine.strip()
+        if verify_engine not in VERIFY_ENGINES:
+            raise ApiError(
+                400,
+                "validation_error",
+                f"verifyEngine 必须为 {' / '.join(VERIFY_ENGINES)} 之一",
+            )
+    else:
+        verify_engine = "ai_final" if "AI 基座终验" in vision_models else "rule_fallback"
     return {
         "policy_no": policy_no,
         "prt_no": _clip(payload.get("prtNo"), SHORT),
@@ -144,8 +227,15 @@ def normalize_create(payload: object) -> dict:
         "notes": _clip(payload.get("notes"), NOTES),
         "source": source,
         "batch_item_id": _clip(batch_item_id, 32) if batch_item_id else None,
+        "verify_engine": verify_engine,
+        "compare_task_id": _clip(payload.get("compareTaskId"), 32) or None,
+        "compare_diffs_snapshot": _compare_diffs(
+            payload.get("compareDiffsSnapshot")
+            if payload.get("compareDiffsSnapshot") is not None
+            else payload.get("compareDiffs")
+        ),
         "stats": _stats(payload.get("stats")),
-        "vision_models_used": _string_list(payload.get("visionModelsUsed"), MODELS, SHORT),
+        "vision_models_used": vision_models,
         "checks_snapshot": _checks(payload.get("checksSnapshot")),
         "top_diffs_summary": _string_list(payload.get("topDiffsSummary"), SUMMARY_ITEMS, SUMMARY_ITEM),
     }
@@ -183,11 +273,24 @@ def assert_record_id(record_id: str) -> None:
         raise ApiError(400, "validation_error", "记录编号格式不正确")
 
 
-def _iso(value: datetime) -> str:
+def _iso(value: datetime | None) -> str | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
     return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+def _resolved_verify_engine(row: VerificationRecordRow) -> str:
+    stored = getattr(row, "verify_engine", None) or "rule_fallback"
+    models = row.vision_models_used or []
+    if stored == "rule_fallback" and "AI 基座终验" in models:
+        return "ai_final"
+    return stored if stored in VERIFY_ENGINES else "rule_fallback"
+
+
 def to_api(row: VerificationRecordRow) -> dict:
+    deleted_at = getattr(row, "deleted_at", None)
     return {
         "id": row.id,
         "createdAt": _iso(row.created_at),
@@ -207,6 +310,13 @@ def to_api(row: VerificationRecordRow) -> dict:
         "notes": row.notes,
         "source": getattr(row, "source", None) or "MANUAL",
         "batchItemId": getattr(row, "batch_item_id", None),
+        "verifyEngine": _resolved_verify_engine(row),
+        "deletedAt": _iso(deleted_at),
+        "deletedBy": getattr(row, "deleted_by", None) or None,
+        "roundNo": int(getattr(row, "round_no", None) or 1),
+        "previousRecordId": getattr(row, "previous_record_id", None) or None,
+        "compareTaskId": getattr(row, "compare_task_id", None) or None,
+        "compareDiffsSnapshot": list(getattr(row, "compare_diffs_snapshot", None) or []),
         "stats": row.stats,
         "visionModelsUsed": row.vision_models_used,
         "checksSnapshot": row.checks_snapshot,
@@ -225,16 +335,108 @@ def _new_id(existing: set[str], now: datetime) -> str:
 def create_record(session: Session, payload: dict) -> dict:
     now = datetime.now(timezone.utc)
     existing = set(session.scalars(select(VerificationRecordRow.id)).all())
-    row = VerificationRecordRow(id=_new_id(existing, now), created_at=now, updated_at=now, **payload)
+    policy_no = str(payload.get("policy_no") or "").strip()
+    prev_row = session.scalar(
+        select(VerificationRecordRow)
+        .where(
+            VerificationRecordRow.policy_no == policy_no,
+            VerificationRecordRow.deleted_at.is_(None),
+        )
+        .order_by(
+            VerificationRecordRow.round_no.desc(),
+            VerificationRecordRow.created_at.desc(),
+            VerificationRecordRow.id.desc(),
+        )
+        .limit(1)
+    )
+    round_no = (int(getattr(prev_row, "round_no", None) or 1) + 1) if prev_row is not None else 1
+    previous_record_id = prev_row.id if prev_row is not None else None
+    row = VerificationRecordRow(
+        id=_new_id(existing, now),
+        created_at=now,
+        updated_at=now,
+        round_no=round_no,
+        previous_record_id=previous_record_id,
+        **payload,
+    )
     session.add(row)
     session.flush()
     return to_api(row)
 
 
-def list_records(session: Session, *, verdict: str | None, query: str | None, limit: int, offset: int) -> tuple[list[dict], int]:
+def update_record_evidence(
+    session: Session,
+    record_id: str,
+    *,
+    checks_snapshot: list[dict],
+    compare_diffs_snapshot: list[dict],
+) -> dict | None:
+    row = session.get(VerificationRecordRow, record_id)
+    if row is None:
+        return None
+    row.checks_snapshot = _checks(checks_snapshot)
+    row.compare_diffs_snapshot = _compare_diffs(compare_diffs_snapshot)
+    row.updated_at = datetime.now(timezone.utc)
+    session.flush()
+    return to_api(row)
+
+
+def count_trashed_records(session: Session) -> int:
+    return int(
+        session.scalar(
+            select(func.count())
+            .select_from(VerificationRecordRow)
+            .where(VerificationRecordRow.deleted_at.is_not(None))
+        )
+        or 0
+    )
+
+
+def list_records(
+    session: Session,
+    *,
+    verdict: str | None,
+    query: str | None,
+    limit: int,
+    offset: int,
+    deleted: str = "exclude",
+    latest_only: bool = False,
+    policy_no: str | None = None,
+) -> tuple[list[dict], int]:
     if verdict and verdict != "ALL" and verdict not in VERDICTS:
         raise ApiError(400, "validation_error", f"verdict 筛选必须为 ALL 或 {' / '.join(VERDICTS)}")
+    if deleted not in DELETED_FILTERS:
+        raise ApiError(400, "validation_error", f"deleted 筛选必须为 {' / '.join(DELETED_FILTERS)}")
     stmt = select(VerificationRecordRow)
+    if deleted == "exclude":
+        stmt = stmt.where(VerificationRecordRow.deleted_at.is_(None))
+    elif deleted == "only":
+        stmt = stmt.where(VerificationRecordRow.deleted_at.is_not(None))
+    if policy_no and policy_no.strip():
+        stmt = stmt.where(VerificationRecordRow.policy_no == policy_no.strip())
+    if latest_only:
+        scope_stmt = select(
+            VerificationRecordRow.id.label("rid"),
+            func.row_number()
+            .over(
+                partition_by=VerificationRecordRow.policy_no,
+                order_by=(
+                    VerificationRecordRow.round_no.desc(),
+                    VerificationRecordRow.created_at.desc(),
+                    VerificationRecordRow.id.desc(),
+                ),
+            )
+            .label("rn"),
+        )
+        if deleted == "exclude":
+            scope_stmt = scope_stmt.where(VerificationRecordRow.deleted_at.is_(None))
+        elif deleted == "only":
+            scope_stmt = scope_stmt.where(VerificationRecordRow.deleted_at.is_not(None))
+        if policy_no and policy_no.strip():
+            scope_stmt = scope_stmt.where(VerificationRecordRow.policy_no == policy_no.strip())
+        ranked = scope_stmt.subquery()
+        latest_ids = select(ranked.c.rid).where(ranked.c.rn == 1)
+        stmt = stmt.where(VerificationRecordRow.id.in_(latest_ids))
     if verdict and verdict != "ALL":
         stmt = stmt.where(VerificationRecordRow.verdict == verdict)
     if query:
@@ -253,21 +455,173 @@ def list_records(session: Session, *, verdict: str | None, query: str | None, li
                 VerificationRecordRow.notes.ilike(needle),
             )
         )
-    total = len(session.scalars(stmt).all())
+    total = int(session.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
     rows = session.scalars(
         stmt.order_by(VerificationRecordRow.created_at.desc()).limit(limit).offset(offset)
     ).all()
     return [to_api(row) for row in rows], total
 
 
-def get_record(session: Session, record_id: str) -> dict | None:
+def _extract_defect_signatures(
+    checks: list[dict] | None,
+    compare_diffs: list[dict] | None,
+) -> tuple[dict[str, dict], dict[str, dict]]:
+    """Return (active_sigs, exempted_sigs) keyed by deterministic defect signature."""
+    active: dict[str, dict] = {}
+    exempted: dict[str, dict] = {}
+    non_blocking = {"MATCH", "OLD_MATCH_XML_ONLY", "NEW_MATCH_XML_ONLY", "XML_ONLY"}
+    for chk in checks or []:
+        if not isinstance(chk, dict):
+            continue
+        status = str(chk.get("status") or "")
+        if status in non_blocking:
+            continue
+        fk = str(chk.get("fieldKey") or chk.get("fieldLabel") or "field").strip()
+        sig = f"field:{fk}"
+        entry = {
+            "signature": sig,
+            "kind": "field",
+            "fieldKey": fk,
+            "label": str(chk.get("fieldLabel") or fk),
+            "oldValue": str(chk.get("oldPdfValue") or ""),
+            "newValue": str(chk.get("newPdfValue") or ""),
+            "status": status,
+            "exemptRuleName": str(chk.get("exemptRuleName") or ""),
+            "exemptReason": str(chk.get("exemptReason") or ""),
+        }
+        if bool(chk.get("exempted")):
+            exempted[sig] = entry
+        else:
+            active[sig] = entry
+    for diff in compare_diffs or []:
+        if not isinstance(diff, dict):
+            continue
+        dtype = str(diff.get("diffType") or "text")
+        opage = diff.get("oldPage") or "-"
+        npage = diff.get("newPage") or "-"
+        otext = str(diff.get("oldText") or "")[:40]
+        ntext = str(diff.get("newText") or "")[:40]
+        sig = f"diff:{dtype}:{opage}:{npage}:{otext}|{ntext}"
+        entry = {
+            "signature": sig,
+            "kind": "compare_diff",
+            "fieldKey": str(diff.get("fieldKey") or diff.get("id") or dtype),
+            "label": str(diff.get("fieldLabel") or f"{dtype} (旧P.{opage}/新P.{npage})"),
+            "oldValue": otext,
+            "newValue": ntext,
+            "status": str(diff.get("risk") or "low"),
+            "exemptRuleName": str(diff.get("exemptRuleName") or ""),
+            "exemptReason": str(diff.get("exemptReason") or ""),
+        }
+        if bool(diff.get("exempted")):
+            exempted[sig] = entry
+        else:
+            active[sig] = entry
+    return active, exempted
+
+
+def get_record_round_comparison(session: Session, record_id: str) -> dict | None:
     row = session.get(VerificationRecordRow, record_id)
-    return to_api(row) if row else None
+    if row is None or getattr(row, "deleted_at", None) is not None:
+        return None
+    history_rows = list(
+        session.scalars(
+            select(VerificationRecordRow)
+            .where(
+                VerificationRecordRow.policy_no == row.policy_no,
+                VerificationRecordRow.deleted_at.is_(None),
+            )
+            .order_by(
+                VerificationRecordRow.round_no.asc(),
+                VerificationRecordRow.created_at.asc(),
+                VerificationRecordRow.id.asc(),
+            )
+        ).all()
+    )
+    history_rounds = [
+        {
+            "id": item.id,
+            "roundNo": int(getattr(item, "round_no", None) or 1),
+            "previousRecordId": getattr(item, "previous_record_id", None),
+            "verdict": item.verdict,
+            "source": getattr(item, "source", None) or "MANUAL",
+            "verifyEngine": _resolved_verify_engine(item),
+            "reviewer": item.reviewer,
+            "createdAt": _iso(item.created_at),
+            "stats": item.stats,
+        }
+        for item in history_rows
+    ]
+
+    prev_row: VerificationRecordRow | None = None
+    prev_id = getattr(row, "previous_record_id", None)
+    if prev_id:
+        candidate = session.get(VerificationRecordRow, prev_id)
+        if candidate is not None and getattr(candidate, "deleted_at", None) is None:
+            prev_row = candidate
+    if prev_row is None:
+        idx = next((i for i, item in enumerate(history_rows) if item.id == row.id), -1)
+        if idx > 0:
+            prev_row = history_rows[idx - 1]
+
+    curr_active, curr_exempted = _extract_defect_signatures(
+        row.checks_snapshot, getattr(row, "compare_diffs_snapshot", None)
+    )
+    if prev_row is None:
+        return {
+            "recordId": row.id,
+            "policyNo": row.policy_no,
+            "roundNo": int(getattr(row, "round_no", None) or 1),
+            "previousRecordId": None,
+            "previousRoundNo": None,
+            "historyRounds": history_rounds,
+            "fixed": [],
+            "persisting": list(curr_active.values()),
+            "new": [],
+            "exempted": list(curr_exempted.values()),
+        }
+
+    prev_active, _ = _extract_defect_signatures(
+        prev_row.checks_snapshot, getattr(prev_row, "compare_diffs_snapshot", None)
+    )
+    fixed = [
+        item
+        for sig, item in prev_active.items()
+        if sig not in curr_active and sig not in curr_exempted
+    ]
+    persisting = [item for sig, item in curr_active.items() if sig in prev_active]
+    new = [item for sig, item in curr_active.items() if sig not in prev_active]
+    return {
+        "recordId": row.id,
+        "policyNo": row.policy_no,
+        "roundNo": int(getattr(row, "round_no", None) or 1),
+        "previousRecordId": prev_row.id,
+        "previousRoundNo": int(getattr(prev_row, "round_no", None) or 1),
+        "historyRounds": history_rounds,
+        "fixed": fixed,
+        "persisting": persisting,
+        "new": new,
+        "exempted": list(curr_exempted.values()),
+    }
+
+
+def get_record(
+    session: Session,
+    record_id: str,
+    *,
+    include_deleted: bool = False,
+) -> dict | None:
+    row = session.get(VerificationRecordRow, record_id)
+    if row is None:
+        return None
+    if not include_deleted and getattr(row, "deleted_at", None) is not None:
+        return None
+    return to_api(row)
 
 
 def update_record(session: Session, record_id: str, patch: dict) -> dict | None:
     row = session.get(VerificationRecordRow, record_id)
-    if row is None:
+    if row is None or getattr(row, "deleted_at", None) is not None:
         return None
     for key, value in patch.items():
         setattr(row, key, value)
@@ -276,10 +630,38 @@ def update_record(session: Session, record_id: str, patch: dict) -> dict | None:
     return to_api(row)
 
 
-def delete_record(session: Session, record_id: str) -> bool:
+def soft_delete_record(
+    session: Session,
+    record_id: str,
+    *,
+    deleted_by: str = "未署名复核人",
+) -> dict | None:
+    row = session.get(VerificationRecordRow, record_id)
+    if row is None or getattr(row, "deleted_at", None) is not None:
+        return None
+    now = datetime.now(timezone.utc)
+    row.deleted_at = now
+    row.deleted_by = _clip(deleted_by, SHORT).strip() or "未署名复核人"
+    row.updated_at = now
+    session.flush()
+    return to_api(row)
+
+
+def restore_record(session: Session, record_id: str) -> dict | None:
     row = session.get(VerificationRecordRow, record_id)
     if row is None:
-        return False
-    session.delete(row)
+        return None
+    row.deleted_at = None
+    row.deleted_by = None
+    row.updated_at = datetime.now(timezone.utc)
     session.flush()
-    return True
+    return to_api(row)
+
+
+def delete_record(
+    session: Session,
+    record_id: str,
+    *,
+    deleted_by: str = "未署名复核人",
+) -> bool:
+    return soft_delete_record(session, record_id, deleted_by=deleted_by) is not None

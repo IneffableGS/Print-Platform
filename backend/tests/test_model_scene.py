@@ -248,7 +248,7 @@ def test_vision_health_reports_model_platform(monkeypatch):
     assert body["modelPlatformName"] == "AI 基座平台"
     assert body["visionConfigured"] is True
     assert body["recognizePrefer"] == "model_scene"
-    assert body["recognizeFallback"] == "legacy"
+    assert body["recognizeFallback"] == "none"
     assert body["sceneButtons"]["recognize"] == "本页 AI 识别"
     assert body["sceneButtons"]["audit"] == "本页 AI 语义核对"
     assert body["sceneButtons"]["one_click"] == "一键核对"
@@ -391,3 +391,46 @@ def test_scene_is_unconfigured_without_credentials(monkeypatch):
     ):
         monkeypatch.delenv(key, raising=False)
     assert model_scene.configured() is False
+
+
+def test_proactive_ttl_expiry_refreshes_token_before_domain_call(monkeypatch):
+    _configure(monkeypatch)
+    monkeypatch.setattr(model_scene, "_TOKEN", "stale-token")
+    monkeypatch.setattr(model_scene, "_TOKEN_EXPIRES_AT", 10.0)
+    monkeypatch.setattr(model_scene.time, "monotonic", lambda: 25.0)
+    seen: list[tuple[str, str | None]] = []
+
+    def fake_urlopen(request, timeout=0):
+        headers = {key.lower(): value for key, value in request.headers.items()}
+        seen.append((request.full_url, headers.get("token")))
+        if request.full_url.endswith("/getToken"):
+            return _Body({"data": {"token": "renewed-token", "ttl": 86400}})
+        assert headers.get("token") == "renewed-token"
+        return _Body({"code": 1, "message": "success", "data": {"content": "{}"}})
+
+    monkeypatch.setattr(model_scene.urllib.request, "urlopen", fake_urlopen)
+    assert model_scene.complete("识别", [{"type": "text", "text": "正文"}]) == "{}"
+    assert seen[0][0].endswith("/getToken")
+    assert seen[1][0].endswith("/api/domain/call/scene-print")
+    assert seen[1][1] == "renewed-token"
+
+
+def test_http_200_token_expired_business_code_clears_cache_and_refreshes(monkeypatch):
+    _configure(monkeypatch)
+    tokens = iter(["old-24h-token", "fresh-24h-token"])
+    calls: list[tuple[str, str | None]] = []
+
+    def fake_urlopen(request, timeout=0):
+        headers = {key.lower(): value for key, value in request.headers.items()}
+        calls.append((request.full_url, headers.get("token")))
+        if request.full_url.endswith("/getToken"):
+            return _Body({"data": {"token": next(tokens), "ttl": 86400}})
+        if headers.get("token") == "old-24h-token":
+            return _Body({"code": 0, "message": "token已过期，请重新获取", "data": {}})
+        assert headers.get("token") == "fresh-24h-token"
+        return _Body({"code": 1, "message": "success", "data": {"content": '{"ok":true}'}})
+
+    monkeypatch.setattr(model_scene.urllib.request, "urlopen", fake_urlopen)
+    out = model_scene.complete("识别", [{"type": "text", "text": "正文"}])
+    assert out == '{"ok":true}'
+    assert [u.endswith("/getToken") for u, _ in calls] == [True, False, True, False]

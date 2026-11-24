@@ -6,8 +6,12 @@ import {
   Copy,
   Check,
   ShieldCheck,
-  Target
+  Target,
+  Crosshair,
+  Workflow,
+  FileSearch2,
 } from 'lucide-react';
+import { WorkbenchStepsStrip } from './DirectoryPrimitives';
 
 export const MethodologyGuide: React.FC = () => {
   const [copiedScript, setCopiedScript] = useState<boolean>(false);
@@ -128,50 +132,82 @@ if __name__ == "__main__":
   return (
     <div className="space-y-6">
       {/* Overview Top Card */}
-      <div className="max-w-3xl">
-        <h2 className="text-[15px] font-medium leading-[22.5px] text-ink-900">
+      <div className="max-w-3xl space-y-2.5">
+        <h2 className="wb-title">
           新旧电子保单合同快速比对与排障上线方法论
         </h2>
-        <p className="mt-3 text-[15px] font-medium leading-[22.5px] text-ink-700">
-          针对保险核心承保系统与新旧打印平台的割接，用多层比对、三方对账、批量脚本和供应商定责矩阵，在几天内把模板缺陷排完，再做 0 差异上线门禁。
+        <p className="wb-body text-ink-700">
+          针对保险核心打印系统的新旧平台割接，用文本坐标比对、核心字段核验、批量调度脚本和供应商定责矩阵，快速排完模板缺陷，确保零差异上线门禁。
         </p>
       </div>
 
-      <div className="wb-card divide-y divide-border-strong">
-        <div className="wb-row">
-          <span className="shrink-0 text-ink-900">四层融合比对</span>
-          <span>以文本几何坐标和结构化键值对账为主，避免像素比对的抗锯齿噪音。</span>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div className="wb-glass-card wb-feature-card p-5 flex flex-col justify-between gap-5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="wb-eyebrow">01 · Stack</span>
+            <Layers className="w-4 h-4 text-ink-500" strokeWidth={1.4} aria-hidden="true" />
+          </div>
+          <div className="space-y-1.5">
+            <div className="wb-card-title text-ink-900">四层融合比对</div>
+            <p className="wb-meta text-ink-600 leading-relaxed">
+              以文本几何坐标和结构化键值对账为主，避免像素比对的抗锯齿噪音。
+            </p>
+          </div>
         </div>
-        <div className="wb-row">
-          <span className="shrink-0 text-ink-900">XML 三方溯源</span>
-          <span>上游 XML 是唯一黄金事实，用来判断是新平台写错，还是旧平台遗留兼容。</span>
+        <div className="wb-glass-card wb-feature-card p-5 flex flex-col justify-between gap-5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="wb-eyebrow">02 · Locate</span>
+            <Crosshair className="w-4 h-4 text-ink-500" strokeWidth={1.4} aria-hidden="true" />
+          </div>
+          <div className="space-y-1.5">
+            <div className="wb-card-title text-ink-900">双版定位溯源</div>
+            <p className="wb-meta text-ink-600 leading-relaxed">
+              将旧平台 PDF 基准与新平台 PDF 逐页对齐，直接标出差异页码与框选坐标。
+            </p>
+          </div>
         </div>
-        <div className="wb-row">
-          <span className="shrink-0 text-ink-900">批处理流水线</span>
-          <span>Python 多进程脚本可以在短时间内压测大量保单，并输出差异清单。</span>
+        <div className="wb-glass-card wb-feature-card p-5 flex flex-col justify-between gap-5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="wb-eyebrow">03 · Pipeline</span>
+            <Workflow className="w-4 h-4 text-ink-500" strokeWidth={1.4} aria-hidden="true" />
+          </div>
+          <div className="space-y-1.5">
+            <div className="wb-card-title text-ink-900">批处理流水线</div>
+            <p className="wb-meta text-ink-600 leading-relaxed">
+              支持定时与手动批量任务，在服务端自动压测归档大量保单并输出异常台账。
+            </p>
+          </div>
         </div>
-        <div className="wb-row">
-          <span className="shrink-0 text-ink-900">供应商定责</span>
-          <span>向外采厂商交付带 XPath 补丁和错误截屏的缺陷台账，要求限时签收替换。</span>
+        <div className="wb-glass-card wb-feature-card p-5 flex flex-col justify-between gap-5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="wb-eyebrow">04 · Signoff</span>
+            <FileSearch2 className="w-4 h-4 text-ink-500" strokeWidth={1.4} aria-hidden="true" />
+          </div>
+          <div className="space-y-1.5">
+            <div className="wb-card-title text-ink-900">供应商定责</div>
+            <p className="wb-meta text-ink-600 leading-relaxed">
+              向外采厂商交付带页面坐标框选和差异报告的缺陷清单，要求限时签收修复。
+            </p>
+          </div>
         </div>
       </div>
 
       {/* Technical Detail Section 1: Comparison Stack Breakdown */}
-      <div className="wb-card rounded-xl p-5 space-y-4">
-        <div className="flex items-center gap-2 border-b border-border-subtle pb-2">
+      <div className="wb-glass-card p-5 sm:p-6 space-y-4">
+        <div className="flex items-center gap-2 border-b border-border-subtle pb-3">
           <Layers className="w-5 h-5 text-brand-600" />
-          <h3 className="text-base font-bold text-ink-900">
+          <h3 className="wb-subtitle">
             一、为什么单纯的“PDF转图片像素对比”会失败？技术选型深入剖析
           </h3>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-          <div className="bg-danger-soft border border-danger-line p-3.5 rounded-md space-y-2">
-            <div className="font-bold text-danger flex items-center gap-1.5">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-[14px] leading-[1.65]">
+          <div className="bg-danger-soft/90 border border-danger-line p-4 rounded-xl space-y-2">
+            <div className="wb-card-title text-danger flex items-center gap-1.5">
               <AlertOctagon className="w-4 h-4 text-danger" />
               <span>常见误区：使用 ImageMagick / Pixelmatch 直接比对两份PDF图片</span>
             </div>
-            <ul className="list-disc pl-4 space-y-1 text-danger">
+            <ul className="list-disc pl-4 space-y-1.5 text-danger">
               <li>
                 <strong>字体排版与抗锯齿噪音：</strong>
                 新旧两个打印平台即使内容完全一致，使用的渲染引擎底层（如旧平台是 C++ Windows GDI，新平台是 Java OpenJDK Freetype）生成的文字边缘有微小像素偏移，导致整页 100% 飘红。
@@ -181,29 +217,29 @@ if __name__ == "__main__":
                 新模板只要表头高度多出 2px，下方所有文本位置全部错位，无法定位是哪个“字段”的内容出错。
               </li>
               <li>
-                <strong>无法回溯数据源：</strong>
-                即使发现图片上有个地方红了，工程师还要人工核对对应的 XML 节点是哪个，排查极慢。
+                <strong>难以精确定位字段：</strong>
+                只看到像素红块时，工程师很难直接对应到保单具体字段名称和表格行列。
               </li>
             </ul>
           </div>
 
-          <div className="bg-success-soft border border-success-line p-3.5 rounded-md space-y-2">
-            <div className="font-bold text-success flex items-center gap-1.5">
+          <div className="bg-success-soft/90 border border-success-line p-4 rounded-xl space-y-2">
+            <div className="wb-card-title text-success flex items-center gap-1.5">
               <ShieldCheck className="w-4 h-4 text-success" />
-              <span>正确实践：三层结合算法 (推荐企业级路线)</span>
+              <span>正确实践：多层次比对引擎 (推荐企业级路线)</span>
             </div>
-            <ul className="list-disc pl-4 space-y-1 text-success">
+            <ul className="list-disc pl-4 space-y-1.5 text-success">
               <li>
-                <strong>第1层 (核心)：结构化键值对账 (Key-Value Diff)</strong>
-                ：用 PDF 文本提取库（pdfplumber / PyMuPDF），按锚点正则和表格网格提取出保单号、投保人、险种、保费等字段字典，进行纯逻辑比对。
+                <strong>第 1 层 (核心)：结构化键值对账 (Key-Value Diff)</strong>
+                ：用 PDF 文本提取与坐标匹配库提取保单号、投保人、险种、保费等核心字段，执行纯逻辑比对。
               </li>
               <li>
-                <strong>第2层：XML 黄金基线溯源 (3-Way Reconciliation)</strong>
-                ：当新旧 PDF 提取值不同时，立刻以 XML 真实值为仲裁依据，直接判定是“新打印平台 XPath 绑定错”还是“旧平台做了格式转换”。
+                <strong>第 2 层：表格与印章区域坐标校验</strong>
+                ：对现金价值表跨页行列、二维码载荷及电子签章图元单独执行坐标配准核验。
               </li>
               <li>
-                <strong>第3层：视觉差异热力作为辅助展示</strong>
-                ：仅对印章、条形码、跨页版式等非文本元素使用像素差分对比。
+                <strong>第 3 层：视觉差异热力图辅助展示</strong>
+                ：基于页图像配准后叠加语义识别与热力图，辅助复核人直观确认版式一致。
               </li>
             </ul>
           </div>
@@ -215,7 +251,7 @@ if __name__ == "__main__":
         <div className="wb-code-bar">
           <div className="flex items-center gap-2">
             <Terminal className="w-4 h-4 text-brand-600" />
-            <span>批量对比 Python 脚本</span>
+            <span>批量对比参考 Python 脚本</span>
           </div>
           <button
             type="button"
@@ -235,7 +271,7 @@ if __name__ == "__main__":
             )}
           </button>
         </div>
-        <div className="p-4 overflow-x-auto text-[13px] font-mono leading-relaxed bg-surface-2 text-ink-900">
+        <div className="p-4 overflow-x-auto text-[13px] font-mono leading-relaxed text-ink-900">
           <pre>
             <code>{pythonScript}</code>
           </pre>
@@ -243,48 +279,68 @@ if __name__ == "__main__":
       </div>
 
       {/* Technical Detail Section 3: Vendor Negotiation & Cutover Standard */}
-      <div className="wb-card rounded-xl p-5 space-y-4">
-        <div className="flex items-center gap-2 border-b border-border-subtle pb-2">
-          <Target className="w-5 h-5 text-brand-600" />
-          <h3 className="text-base font-bold text-ink-900">
+      <div className="wb-glass-card p-5 sm:p-6 space-y-5">
+        <div className="flex items-center gap-2 border-b border-border-subtle pb-3">
+          <Target className="w-5 h-5 text-brand-600" strokeWidth={1.5} />
+          <h3 className="wb-subtitle">
             三、外采软件供应商攻坚与上线验收流程 (作战路线图)
           </h3>
         </div>
 
-        <div className="space-y-3 text-xs leading-relaxed text-ink-700">
-          <div className="border border-border-subtle rounded-lg p-3 bg-brand-50/40">
-            <h4 className="font-bold text-ink-900 mb-1 flex items-center gap-2">
-              <span className="w-5 h-5 rounded-full bg-brand-600 text-white flex items-center justify-center text-[10px]">
+        <WorkbenchStepsStrip
+          steps={[
+            {
+              index: '01',
+              title: '拿准证据对齐（第 1 天）',
+              description: '锁定保单号漏印、折行与字段错位截图，形成首批限期整改单。',
+            },
+            {
+              index: '02',
+              title: '多险种批跑回归（第 2 天）',
+              description: '抽样年金、重疾、医疗与终身寿险全量跑批，追踪问题清零。',
+            },
+            {
+              index: '03',
+              title: '影子双轨灰度割接（第 3–7 天）',
+              description: '每日定时批量校验配合物班邮件告警，差异归零后正式割接。',
+            },
+          ]}
+        />
+
+        <div className="space-y-3 text-[14px] leading-[1.65] text-ink-700">
+          <div className="wb-glass-well p-4 space-y-1.5">
+            <h4 className="wb-card-title text-ink-900 flex items-center gap-2.5">
+              <span className="wb-num w-5 h-5 rounded-full bg-brand-600 text-white flex items-center justify-center text-[12px] font-semibold">
                 1
               </span>
-              阶段一：拿准证据，召开紧急技术对齐会（当天）
+              阶段一：拿准证据，召开紧急技术对齐会（第 1 天）
             </h4>
-            <p className="text-ink-700">
-              使用本工作台导出的《新旧保单打印差异核对清单》和《VTS 模板修复补丁》，直接指出新打印平台的 3 大致命 Blocker（保单号绑定到 Content1、交费方式未取 PayYears、现金价值表跨页游标清零）。要求供应商驻场工程师在 24 小时内完成 SinglePersonMelon.vts 模板修订。
+            <p className="wb-body text-[14px] text-ink-700">
+              使用本工作台导出的《新旧保单打印差异核对清单》与带坐标框选的页面截图，直接指出新打印平台的致命缺陷（保单号漏印、交费年限提取错误、现金价值表跨页折行异常）。要求供应商工程师限时完成模板修订。
             </p>
           </div>
 
-          <div className="border border-border-subtle rounded-lg p-3 bg-brand-50/40">
-            <h4 className="font-bold text-ink-900 mb-1 flex items-center gap-2">
-              <span className="w-5 h-5 rounded-full bg-brand-700 text-white flex items-center justify-center text-[10px]">
+          <div className="wb-glass-well p-4 space-y-1.5">
+            <h4 className="wb-card-title text-ink-900 flex items-center gap-2.5">
+              <span className="wb-num w-5 h-5 rounded-full bg-brand-700 text-white flex items-center justify-center text-[12px] font-semibold">
                 2
               </span>
-              阶段二：全量多险种批跑回归验证（第2天）
+              阶段二：全量多险种批跑回归验证（第 2 天）
             </h4>
-            <p className="text-ink-700">
-              收集近 1 个月内生产不同险种（年金险、终身寿险、重疾险、医疗附加险）、不同交费方式（趸交、期交、年金按月领取）的 10,000 份 XML 样本，通过自动化脚本在新旧打印平台各跑一次，比对差异率直至归零。
+            <p className="wb-body text-[14px] text-ink-700">
+              收集近 <span className="wb-num font-medium">1</span> 个月内生产不同险种（年金险、终身寿险、重疾险、医疗附加险）与不同交费方式的样本合同，通过批量任务对新旧打印平台执行回归比对，追踪问题清零。
             </p>
           </div>
 
-          <div className="border border-border-subtle rounded-lg p-3 bg-surface-2">
-            <h4 className="font-bold text-ink-900 mb-1 flex items-center gap-2">
-              <span className="w-5 h-5 rounded-full bg-success text-white flex items-center justify-center text-[10px]">
+          <div className="wb-glass-well p-4 space-y-1.5">
+            <h4 className="wb-card-title text-ink-900 flex items-center gap-2.5">
+              <span className="wb-num w-5 h-5 rounded-full bg-success text-white flex items-center justify-center text-[12px] font-semibold">
                 3
               </span>
-              阶段三：双轨并行 (Shadow Run) 灰度上线（第3-7天）
+              阶段三：双轨并行 (Shadow Run) 灰度上线（第 3–7 天）
             </h4>
-            <p className="text-ink-700">
-              采用影子双写架构：承保中心发出的 XML 同时发给旧第三方打印公司和新打印平台。新平台生成的 PDF 在后台全自动比对，差异为 0 且平稳运行 1 周后，领导正式签署割接报告，关停旧第三方外包通道。
+            <p className="wb-body text-[14px] text-ink-700">
+              采用影子双轨比对机制：旧第三方打印平台与新打印平台同步出单，通过每日定时批量校验与值班邮件告警监控差异率，差异归零且平稳运行后签署割接报告。
             </p>
           </div>
         </div>

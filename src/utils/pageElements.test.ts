@@ -183,8 +183,8 @@ test('mergeVisionOcrIntoPageElements & comparePageElements detect per-page field
   assert.ok(cmp.diffs.some((d) => d.category === 'VISUAL_ELEMENT_DIFF'));
 });
 
-test('extractPageElementsFromVector accurately classifies P03 HYBRID_PENDING, P04/P44 VECTOR_TEXT, P08 cash value, P43 service guide', () => {
-  // P03 扉页: >=60 chars + multiple embedded seal/QR images -> HYBRID_PENDING
+test('extractPageElementsFromVector accurately classifies P03 SEAL_PAGE, P04/P44 VECTOR_TEXT, P08 cash value, P43 service guide', () => {
+  // P03 扉页: >=60 chars + multiple embedded seal/QR images -> SEAL_PAGE
   const coverTitlePage: PdfPageData = {
     pageNumber: 3,
     lines: [
@@ -200,7 +200,7 @@ test('extractPageElementsFromVector accurately classifies P03 HYBRID_PENDING, P0
   };
   const p3El = extractPageElementsFromVector(coverTitlePage);
   assert.equal(p3El.sectionName, '个人保险合同扉页');
-  assert.equal(p3El.recognitionMode, 'HYBRID_PENDING');
+  assert.equal(p3El.recognitionMode, 'SEAL_PAGE');
   assert.equal(p3El.needsVisionOcr, false);
 
   // P04 合同目录 & P44 批注栏: pure sparse vector text -> VECTOR_TEXT

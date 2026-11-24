@@ -14,6 +14,7 @@ from app.services.records import ApiError
 SETTINGS_ID = "default"
 _TIME = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+OLD_SOURCE_MODES = ("LOCAL_DIR", "S3_PREFIX")
 ALLOWED_FOCUS_FIELDS = set(DEFAULT_CORE_FIELDS) | {
     "PrtNo",
     "AppntZipCode",
@@ -157,6 +158,29 @@ def _normalize_alerts_update(existing: dict[str, Any], payload: dict) -> dict[st
     return next_cfg
 
 
+def _default_retention_days(settings: Settings) -> int:
+    try:
+        val = int(getattr(settings, "file_retention_days", 7))
+    except (TypeError, ValueError):
+        val = 7
+    return max(0, min(365, val))
+
+
+def _retention_days(row: WorkbenchSettingsRow) -> int:
+    raw = getattr(row, "file_retention_days", None)
+    if raw is None:
+        return 7
+    try:
+        return max(0, min(365, int(raw)))
+    except (TypeError, ValueError):
+        return 7
+
+
+def _old_source_mode(row: WorkbenchSettingsRow) -> str:
+    mode = str(getattr(row, "old_source_mode", None) or "LOCAL_DIR").strip().upper()
+    return mode if mode in OLD_SOURCE_MODES else "LOCAL_DIR"
+
+
 def _public(row: WorkbenchSettingsRow) -> dict:
     return {
         "focusFields": list(row.focus_fields or []),
@@ -164,6 +188,9 @@ def _public(row: WorkbenchSettingsRow) -> dict:
         "scheduleTime": row.schedule_time,
         "scheduleCron": time_to_cron(row.schedule_time),
         "scanPrefix": row.scan_prefix or "",
+        "oldSourceMode": _old_source_mode(row),
+        "oldScanPrefix": getattr(row, "old_scan_prefix", None) or "",
+        "fileRetentionDays": _retention_days(row),
         "alerts": public_alerts(row),
         "updatedAt": row.updated_at.isoformat(),
     }
@@ -180,11 +207,22 @@ def ensure_settings(session: Session, settings: Settings) -> WorkbenchSettingsRo
         if getattr(row, "alerts_json", None) is None:
             row.alerts_json = dict(DEFAULT_ALERTS)
             dirty = True
+        if getattr(row, "file_retention_days", None) is None:
+            row.file_retention_days = _default_retention_days(settings)
+            dirty = True
+        if not getattr(row, "old_source_mode", None):
+            row.old_source_mode = "LOCAL_DIR"
+            dirty = True
+        if getattr(row, "old_scan_prefix", None) is None:
+            row.old_scan_prefix = ""
+            dirty = True
         if dirty:
             row.updated_at = datetime.now(timezone.utc)
             session.flush()
         return row
     now = datetime.now(timezone.utc)
+    default_old_mode = "S3_PREFIX" if (getattr(settings, "old_s3_prefix", "") or "").strip() else "LOCAL_DIR"
+    default_old_prefix = (getattr(settings, "old_s3_prefix", "") or "").strip()
     row = WorkbenchSettingsRow(
         id=SETTINGS_ID,
         updated_at=now,
@@ -192,7 +230,10 @@ def ensure_settings(session: Session, settings: Settings) -> WorkbenchSettingsRo
         schedule_enabled=bool(settings.batch_schedule_enabled),
         schedule_time=cron_to_time(settings.batch_cron),
         scan_prefix="",
+        old_source_mode=default_old_mode,
+        old_scan_prefix=default_old_prefix,
         alerts_json=dict(DEFAULT_ALERTS),
+        file_retention_days=_default_retention_days(settings),
     )
     session.add(row)
     session.flush()
@@ -230,6 +271,27 @@ def update_settings(session: Session, settings: Settings, payload: dict) -> Work
         if len(prefix) > 300 or ".." in prefix:
             raise ApiError(400, "validation_error", "扫描前缀不合法")
         row.scan_prefix = prefix
+    if "oldSourceMode" in payload:
+        mode = str(payload.get("oldSourceMode") or "").strip().upper()
+        if mode not in OLD_SOURCE_MODES:
+            raise ApiError(400, "validation_error", "oldSourceMode 必须为 LOCAL_DIR 或 S3_PREFIX")
+        row.old_source_mode = mode
+    if "oldScanPrefix" in payload:
+        old_prefix = str(payload.get("oldScanPrefix") or "").strip()
+        if len(old_prefix) > 300 or ".." in old_prefix:
+            raise ApiError(400, "validation_error", "旧合同扫描前缀不合法")
+        row.old_scan_prefix = old_prefix
+    if "fileRetentionDays" in payload:
+        raw_days = payload.get("fileRetentionDays")
+        if isinstance(raw_days, bool):
+            raise ApiError(400, "validation_error", "本地保单原件保留天数须为 0–365 的整数")
+        try:
+            days = int(raw_days)
+        except (TypeError, ValueError) as exc:
+            raise ApiError(400, "validation_error", "本地保单原件保留天数须为 0–365 的整数") from exc
+        if days < 0 or days > 365:
+            raise ApiError(400, "validation_error", "本地保单原件保留天数须在 0–365 之间")
+        row.file_retention_days = days
     if "alerts" in payload:
         alerts_payload = payload.get("alerts")
         if not isinstance(alerts_payload, dict):

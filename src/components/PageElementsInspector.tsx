@@ -61,8 +61,8 @@ interface PageElementsInspectorProps {
   ocrError: string | null;
   aiAudit?: AiPageAuditState;
   onRecognizeSinglePage: (pageNumber: number) => void;
+  onVerifySinglePage: (pageNumber: number) => void;
   onOneClickVerify: () => void;
-  onRunAiPageAudit: (pageNumber: number) => void;
 }
 
 function RecognitionBadge({
@@ -76,7 +76,7 @@ function RecognitionBadge({
     return (
       <span className="wb-badge-brand inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold">
         <Sparkles className="w-3 h-3" />
-        AI 视觉全识别
+        图片页 · AI视觉已识别
       </span>
     );
   }
@@ -84,23 +84,23 @@ function RecognitionBadge({
     return (
       <span className="wb-badge-brand inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold">
         <ScanText className="w-3 h-3" />
-        本地 OCR 已识别
+        图片页 · 已OCR识别
       </span>
     );
   }
   if (mode === 'HYBRID') {
     return (
-      <span className="wb-badge-brand inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold">
-        <Layers className="w-3 h-3" />
-        矢量 + 视觉双增强
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-warning-soft text-warning border border-warning-line text-[10px] font-bold">
+        <Stamp className="w-3 h-3" />
+        印章页 · 已核验
       </span>
     );
   }
-  if (mode === 'HYBRID_PENDING') {
+  if (mode === 'SEAL_PAGE' || mode === 'HYBRID_PENDING') {
     return (
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-brand-50 text-brand-800 border border-brand-100 text-[10px] font-bold">
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-warning-soft text-warning border border-warning-line text-[10px] font-bold">
         <Stamp className="w-3 h-3" />
-        图文混合 · 含印章待核验
+        印章页
       </span>
     );
   }
@@ -108,7 +108,7 @@ function RecognitionBadge({
     return (
       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-warning-soft text-warning border border-warning-line text-[10px] font-bold">
         <ScanText className="w-3 h-3" />
-        纯图片页 · 待 OCR
+        图片页 · 自动OCR中
       </span>
     );
   }
@@ -142,10 +142,10 @@ function VisualTypeBadge({ item }: { item: PageVisualElement }) {
         <div className="flex items-center justify-between gap-1.5">
           <span className="font-bold text-ink-900 truncate">{item.label}</span>
           <span
-            className={`px-1.5 py-0.2 rounded text-[9px] font-mono shrink-0 ${
+            className={`px-1.5 py-0.2 rounded text-[11px] wb-num shrink-0 ${
               item.source === 'ocr'
                 ? 'bg-brand-100 text-brand-800'
-                : 'bg-surface-2 text-ink-500'
+                : 'bg-surface-2 text-ink-600'
             }`}
           >
             {item.source === 'ocr' ? 'AI OCR' : '矢量层'}
@@ -174,8 +174,8 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
   ocrError,
   aiAudit,
   onRecognizeSinglePage,
+  onVerifySinglePage,
   onOneClickVerify,
-  onRunAiPageAudit,
 }) => {
   const [activeGroup, setActiveGroup] = useState<
     'overview' | 'kv' | 'tables' | 'visuals' | 'fulltext'
@@ -190,7 +190,9 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
     (p) => p.elements?.needsVisionOcr
   ).length;
   const hybridPendingCount = allDocPages.filter(
-    (p) => p.elements?.recognitionMode === 'HYBRID_PENDING'
+    (p) =>
+      p.elements?.recognitionMode === 'SEAL_PAGE' ||
+      p.elements?.recognitionMode === 'HYBRID_PENDING'
   ).length;
   const totalUploadedPages = allDocPages.length;
   const recognizedPagesCount = totalUploadedPages - pendingPagesCount;
@@ -220,48 +222,129 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
     };
   };
 
+  const kvCount = kvLabels.length;
+  const tableCount = Math.max(
+    oldElements?.tables.length ?? 0,
+    newElements?.tables.length ?? 0
+  );
+  const visualCount = Math.max(
+    oldElements?.visualElements.length ?? 0,
+    newElements?.visualElements.length ?? 0
+  );
+  const identifiedElementsCount = kvCount + tableCount + visualCount;
+
+  const readabilityPct =
+    totalUploadedPages > 0
+      ? Math.round((recognizedPagesCount / totalUploadedPages) * 100)
+      : 0;
+  const ringRadius = 17;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringOffset = ringCircumference * (1 - readabilityPct / 100);
+
   return (
     <div className="space-y-4">
-      {/* Recognition Coverage & AI/Local OCR Control Bar */}
-      <div className="rounded-md bg-surface-2 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
-        <div className="space-y-3 min-w-0">
-          <div className="flex items-center gap-2.5 flex-wrap">
-            <Cpu className="w-4 h-4 text-brand-600 shrink-0" />
-            <h3 className="wb-title">
-              全合同文字可读率：{recognizedPagesCount} / {totalUploadedPages} 页可直接对比
-            </h3>
-            {pendingPagesCount === 0 ? (
-              <span className="wb-badge wb-badge-success">
-                100% 页面文本已识别
+      {/* Per-Page Diff & Elements Overview Control Bar */}
+      <div className="wb-glass-well p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5 min-w-0">
+          {totalUploadedPages > 0 && (
+            <div
+              className="relative size-11 shrink-0 grid place-items-center"
+              title={`全合同文字可读率 ${readabilityPct}%`}
+            >
+              <svg viewBox="0 0 44 44" className="size-11 -rotate-90" aria-hidden="true">
+                <circle
+                  cx="22"
+                  cy="22"
+                  r={ringRadius}
+                  fill="none"
+                  stroke="var(--color-surface-3)"
+                  strokeWidth="4"
+                />
+                <circle
+                  cx="22"
+                  cy="22"
+                  r={ringRadius}
+                  fill="none"
+                  stroke="var(--color-brand-600)"
+                  strokeWidth="4"
+                  strokeLinecap="round"
+                  strokeDasharray={ringCircumference}
+                  strokeDashoffset={ringOffset}
+                  className="wb-ring-draw"
+                  style={{ '--ring-circumference': ringCircumference } as React.CSSProperties}
+                />
+              </svg>
+              <span className="wb-num absolute text-[11px] font-semibold text-ink-900">
+                {readabilityPct}%
               </span>
-            ) : (
-              <span className="wb-badge wb-badge-brand">
-                {pendingPagesCount} 页纯图片待 OCR
-                {hybridPendingCount > 0
-                  ? ` · ${hybridPendingCount} 页含印章待核验`
-                  : ''}
+            </div>
+          )}
+          <div className="space-y-1.5 min-w-0">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <Cpu className="w-4 h-4 text-brand-600 shrink-0" />
+              <h3 className="wb-subtitle">本页差异与概览</h3>
+              <span className="wb-badge wb-num">
+                第 {currentPage} 页 · {comparison.sectionName}
+                {activeSingle?.pageCode ? ` [${activeSingle.pageCode}]` : ''}
               </span>
-            )}
+            </div>
+            <div className="flex items-center gap-3 flex-wrap wb-meta">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="text-ink-600">差异数</span>
+                <span
+                  className={
+                    comparison.diffCount > 0
+                      ? 'wb-badge wb-badge-danger wb-num'
+                      : 'wb-badge wb-badge-success wb-num'
+                  }
+                >
+                  {comparison.diffCount} 项
+                </span>
+              </span>
+              <span className="text-border-strong">|</span>
+              <span className="inline-flex items-center gap-1.5 text-ink-700">
+                <span className="text-ink-600">已识别元素</span>
+                <strong className="wb-num font-semibold text-ink-900">
+                  {identifiedElementsCount} 项
+                </strong>
+                <span className="text-ink-500 wb-num">
+                  （键值 {kvCount} · 表格 {tableCount} · 视觉/印章 {visualCount}）
+                </span>
+              </span>
+              {hybridPendingCount > 0 && (
+                <>
+                  <span className="text-border-strong">|</span>
+                  <span className="wb-badge wb-badge-warning wb-num">
+                    印章页 {hybridPendingCount} 页
+                  </span>
+                </>
+              )}
+            </div>
           </div>
-          <p className="wb-meta">
-            第 {currentPage} 页归属章节：
-            <strong className="text-ink-900 ml-1">
-              {comparison.sectionName}
-            </strong>
-            {activeSingle?.pageCode && (
-              <span className="ml-2 wb-data text-brand-700">
-                [{activeSingle.pageCode}]
-              </span>
-            )}
-            <span className="mx-2">·</span>
-            本页可比要素数：
-            <strong className="text-success ml-1 tabular-nums">
-              {comparison.comparableCount}
-            </strong>
-          </p>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            disabled={ocrInProgress.active || aiAudit?.loading || totalUploadedPages === 0}
+            onClick={() => onVerifySinglePage(currentPage)}
+            className="wb-btn-secondary"
+            title={
+              totalUploadedPages === 0
+                ? '请先上传合同 PDF'
+                : modelPlatformConfigured
+                  ? `对第 ${currentPage} 页执行识别与语义核对（${modelPlatformModel}）`
+                  : `对第 ${currentPage} 页执行识别与规则核对`
+            }
+          >
+            {aiAudit?.loading ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <ScanText className="w-3.5 h-3.5" />
+            )}
+            <span>本页核对</span>
+          </button>
+
           <button
             type="button"
             disabled={ocrInProgress.active || totalUploadedPages === 0}
@@ -271,8 +354,8 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
               totalUploadedPages === 0
                 ? '请先上传合同 PDF'
                 : modelPlatformConfigured
-                  ? '调用 AI 基座「一键核对」场景：逐页识别并语义核对'
-                  : '未配置基座：先全页识别，再逐页语义核对'
+                  ? '对全部合同页依次执行识别与语义核对'
+                  : '对全部合同页依次执行识别与核对'
             }
           >
             {ocrInProgress.active ? (
@@ -288,51 +371,9 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
             ) : (
               <>
                 <Sparkles className="w-3.5 h-3.5" />
-                <span>一键核对</span>
+                <span>全部页核对</span>
               </>
             )}
-          </button>
-
-          <button
-            type="button"
-            disabled={ocrInProgress.active}
-            onClick={() => onRecognizeSinglePage(currentPage)}
-            className="wb-btn-primary"
-            title={
-              modelPlatformConfigured
-                ? `调用 AI 基座「本页 AI 识别」场景（${modelPlatformModel}），页图本地渲染不上传 PDF`
-                : visionConfigured
-                  ? '调用已配置的视觉大模型识别本页'
-                  : '大模型未配置：本页将使用内置本地 OCR；配置 AI 基座后自动改走基座'
-            }
-          >
-            {ocrInProgress.active ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <ScanText className="w-3.5 h-3.5" />
-            )}
-            <span>本页 AI 识别</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={aiAudit?.loading || !dualMode}
-            onClick={() => onRunAiPageAudit(currentPage)}
-            className="wb-btn-primary"
-            title={
-              !dualMode
-                ? '需同时具备本页旧版与新版要素后才能语义核对'
-                : modelPlatformConfigured
-                  ? `调用 AI 基座「本页 AI 语义核对」场景（${modelPlatformModel}）`
-                  : '大模型未配置：本页将走本地规则预审；配置 AI 基座后自动改走基座语义核对'
-            }
-          >
-            {aiAudit?.loading ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Sparkles className="w-3.5 h-3.5" />
-            )}
-            <span>本页 AI 语义核对</span>
           </button>
         </div>
       </div>
@@ -340,7 +381,7 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
       {ocrError && (
         <div
           role="alert"
-          className="px-3.5 py-2 rounded-md bg-danger-soft border border-danger-line text-xs text-danger flex items-center gap-2"
+          className="px-3.5 py-2.5 rounded-lg bg-danger-soft border border-danger-line text-[13px] text-danger flex items-center gap-2"
         >
           <AlertTriangle className="w-4 h-4 text-danger shrink-0" />
           <span>{ocrError}</span>
@@ -349,38 +390,38 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
 
       {/* AI Semantic Audit Output Banner if executed */}
       {aiAudit?.result && aiAudit.result.pageNumber === currentPage && (
-        <div className="bg-brand-50 border border-brand-100 rounded-xl p-3.5 space-y-2 text-xs">
+        <div className="wb-glass-panel border-brand-200 p-4 space-y-2.5 text-[13px]">
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <div className="flex items-center gap-2 font-bold text-ink-900">
+            <div className="flex items-center gap-2 wb-card-title text-ink-900">
               <Sparkles className="w-4 h-4 text-brand-600" />
-              <span>AI 第 {currentPage} 页语义对比审查报告</span>
+              <span>AI 第 <span className="wb-num">{currentPage}</span> 页语义对比审查报告</span>
               {aiAudit.result.modelUsed && (
-                <span className="px-1.5 py-0.5 rounded bg-surface-0 border border-border-subtle font-mono text-[10px] text-brand-700">
+                <span className="wb-badge wb-badge-brand wb-data">
                   {aiAudit.result.providerUsed} / {aiAudit.result.modelUsed}
                 </span>
               )}
             </div>
             <span
-              className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold ${
+              className={`wb-badge wb-num font-semibold ${
                 aiAudit.result.verdict === 'CONSISTENT'
-                  ? 'bg-success-soft text-success'
+                  ? 'wb-badge-success'
                   : aiAudit.result.verdict === 'MINOR_DIFF'
-                  ? 'bg-warning-soft text-warning'
-                  : 'bg-danger-soft text-danger'
+                  ? 'wb-badge-warning'
+                  : 'wb-badge-danger'
               }`}
             >
               {aiAudit.result.verdict}
             </span>
           </div>
-          <p className="text-ink-800">{aiAudit.result.summary}</p>
+          <p className="wb-body text-[14px] text-ink-800">{aiAudit.result.summary}</p>
           {aiAudit.result.keyFindings?.length > 0 && (
-            <ul className="list-disc pl-5 text-ink-700 space-y-0.5">
+            <ul className="list-disc pl-5 text-ink-700 space-y-1">
               {aiAudit.result.keyFindings.map((f, i) => (
                 <li key={i}>{f}</li>
               ))}
             </ul>
           )}
-          <div className="text-[11px] text-brand-900 bg-surface-0 rounded-lg p-2 border border-brand-100">
+          <div className="text-[13px] text-brand-900 bg-surface-0/75 rounded-lg p-3 border border-brand-100">
             <strong>模板建议：</strong>
             {aiAudit.result.templateFixSuggestion}
           </div>
@@ -388,50 +429,34 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
       )}
 
       {/* Sub-navigation for element categories on the current page */}
-      <div className="bg-surface-0 border border-border-subtle rounded-xl shadow-sm overflow-hidden">
-        <div className="px-4 py-2.5 bg-brand-50 border-b border-border-subtle flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 flex-wrap text-xs">
+      <div className="wb-glass-card overflow-hidden">
+        <div className="px-4 py-2.5 bg-surface-0/70 border-b border-border-subtle flex flex-wrap items-center justify-between gap-2.5">
+          <div className="wb-seg">
             <button
               type="button"
               onClick={() => setActiveGroup('overview')}
-              className={`px-2.5 py-1 rounded font-medium transition-colors ${
-                activeGroup === 'overview'
-                  ? 'wb-chip-active font-bold'
-                  : 'text-ink-700 hover:bg-brand-50'
-              }`}
+              className={`wb-chip wb-num ${activeGroup === 'overview' ? 'wb-chip-active' : ''}`}
             >
               本页差异与概览 ({comparison.diffCount})
             </button>
             <button
               type="button"
               onClick={() => setActiveGroup('kv')}
-              className={`px-2.5 py-1 rounded font-medium transition-colors ${
-                activeGroup === 'kv'
-                  ? 'wb-chip-active font-bold'
-                  : 'text-ink-700 hover:bg-brand-50'
-              }`}
+              className={`wb-chip wb-num ${activeGroup === 'kv' ? 'wb-chip-active' : ''}`}
             >
               键值对要素 ({kvLabels.length})
             </button>
             <button
               type="button"
               onClick={() => setActiveGroup('tables')}
-              className={`px-2.5 py-1 rounded font-medium transition-colors ${
-                activeGroup === 'tables'
-                  ? 'wb-chip-active font-bold'
-                  : 'text-ink-700 hover:bg-brand-50'
-              }`}
+              className={`wb-chip wb-num ${activeGroup === 'tables' ? 'wb-chip-active' : ''}`}
             >
               表格数据 ({Math.max(oldElements?.tables.length ?? 0, newElements?.tables.length ?? 0)})
             </button>
             <button
               type="button"
               onClick={() => setActiveGroup('visuals')}
-              className={`px-2.5 py-1 rounded font-medium transition-colors ${
-                activeGroup === 'visuals'
-                  ? 'wb-chip-active font-bold'
-                  : 'text-ink-700 hover:bg-brand-50'
-              }`}
+              className={`wb-chip wb-num ${activeGroup === 'visuals' ? 'wb-chip-active' : ''}`}
             >
               印章/二维码/勾选框 (
               {Math.max(
@@ -443,19 +468,15 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
             <button
               type="button"
               onClick={() => setActiveGroup('fulltext')}
-              className={`px-2.5 py-1 rounded font-medium transition-colors ${
-                activeGroup === 'fulltext'
-                  ? 'wb-chip-active font-bold'
-                  : 'text-ink-700 hover:bg-brand-50'
-              }`}
+              className={`wb-chip ${activeGroup === 'fulltext' ? 'wb-chip-active' : ''}`}
             >
               完整识别文本与段落
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             {oldElements && (
-              <div className="flex items-center gap-1 text-[10px]">
+              <div className="flex items-center gap-1 text-[12px]">
                 <span className="text-ink-500">旧:</span>
                 <RecognitionBadge
                   mode={oldElements.recognitionMode}
@@ -464,7 +485,7 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
               </div>
             )}
             {newElements && (
-              <div className="flex items-center gap-1 text-[10px]">
+              <div className="flex items-center gap-1 text-[12px]">
                 <span className="text-ink-500">新:</span>
                 <RecognitionBadge
                   mode={newElements.recognitionMode}
@@ -477,51 +498,47 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
 
         {/* Group 1: Overview & Diffs */}
         {activeGroup === 'overview' && (
-          <div className="p-4 space-y-4">
+          <div className="p-4 sm:p-5 space-y-4">
             {/* Summary metric cards */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-              <div className="p-3 rounded-xl bg-surface-2 border border-border-subtle">
-                <div className="text-[11px] text-ink-500">本页结构化字段</div>
-                <div className="text-lg font-bold text-ink-900 font-mono mt-0.5">
-                  {kvLabels.length} 项
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
+              <div className="wb-glass-kpi">
+                <div className="wb-meta">本页结构化字段</div>
+                <div className="wb-kpi-value mt-1">
+                  {kvLabels.length} <span className="text-[14px] font-medium text-ink-600">项</span>
                 </div>
               </div>
-              <div className="p-3 rounded-xl bg-surface-2 border border-border-subtle">
-                <div className="text-[11px] text-ink-500">表格提取</div>
-                <div className="text-lg font-bold text-ink-900 font-mono mt-0.5">
+              <div className="wb-glass-kpi">
+                <div className="wb-meta">表格提取</div>
+                <div className="wb-kpi-value mt-1">
                   {Math.max(
                     oldElements?.tables.length ?? 0,
                     newElements?.tables.length ?? 0
                   )}{' '}
-                  张
+                  <span className="text-[14px] font-medium text-ink-600">张</span>
                 </div>
               </div>
-              <div className="p-3 rounded-xl bg-surface-2 border border-border-subtle">
-                <div className="text-[11px] text-ink-500">视觉/表单控件</div>
-                <div className="text-lg font-bold text-ink-900 font-mono mt-0.5">
+              <div className="wb-glass-kpi">
+                <div className="wb-meta">视觉/表单控件</div>
+                <div className="wb-kpi-value mt-1">
                   {Math.max(
                     oldElements?.visualElements.length ?? 0,
                     newElements?.visualElements.length ?? 0
                   )}{' '}
-                  个
+                  <span className="text-[14px] font-medium text-ink-600">个</span>
                 </div>
               </div>
               <div
-                className={`p-3 rounded-lg border ${
-                  comparison.diffCount > 0
-                    ? 'bg-danger-soft border-danger-line'
-                    : 'bg-success-soft border-success-line'
+                className={`wb-glass-kpi ${
+                  comparison.diffCount > 0 ? 'wb-glass-kpi-danger' : 'wb-glass-kpi-success'
                 }`}
               >
-                <div className="text-[11px] text-ink-500">本页要素差异</div>
+                <div className="wb-meta">本页要素差异</div>
                 <div
-                  className={`text-lg font-bold font-mono mt-0.5 ${
-                    comparison.diffCount > 0
-                      ? 'text-danger'
-                      : 'text-success'
+                  className={`wb-kpi-value mt-1 ${
+                    comparison.diffCount > 0 ? 'text-danger' : 'text-success'
                   }`}
                 >
-                  {comparison.diffCount} 项
+                  {comparison.diffCount} <span className="text-[14px] font-medium">项</span>
                 </div>
               </div>
             </div>
@@ -558,13 +575,14 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
               </div>
             )}
 
-            {/* Hybrid page prompt if vector text exists + critical seal/QR/signature images */}
-            {activeSingle?.recognitionMode === 'HYBRID_PENDING' && (
-              <div className="p-3 rounded-xl bg-brand-50 border border-brand-200 flex flex-wrap items-center justify-between gap-2 text-xs text-brand-900">
+            {/* Seal page prompt if vector text exists + critical seal/QR/signature images */}
+            {(activeSingle?.recognitionMode === 'SEAL_PAGE' ||
+              activeSingle?.recognitionMode === 'HYBRID_PENDING') && (
+              <div className="p-3 rounded-xl bg-warning-soft border border-warning-line flex flex-wrap items-center justify-between gap-2 text-xs text-ink-900">
                 <div className="flex items-center gap-2 flex-1 min-w-[240px]">
-                  <Stamp className="w-4 h-4 text-brand-700 shrink-0" />
+                  <Stamp className="w-4 h-4 text-warning shrink-0" />
                   <span>
-                    第 {currentPage} 页（{comparison.sectionName}）的矢量文字（{activeSingle.vectorCharCount} 字）已提取完成，同时检测到 {activeSingle.imageOpCount} 个电子印章 / 二维码 / 签名图像。可点击右侧按钮追加图像核验。
+                    第 {currentPage} 页（{comparison.sectionName}）为印章页：矢量文字（{activeSingle.vectorCharCount} 字）已提取完成，同时检测到 {activeSingle.imageOpCount} 个电子印章 / 二维码 / 签名图像。可点击右侧按钮追加图像核验。
                   </span>
                 </div>
                 <button
@@ -587,11 +605,11 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
 
             {/* OCR engine provenance banner if this page has been OCR'd */}
             {(activeSingle?.ocrNote || activeSingle?.providerUsed || activeSingle?.modelUsed) && (
-              <div className="p-2.5 rounded-xl bg-brand-50 border border-brand-100 text-xs text-brand-900 flex items-start gap-2">
+              <div className="wb-glass-well p-3 border-brand-100 text-[13px] text-brand-900 flex items-start gap-2">
                 <CheckCircle2 className="w-4 h-4 text-brand-600 shrink-0 mt-0.5" />
                 <div className="space-y-1 min-w-0">
                   {(activeSingle.providerUsed || activeSingle.modelUsed) && (
-                    <div className="font-mono text-[11px] font-bold text-brand-900">
+                    <div className="wb-data font-semibold text-brand-900">
                       实际识别引擎：
                       {[activeSingle.providerUsed, activeSingle.modelUsed]
                         .filter(Boolean)
@@ -605,31 +623,31 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
 
             {/* Diffs list */}
             {comparison.diffs.length > 0 ? (
-              <div className="border border-danger-line rounded-lg overflow-hidden">
-                <div className="px-3 py-2 bg-danger-soft border-b border-danger-line text-xs font-bold text-danger flex items-center gap-1.5">
+              <div className="wb-glass-card border-danger-line overflow-hidden">
+                <div className="px-3.5 py-2.5 bg-danger-soft/90 border-b border-danger-line text-[13px] font-semibold text-danger flex items-center gap-1.5">
                   <XCircle className="w-4 h-4 text-danger" />
-                  第 {currentPage} 页检出 {comparison.diffs.length} 项元素级差异
+                  第 <span className="wb-num">{currentPage}</span> 页检出 <span className="wb-num">{comparison.diffCount === comparison.diffs.length ? comparison.diffs.length : comparison.diffs.length}</span> 项元素级差异
                 </div>
-                <div className="divide-y divide-danger-soft text-xs">
+                <div className="divide-y divide-danger-soft text-[13px]">
                   {comparison.diffs.map((d) => (
-                    <div key={d.id} className="p-3 space-y-1 bg-white">
+                    <div key={d.id} className="p-3.5 space-y-1.5 bg-surface-0/75">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-bold text-ink-900">
+                        <span className="wb-card-title text-ink-900">
                           {d.elementLabel}
                         </span>
-                        <span className="px-1.5 py-0.5 rounded bg-surface-2 text-ink-700 border border-border-subtle font-mono text-[10px]">
+                        <span className="wb-badge wb-num">
                           {d.category}
                         </span>
                       </div>
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2 font-mono text-[11px]">
-                        <div className="p-2 rounded bg-success-soft border border-success-line text-success break-all">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2 wb-data">
+                        <div className="p-2.5 rounded-lg bg-surface-2/80 border border-border-subtle text-ink-900 break-all">
                           旧版: {d.oldValue}
                         </div>
-                        <div className="p-2 rounded bg-danger-soft border border-danger-line text-danger break-all">
+                        <div className="p-2.5 rounded-lg bg-danger-soft border border-danger-line text-danger break-all">
                           新版: {d.newValue}
                         </div>
                       </div>
-                      <div className="text-[11px] text-ink-500">{d.note}</div>
+                      <div className="wb-meta">{d.note}</div>
                     </div>
                   ))}
                 </div>
@@ -653,12 +671,12 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
             {kvLabels.length > 0 ? (
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
-                  <tr className="bg-brand-50 text-ink-900 text-[11px] border-b border-border-strong">
+                  <tr className="bg-surface-2 text-ink-900 text-[11px] border-b border-border-strong">
                     <th className="py-2 px-3 font-bold">要素名称 / 标签</th>
-                    <th className="py-2 px-3 font-bold text-success bg-success-soft">
+                    <th className="py-2 px-3 font-bold text-ink-900 bg-surface-2">
                       旧平台识别值
                     </th>
-                    <th className="py-2 px-3 font-bold text-danger bg-danger-soft">
+                    <th className="py-2 px-3 font-bold text-ink-900 bg-surface-2">
                       新平台识别值
                     </th>
                     <th className="py-2 px-3 w-24">状态</th>
@@ -668,9 +686,19 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
                   {kvLabels.map((label, idx) => {
                     const o = findKvVal(oldElements, label);
                     const n = findKvVal(newElements, label);
+                    const normKv = (v?: string) => {
+                      const s = (v || '(缺失)').replace(/\s+/g, '').replace(/[。，、；.,;]+$/, '');
+                      if (/交费方式|交费频率|缴费方式/.test(label)) {
+                        if (['一次交清', '趸交', '一次缴清', '一次性交清'].includes(s)) return '一次交清';
+                      }
+                      if (/保险期间|保障期间/.test(label)) {
+                        if (['终身', '被保险人终身', '保至终身', '至终身'].includes(s)) return '终身';
+                      }
+                      return s;
+                    };
                     const isDiff =
                       dualMode &&
-                      (o?.value || '(缺失)') !== (n?.value || '(缺失)');
+                      normKv(o?.value) !== normKv(n?.value);
 
                     return (
                       <tr
@@ -680,12 +708,12 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
                         <td className="py-2 px-3 font-medium text-ink-900">
                           {label}
                           {(o?.critical || n?.critical) && (
-                            <span className="ml-1.5 px-1 py-0.2 rounded bg-danger-soft text-danger text-[9px] font-bold">
+                            <span className="ml-1.5 px-1 py-0.2 rounded bg-surface-2 border border-border-subtle text-ink-700 text-[9px] font-bold">
                               关键
                             </span>
                           )}
                         </td>
-                        <td className="py-2 px-3 font-mono text-success break-all">
+                        <td className="py-2.5 px-3 wb-data text-ink-900 break-all">
                           {oldElements ? (
                             o?.value || (
                               <span className="text-ink-400 italic">(无)</span>
@@ -694,7 +722,11 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
                             <span className="text-ink-400">未上传旧PDF</span>
                           )}
                         </td>
-                        <td className="py-2 px-3 font-mono text-danger break-all">
+                        <td
+                          className={`py-2.5 px-3 wb-data break-all ${
+                            isDiff ? 'text-danger font-semibold' : 'text-ink-900'
+                          }`}
+                        >
                           {newElements ? (
                             n?.value || (
                               <span className="text-ink-400 italic">(无)</span>
@@ -754,31 +786,31 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
                     key={tIdx}
                     className="border border-border-subtle rounded-xl overflow-hidden shadow-sm"
                   >
-                    <div className="px-3 py-2 bg-surface-2 border-b border-border-subtle flex items-center justify-between text-xs font-bold text-ink-900">
+                    <div className="px-3.5 py-2.5 bg-surface-0/75 border-b border-border-subtle flex items-center justify-between text-[13px] font-semibold text-ink-900">
                       <span className="flex items-center gap-1.5">
                         <Table2 className="w-4 h-4 text-brand-600" />
                         {title}
                       </span>
-                      <span className="font-mono text-[11px] text-ink-500">
+                      <span className="wb-num text-[12px] text-ink-600">
                         共 {activeTable?.rows.length || 0} 行
                       </span>
                     </div>
                     <div className="overflow-x-auto max-h-96">
-                      <table className="w-full text-left text-xs border-collapse">
+                      <table className="wb-table w-full text-left text-[13px] border-collapse">
                         <thead>
-                          <tr className="bg-brand-50 text-ink-900 text-[11px] border-b border-border-strong">
-                            <th className="py-1.5 px-2.5 w-12">#</th>
+                          <tr>
+                            <th className="w-12">#</th>
                             {(activeTable?.headers || []).map((h, hi) => (
-                              <th key={hi} className="py-1.5 px-2.5">
+                              <th key={hi}>
                                 {h}
                               </th>
                             ))}
                             {dualMode && (
-                              <th className="py-1.5 px-2.5">新版对照行</th>
+                              <th>新版对照行</th>
                             )}
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-border-subtle font-mono">
+                        <tbody className="wb-num">
                           {(activeTable?.rows || []).map((row, rIdx) => {
                             const newRow = nt?.rows[rIdx];
                             const oldRow = ot?.rows[rIdx];
@@ -810,7 +842,7 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
                                     className={`py-1.5 px-2.5 ${
                                       rowDiff
                                         ? 'text-danger font-bold'
-                                        : 'text-success'
+                                        : 'text-ink-900'
                                     }`}
                                   >
                                     {newRow ? newRow.join(' | ') : '(缺失)'}
@@ -837,7 +869,7 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
         {activeGroup === 'visuals' && (
           <div className="p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-2">
-              <div className="text-xs font-bold text-success bg-success-soft px-2.5 py-1.5 rounded border border-success-line">
+              <div className="text-xs font-bold text-ink-900 bg-surface-2 px-2.5 py-1.5 rounded border border-border-subtle">
                 旧版 PDF 视觉与表单元素 ({oldElements?.visualElements.length ?? 0})
               </div>
               {oldElements?.visualElements.length ? (
@@ -856,7 +888,7 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
             </div>
 
             <div className="space-y-2">
-              <div className="text-xs font-bold text-danger bg-danger-soft px-2.5 py-1.5 rounded border border-danger-line">
+              <div className="text-xs font-bold text-ink-900 bg-surface-2 px-2.5 py-1.5 rounded border border-border-subtle">
                 新版 PDF 视觉与表单元素 ({newElements?.visualElements.length ?? 0})
               </div>
               {newElements?.visualElements.length ? (
@@ -878,20 +910,20 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
 
         {/* Group 5: Full Recognized Text */}
         {activeGroup === 'fulltext' && (
-          <div className="p-4 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+          <div className="p-4 grid grid-cols-1 md:grid-cols-2 gap-4 text-[13px]">
             <div className="space-y-1.5">
-              <div className="font-bold text-ink-900">
-                旧版第 {currentPage} 页完整识别文本
+              <div className="wb-card-title text-ink-900">
+                旧版第 <span className="wb-num">{currentPage}</span> 页完整识别文本
               </div>
-              <pre className="p-3 rounded-xl bg-surface-2 border border-border-subtle text-ink-900 font-mono text-[11px] whitespace-pre-wrap max-h-96 overflow-auto leading-relaxed">
+              <pre className="p-3.5 rounded-xl bg-surface-0/75 border border-border-subtle text-ink-900 font-sans text-[13px] whitespace-pre-wrap max-h-96 overflow-auto leading-[1.65]">
                 {oldElements?.fullText || '(未上传或暂无识别文本)'}
               </pre>
             </div>
             <div className="space-y-1.5">
-              <div className="font-bold text-ink-900">
-                新版第 {currentPage} 页完整识别文本
+              <div className="wb-card-title text-ink-900">
+                新版第 <span className="wb-num">{currentPage}</span> 页完整识别文本
               </div>
-              <pre className="p-3 rounded-xl bg-surface-2 border border-border-subtle text-ink-900 font-mono text-[11px] whitespace-pre-wrap max-h-96 overflow-auto leading-relaxed">
+              <pre className="p-3.5 rounded-xl bg-surface-0/75 border border-border-subtle text-ink-900 font-sans text-[13px] whitespace-pre-wrap max-h-96 overflow-auto leading-[1.65]">
                 {newElements?.fullText || '(未上传或暂无识别文本)'}
               </pre>
             </div>
