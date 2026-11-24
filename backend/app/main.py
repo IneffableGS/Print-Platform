@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import create_engine, event
@@ -15,6 +16,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.api.v1.router import router as v1_router
 from app.core.config import Settings
 from app.models.identity import SessionRow, UserRow  # noqa: F401 - register tables
+from app.models.batch import BatchJobItemRow, BatchJobRow  # noqa: F401 - register tables
+from app.models.workbench_settings import WorkbenchSettingsRow  # noqa: F401 - register tables
 from app.models.records import Base, VerificationRecordRow  # noqa: F401 - register tables
 from app.services.auth import ensure_bootstrap_admin
 from app.services.records import ApiError
@@ -97,7 +100,53 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             except Exception:
                 session.rollback()
                 logger.warning("bootstrap admin skipped")
+
+        def _scheduled_run() -> None:
+            from sqlalchemy.orm import sessionmaker
+
+            from app.services.batch_runner import run_batch
+            from app.services.s3_client import build_s3_storage
+
+            storage = getattr(_app.state, "s3_storage", None) or build_s3_storage(resolved)
+            factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+            if not storage.configured():
+                logger.warning("scheduled batch skipped: S3 not configured")
+                try:
+                    from app.services.alert_notify import notify_schedule_trigger_failed
+
+                    with factory() as session:
+                        notify_schedule_trigger_failed(
+                            session, resolved, "青云 S3 未配置，定时批量未能启动"
+                        )
+                except Exception:
+                    logger.warning("schedule failure alert skipped", exc_info=True)
+                return
+            with factory() as session:
+                job = run_batch(
+                    session,
+                    storage,
+                    resolved,
+                    trigger="SCHEDULE",
+                    prefix=None,
+                    session_factory=factory,
+                )
+                _app.state.last_job_id = job.id
+
+        try:
+            from app.services.batch_scheduler import start_scheduler
+
+            start_scheduler(_app, resolved, _scheduled_run)
+        except Exception:
+            logger.warning("batch scheduler not started", exc_info=True)
+
         yield
+
+        try:
+            from app.services.batch_scheduler import stop_scheduler
+
+            stop_scheduler(_app)
+        except Exception:
+            pass
         engine.dispose()
 
     app = FastAPI(
@@ -109,6 +158,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = resolved
     app.state.engine = engine
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[
+            "http://127.0.0.1:3000",
+            "http://localhost:3000",
+        ],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
     app.include_router(v1_router, prefix="/api/v1")
 
     @app.exception_handler(ApiError)

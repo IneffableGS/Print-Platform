@@ -20,6 +20,7 @@ import {
   Edit3,
   Cpu,
   AlertTriangle,
+  X,
 } from 'lucide-react';
 
 interface VerificationRecordsPanelProps {
@@ -45,6 +46,8 @@ interface VerificationRecordsPanelProps {
     visionModelsUsed: string[];
   };
   visionProviders: DomesticVisionProviderInfo[];
+  selectedExportIds: string[];
+  onChangeSelectedExportIds: (ids: string[]) => void;
   onCreateRecord: (input: {
     verdict: VerificationVerdict;
     reviewer: string;
@@ -93,26 +96,33 @@ function getModeLabel(mode: VerificationMode): {
 function getVerdictBadge(verdict: VerificationVerdict) {
   if (verdict === 'PASS') {
     return (
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-success-soft text-success border border-success-line text-[11px] font-bold">
-        <CheckCircle2 className="w-3 h-3" />
-        校验通过 (PASS)
+      <span className="wb-badge wb-badge-success">
+        <CheckCircle2 className="w-3.5 h-3.5" />
+        校验通过
       </span>
     );
   }
   if (verdict === 'FAIL') {
     return (
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-danger-soft text-danger border border-danger-line text-[11px] font-bold">
-        <XCircle className="w-3 h-3" />
-        存在差异 (FAIL)
+      <span className="wb-badge wb-badge-danger">
+        <XCircle className="w-3.5 h-3.5" />
+        存在差异
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-warning-soft text-warning border border-warning-line text-[11px] font-bold">
-      <Clock className="w-3 h-3" />
-      待复测 (PENDING)
+    <span className="wb-badge wb-badge-warning">
+      <Clock className="w-3.5 h-3.5" />
+      待复测
     </span>
   );
+}
+
+function getSourceBadge(source?: string) {
+  if (source === 'BATCH_S3') {
+    return <span className="wb-badge">批量S3</span>;
+  }
+  return <span className="wb-badge">手工</span>;
 }
 
 function renderStatusLabel(status: ThreeWayStatus): {
@@ -152,6 +162,8 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
   onToggleSaveForm,
   currentSnapshotPreview,
   visionProviders,
+  selectedExportIds,
+  onChangeSelectedExportIds,
   onCreateRecord,
   onUpdateRecord,
   onDeleteRecord,
@@ -203,11 +215,16 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
 
   const selectedRecord = useMemo(
     () =>
-      filteredRecords.find((r) => r.id === selectedId) ||
-      filteredRecords[0] ||
-      null,
+      selectedId
+        ? filteredRecords.find((r) => r.id === selectedId) || null
+        : null,
     [filteredRecords, selectedId]
   );
+
+  const closeDetail = () => {
+    setSelectedId(null);
+    setEditingId(null);
+  };
 
   const counts = useMemo(() => {
     return {
@@ -266,7 +283,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
       `# 电子保单对比验证归档记录 (${rec.id})`,
       '',
       `- **验证时间**: ${new Date(rec.createdAt).toLocaleString('zh-CN')}`,
-      `- **保单号**: ${rec.policyNo} | **印刷号**: ${rec.prtNo || '-'}`,
+      `- **保单合同号**: ${rec.policyNo} | **印刷号**: ${rec.prtNo || '-'}`,
       `- **险种名称**: ${rec.productName || '-'} | **投保人**: ${rec.applicantName || '-'}`,
       `- **比对模式**: ${modeInfo.label}`,
       `- **最终结论**: ${rec.verdict} | **审核人**: ${rec.reviewer}`,
@@ -301,16 +318,15 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
 
   return (
     <div className="space-y-4">
-      {/* Header & KPI Cards */}
-      <div className="wb-card rounded-xl p-4 space-y-4">
+      <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-bold text-ink-900 flex items-center gap-2">
-              <BookmarkCheck className="w-5 h-5 text-brand-600" />
+            <h2 className="wb-title flex items-center gap-2">
+              <BookmarkCheck className="w-4 h-4 text-brand-600" />
               <span>偏差清单 · 已验证保单合同</span>
             </h2>
-            <p className="text-xs text-ink-500 mt-0.5">
-              列出所有已保存的对比验证记录。选择一个保单合同号后，右侧展示该次验证的字段核对明细与差异摘要；支持更新结论与删除记录。
+            <p className="wb-meta mt-3">
+              每份记录一行；勾选保单合同号后可批量导出；点击行打开详情。
             </p>
           </div>
 
@@ -361,7 +377,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
               <span>归档当前合同对比快照</span>
             </div>
             <span
-              className={`px-2 py-0.5 rounded border text-[11px] font-bold ${
+              className={`px-2 py-0.5 rounded border text-[12px] font-bold ${
                 getModeLabel(currentSnapshotPreview.mode).className
               }`}
             >
@@ -371,7 +387,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 bg-surface-0 p-3 rounded-xl border border-border-subtle">
             <div>
-              <span className="text-ink-400 block text-[11px]">保单号 / 投保人</span>
+              <span className="text-ink-400 block text-[12px]">保单合同号 / 投保人</span>
               <span className="font-mono font-bold text-ink-900">
                 {currentSnapshotPreview.policyNo}
               </span>{' '}
@@ -380,7 +396,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
               </span>
             </div>
             <div>
-              <span className="text-ink-400 block text-[11px]">输入样本覆盖情况</span>
+              <span className="text-ink-400 block text-[12px]">输入样本覆盖情况</span>
               <span className="text-ink-800">
                 XML: {currentSnapshotPreview.xmlFileName} | 旧PDF:{' '}
                 {currentSnapshotPreview.oldPdfFileName
@@ -393,7 +409,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
               </span>
             </div>
             <div>
-              <span className="text-ink-400 block text-[11px]">核心字段核对统计</span>
+              <span className="text-ink-400 block text-[12px]">核心字段核对统计</span>
               <span className="font-mono">
                 共 {currentSnapshotPreview.stats.totalChecks} 项 · 一致{' '}
                 <strong className="text-success">
@@ -444,7 +460,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
               <label className="block font-bold text-ink-700 mb-1">
                 国产视觉模型参与情况
               </label>
-              <div className="px-2.5 py-1.5 rounded-lg border border-border-subtle bg-surface-0 text-ink-700 truncate font-mono text-[11px]">
+              <div className="px-2.5 py-1.5 rounded-lg border border-border-subtle bg-surface-0 text-ink-700 truncate font-mono text-[12px]">
                 {currentSnapshotPreview.visionModelsUsed.length > 0
                   ? currentSnapshotPreview.visionModelsUsed.join(', ')
                   : `矢量解析 (${armedVisionCount} 级国产视觉模型待命)`}
@@ -499,35 +515,30 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
         </div>
       )}
 
-      {/* Filter Bar */}
-      <div className="bg-surface-0 rounded-xl border border-border-subtle p-3 flex flex-wrap items-center justify-between gap-3 text-xs shadow-sm">
-        <div className="relative flex-1 min-w-[220px]">
-          <Search className="w-4 h-4 text-ink-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="relative flex-1 min-w-[200px]">
+          <Search className="w-4 h-4 text-ink-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="按记录编号、保单号、文件名、审核人或备注检索..."
-            className="wb-input w-full pl-8 pr-3 py-1.5"
+            placeholder="按保单合同号、文件名、审核人或备注检索..."
+            className="wb-input w-full pl-9 pr-3"
           />
         </div>
 
-        <div className="flex items-center gap-1.5 flex-wrap">
+        <div className="wb-seg">
           {[
-            { id: 'ALL', label: '全部记录' },
-            { id: 'PASS', label: '校验通过' },
-            { id: 'FAIL', label: '存在差异' },
+            { id: 'ALL', label: '全部' },
+            { id: 'PASS', label: '通过' },
+            { id: 'FAIL', label: '差异' },
             { id: 'PENDING_RETEST', label: '待复测' },
           ].map((opt) => (
             <button
               key={opt.id}
               type="button"
               onClick={() => setVerdictFilter(opt.id)}
-              className={`px-2.5 py-1 rounded font-medium transition-colors ${
-                verdictFilter === opt.id
-                  ? 'wb-chip-active font-bold'
-                  : 'wb-chip'
-              }`}
+              className={verdictFilter === opt.id ? 'wb-chip wb-chip-active' : 'wb-chip'}
             >
               {opt.label}
             </button>
@@ -542,317 +553,324 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
           <span>正在从后端持久化台账加载验证记录...</span>
         </div>
       ) : filteredRecords.length === 0 ? (
-        <div className="bg-surface-0 rounded-xl border border-dashed border-brand-200 p-10 text-center space-y-2">
-          <BookmarkCheck className="w-9 h-9 text-brand-300 mx-auto" />
-          <div className="text-sm font-bold text-ink-900">
+        <div className="rounded-md bg-surface-2 p-8 text-center space-y-2">
+          <BookmarkCheck className="w-8 h-8 text-brand-400 mx-auto" />
+          <div className="text-[15px] font-medium text-ink-900">
             暂无符合条件的对比验证记录
           </div>
-          <p className="text-xs text-ink-500">
-            点击右上角「保存当前对比为验证记录」，即可将当前 XML × 旧平台PDF × 新平台PDF 的核对快照、字段差异和审核结论保存到后端台账。
+          <p className="text-[13px] font-medium text-ink-600">
+            点击「保存当前对比为验证记录」，将核对快照写入台账。
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          {/* Left: Records Table List */}
-          <div className="lg:col-span-5 bg-surface-0 rounded-xl border border-border-subtle shadow-sm overflow-hidden">
-            <div className="px-3.5 py-2.5 bg-brand-50 border-b border-border-subtle text-xs font-bold flex items-center justify-between text-ink-900">
-              <span>保单合同号 ({filteredRecords.length})</span>
-              <span className="text-[11px] font-normal text-ink-500">
-                选择保单号查看详细清单
-              </span>
-            </div>
-            <div className="divide-y divide-border-subtle max-h-[600px] overflow-y-auto">
-              {filteredRecords.map((rec) => {
-                const isSelected = selectedRecord?.id === rec.id;
-                const modeBadge = getModeLabel(rec.mode);
-                return (
-                  <div
-                    key={rec.id}
-                    onClick={() => setSelectedId(rec.id)}
-                    className={`p-3 cursor-pointer transition-colors space-y-1.5 ${
-                      isSelected
-                        ? 'bg-brand-50 border-l-4 border-l-brand-600'
-                        : 'hover:bg-surface-2'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="font-mono font-bold text-ink-900 truncate">
-                        {rec.policyNo}
-                      </span>
-                      {getVerdictBadge(rec.verdict)}
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="font-mono text-[11px] text-ink-500 truncate">
-                        {rec.id}
-                      </span>
-                      <span
-                        className={`px-1.5 py-0.5 rounded border text-[10px] font-bold shrink-0 ${modeBadge.className}`}
-                      >
-                        {modeBadge.label}
-                      </span>
-                    </div>
-
-                    <div className="text-[11px] text-ink-500 truncate">
-                      {rec.productName || '保单合同'} · 投保人:{' '}
-                      {rec.applicantName || '-'}
-                    </div>
-
-                    <div className="flex items-center justify-between text-[11px] text-ink-500 pt-1">
-                      <span className="font-mono">
-                        一致{' '}
-                        <strong className="text-success">
-                          {rec.stats.matchedCount}
-                        </strong>{' '}
-                        / 差异{' '}
-                        <strong className="text-danger">
-                          {rec.stats.diffCount}
-                        </strong>
-                      </span>
-                      <span>
-                        {rec.reviewer} ·{' '}
-                        {new Date(rec.createdAt).toLocaleString('zh-CN', {
-                          month: '2-digit',
-                          day: '2-digit',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
+        <div className="rounded-md bg-surface-2 p-1 overflow-hidden">
+          <div className="px-3 py-2 wb-meta flex items-center justify-between gap-2 text-ink-900">
+            <span>保单合同号 ({filteredRecords.length})</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                className="wb-btn-ghost h-8 px-2 text-[13px]"
+                onClick={() =>
+                  onChangeSelectedExportIds(filteredRecords.map((r) => r.id))
+                }
+              >
+                全选
+              </button>
+              <button
+                type="button"
+                className="wb-btn-ghost h-8 px-2 text-[13px]"
+                onClick={() => onChangeSelectedExportIds([])}
+              >
+                清空
+              </button>
+              <span>已选 {selectedExportIds.length} · 点行开详情</span>
             </div>
           </div>
-
-          {/* Right: Selected Record Detail */}
-          {selectedRecord && (
-            <div className="lg:col-span-7 bg-surface-0 rounded-xl border border-border-subtle shadow-sm overflow-hidden flex flex-col">
-              <div className="px-4 py-3 bg-brand-50 border-b border-border-subtle flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-mono text-sm font-bold text-ink-900">
-                      {selectedRecord.id}
+          <div className="dir-list max-h-[480px] overflow-y-auto">
+            {filteredRecords.map((rec) => {
+              const checked = selectedExportIds.includes(rec.id);
+              return (
+                <div
+                  key={rec.id}
+                  className="dir-list-row w-full items-center gap-3"
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    aria-label={`选择保单合同号 ${rec.policyNo}`}
+                    className="h-4 w-4 shrink-0 accent-[var(--color-brand-600)]"
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        onChangeSelectedExportIds([
+                          ...selectedExportIds,
+                          rec.id,
+                        ]);
+                      } else {
+                        onChangeSelectedExportIds(
+                          selectedExportIds.filter((id) => id !== rec.id)
+                        );
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setSelectedId(rec.id)}
+                    className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                  >
+                    <span className="dir-list-title wb-data truncate min-w-0 flex-1">
+                      {rec.policyNo}
                     </span>
-                    {getVerdictBadge(selectedRecord.verdict)}
-                    <span
-                      className={`px-2 py-0.5 rounded border text-[10px] font-bold ${
-                        getModeLabel(selectedRecord.mode).className
-                      }`}
-                    >
-                      {getModeLabel(selectedRecord.mode).label}
+                    {getSourceBadge(rec.source)}
+                    {getVerdictBadge(rec.verdict)}
+                    <span className="wb-data shrink-0 text-ink-600">
+                      一致{' '}
+                      <strong className="text-success">
+                        {rec.stats.matchedCount}
+                      </strong>
+                      {' · '}
+                      差异{' '}
+                      <strong className="text-danger">
+                        {rec.stats.diffCount}
+                      </strong>
                     </span>
-                  </div>
-                  <div className="text-[11px] text-ink-500 mt-0.5 font-mono">
-                    创建: {new Date(selectedRecord.createdAt).toLocaleString('zh-CN')} · 更新:{' '}
-                    {new Date(selectedRecord.updatedAt).toLocaleString('zh-CN')}
-                  </div>
+                    <span className="wb-meta shrink-0 hidden sm:inline">
+                      {new Date(rec.createdAt).toLocaleString('zh-CN', {
+                        month: '2-digit',
+                        day: '2-digit',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                  </button>
                 </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
-                <div className="flex items-center gap-1.5 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => exportRecordMarkdown(selectedRecord)}
-                    className="wb-btn-secondary inline-flex items-center gap-1 px-2.5 py-1 font-medium"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>导出记录</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => startEditing(selectedRecord)}
-                    className="wb-btn-secondary inline-flex items-center gap-1 px-2.5 py-1 font-medium"
-                  >
-                    <Edit3 className="w-3.5 h-3.5" />
-                    <span>更新结论</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={deletingId === selectedRecord.id}
-                    onClick={() => handleDelete(selectedRecord.id)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-danger-line bg-white hover:bg-danger-soft text-danger font-medium"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>删除</span>
-                  </button>
+      {selectedRecord && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="验证记录详情"
+          onClick={closeDetail}
+        >
+          <div
+            className="bg-surface-0 text-ink-800 rounded-xl shadow-lg w-full max-w-4xl max-h-[85vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-border-strong flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="wb-data text-[15px] text-ink-900">
+                    {selectedRecord.policyNo}
+                  </span>
+                  <span className="wb-meta truncate">{selectedRecord.id}</span>
+                  {getSourceBadge(selectedRecord.source)}
+                  {getVerdictBadge(selectedRecord.verdict)}
+                  <span className="wb-badge wb-badge-brand">
+                    {getModeLabel(selectedRecord.mode).label}
+                  </span>
                 </div>
+                <p className="wb-meta mt-1">
+                  创建: {new Date(selectedRecord.createdAt).toLocaleString('zh-CN')} ·
+                  更新: {new Date(selectedRecord.updatedAt).toLocaleString('zh-CN')}
+                </p>
               </div>
 
-              <div className="p-4 space-y-4 text-xs">
-                {/* Inline edit form */}
-                {editingId === selectedRecord.id && (
-                  <div className="p-3 rounded-xl bg-brand-50 border border-brand-200 space-y-2.5">
-                    <div className="font-bold text-ink-900">
-                      编辑审核结论与备注
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <select
-                        value={editVerdict}
-                        onChange={(e) =>
-                          setEditVerdict(e.target.value as VerificationVerdict)
-                        }
-                        className="wb-input px-2 py-1.5"
-                      >
-                        <option value="PASS">PASS (校验通过)</option>
-                        <option value="FAIL">FAIL (存在差异)</option>
-                        <option value="PENDING_RETEST">
-                          PENDING_RETEST (待复测)
-                        </option>
-                      </select>
-                      <input
-                        type="text"
-                        value={editReviewer}
-                        onChange={(e) => setEditReviewer(e.target.value)}
-                        placeholder="审核人"
-                        className="wb-input px-2 py-1.5"
-                      />
-                    </div>
-                    <textarea
-                      rows={2}
-                      value={editNotes}
-                      onChange={(e) => setEditNotes(e.target.value)}
-                      className="wb-input w-full px-2 py-1.5"
-                      placeholder="审核备注..."
-                    />
-                    <div className="flex justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setEditingId(null)}
-                        className="wb-btn-secondary px-3 py-1"
-                      >
-                        取消
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleSaveEdit(selectedRecord.id)}
-                        className="wb-btn-primary px-3 py-1 font-bold"
-                      >
-                        保存更新
-                      </button>
-                    </div>
-                  </div>
-                )}
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => exportRecordMarkdown(selectedRecord)}
+                  className="wb-btn-secondary"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>导出记录</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => startEditing(selectedRecord)}
+                  className="wb-btn-secondary"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  <span>更新结论</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingId === selectedRecord.id}
+                  onClick={() => handleDelete(selectedRecord.id)}
+                  className="wb-btn-danger"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>删除</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={closeDetail}
+                  className="wb-btn-ghost"
+                  aria-label="关闭详情"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
 
-                {/* Record metadata */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-surface-2 p-3 rounded-xl border border-border-subtle">
-                  <div>
-                    <span className="text-ink-400">XML 数据源: </span>
-                    <span className="font-mono text-ink-800 break-all">
-                      {selectedRecord.xmlFileName}
-                    </span>
+            <div className="p-4 space-y-4 overflow-y-auto">
+              {editingId === selectedRecord.id && (
+                <div className="p-3 rounded-md bg-brand-50 space-y-2.5">
+                  <div className="wb-title text-[16px]">编辑审核结论与备注</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <select
+                      value={editVerdict}
+                      onChange={(e) =>
+                        setEditVerdict(e.target.value as VerificationVerdict)
+                      }
+                      className="wb-input"
+                    >
+                      <option value="PASS">PASS (校验通过)</option>
+                      <option value="FAIL">FAIL (存在差异)</option>
+                      <option value="PENDING_RETEST">
+                        PENDING_RETEST (待复测)
+                      </option>
+                    </select>
+                    <input
+                      type="text"
+                      value={editReviewer}
+                      onChange={(e) => setEditReviewer(e.target.value)}
+                      placeholder="审核人"
+                      className="wb-input"
+                    />
                   </div>
-                  <div>
-                    <span className="text-ink-400">审核人员: </span>
-                    <span className="font-medium text-ink-900">
-                      {selectedRecord.reviewer}
-                    </span>
+                  <textarea
+                    rows={2}
+                    value={editNotes}
+                    onChange={(e) => setEditNotes(e.target.value)}
+                    className="wb-input w-full"
+                    placeholder="审核备注..."
+                  />
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingId(null)}
+                      className="wb-btn-secondary"
+                    >
+                      取消
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSaveEdit(selectedRecord.id)}
+                      className="wb-btn-primary"
+                    >
+                      保存更新
+                    </button>
                   </div>
-                  <div>
-                    <span className="text-ink-400">旧平台 PDF: </span>
-                    <span className="font-mono text-success break-all">
-                      {selectedRecord.oldPdfFileName
-                        ? `${selectedRecord.oldPdfFileName} (${selectedRecord.oldPdfPageCount}P)`
-                        : '未上传'}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-ink-400">新平台 PDF: </span>
-                    <span className="font-mono text-danger break-all">
-                      {selectedRecord.newPdfFileName
-                        ? `${selectedRecord.newPdfFileName} (${selectedRecord.newPdfPageCount}P)`
-                        : '未上传'}
-                    </span>
-                  </div>
-                  <div className="sm:col-span-2 flex items-center gap-1.5 flex-wrap">
-                    <Cpu className="w-3.5 h-3.5 text-brand-600" />
-                    <span className="text-ink-400">国产视觉大模型记录:</span>
-                    {selectedRecord.visionModelsUsed.length > 0 ? (
-                      selectedRecord.visionModelsUsed.map((m) => (
-                        <span
-                          key={m}
-                          className="wb-badge-brand px-1.5 py-0.5 font-mono text-[10px] font-bold"
-                        >
-                          {m}
-                        </span>
-                      ))
-                    ) : (
-                      <span className="text-ink-500">
-                        仅PDF矢量层全量解析（未触发图片OCR）
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-md bg-surface-2 p-3 wb-meta">
+                <div>
+                  <span className="text-ink-600">XML 数据源: </span>
+                  <span className="wb-data text-ink-800 break-all">
+                    {selectedRecord.xmlFileName}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-ink-600">审核人员: </span>
+                  <span className="text-ink-900">{selectedRecord.reviewer}</span>
+                </div>
+                <div>
+                  <span className="text-ink-600">旧平台 PDF: </span>
+                  <span className="wb-data text-success break-all">
+                    {selectedRecord.oldPdfFileName
+                      ? `${selectedRecord.oldPdfFileName} (${selectedRecord.oldPdfPageCount}P)`
+                      : '未上传'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-ink-600">新平台 PDF: </span>
+                  <span className="wb-data text-danger break-all">
+                    {selectedRecord.newPdfFileName
+                      ? `${selectedRecord.newPdfFileName} (${selectedRecord.newPdfPageCount}P)`
+                      : '未上传'}
+                  </span>
+                </div>
+                <div className="sm:col-span-2 flex items-center gap-1.5 flex-wrap">
+                  <Cpu className="w-3.5 h-3.5 text-brand-600" />
+                  <span className="text-ink-600">国产视觉大模型记录:</span>
+                  {selectedRecord.visionModelsUsed.length > 0 ? (
+                    selectedRecord.visionModelsUsed.map((m) => (
+                      <span key={m} className="wb-badge wb-badge-brand wb-data">
+                        {m}
                       </span>
-                    )}
-                  </div>
-                  {selectedRecord.notes && (
-                    <div className="sm:col-span-2 bg-surface-0 p-2 rounded-lg border border-border-subtle text-ink-700">
-                      <strong className="text-ink-900">备注说明：</strong>
-                      {selectedRecord.notes}
-                    </div>
+                    ))
+                  ) : (
+                    <span>仅PDF矢量层全量解析（未触发图片OCR）</span>
                   )}
                 </div>
+                {selectedRecord.notes && (
+                  <div className="sm:col-span-2 rounded-md bg-surface-0 p-2 text-ink-700">
+                    <strong className="text-ink-900">备注说明：</strong>
+                    {selectedRecord.notes}
+                  </div>
+                )}
+              </div>
 
-                {/* Snapshot table */}
-                <div className="border border-border-subtle rounded-xl overflow-hidden shadow-sm">
-                  <div className="px-3 py-2 bg-brand-50 border-b border-border-subtle text-ink-900 font-bold flex items-center justify-between">
-                    <span>核对快照字段明细 ({selectedRecord.checksSnapshot.length}项)</span>
-                    <span className="font-mono text-[11px] text-ink-500">
-                      页覆盖: {selectedRecord.stats.recognizedPages} /{' '}
-                      {selectedRecord.stats.totalPages} 页
-                    </span>
-                  </div>
-                  <div className="overflow-x-auto max-h-80">
-                    <table className="w-full text-left text-[11px] border-collapse">
-                      <thead className="bg-surface-2 text-ink-900 sticky top-0">
-                        <tr>
-                          <th className="py-1.5 px-2.5 border-b border-border-subtle">
-                            字段
-                          </th>
-                          <th className="py-1.5 px-2.5 border-b border-border-subtle">
-                            XML 真实值
-                          </th>
-                          <th className="py-1.5 px-2.5 border-b border-border-subtle">
-                            旧 PDF
-                          </th>
-                          <th className="py-1.5 px-2.5 border-b border-border-subtle">
-                            新 PDF
-                          </th>
-                          <th className="py-1.5 px-2.5 border-b border-border-subtle">
-                            状态
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-border-subtle font-mono">
-                        {selectedRecord.checksSnapshot.map((chk) => {
-                          const badge = renderStatusLabel(chk.status);
-                          return (
-                            <tr key={chk.fieldKey} className="hover:bg-surface-2">
-                              <td className="py-1.5 px-2.5 font-sans font-bold text-ink-900">
-                                {chk.fieldLabel}
-                              </td>
-                              <td className="py-1.5 px-2.5 text-ink-700 break-all max-w-[140px]">
-                                {chk.xmlValue || '-'}
-                              </td>
-                              <td className="py-1.5 px-2.5 text-success break-all max-w-[140px]">
-                                {chk.oldPdfValue || '-'}
-                              </td>
-                              <td className="py-1.5 px-2.5 text-danger break-all max-w-[140px]">
-                                {chk.newPdfValue || '-'}
-                              </td>
-                              <td className="py-1.5 px-2.5 font-sans">
-                                <span
-                                  className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-bold ${badge.cls}`}
-                                >
-                                  {badge.text}
-                                </span>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
+              <div className="rounded-md overflow-hidden bg-surface-2">
+                <div className="px-3 py-2 flex items-center justify-between gap-2">
+                  <span className="wb-title text-[16px]">
+                    核对快照字段明细 ({selectedRecord.checksSnapshot.length}项)
+                  </span>
+                  <span className="wb-data text-ink-600">
+                    页覆盖: {selectedRecord.stats.recognizedPages} /{' '}
+                    {selectedRecord.stats.totalPages} 页
+                  </span>
+                </div>
+                <div className="overflow-x-auto max-h-80 bg-surface-0">
+                  <table className="wb-table w-full text-left">
+                    <thead>
+                      <tr>
+                        <th>字段</th>
+                        <th>XML 真实值</th>
+                        <th>旧 PDF</th>
+                        <th>新 PDF</th>
+                        <th>状态</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {selectedRecord.checksSnapshot.map((chk) => {
+                        const badge = renderStatusLabel(chk.status);
+                        return (
+                          <tr key={chk.fieldKey}>
+                            <td className="font-medium text-ink-900">
+                              {chk.fieldLabel}
+                            </td>
+                            <td className="wb-data break-all max-w-[140px]">
+                              {chk.xmlValue || '-'}
+                            </td>
+                            <td className="wb-data text-success break-all max-w-[140px]">
+                              {chk.oldPdfValue || '-'}
+                            </td>
+                            <td className="wb-data text-danger break-all max-w-[140px]">
+                              {chk.newPdfValue || '-'}
+                            </td>
+                            <td>
+                              <span
+                                className={`inline-block rounded px-1.5 py-0.5 text-[13px] font-medium ${badge.cls}`}
+                              >
+                                {badge.text}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 </div>
               </div>
             </div>
-          )}
+          </div>
         </div>
       )}
     </div>

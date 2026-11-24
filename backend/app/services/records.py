@@ -9,6 +9,7 @@ from app.models.records import VerificationRecordRow
 
 VERDICTS = ("PASS", "FAIL", "PENDING_RETEST")
 MODES = ("THREE_WAY_REAL", "OLD_PDF_ONLY", "NEW_PDF_ONLY", "DEMO_BASELINE")
+SOURCES = ("MANUAL", "BATCH_S3")
 STATUSES = (
     "MATCH",
     "OLD_MATCH_XML_ONLY",
@@ -120,6 +121,13 @@ def normalize_create(payload: object) -> dict:
     if errors:
         raise ApiError(400, "validation_error", f"请求参数不合法：{'；'.join(errors)}", errors)
     reviewer = _clip(payload.get("reviewer"), SHORT).strip() or "质检工程师"
+    source = payload.get("source", "MANUAL")
+    if source not in SOURCES:
+        errors.append(f"source 必须为 {' / '.join(SOURCES)} 之一")
+        raise ApiError(400, "validation_error", f"请求参数不合法：{'；'.join(errors)}", errors)
+    batch_item_id = payload.get("batchItemId")
+    if batch_item_id is not None and not isinstance(batch_item_id, str):
+        raise ApiError(400, "validation_error", "请求参数不合法", ["batchItemId 必须为字符串"])
     return {
         "policy_no": policy_no,
         "prt_no": _clip(payload.get("prtNo"), SHORT),
@@ -134,6 +142,8 @@ def normalize_create(payload: object) -> dict:
         "verdict": verdict,
         "reviewer": reviewer,
         "notes": _clip(payload.get("notes"), NOTES),
+        "source": source,
+        "batch_item_id": _clip(batch_item_id, 32) if batch_item_id else None,
         "stats": _stats(payload.get("stats")),
         "vision_models_used": _string_list(payload.get("visionModelsUsed"), MODELS, SHORT),
         "checks_snapshot": _checks(payload.get("checksSnapshot")),
@@ -195,6 +205,8 @@ def to_api(row: VerificationRecordRow) -> dict:
         "verdict": row.verdict,
         "reviewer": row.reviewer,
         "notes": row.notes,
+        "source": getattr(row, "source", None) or "MANUAL",
+        "batchItemId": getattr(row, "batch_item_id", None),
         "stats": row.stats,
         "visionModelsUsed": row.vision_models_used,
         "checksSnapshot": row.checks_snapshot,

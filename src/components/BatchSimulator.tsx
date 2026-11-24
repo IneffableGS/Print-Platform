@@ -150,7 +150,7 @@ export const BatchSimulator: React.FC = () => {
     }
     const parsed = parseInsuranceXml(text);
     setUploadStatus(
-      `已识别「${file.name}」：保单号 ${parsed.lcCont.contNo}，险种 ${parsed.lcPol.riskName}。这只确认文件能被规则引擎读取。下方表格仍是预置演练，请回到「视觉双屏」做真实比对。`
+      `已识别「${file.name}」：保单合同号 ${parsed.lcCont.contNo}，险种 ${parsed.lcPol.riskName}。这只确认文件能被规则引擎读取。下方表格仍是预置演练，请回到「对比验证」做真实比对。`
     );
   };
 
@@ -165,7 +165,7 @@ export const BatchSimulator: React.FC = () => {
       >
         <p className="font-bold">这是历史缺陷场景演练，不是正在执行的回归任务。</p>
         <p className="mt-1 text-ink-700">
-          表格里的 6 份保单是预置的典型缺陷，用来向业务和厂商说明「补丁前 / 补丁后」的预期变化。它不读取当前工作台里的 XML 或 PDF，也不连接打印平台。真实比对请使用「视觉双屏」并保存验证记录。
+          表格里的 6 份保单是预置的典型缺陷，用来向业务和厂商说明「补丁前 / 补丁后」的预期变化。它不读取当前工作台里的 XML 或 PDF，也不连接打印平台。真实比对请使用「对比验证」并保存验证记录。
         </p>
       </div>
       <div className="wb-card rounded-xl p-5 space-y-4">

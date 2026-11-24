@@ -1,0 +1,18 @@
+from datetime import datetime
+
+from sqlalchemy import JSON, Boolean, DateTime, String
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.models.records import Base
+
+
+class WorkbenchSettingsRow(Base):
+    __tablename__ = "workbench_settings"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    focus_fields: Mapped[list] = mapped_column(JSON, nullable=False)
+    schedule_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    schedule_time: Mapped[str] = mapped_column(String(5), nullable=False, default="08:00")
+    scan_prefix: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    alerts_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)

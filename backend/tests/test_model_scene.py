@@ -91,6 +91,7 @@ def test_domain_call_refreshes_token_after_401_and_reads_fenced_json(monkeypatch
     assert "保险单明细" in raw
     assert calls[0][0].endswith("/getToken")
     assert calls[0][1]["clientSec"] == "client-secret"
+    assert calls[0][1]["autoFlush"] is True
     assert len(calls) == 4
 
 
@@ -236,6 +237,9 @@ def test_compare_page_uses_ai_base_platform(monkeypatch):
 def test_vision_health_reports_model_platform(monkeypatch):
     _configure(monkeypatch)
     monkeypatch.setenv("MODEL_NAME", "GLM-5.3-Flash")
+    monkeypatch.setenv("MODEL_DOMAIN_RECOGNIZE", "scene-recognize")
+    monkeypatch.setenv("MODEL_DOMAIN_AUDIT", "scene-audit")
+    monkeypatch.setenv("MODEL_DOMAIN_ONE_CLICK", "scene-one-click")
     with TestClient(create_app(Settings())) as client:
         response = client.get("/api/v1/pdf/vision-health")
     body = response.json()["data"]
@@ -245,7 +249,134 @@ def test_vision_health_reports_model_platform(monkeypatch):
     assert body["visionConfigured"] is True
     assert body["recognizePrefer"] == "model_scene"
     assert body["recognizeFallback"] == "legacy"
+    assert body["sceneButtons"]["recognize"] == "本页 AI 识别"
+    assert body["sceneButtons"]["audit"] == "本页 AI 语义核对"
+    assert body["sceneButtons"]["one_click"] == "一键核对"
+    assert body["scenes"]["recognize"]["domain"] == "scene-recognize"
+    assert body["scenes"]["audit"]["domain"] == "scene-audit"
+    assert body["scenes"]["one_click"]["domain"] == "scene-one-click"
     assert "grokConfigured" not in body
+
+
+def test_three_scene_domains_routed_by_button_task(monkeypatch):
+    _configure(monkeypatch)
+    monkeypatch.setenv("MODEL_DOMAIN_RECOGNIZE", "scene-recognize")
+    monkeypatch.setenv("MODEL_DOMAIN_AUDIT", "scene-audit")
+    monkeypatch.setenv("MODEL_DOMAIN_ONE_CLICK", "scene-one-click")
+    monkeypatch.setenv("MODEL_VERSION_RECOGNIZE", "1.0")
+    monkeypatch.setenv("MODEL_VERSION_AUDIT", "1.0")
+    monkeypatch.setenv("MODEL_VERSION_ONE_CLICK", "1.0")
+    seen: list[str] = []
+
+    def fake_urlopen(request, timeout=0):
+        if request.full_url.endswith("/getToken"):
+            return _Body({"data": {"token": "platform-token", "ttl": 86400}})
+        body = json.loads(request.data.decode())
+        seen.append(body["domainCode"])
+        assert body["domainCode"] in {
+            "scene-recognize",
+            "scene-audit",
+            "scene-one-click",
+        }
+        task = next(p["value"] for p in body["promptParams"] if p["key"] == "taskType")
+        if body["domainCode"] == "scene-recognize":
+            assert task == "recognize"
+            assert any(p["key"] == "pageImage" for p in body["promptParams"])
+            return _Body(
+                {
+                    "code": 1,
+                    "data": {
+                        "content": json.dumps(
+                            {"sectionName": "封面", "fullText": "识别结果"},
+                            ensure_ascii=False,
+                        )
+                    },
+                }
+            )
+        if body["domainCode"] == "scene-audit":
+            assert task == "audit"
+            assert not any(p["key"].startswith("pageImage") for p in body["promptParams"])
+            return _Body(
+                {
+                    "code": 1,
+                    "data": {
+                        "content": json.dumps(
+                            {
+                                "pageNumber": 1,
+                                "verdict": "CONSISTENT",
+                                "summary": "一致",
+                                "keyFindings": [],
+                                "templateFixSuggestion": "",
+                            },
+                            ensure_ascii=False,
+                        )
+                    },
+                }
+            )
+        assert task == "one_click"
+        return _Body(
+            {
+                "code": 1,
+                "data": {
+                    "content": json.dumps(
+                        {
+                            "oldRecognition": {
+                                "sectionName": "封面",
+                                "fullText": "旧",
+                            },
+                            "newRecognition": {
+                                "sectionName": "封面",
+                                "fullText": "新",
+                            },
+                            "audit": {
+                                "pageNumber": 1,
+                                "verdict": "MINOR_DIFF",
+                                "summary": "措辞差异",
+                                "keyFindings": ["用词不同"],
+                                "templateFixSuggestion": "",
+                            },
+                        },
+                        ensure_ascii=False,
+                    )
+                },
+            }
+        )
+
+    monkeypatch.setattr(model_scene.urllib.request, "urlopen", fake_urlopen)
+    with TestClient(create_app(Settings())) as client:
+        headers = auth_headers(client, client.app)
+        r1 = client.post(
+            "/api/v1/pdf/recognize-page",
+            headers=headers,
+            json={"pageNumber": 1, "imageBase64": "YQ==", "engine": "model_scene"},
+        )
+        r2 = client.post(
+            "/api/v1/pdf/compare-page",
+            headers=headers,
+            json={
+                "pageNumber": 1,
+                "useAiAudit": True,
+                "engine": "model_scene",
+                "oldElements": {"fullText": "旧", "keyValues": []},
+                "newElements": {"fullText": "新", "keyValues": []},
+            },
+        )
+        r3 = client.post(
+            "/api/v1/pdf/one-click-page",
+            headers=headers,
+            json={
+                "pageNumber": 1,
+                "oldImageBase64": "YQ==",
+                "newImageBase64": "Yg==",
+                "engine": "model_scene",
+            },
+        )
+    assert r1.status_code == 200
+    assert r2.status_code == 200
+    assert r3.status_code == 200
+    assert r3.json()["data"]["aiAudit"]["verdict"] == "MINOR_DIFF"
+    assert r3.json()["data"]["sceneTask"] == "one_click"
+    assert seen == ["scene-recognize", "scene-audit", "scene-one-click"]
 
 
 def test_scene_is_unconfigured_without_credentials(monkeypatch):

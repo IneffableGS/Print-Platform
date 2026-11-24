@@ -1,0 +1,154 @@
+from email import message_from_bytes
+from unittest.mock import MagicMock, patch
+
+from fastapi.testclient import TestClient
+
+from app.core.config import Settings
+from app.main import create_app
+from app.services.alert_notify import build_job_alert_message, send_smtp_mail
+
+
+def _client(tmp_path):
+    app = create_app(
+        Settings(
+            database_url=f"sqlite+pysqlite:///{tmp_path / 'alerts.db'}",
+            static_dir=str(tmp_path / "missing-dist"),
+            batch_schedule_enabled=False,
+        )
+    )
+    return TestClient(app)
+
+
+def test_alerts_default_and_password_mask(tmp_path):
+    with _client(tmp_path) as client:
+        loaded = client.get("/api/v1/workbench-settings")
+        assert loaded.status_code == 200
+        alerts = loaded.json()["data"]["settings"]["alerts"]
+        assert alerts["enabled"] is False
+        assert alerts["smtpPasswordSet"] is False
+        assert "smtpPassword" not in alerts
+        assert alerts["recipients"] == []
+        assert alerts["events"]["batchJobErrors"] is True
+        assert alerts["events"]["batchBlocker"] is True
+        assert alerts["events"]["scheduleTriggerFailed"] is True
+
+        saved = client.put(
+            "/api/v1/workbench-settings",
+            json={
+                "alerts": {
+                    "enabled": True,
+                    "smtpHost": "smtp.example.com",
+                    "smtpPort": 465,
+                    "smtpUseTls": True,
+                    "smtpUsername": "notify@example.com",
+                    "smtpPassword": "secret-pass",
+                    "recipients": ["a@example.com", "b@example.com", "a@example.com"],
+                }
+            },
+        )
+        assert saved.status_code == 200
+        out = saved.json()["data"]["settings"]["alerts"]
+        assert out["enabled"] is True
+        assert out["smtpHost"] == "smtp.example.com"
+        assert out["smtpPort"] == 465
+        assert out["smtpPasswordSet"] is True
+        assert "smtpPassword" not in out
+        assert "smtpFrom" not in out
+        assert out["recipients"] == ["a@example.com", "b@example.com"]
+        # 系统自动识别三类重要事件，设置页不提供关闭项
+        assert out["events"]["batchJobErrors"] is True
+        assert out["events"]["batchBlocker"] is True
+        assert out["events"]["scheduleTriggerFailed"] is True
+
+        keep = client.put(
+            "/api/v1/workbench-settings",
+            json={"alerts": {"smtpPassword": "", "smtpHost": "smtp.example.com"}},
+        )
+        assert keep.status_code == 200
+        assert keep.json()["data"]["settings"]["alerts"]["smtpPasswordSet"] is True
+
+
+def test_alerts_reject_bad_email(tmp_path):
+    with _client(tmp_path) as client:
+        bad = client.put(
+            "/api/v1/workbench-settings",
+            json={"alerts": {"recipients": ["not-an-email"]}},
+        )
+        assert bad.status_code == 400
+
+
+def test_build_job_alert_message_includes_counts():
+    subject, body = build_job_alert_message(
+        job_id="job1",
+        status="COMPLETED_WITH_ERRORS",
+        success=3,
+        failed=2,
+        interrupted=1,
+        skipped=0,
+        blocker_policies=["P001", "P002"],
+        include_errors=True,
+        include_blockers=True,
+    )
+    assert "job1" in subject
+    assert "失败 2" in body
+    assert "P001" in body
+    assert "致命" in body or "blocker" in body.lower() or "严禁" in body
+
+
+def test_test_email_endpoint_uses_username_as_from(tmp_path):
+    with _client(tmp_path) as client:
+        client.put(
+            "/api/v1/workbench-settings",
+            json={
+                "alerts": {
+                    "enabled": True,
+                    "smtpHost": "smtp.example.com",
+                    "smtpPort": 587,
+                    "smtpUseTls": True,
+                    "smtpUsername": "notify@example.com",
+                    "smtpPassword": "p",
+                    "recipients": ["to@example.com"],
+                }
+            },
+        )
+        with patch("app.services.alert_notify.send_smtp_mail") as mocked:
+            mocked.return_value = None
+            res = client.post("/api/v1/workbench-settings/test-email")
+            assert res.status_code == 200
+            assert res.json()["data"]["ok"] is True
+            mocked.assert_called_once()
+            kwargs = mocked.call_args.kwargs
+            assert kwargs["host"] == "smtp.example.com"
+            assert kwargs["recipients"] == ["to@example.com"]
+            assert kwargs["mail_from"] == "notify@example.com"
+            assert "测试" in kwargs["subject"]
+
+
+def test_send_smtp_mail_builds_message():
+    with patch("app.services.alert_notify.smtplib.SMTP") as smtp_cls:
+        server = MagicMock()
+        smtp_cls.return_value.__enter__.return_value = server
+        send_smtp_mail(
+            host="smtp.example.com",
+            port=587,
+            use_tls=True,
+            username="notify@example.com",
+            password="p",
+            mail_from="notify@example.com",
+            recipients=["to@example.com"],
+            subject="主题",
+            body="正文",
+        )
+        server.starttls.assert_called_once()
+        server.login.assert_called_once_with("notify@example.com", "p")
+        raw = server.sendmail.call_args.args[2]
+        msg = message_from_bytes(raw if isinstance(raw, bytes) else raw.encode("utf-8"))
+        assert msg["Subject"] is not None
+        assert msg["From"] == "notify@example.com"
+
+
+def test_resolve_mail_from_prefers_username():
+    from app.services.alert_notify import resolve_mail_from
+
+    assert resolve_mail_from(username="ops@example.com", mail_from="") == "ops@example.com"
+    assert resolve_mail_from(username="ops@example.com", mail_from="legacy@example.com") == "ops@example.com"

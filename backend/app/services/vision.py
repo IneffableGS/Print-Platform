@@ -10,6 +10,7 @@ from typing import Any, Callable
 
 from app.services.model_scene import (
     ModelSceneError,
+    SceneTask,
     complete,
     configured,
     model_name,
@@ -223,6 +224,12 @@ def vision_health() -> dict[str, Any]:
         "recognizePrefer": recognize_prefer,
         "recognizeFallback": recognize_fallback,
         "maxBatchPages": MAX_BATCH_PAGES,
+        "scenes": scene.get("scenes") or {},
+        "sceneButtons": {
+            "recognize": "本页 AI 识别",
+            "audit": "本页 AI 语义核对",
+            "one_click": "一键核对",
+        },
     }
 
 
@@ -270,10 +277,15 @@ def _unwrap_scene_fields(parsed: Any) -> Any:
     return parsed
 
 
-def _post_chat(provider: dict[str, Any], system_instruction: str, user_parts: list[dict[str, Any]]) -> str:
+def _post_chat(
+    provider: dict[str, Any],
+    system_instruction: str,
+    user_parts: list[dict[str, Any]],
+    task: SceneTask = "recognize",
+) -> str:
     if provider.get("kind") == "model_scene":
         try:
-            return complete(system_instruction, user_parts)
+            return complete(system_instruction, user_parts, task=task)
         except ModelSceneError as exc:
             raise RuntimeError(str(exc)) from exc
     api_key = provider["api_key"]
@@ -434,11 +446,12 @@ def _recognize_via_model_scene(
         ]
     )
     raw = complete(
-        "你是中国保险电子保单全要素视觉识别引擎。严格输出忠实于图像内容的 JSON，严禁编造保单号、身份证号或金额。",
+        "你是中国保险电子保单全要素视觉识别引擎。严格输出忠实于图像内容的 JSON，严禁编造保单号、身份证号或金额。不要输出 Markdown。",
         [
             {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{cleaned}"}},
             {"type": "text", "text": prompt},
         ],
+        task="recognize",
     )
     parsed = _unwrap_scene_fields(_parse_json(raw))
     data = parsed if isinstance(parsed, dict) else {}
@@ -606,12 +619,15 @@ def recognize_batch(pages: list[dict[str, Any]]) -> dict[str, Any]:
 
 def _normalize_audit(page_number: int, data: dict[str, Any], provider: str, model: str, trace: list[dict[str, Any]]) -> dict[str, Any]:
     verdict = data.get("verdict") if data.get("verdict") in {"CONSISTENT", "MINOR_DIFF", "CRITICAL_DIFF"} else "MINOR_DIFF"
+    confidence = data.get("confidence") if data.get("confidence") in {"high", "medium", "low"} else None
     return {
         "pageNumber": data.get("pageNumber") or page_number,
         "verdict": verdict,
         "summary": data.get("summary") or "",
         "keyFindings": data.get("keyFindings") if isinstance(data.get("keyFindings"), list) else [],
+        "fieldFindings": data.get("fieldFindings") if isinstance(data.get("fieldFindings"), list) else [],
         "templateFixSuggestion": data.get("templateFixSuggestion") or "",
+        "confidence": confidence,
         "providerUsed": provider,
         "modelUsed": model,
         "fallbackTrace": trace,
@@ -641,19 +657,24 @@ def audit_page(page_number: int, old_elements: dict | None, new_elements: dict |
         "newPage": compact(new_elements),
     }
     prompt = (
-        f"请对第 {page_number} 页电子保单的新旧平台元素识别结果与 XML 承保数据进行单页语义核对，并严格输出 JSON："
-        '{"pageNumber": %s, "verdict": "CONSISTENT | MINOR_DIFF | CRITICAL_DIFF", "summary": "", "keyFindings": [], "templateFixSuggestion": ""}'
+        f"请对第 {page_number} 页电子保单的新旧平台元素识别结果与 XML 承保数据进行单页语义核对。\n"
+        "定责：CRITICAL_DIFF=保单合同号/投保人/被保人/保额/保费/险种等关键冲突；"
+        "MINOR_DIFF=措辞或非关键差异；CONSISTENT=关键字段语义一致。\n"
+        "严格输出 JSON："
+        '{"pageNumber": %s, "verdict": "CONSISTENT | MINOR_DIFF | CRITICAL_DIFF",'
+        ' "summary": "", "keyFindings": [], "fieldFindings": [], "templateFixSuggestion": "", "confidence": "high|medium|low"}'
         f"\n输入数据：\n{json.dumps(payload, ensure_ascii=False)}"
     ) % page_number
     system_instruction = (
-        "你是保险打印平台质量审查专家。基于输入的双版页面识别要素严格返回 JSON 审核结论。"
+        "你是保险打印平台质量审查专家。只根据输入的 oldPage/newPage/xmlSummary 判断，"
+        "不得编造数值。只输出 JSON，不要 Markdown。"
     )
     user_parts = [{"type": "text", "text": prompt}]
 
-    # PDF 对比验证由 AI 基座平台执行；未配置时走公有云视觉降级，不回退外部 Grok。
+    # 本页 AI 语义核对 → audit 场景；未配置基座时走公有云降级。
     if configured():
         try:
-            raw = complete(system_instruction, user_parts)
+            raw = complete(system_instruction, user_parts, task="audit")
         except ModelSceneError as exc:
             status_code = 503 if exc.http_status in {401, 403} else 502
             raise VisionServiceError(str(exc), status_code, False, []) from exc
@@ -671,6 +692,7 @@ def audit_page(page_number: int, old_elements: dict | None, new_elements: dict |
                     "providerName": "AI 基座平台",
                     "model": model,
                     "status": "SUCCESS",
+                    "sceneTask": "audit",
                 }
             ],
         )
@@ -684,3 +706,228 @@ def audit_page(page_number: int, old_elements: dict | None, new_elements: dict |
         result["modelUsed"],
         result["fallbackTrace"],
     )
+
+
+def one_click_verify_page(
+    page_number: int,
+    old_image_base64: str | None,
+    new_image_base64: str | None,
+    mime_type: str | None = None,
+    old_elements: dict | None = None,
+    new_elements: dict | None = None,
+    xml_summary: dict | None = None,
+    section_hint: str = "",
+    engine: str | None = None,
+) -> dict[str, Any]:
+    """一键核对场景：同一页完成识别（可含双图）+ 语义核对。
+
+    Prefer MODEL_DOMAIN_ONE_CLICK. If the platform returns only recognition or
+    only audit fields, fall back to chaining recognize + audit scenes.
+    """
+    engine_name = (engine or "").strip().lower()
+    mime = mime_type or "image/jpeg"
+    model = model_name()
+    trace_base = {
+        "providerId": "ai-model-platform",
+        "providerName": "AI 基座平台",
+        "model": model,
+        "status": "SUCCESS",
+        "sceneTask": "one_click",
+    }
+
+    def compact(elements: dict | None) -> dict | None:
+        if not isinstance(elements, dict):
+            return None
+        key_values = elements.get("keyValues") if isinstance(elements.get("keyValues"), list) else []
+        return {
+            "sectionName": elements.get("sectionName"),
+            "pageCode": elements.get("pageCode"),
+            "keyValues": key_values[:40],
+            "excerpt": str(elements.get("fullText") or "")[:1200],
+        }
+
+    use_scene = configured() and engine_name in {"", "model_scene", "ai-base", "ai_base", "one_click"}
+    if use_scene:
+        user_parts: list[dict[str, Any]] = []
+        if old_image_base64:
+            cleaned_old, _ = _cache_key(page_number, old_image_base64)
+            user_parts.append(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:{mime};base64,{cleaned_old}"},
+                }
+            )
+        if new_image_base64:
+            cleaned_new, _ = _cache_key(page_number + 10_000, new_image_base64)
+            user_parts.append(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:{mime};base64,{cleaned_new}"},
+                }
+            )
+        payload = {
+            "pageNumber": page_number,
+            "sectionHint": section_hint,
+            "xmlSummary": xml_summary or {},
+            "oldPageHint": compact(old_elements),
+            "newPageHint": compact(new_elements),
+        }
+        prompt = (
+            f"这是「一键核对」任务：对第 {page_number} 页先做结构化识别，再做新旧平台语义核对。"
+            f"{'参考章节：' + section_hint if section_hint else ''}\n"
+            "若有两张图：第一张=旧平台 PDF 页，第二张=新平台 PDF 页。\n"
+            "严格输出一个 JSON：\n"
+            "{\n"
+            '  "oldRecognition": {pageNumber, sectionName, pageCode, headings, keyValues, tables, visualElements, paragraphs, fullText},\n'
+            '  "newRecognition": {pageNumber, sectionName, pageCode, headings, keyValues, tables, visualElements, paragraphs, fullText},\n'
+            '  "audit": {pageNumber, verdict: CONSISTENT|MINOR_DIFF|CRITICAL_DIFF, summary, keyFindings, fieldFindings, templateFixSuggestion, confidence}\n'
+            "}\n"
+            f"上下文：\n{json.dumps(payload, ensure_ascii=False)}"
+        )
+        try:
+            raw = complete(
+                "你是保险电子保单一键核对引擎。先忠实识别页图，再给出语义核对结论。"
+                "严禁编造保单合同号/金额。只输出 JSON。",
+                [*user_parts, {"type": "text", "text": prompt}],
+                task="one_click",
+            )
+            parsed = _unwrap_scene_fields(_parse_json(raw))
+            data = parsed if isinstance(parsed, dict) else {}
+        except (ModelSceneError, ValueError, json.JSONDecodeError):
+            data = {}
+
+        old_rec = data.get("oldRecognition") if isinstance(data.get("oldRecognition"), dict) else None
+        new_rec = data.get("newRecognition") if isinstance(data.get("newRecognition"), dict) else None
+        audit_raw = data.get("audit") if isinstance(data.get("audit"), dict) else None
+
+        # Flat response fallback: treat whole object as recognition for the side that has an image.
+        if not old_rec and not new_rec and any(
+            key in data for key in ("fullText", "keyValues", "sectionName")
+        ):
+            if old_image_base64 and not new_image_base64:
+                old_rec = data
+            elif new_image_base64 and not old_image_base64:
+                new_rec = data
+            elif old_image_base64:
+                old_rec = data
+
+        if not audit_raw and data.get("verdict") in {
+            "CONSISTENT",
+            "MINOR_DIFF",
+            "CRITICAL_DIFF",
+        }:
+            audit_raw = data
+
+        old_result = None
+        new_result = None
+        if old_rec:
+            old_result = _normalize_page(
+                page_number,
+                old_rec,
+                section_hint,
+                "AI 基座平台",
+                model,
+                [{**trace_base, "side": "old"}],
+                f"一键核对·旧平台页识别 [{model}]",
+            )
+            old_result["ocrEngineType"] = "model_scene"
+        if new_rec:
+            new_result = _normalize_page(
+                page_number,
+                new_rec,
+                section_hint,
+                "AI 基座平台",
+                model,
+                [{**trace_base, "side": "new"}],
+                f"一键核对·新平台页识别 [{model}]",
+            )
+            new_result["ocrEngineType"] = "model_scene"
+
+        audit = (
+            _normalize_audit(
+                page_number,
+                audit_raw,
+                "AI 基座平台",
+                model,
+                [trace_base],
+            )
+            if audit_raw
+            else None
+        )
+
+        # Chain fallback when one_click scene only partially answered.
+        if (old_image_base64 and not old_result) or (new_image_base64 and not new_result) or not audit:
+            if old_image_base64 and not old_result:
+                old_result = recognize_page(
+                    page_number,
+                    old_image_base64,
+                    mime,
+                    str((old_elements or {}).get("fullText") or ""),
+                    section_hint,
+                    "model_scene",
+                )
+            if new_image_base64 and not new_result:
+                new_result = recognize_page(
+                    page_number,
+                    new_image_base64,
+                    mime,
+                    str((new_elements or {}).get("fullText") or ""),
+                    section_hint,
+                    "model_scene",
+                )
+            if not audit:
+                audit = audit_page(
+                    page_number,
+                    old_result or old_elements,
+                    new_result or new_elements,
+                    xml_summary,
+                    "model_scene",
+                )
+
+        return {
+            "pageNumber": page_number,
+            "oldResult": old_result,
+            "newResult": new_result,
+            "aiAudit": audit,
+            "providerUsed": "AI 基座平台",
+            "modelUsed": model,
+            "sceneTask": "one_click",
+        }
+
+    # No model platform: recognize via legacy/local path then rule/legacy audit.
+    old_result = None
+    new_result = None
+    if old_image_base64:
+        old_result = recognize_page(
+            page_number,
+            old_image_base64,
+            mime,
+            str((old_elements or {}).get("fullText") or ""),
+            section_hint,
+            engine,
+        )
+    if new_image_base64:
+        new_result = recognize_page(
+            page_number,
+            new_image_base64,
+            mime,
+            str((new_elements or {}).get("fullText") or ""),
+            section_hint,
+            engine,
+        )
+    audit = audit_page(
+        page_number,
+        old_result or old_elements,
+        new_result or new_elements,
+        xml_summary,
+        engine,
+    )
+    return {
+        "pageNumber": page_number,
+        "oldResult": old_result,
+        "newResult": new_result,
+        "aiAudit": audit,
+        "providerUsed": (old_result or new_result or {}).get("providerUsed"),
+        "modelUsed": (old_result or new_result or {}).get("modelUsed"),
+        "sceneTask": "one_click",
+    }

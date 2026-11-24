@@ -9,10 +9,75 @@ export function extractXmlTag(xml: string, tag: string): string {
   return match ? match[1].trim() : '';
 }
 
+const EMPTY_PARSED_XML: ParsedXmlDataset = {
+  control: { contType: '', template: '', xmlDataSource: '' },
+  lcCont: {
+    contNo: '',
+    prtNo: '',
+    cValiDate: '',
+    currency: '',
+    payIntv: '',
+    appntName: '',
+    appntIDType: '',
+    appntIDNo: '',
+    appntBirthday: '',
+    appntPostalAddress: '',
+    appntZipCode: '',
+    appntMobile: '',
+    appntBankAccNo: '',
+    manageCom: '',
+    manageName: '',
+    agentGroupName: '',
+    agentName: '',
+    agentCode: '',
+    agentNameAndCode: '',
+    bankAgentName: '',
+    prem: '',
+    shiftPrem: '',
+    shiftPremAndPrem: '',
+    content1: '',
+    signDate: '',
+    servicePhone: '',
+    sumPrem: '',
+    bankName: '',
+    contFoundDate: '',
+    policyVerifyUrl: '',
+  },
+  lcInsured: {
+    insuredName: '',
+    insuredSex: '',
+    insuredAge: '',
+    insuredIDType: '',
+    insuredIDNo: '',
+    relationToAppnt: '',
+    insuredBnfLot: '',
+    occupation: '',
+    mobile: '',
+  },
+  lcBnfAlive: { beneficiaryText: '' },
+  lcPol: {
+    riskCode: '',
+    riskName: '',
+    amnt: '',
+    prem: '',
+    payIntv: '',
+    cValiDate: '',
+    cValiDateToEnd: '',
+    years: '',
+    payYears: '',
+    payMode: '',
+  },
+  cashValues: [],
+};
+
 /**
  * Parses raw XML into structured dataset
  */
 export function parseInsuranceXml(xml: string): ParsedXmlDataset {
+  if (!xml.trim()) {
+    return EMPTY_PARSED_XML;
+  }
+
   // LCCont block
   const contBlock = extractXmlTag(xml, 'LCCont');
   const insuredBlock = extractXmlTag(xml, 'LCInsured');
@@ -49,7 +114,7 @@ export function parseInsuranceXml(xml: string): ParsedXmlDataset {
       xmlDataSource: extractXmlTag(controlBlock, 'XmlDataSource') || 'hxlife',
     },
     lcCont: {
-      contNo: extractXmlTag(contBlock, 'ContNo') || '2026155082668088',
+      contNo: extractXmlTag(contBlock, 'ContNo') || '',
       prtNo: extractXmlTag(contBlock, 'PrtNo') || '10058682568252',
       cValiDate: extractXmlTag(contBlock, 'CValiDate') || '2026年09月18日零时',
       currency: extractXmlTag(contBlock, 'Currency') || '人民币（元）',

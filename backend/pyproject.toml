@@ -19,6 +19,18 @@ dev = [
 postgres = [
   "psycopg[binary]>=3.2",
 ]
+mysql = [
+  "pymysql>=1.1",
+]
+s3 = [
+  "boto3>=1.34",
+]
+batch = [
+  "apscheduler>=3.10",
+]
+pdf = [
+  "pypdfium2>=4.30",
+]
 
 [build-system]
 requires = ["setuptools>=68"]
