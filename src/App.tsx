@@ -30,6 +30,8 @@ import { AiPageAuditState } from './components/PageElementsInspector';
 import { MethodologyGuide } from './components/MethodologyGuide';
 import { VerificationRecordsPanel } from './components/VerificationRecordsPanel';
 import { BatchJobsPanel } from './components/BatchJobsPanel';
+import { WorkbenchSettings, WorkbenchSettingsPanel } from './components/WorkbenchSettingsPanel';
+import { defaultCoreFieldKeys } from './utils/coreFields';
 import { UploadedContractsPanel } from './components/UploadedContractsPanel';
 import { XmlInspectorModal } from './components/XmlInspectorModal';
 import {
@@ -46,6 +48,7 @@ type WorkbenchTab =
   | 'uploads'
   | 'reconciliation'
   | 'batch'
+  | 'settings'
   | 'methodology';
 
 function applyVisionResultToDoc(
@@ -83,6 +86,7 @@ function jsonHeaders(): Record<string, string> {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<WorkbenchTab>('visual');
+  const [defaultFocusKeys, setDefaultFocusKeys] = useState<string[]>(() => defaultCoreFieldKeys());
   const [selectedDiffId, setSelectedDiffId] = useState<string | null>(null);
   const [isXmlModalOpen, setIsXmlModalOpen] = useState(false);
   const [xmlSearchKeyword, setXmlSearchKeyword] = useState('');
@@ -1406,6 +1410,16 @@ export default function App() {
     setIsXmlModalOpen(true);
   };
 
+
+  useEffect(() => {
+    apiJson<{ data?: { settings?: WorkbenchSettings } }>('/api/v1/workbench-settings')
+      .then(({ data }) => {
+        const fields = data?.data?.settings?.focusFields;
+        if (fields && fields.length > 0) setDefaultFocusKeys(fields);
+      })
+      .catch(() => {});
+  }, []);
+
   const navItems = [
     { id: 'visual' as const, label: '对比验证', count: diffs.length },
     {
@@ -1419,6 +1433,7 @@ export default function App() {
       count: verificationRecords.length,
     },
     { id: 'batch' as const, label: '批量任务' },
+    { id: 'settings' as const, label: '设置' },
     { id: 'methodology' as const, label: '实施指南' },
   ];
 
@@ -1576,6 +1591,15 @@ export default function App() {
           <div className="dir-tray">
             <div className="dir-sheet p-3 sm:p-4">
               <BatchJobsPanel />
+            </div>
+          </div>
+        )}
+
+
+        {activeTab === 'settings' && (
+          <div className="dir-tray">
+            <div className="dir-sheet p-4 sm:p-5">
+              <WorkbenchSettingsPanel onSaved={(settings) => setDefaultFocusKeys(settings.focusFields)} />
             </div>
           </div>
         )}

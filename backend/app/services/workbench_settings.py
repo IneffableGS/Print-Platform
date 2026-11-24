@@ -1,0 +1,244 @@
+from __future__ import annotations
+
+import re
+from datetime import datetime, timezone
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from app.core.config import Settings
+from app.models.workbench_settings import WorkbenchSettingsRow
+from app.services.final_verify import DEFAULT_CORE_FIELDS, LEGACY_DEFAULT_CORE_FIELDS
+from app.services.records import ApiError
+
+SETTINGS_ID = "default"
+_TIME = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+ALLOWED_FOCUS_FIELDS = set(DEFAULT_CORE_FIELDS) | {
+    "PrtNo",
+    "AppntZipCode",
+    "InsuredIdTypeValidDate",
+    "RelationToAppnt",
+    "RiskCode",
+    "GetYear",
+    "BankName",
+}
+
+DEFAULT_ALERTS: dict[str, Any] = {
+    "enabled": False,
+    "smtpHost": "",
+    "smtpPort": 465,
+    "smtpUseTls": True,
+    "smtpUsername": "",
+    "smtpPassword": "",
+    "smtpFrom": "",
+    "recipients": [],
+    "events": {
+        "batchJobErrors": True,
+        "batchBlocker": True,
+        "scheduleTriggerFailed": True,
+    },
+    "lastResult": None,
+}
+
+
+def cron_to_time(cron: str) -> str:
+    parts = (cron or "").split()
+    if len(parts) == 5 and parts[0].isdigit() and parts[1].isdigit():
+        return f"{int(parts[1]):02d}:{int(parts[0]):02d}"
+    return "08:00"
+
+
+def time_to_cron(hhmm: str) -> str:
+    match = _TIME.fullmatch(hhmm or "")
+    if not match:
+        raise ApiError(400, "validation_error", "每天时刻须为 HH:MM")
+    hour, minute = match.group(1), match.group(2)
+    return f"{int(minute)} {int(hour)} * * *"
+
+
+def _seed_focus(settings: Settings) -> list[str]:
+    raw = [part.strip() for part in (settings.batch_core_fields or "").split(",") if part.strip()]
+    cleaned = [key for key in raw if key in ALLOWED_FOCUS_FIELDS]
+    return cleaned or list(DEFAULT_CORE_FIELDS)
+
+
+def _alerts_raw(row: WorkbenchSettingsRow) -> dict[str, Any]:
+    raw = row.alerts_json if isinstance(getattr(row, "alerts_json", None), dict) else {}
+    merged = {**DEFAULT_ALERTS, **(raw or {})}
+    events = {**DEFAULT_ALERTS["events"], **(merged.get("events") or {})}
+    merged["events"] = events
+    if not isinstance(merged.get("recipients"), list):
+        merged["recipients"] = []
+    return merged
+
+
+def public_alerts(row: WorkbenchSettingsRow) -> dict[str, Any]:
+    raw = _alerts_raw(row)
+    return {
+        "enabled": bool(raw.get("enabled")),
+        "smtpHost": str(raw.get("smtpHost") or ""),
+        "smtpPort": int(raw.get("smtpPort") or 465),
+        "smtpUseTls": bool(raw.get("smtpUseTls", True)),
+        "smtpUsername": str(raw.get("smtpUsername") or ""),
+        "smtpPasswordSet": bool(str(raw.get("smtpPassword") or "").strip()),
+        "recipients": [str(item) for item in (raw.get("recipients") or []) if str(item).strip()],
+        "events": {
+            "batchJobErrors": True,
+            "batchBlocker": True,
+            "scheduleTriggerFailed": True,
+        },
+        "lastResult": raw.get("lastResult"),
+    }
+
+
+def record_alert_result(
+    session: Session,
+    row: WorkbenchSettingsRow,
+    *,
+    ok: bool,
+    message: str,
+    event: str,
+) -> None:
+    raw = _alerts_raw(row)
+    raw["lastResult"] = {
+        "ok": bool(ok),
+        "message": (message or "")[:500],
+        "event": event,
+        "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    row.alerts_json = raw
+    row.updated_at = datetime.now(timezone.utc)
+    session.add(row)
+
+
+def _normalize_alerts_update(existing: dict[str, Any], payload: dict) -> dict[str, Any]:
+    next_cfg = {**existing}
+    if "enabled" in payload:
+        next_cfg["enabled"] = bool(payload.get("enabled"))
+    if "smtpHost" in payload:
+        next_cfg["smtpHost"] = str(payload.get("smtpHost") or "").strip()[:200]
+    if "smtpPort" in payload:
+        try:
+            port = int(payload.get("smtpPort"))
+        except (TypeError, ValueError) as exc:
+            raise ApiError(400, "validation_error", "SMTP 端口须为数字") from exc
+        if port < 1 or port > 65535:
+            raise ApiError(400, "validation_error", "SMTP 端口不合法")
+        next_cfg["smtpPort"] = port
+    if "smtpUseTls" in payload:
+        next_cfg["smtpUseTls"] = bool(payload.get("smtpUseTls"))
+    if "smtpUsername" in payload:
+        next_cfg["smtpUsername"] = str(payload.get("smtpUsername") or "").strip()[:200]
+    if "smtpPassword" in payload:
+        password = str(payload.get("smtpPassword") or "")
+        if password.strip():
+            next_cfg["smtpPassword"] = password[:500]
+    # 发件人由 SMTP 账号自动决定，忽略客户端传入的 smtpFrom
+    next_cfg["smtpFrom"] = ""
+    if "recipients" in payload:
+        raw_list = payload.get("recipients")
+        if not isinstance(raw_list, list):
+            raise ApiError(400, "validation_error", "收件人须为数组")
+        recipients: list[str] = []
+        for item in raw_list:
+            value = str(item or "").strip()
+            if not value:
+                continue
+            if len(value) > 200 or not _EMAIL.match(value):
+                raise ApiError(400, "validation_error", f"邮箱不合法：{value}")
+            if value not in recipients:
+                recipients.append(value)
+        if len(recipients) > 30:
+            raise ApiError(400, "validation_error", "收件人最多 30 个")
+        next_cfg["recipients"] = recipients
+    # 重要事件由系统固定识别，不允许关闭
+    next_cfg["events"] = dict(DEFAULT_ALERTS["events"])
+    return next_cfg
+
+
+def _public(row: WorkbenchSettingsRow) -> dict:
+    return {
+        "focusFields": list(row.focus_fields or []),
+        "scheduleEnabled": bool(row.schedule_enabled),
+        "scheduleTime": row.schedule_time,
+        "scheduleCron": time_to_cron(row.schedule_time),
+        "scanPrefix": row.scan_prefix or "",
+        "alerts": public_alerts(row),
+        "updatedAt": row.updated_at.isoformat(),
+    }
+
+
+def ensure_settings(session: Session, settings: Settings) -> WorkbenchSettingsRow:
+    row = session.get(WorkbenchSettingsRow, SETTINGS_ID)
+    if row is not None:
+        stored = [str(item) for item in (row.focus_fields or [])]
+        dirty = False
+        if stored == list(LEGACY_DEFAULT_CORE_FIELDS):
+            row.focus_fields = list(DEFAULT_CORE_FIELDS)
+            dirty = True
+        if getattr(row, "alerts_json", None) is None:
+            row.alerts_json = dict(DEFAULT_ALERTS)
+            dirty = True
+        if dirty:
+            row.updated_at = datetime.now(timezone.utc)
+            session.flush()
+        return row
+    now = datetime.now(timezone.utc)
+    row = WorkbenchSettingsRow(
+        id=SETTINGS_ID,
+        updated_at=now,
+        focus_fields=_seed_focus(settings),
+        schedule_enabled=bool(settings.batch_schedule_enabled),
+        schedule_time=cron_to_time(settings.batch_cron),
+        scan_prefix="",
+        alerts_json=dict(DEFAULT_ALERTS),
+    )
+    session.add(row)
+    session.flush()
+    return row
+
+
+def get_focus_fields(session: Session, settings: Settings) -> list[str]:
+    row = ensure_settings(session, settings)
+    fields = [str(item).strip() for item in (row.focus_fields or []) if str(item).strip()]
+    return fields or list(DEFAULT_CORE_FIELDS)
+
+
+def update_settings(session: Session, settings: Settings, payload: dict) -> WorkbenchSettingsRow:
+    row = ensure_settings(session, settings)
+    if "focusFields" in payload:
+        raw = payload.get("focusFields")
+        if not isinstance(raw, list) or not raw:
+            raise ApiError(400, "validation_error", "至少选择一个关注字段")
+        fields: list[str] = []
+        for item in raw:
+            key = str(item).strip()
+            if key not in ALLOWED_FOCUS_FIELDS:
+                raise ApiError(400, "validation_error", f"未知关注字段：{key}")
+            if key not in fields:
+                fields.append(key)
+        row.focus_fields = fields
+    if "scheduleEnabled" in payload:
+        row.schedule_enabled = bool(payload.get("scheduleEnabled"))
+    if "scheduleTime" in payload:
+        value = str(payload.get("scheduleTime") or "")
+        time_to_cron(value)
+        row.schedule_time = value
+    if "scanPrefix" in payload:
+        prefix = str(payload.get("scanPrefix") or "").strip()
+        if len(prefix) > 300 or ".." in prefix:
+            raise ApiError(400, "validation_error", "扫描前缀不合法")
+        row.scan_prefix = prefix
+    if "alerts" in payload:
+        alerts_payload = payload.get("alerts")
+        if not isinstance(alerts_payload, dict):
+            raise ApiError(400, "validation_error", "alerts 须为对象")
+        row.alerts_json = _normalize_alerts_update(_alerts_raw(row), alerts_payload)
+    row.updated_at = datetime.now(timezone.utc)
+    session.flush()
+    return row
+
+
+def public_settings(session: Session, settings: Settings) -> dict:
+    return _public(ensure_settings(session, settings))

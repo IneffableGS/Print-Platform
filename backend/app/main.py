@@ -17,6 +17,7 @@ from app.api.v1.router import router as v1_router
 from app.core.config import Settings
 from app.models.identity import SessionRow, UserRow  # noqa: F401 - register tables
 from app.models.batch import BatchJobItemRow, BatchJobRow  # noqa: F401 - register tables
+from app.models.workbench_settings import WorkbenchSettingsRow  # noqa: F401 - register tables
 from app.models.records import Base, VerificationRecordRow  # noqa: F401 - register tables
 from app.services.auth import ensure_bootstrap_admin
 from app.services.records import ApiError
@@ -107,10 +108,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             from app.services.s3_client import build_s3_storage
 
             storage = getattr(_app.state, "s3_storage", None) or build_s3_storage(resolved)
+            factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
             if not storage.configured():
                 logger.warning("scheduled batch skipped: S3 not configured")
+                try:
+                    from app.services.alert_notify import notify_schedule_trigger_failed
+
+                    with factory() as session:
+                        notify_schedule_trigger_failed(
+                            session, resolved, "青云 S3 未配置，定时批量未能启动"
+                        )
+                except Exception:
+                    logger.warning("schedule failure alert skipped", exc_info=True)
                 return
-            factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
             with factory() as session:
                 job = run_batch(
                     session,

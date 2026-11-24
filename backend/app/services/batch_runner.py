@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import logging
 import secrets
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
@@ -155,6 +158,12 @@ def run_batch(
         job.status = "SUCCESS"
     job.finished_at = _now()
     job.updated_at = job.finished_at
+    try:
+        from app.services.alert_notify import notify_batch_job_finished
+
+        notify_batch_job_finished(session, settings, job, refreshed)
+    except Exception:  # noqa: BLE001
+        logger.warning("batch alert notify skipped", exc_info=True)
     session.commit()
     return job
 

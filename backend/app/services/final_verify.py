@@ -1,0 +1,152 @@
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from app.services.vision import VisionServiceError, configured, complete, ModelSceneError
+
+DEFAULT_CORE_FIELDS = [
+    "ContNo",
+    "PrtNo",
+    "AppntName",
+    "AppntIDNo",
+    "InsuredName",
+    "InsuredIDNo",
+    "RiskName",
+    "Amnt",
+    "PayIntv",
+    "PayYears",
+    "Years",
+    "ShiftPremAndPrem",
+    "CValiDate",
+    "AppntBankAccNo",
+    "BnfNames",
+]
+
+# 上一版默认关注字段。库里仍是这份清单时，升级到上面的新默认。
+LEGACY_DEFAULT_CORE_FIELDS = [
+    "ContNo",
+    "AppntName",
+    "AppntIDNo",
+    "InsuredName",
+    "InsuredIDNo",
+    "RiskName",
+    "Amnt",
+    "PayYears",
+    "ShiftPremAndPrem",
+    "CValiDate",
+]
+
+
+def parse_core_fields(raw: str | list[str] | None) -> list[str]:
+    if raw is None:
+        return list(DEFAULT_CORE_FIELDS)
+    if isinstance(raw, list):
+        return [str(x).strip() for x in raw if str(x).strip()] or list(DEFAULT_CORE_FIELDS)
+    parts = [p.strip() for p in str(raw).split(",") if p.strip()]
+    return parts or list(DEFAULT_CORE_FIELDS)
+
+
+def _rule_final(checks: list[dict[str, Any]], focus: list[str]) -> dict[str, Any]:
+    focused = [c for c in checks if str(c.get("fieldKey") or "") in focus] or checks
+    bad = [
+        c
+        for c in focused
+        if str(c.get("status") or "")
+        not in {"MATCH", "OLD_MATCH_XML_ONLY", "NEW_MATCH_XML_ONLY", "XML_ONLY"}
+    ]
+    if not bad:
+        verdict = "PASS"
+        summary = f"规则终验：关注字段 {len(focused)} 项未见阻断差异。"
+    else:
+        verdict = "FAIL"
+        labels = [str(c.get("fieldLabel") or c.get("fieldKey") or "?") for c in bad[:8]]
+        summary = f"规则终验：关注字段存在差异 — {', '.join(labels)}"
+    return {
+        "verdict": verdict,
+        "summary": summary,
+        "focusFields": focus,
+        "engine": "rules",
+        "aiUsed": False,
+        "fieldFindings": [
+            {
+                "fieldKey": c.get("fieldKey"),
+                "fieldLabel": c.get("fieldLabel"),
+                "status": c.get("status"),
+                "note": c.get("note") or "",
+            }
+            for c in focused
+        ],
+    }
+
+
+def final_verify_with_ai(
+    *,
+    checks_snapshot: list[dict[str, Any]],
+    focus_fields: list[str] | None = None,
+    policy_no: str = "",
+    notes: str = "",
+) -> dict[str, Any]:
+    """Final verification focusing on selected core fields.
+
+    Prefer AI base audit scene; fall back to deterministic rule check.
+    """
+    focus = parse_core_fields(focus_fields)
+    checks = [c for c in checks_snapshot if isinstance(c, dict)]
+    focused = [c for c in checks if str(c.get("fieldKey") or "") in focus] or checks
+
+    if not configured():
+        return _rule_final(checks, focus)
+
+    payload = {
+        "policyNo": policy_no,
+        "focusFields": focus,
+        "checks": focused,
+        "notes": notes,
+    }
+    prompt = (
+        "你是保险电子保单终验质检专家。请只针对 focusFields 列出的核心字段做最终裁定。\n"
+        "输入为规则比对后的 checks（含 xml/old/new 与 status）。\n"
+        "若关注字段存在合同号/投保人/被保人/保额/保费/险种等关键冲突 → verdict=FAIL；\n"
+        "仅措辞类轻微差异 → verdict=PENDING_RETEST；全部关注字段可接受 → verdict=PASS。\n"
+        "严格输出 JSON："
+        '{"verdict":"PASS|FAIL|PENDING_RETEST","summary":"","fieldFindings":[{"fieldKey":"","result":"","note":""}]}\n'
+        f"输入：\n{json.dumps(payload, ensure_ascii=False)}"
+    )
+    system_instruction = (
+        "只根据输入 checks 判断，不得编造数值。重点核对 focusFields。"
+        "只输出 JSON，不要 Markdown。"
+    )
+    try:
+        raw = complete(system_instruction, [{"type": "text", "text": prompt}], task="audit")
+    except (ModelSceneError, VisionServiceError, Exception) as exc:
+        fallback = _rule_final(checks, focus)
+        fallback["summary"] = f"AI 终验不可用，已降级规则终验：{exc}"
+        fallback["engine"] = "rules-fallback"
+        return fallback
+
+    from app.services.vision import _parse_json, _unwrap_scene_fields
+
+    parsed = _unwrap_scene_fields(_parse_json(raw))
+    data = parsed if isinstance(parsed, dict) else {}
+    verdict = str(data.get("verdict") or "").upper()
+    if verdict not in {"PASS", "FAIL", "PENDING_RETEST"}:
+        # Map scene-style verdicts
+        if verdict in {"CONSISTENT"}:
+            verdict = "PASS"
+        elif verdict in {"CRITICAL_DIFF", "FAIL"}:
+            verdict = "FAIL"
+        elif verdict in {"MINOR_DIFF"}:
+            verdict = "PENDING_RETEST"
+        else:
+            verdict = _rule_final(checks, focus)["verdict"]
+    return {
+        "verdict": verdict,
+        "summary": str(data.get("summary") or "AI 终验完成"),
+        "focusFields": focus,
+        "engine": "ai-audit",
+        "aiUsed": True,
+        "fieldFindings": data.get("fieldFindings")
+        if isinstance(data.get("fieldFindings"), list)
+        else [],
+    }
