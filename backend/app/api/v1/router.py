@@ -1,7 +1,7 @@
 from fastapi import APIRouter
 
 from app.api.v1.analytics import router as analytics_router
-from app.api.v1.auth import router as auth_router
+from app.api.v1.auth import router as auth_router, sessions_router as sessions_router
 from app.api.v1.batch import router as batch_router
 from app.api.v1.governance import router as governance_router
 from app.api.v1.health import router as health_router
@@ -13,6 +13,7 @@ from app.api.v1.workbench_settings import router as workbench_settings_router
 router = APIRouter()
 router.include_router(health_router)
 router.include_router(auth_router)
+router.include_router(sessions_router)
 router.include_router(analytics_router)
 router.include_router(records_router)
 router.include_router(restore_alias_router)

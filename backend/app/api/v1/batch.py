@@ -151,6 +151,7 @@ def batch_health(
     }
 
 
+@router.post("/jobs", dependencies=[Depends(require_admin_access)])
 @router.post("/run", dependencies=[Depends(require_admin_access)])
 def batch_run(
     request: Request,
@@ -484,6 +485,7 @@ def batch_item_detail(item_id: str, session: Session = Depends(get_session)) -> 
     }
 
 
+@router.post("/jobs/{job_id}/cancellations", dependencies=[Depends(require_admin_access)])
 @router.post("/jobs/{job_id}/cancel", dependencies=[Depends(require_admin_access)])
 def batch_cancel(job_id: str, request: Request, session: Session = Depends(get_session)) -> dict:
     operator = get_operator(request)
@@ -522,6 +524,7 @@ def batch_cancel(job_id: str, request: Request, session: Session = Depends(get_s
     return {"data": {"job": _job_to_api(job, items)}}
 
 
+@router.post("/jobs/{job_id}/runs", dependencies=[Depends(require_admin_access)])
 @router.post("/jobs/{job_id}/resume", dependencies=[Depends(require_admin_access)])
 def batch_resume(
     job_id: str,

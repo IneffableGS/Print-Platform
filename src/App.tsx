@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   parseInsuranceXml,
   calculateDiffStats,
@@ -39,7 +39,15 @@ import {
   VerifyEngineSource,
   VisionPageRecognitionResult,
 } from './types/contract';
-import { ThreeWayUploadPanel } from './components/ThreeWayUploadPanel';
+import { PdfSlotProgress, ThreeWayUploadPanel } from './components/ThreeWayUploadPanel';
+import {
+  LOGIN_PATH,
+  TAB_PATH,
+  WorkbenchTab,
+  initialWorkbenchPath,
+  normalizePath,
+  tabFromPath,
+} from './workbenchRoutes';
 import { PdfCompareTask } from './types/pdfCompare';
 import { RealPdfDualViewer } from './components/RealPdfDualViewer';
 import { AiPageAuditState } from './components/PageElementsInspector';
@@ -53,28 +61,16 @@ import { UploadedContractsPanel } from './components/UploadedContractsPanel';
 import { LoginPage } from './components/LoginPage';
 import { OperatorIdentityBar } from './components/OperatorIdentityBar';
 import { AuditLogsModal } from './components/AuditLogsModal';
-import { ArrowRight, Layers } from 'lucide-react';
+import { Layers } from 'lucide-react';
 import {
-  ArrowActionLink,
   DirectoryCollage,
   DirectoryEdgeScrims,
   DirectoryFloatingPillNav,
   DirectoryFooter,
-  LiveStatusChip,
   ScrollReveal,
-  WorkbenchStatsStrip,
   WorkbenchStepsStrip,
   buildCollageCards,
 } from './components/DirectoryPrimitives';
-
-type WorkbenchTab =
-  | 'visual'
-  | 'uploads'
-  | 'reconciliation'
-  | 'dashboard'
-  | 'batch'
-  | 'settings'
-  | 'methodology';
 
 function applyVisionResultToDoc(
   doc: UploadedPdfDoc,
@@ -109,26 +105,52 @@ function jsonHeaders(): Record<string, string> {
   return { 'Content-Type': 'application/json' };
 }
 
-const REQUIRE_LOGIN =
-  String(import.meta.env.VITE_REQUIRE_LOGIN || '').toLowerCase() === 'true';
-
 export default function App() {
   const [authSession, setAuthSession] = useState<AuthSession | null>(() =>
     getStoredAuthSession()
   );
-  const [showLoginPage, setShowLoginPage] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    return (
-      window.location.search.includes('login=1') ||
-      window.location.hash === '#login'
-    );
-  });
+  const [routePath, setRoutePath] = useState(() =>
+    initialWorkbenchPath(Boolean(getStoredAuthSession()))
+  );
+  const go = useCallback((path: string, mode: 'push' | 'replace' = 'push') => {
+    const next = normalizePath(path);
+    if (normalizePath(window.location.pathname) !== next) {
+      const method = mode === 'replace' ? 'replaceState' : 'pushState';
+      window.history[method]({ path: next }, '', next);
+    }
+    setRoutePath((prev) => (normalizePath(prev) === next ? prev : next));
+  }, []);
   const [operatorIdentity, setOperatorIdentity] = useState<OperatorIdentity>(() =>
     getStoredOperatorIdentity()
   );
   const [adminTokenRequired, setAdminTokenRequired] = useState<boolean>(false);
   const [auditModalOpen, setAuditModalOpen] = useState<boolean>(false);
-  const [activeTab, setActiveTab] = useState<WorkbenchTab>('visual');
+  const activeTab: WorkbenchTab = tabFromPath(routePath) ?? 'visual';
+  const setActiveTab = (tab: WorkbenchTab) => go(TAB_PATH[tab]);
+
+  useEffect(() => {
+    const onPop = () => setRoutePath(normalizePath(window.location.pathname));
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  useEffect(() => {
+    const onExpired = () => {
+      setAuthSession(null);
+      go(LOGIN_PATH, 'replace');
+    };
+    window.addEventListener('wb-auth-expired', onExpired);
+    return () => window.removeEventListener('wb-auth-expired', onExpired);
+  }, [go]);
+
+  useEffect(() => {
+    const path = normalizePath(routePath);
+    if (!authSession) {
+      if (path !== LOGIN_PATH) go(LOGIN_PATH, 'replace');
+      return;
+    }
+    if (path === LOGIN_PATH || tabFromPath(path) === null) go('/', 'replace');
+  }, [authSession, routePath, go]);
   const [recordFocusId, setRecordFocusId] = useState<string | null>(null);
   const [ledgerDrillFilter, setLedgerDrillFilter] = useState<LedgerDrillFilter | null>(null);
   const [defaultFocusKeys, setDefaultFocusKeys] = useState<string[]>(() => defaultCoreFieldKeys());
@@ -175,6 +197,10 @@ export default function App() {
     total: number;
   } | null>(null);
   const [parseError, setParseError] = useState<string | null>(null);
+  const [oldUpload, setOldUpload] = useState<PdfSlotProgress | null>(null);
+  const [newUpload, setNewUpload] = useState<PdfSlotProgress | null>(null);
+  const oldUploadFile = useRef<File | null>(null);
+  const newUploadFile = useRef<File | null>(null);
 
   // Vision OCR & per-page AI audit state
   const [ocrInProgress, setOcrInProgress] = useState<{
@@ -255,7 +281,7 @@ export default function App() {
 
   useEffect(() => {
     if (!authSession) return;
-    apiJson<{ data?: { username?: string; role?: string } }>('/api/v1/auth/me')
+    apiJson<{ data?: { username?: string; role?: string } }>('/api/v1/sessions/current')
       .then(({ response, data }) => {
         if (response.status === 401) {
           clearAuthSession();
@@ -283,7 +309,7 @@ export default function App() {
   }, [authSession]);
 
   useEffect(() => {
-    if (REQUIRE_LOGIN && !authSession) return;
+    if (!authSession) return;
     apiJson<{
       data?: { settings?: WorkbenchSettings; adminTokenRequired?: boolean };
     }>('/api/v1/workbench-settings')
@@ -298,7 +324,7 @@ export default function App() {
   }, [authSession]);
 
   useEffect(() => {
-    if (REQUIRE_LOGIN && !authSession) return;
+    if (!authSession) return;
     apiJson<{
       data?: {
         visionConfigured?: boolean;
@@ -551,59 +577,61 @@ export default function App() {
     }
   };
 
-  const handleUploadOldPdf = async (file: File) => {
-    setOldFile(file);
+  const ingestPdf = async (side: 'old' | 'new', file: File) => {
+    const setFile = side === 'old' ? setOldFile : setNewFile;
+    const setDoc = side === 'old' ? setOldPdf : setNewPdf;
+    const setSlot = side === 'old' ? setOldUpload : setNewUpload;
+    const fileRef = side === 'old' ? oldUploadFile : newUploadFile;
+    const failureLabel = side === 'old' ? '旧平台 PDF 解析失败' : '新平台 PDF 解析失败';
+    fileRef.current = file;
+    setFile(file);
     setParseError(null);
     setOcrError(null);
     setIsParsing(true);
     setParseProgress({ current: 0, total: 1 });
+    setSlot({ phase: 'uploading', percent: 4 });
     try {
-      const { parsePdfFile } = await import('./utils/pdfBrowser');
-      const parsed = await parsePdfFile(file, (current, total) =>
-        setParseProgress({ current, total })
+      const { parsePdfArrayBuffer, readFileWithProgress } = await import('./utils/pdfBrowser');
+      const buffer = await readFileWithProgress(file, (loaded, total) => {
+        const ratio = total > 0 ? loaded / total : 0;
+        setSlot({ phase: 'uploading', percent: Math.round(ratio * 35) });
+      });
+      setSlot({ phase: 'uploading', percent: 35 });
+      const parsed = await parsePdfArrayBuffer(
+        buffer,
+        file.name,
+        file.size,
+        (current, total) => {
+          const ratio = total > 0 ? current / total : 1;
+          setSlot({
+            phase: 'uploading',
+            percent: Math.min(99, 35 + Math.round(ratio * 64)),
+          });
+          setParseProgress({ current, total });
+        }
       );
-      setOldPdf(parsed);
+      setDoc(parsed);
+      setSlot({ phase: 'done', percent: 100 });
       setIsParsing(false);
       setParseProgress(null);
-      await autoRecognizePendingPages('old', parsed);
+      await autoRecognizePendingPages(side, parsed);
     } catch (err) {
-      setParseError(
-        err instanceof Error
-          ? `旧平台 PDF 解析失败: ${err.message}`
-          : '旧平台 PDF 解析失败'
-      );
+      const message =
+        err instanceof Error ? `${failureLabel}: ${err.message}` : failureLabel;
+      setParseError(message);
+      setSlot((prev) => ({
+        phase: 'failed',
+        percent: prev?.percent ?? 0,
+        message,
+      }));
     } finally {
       setIsParsing(false);
       setParseProgress(null);
     }
   };
 
-  const handleUploadNewPdf = async (file: File) => {
-    setNewFile(file);
-    setParseError(null);
-    setOcrError(null);
-    setIsParsing(true);
-    setParseProgress({ current: 0, total: 1 });
-    try {
-      const { parsePdfFile } = await import('./utils/pdfBrowser');
-      const parsed = await parsePdfFile(file, (current, total) =>
-        setParseProgress({ current, total })
-      );
-      setNewPdf(parsed);
-      setIsParsing(false);
-      setParseProgress(null);
-      await autoRecognizePendingPages('new', parsed);
-    } catch (err) {
-      setParseError(
-        err instanceof Error
-          ? `新平台 PDF 解析失败: ${err.message}`
-          : '新平台 PDF 解析失败'
-      );
-    } finally {
-      setIsParsing(false);
-      setParseProgress(null);
-    }
-  };
+  const handleUploadOldPdf = (file: File) => ingestPdf('old', file);
+  const handleUploadNewPdf = (file: File) => ingestPdf('new', file);
 
   // Recognize a single PDF page via rendered page image (never upload the PDF file).
   const callBackendRecognizePage = async (
@@ -621,7 +649,7 @@ export default function App() {
     const { response, data } = await apiJson<{
       data?: { result?: VisionPageRecognitionResult };
       error?: { message?: string; isQuotaExhausted?: boolean };
-    }>('/api/v1/pdf/recognize-page', {
+    }>('/api/v1/pdf/page-recognitions', {
       method: 'POST',
       headers: jsonHeaders(),
       body: JSON.stringify({
@@ -1028,7 +1056,7 @@ export default function App() {
               providerUsed?: string;
             };
             error?: { message?: string; isQuotaExhausted?: boolean };
-          }>('/api/v1/pdf/recognize-batch', {
+          }>('/api/v1/pdf/page-recognition-batches', {
             method: 'POST',
             headers: jsonHeaders(),
             body: JSON.stringify({
@@ -1207,7 +1235,7 @@ export default function App() {
           aiAudit?: AiPageAuditState['result'];
         };
         error?: { message?: string };
-      }>('/api/v1/pdf/compare-page', {
+      }>('/api/v1/pdf/page-comparisons', {
         method: 'POST',
         headers: jsonHeaders(),
         body: JSON.stringify({
@@ -1368,7 +1396,7 @@ export default function App() {
             providerUsed?: string;
           };
           error?: { message?: string };
-        }>('/api/v1/pdf/one-click-page', {
+        }>('/api/v1/pdf/page-audits', {
           method: 'POST',
           headers: jsonHeaders(),
           body: JSON.stringify({
@@ -1445,6 +1473,10 @@ export default function App() {
     setEngineError(null);
     setParseError(null);
     setOcrError(null);
+    setOldUpload(null);
+    setNewUpload(null);
+    oldUploadFile.current = null;
+    newUploadFile.current = null;
     setAiAuditMap({});
     setUsedVisionModels([]);
     setSelectedDiffId(null);
@@ -1612,7 +1644,7 @@ export default function App() {
           };
         };
         error?: { message?: string };
-      }>('/api/v1/pdf/final-verify', {
+      }>('/api/v1/pdf/final-verifications', {
         method: 'POST',
         headers: jsonHeaders(),
         body: JSON.stringify({
@@ -1697,7 +1729,7 @@ export default function App() {
           if (oldFile) evForm.append('old_pdf', oldFile, oldFile.name);
           if (newFile) evForm.append('new_pdf', newFile, newFile.name);
           const evRes = await apiJson<{ data?: { record?: VerificationRecord } }>(
-            `/api/v1/records/${created.id}/evidence`,
+            `/api/v1/verification-records/${created.id}/evidence`,
             { method: 'POST', body: evForm }
           );
           if (evRes.response.ok && evRes.data?.data?.record) {
@@ -1782,7 +1814,7 @@ export default function App() {
     const { response, data } = await apiJson<{
       data?: { restored?: boolean; record?: VerificationRecord };
       error?: { message?: string };
-    }>(`/api/v1/records/${id}/restore`, {
+    }>(`/api/v1/verification-records/${id}/restorations`, {
       method: 'POST',
     });
     if (!response.ok || !data?.data?.restored) {
@@ -1846,35 +1878,25 @@ export default function App() {
     onGoBatch: () => setActiveTab('batch'),
   });
 
-  const passRateLabel =
-    activeSummary.total > 0
-      ? `${Math.round((activeSummary.pass / activeSummary.total) * 100)}%`
-      : '—';
-  const loadedPagesCount = (oldPdf?.pageCount || 0) + (newPdf?.pageCount || 0);
-
   const handleLogout = () => {
+    void apiJson('/api/v1/sessions/current', { method: 'DELETE' }).catch(() => {});
     clearAuthSession();
     setAuthSession(null);
-    setShowLoginPage(true);
+    go(LOGIN_PATH, 'replace');
   };
 
-  if ((REQUIRE_LOGIN && !authSession) || showLoginPage) {
+  if (!authSession) {
     return (
       <LoginPage
         onLoginSuccess={(session) => {
           setAuthSession(session);
-          setShowLoginPage(false);
           const synced = saveOperatorIdentity({
             name: operatorIdentity.name,
             employeeId: session.username,
           });
           setOperatorIdentity(synced);
+          go('/', 'replace');
         }}
-        onBack={
-          !REQUIRE_LOGIN || Boolean(authSession)
-            ? () => setShowLoginPage(false)
-            : undefined
-        }
       />
     );
   }
@@ -1882,88 +1904,47 @@ export default function App() {
   return (
     <div className="min-h-screen bg-transparent relative text-ink-700 font-sans antialiased overflow-x-clip">
       <DirectoryEdgeScrims />
-      <DirectoryFloatingPillNav
-        items={navItems}
-        activeId={activeTab}
-        onSelect={setActiveTab}
-      />
+      <div className="pointer-events-none fixed inset-x-0 top-6 z-40 max-sm:top-3.5">
+        <div className="relative mx-auto flex h-11 w-full max-w-[var(--layout-max-w)] items-center justify-center px-4 sm:px-8 lg:px-10 max-sm:h-auto max-sm:flex-col max-sm:items-stretch max-sm:gap-2">
+          <DirectoryFloatingPillNav
+            items={navItems}
+            activeId={activeTab}
+            onSelect={setActiveTab}
+          />
+          <div className="pointer-events-auto absolute right-4 top-1/2 -translate-y-1/2 sm:right-8 lg:right-10 max-sm:static max-sm:flex max-sm:translate-y-0 max-sm:justify-end">
+            <OperatorIdentityBar
+              identity={operatorIdentity}
+              onChangeIdentity={setOperatorIdentity}
+              adminTokenRequired={adminTokenRequired}
+              onLogout={handleLogout}
+              authUsername={authSession?.username}
+              authRole={authSession?.role}
+            />
+          </div>
+        </div>
+      </div>
 
-      <main className="relative mx-auto w-full max-w-[var(--layout-max-w)] px-4 sm:px-8 lg:px-10 pt-24 sm:pt-28 pb-24 space-y-9 sm:space-y-12">
+      <main className="relative mx-auto w-full max-w-[var(--layout-max-w)] px-4 sm:px-8 lg:px-10 pt-32 sm:pt-28 pb-24 space-y-9 sm:space-y-12">
         <header className="space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="wb-brand-lockup">
-              <img
-                src="/assets/rui-insurance-logo.jpg"
-                alt="瑞众保险 RUI INSURANCE"
-                className="wb-brand-logo"
-              />
-              <span
-                aria-hidden="true"
-                className="hidden sm:block h-9 w-px bg-border-strong/80 shrink-0"
-              />
-              <div className="min-w-0">
-                <div className="wb-line-mask">
-                  <h1 className="wb-display wb-enter-line">保险电子保单比对</h1>
-                </div>
-                <div className="wb-line-mask mt-1">
-                  <p className="wb-tagline wb-enter-line-delay">
-                    双版比对 · 智能核验 · 归档溯源
-                  </p>
-                </div>
+          <div className="wb-brand-lockup">
+            <img
+              src="/assets/rui-insurance-logo.jpg"
+              alt="瑞众保险 RUI INSURANCE"
+              className="wb-brand-logo"
+            />
+            <span
+              aria-hidden="true"
+              className="hidden sm:block h-10 w-px bg-border-strong/80 shrink-0"
+            />
+            <div className="min-w-0">
+              <div className="wb-line-mask">
+                <h1 className="wb-display wb-enter-line">保险电子保单比对</h1>
               </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2.5">
-              <LiveStatusChip
-                label={
-                  modelPlatformConfigured
-                    ? 'AI 基座已就绪'
-                    : visionConfigured
-                      ? '视觉引擎已就绪'
-                      : '本地核验就绪'
-                }
-                className="max-sm:hidden"
-              />
-              <OperatorIdentityBar
-                identity={operatorIdentity}
-                onChangeIdentity={setOperatorIdentity}
-                adminTokenRequired={adminTokenRequired}
-                onLogout={handleLogout}
-                onOpenLogin={() => setShowLoginPage(true)}
-                authUsername={authSession?.username}
-              />
             </div>
           </div>
           {activeTab === 'visual' && (
-            <div className="pt-2 space-y-6">
+            <div className="pt-2">
               <DirectoryCollage cards={collageCards} />
-              <ScrollReveal>
-                <WorkbenchStatsStrip
-                  items={[
-                    {
-                      value: activeSummary.total,
-                      title: '已归档保单',
-                      subtitle: '手工与批量归一验证台账，支持全链路结论追溯',
-                    },
-                    {
-                      value: passRateLabel,
-                      title: '验收通过率',
-                      subtitle: '已归档合同零致命差异占比，上线质量门禁指标',
-                      tone: activeSummary.total > 0 ? 'success' : 'default',
-                    },
-                    {
-                      value: loadedPagesCount,
-                      title: '当前载入页数',
-                      subtitle: '新旧双版 PDF 解析总页数，矢量与图像自动分流',
-                      tone: loadedPagesCount > 0 ? 'brand' : 'default',
-                    },
-                    {
-                      value: defaultFocusKeys.length,
-                      title: '默认关注字段',
-                      subtitle: '核心字段核对与 AI 终验项，可在设置页按需调整',
-                    },
-                  ]}
-                />
-              </ScrollReveal>
             </div>
           )}
         </header>
@@ -1977,6 +1958,8 @@ export default function App() {
                 isParsing={isParsing}
                 parseProgress={parseProgress}
                 parseError={parseError}
+                oldProgress={oldUpload}
+                newProgress={newUpload}
                 engineNote={
                   enginePhase === 'running'
                     ? '后端正在解析两份 PDF。浏览器预览完成也不代表比对已经结束。'
@@ -1988,13 +1971,25 @@ export default function App() {
                 }
                 onUploadOldPdf={handleUploadOldPdf}
                 onUploadNewPdf={handleUploadNewPdf}
+                onRetryOldPdf={() => {
+                  const file = oldUploadFile.current;
+                  if (file) void ingestPdf('old', file);
+                }}
+                onRetryNewPdf={() => {
+                  const file = newUploadFile.current;
+                  if (file) void ingestPdf('new', file);
+                }}
                 onClearOldPdf={() => {
                   setOldPdf(null);
                   setOldFile(null);
+                  setOldUpload(null);
+                  oldUploadFile.current = null;
                 }}
                 onClearNewPdf={() => {
                   setNewPdf(null);
                   setNewFile(null);
+                  setNewUpload(null);
+                  newUploadFile.current = null;
                 }}
                 onResetWorkspace={handleResetWorkspace}
               />
@@ -2038,16 +2033,10 @@ export default function App() {
             ) : (
               <ScrollReveal delayMs={60}>
                 <section className="space-y-4" aria-label="验证对比展示">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="wb-title">验证对比展示</h2>
-                    <ArrowActionLink
-                      label="查看实施指南"
-                      onClick={() => setActiveTab('methodology')}
-                    />
-                  </div>
+                  <h2 className="wb-title">验证对比展示</h2>
                   <div className="dir-tray">
                     <div className="dir-sheet wb-studio-frame px-6 sm:px-8 py-12 sm:py-14 space-y-10">
-                      <div className="text-center space-y-4 max-w-xl mx-auto">
+                      <div className="text-center space-y-4">
                         <Layers
                           className="w-6 h-6 mx-auto text-brand-600 opacity-85"
                           strokeWidth={1.4}
@@ -2055,18 +2044,9 @@ export default function App() {
                         />
                         <div className="space-y-1.5">
                           <p className="wb-subtitle">尚未上传合同 PDF</p>
-                          <p className="wb-body text-ink-600">
+                          <p className="wb-body text-ink-600 whitespace-nowrap max-sm:whitespace-normal">
                             请先在上方载入旧平台与新平台 PDF，工作台将自动渲染双屏画布与核心字段核对矩阵。
                           </p>
-                        </div>
-                        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                          <span className={`wb-badge wb-num ${oldPdf ? 'wb-badge-brand' : ''}`}>
-                            01. 旧平台 PDF
-                          </span>
-                          <ArrowRight className="w-3.5 h-3.5 text-ink-400" aria-hidden="true" />
-                          <span className={`wb-badge wb-num ${newPdf ? 'wb-badge-brand' : ''}`}>
-                            02. 新平台 PDF
-                          </span>
                         </div>
                       </div>
 

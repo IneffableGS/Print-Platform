@@ -45,6 +45,7 @@ def read_audit_logs(
     return {"data": {"logs": logs, "total": total, "limit": limit, "offset": offset}}
 
 
+@router.post("/audit-logs", dependencies=[Depends(require_admin_access)])
 @router.post("/audit-logs/export-event", dependencies=[Depends(require_admin_access)])
 def write_export_audit_event(
     request: Request,
@@ -96,6 +97,7 @@ def read_system_governance_status(
     }
 
 
+@router.post("/system/file-cleanups", dependencies=[Depends(require_admin_access)])
 @router.post("/system/cleanup-files", dependencies=[Depends(require_admin_access)])
 def run_manual_file_cleanup(
     request: Request,

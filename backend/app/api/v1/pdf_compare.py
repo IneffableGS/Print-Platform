@@ -122,6 +122,7 @@ def review_diff(
     return {"data": {"task": task}}
 
 
+@router.post("/tasks/{task_id}/cancellations")
 @router.post("/tasks/{task_id}/cancel")
 def cancel_compare_task(task_id: str, session: Session = Depends(get_session)) -> dict:
     return {"data": {"task": cancel_task(session, task_id)}}

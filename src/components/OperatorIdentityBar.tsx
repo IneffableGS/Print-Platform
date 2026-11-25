@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, KeyRound, LogIn, LogOut, UserCheck, X } from 'lucide-react';
+import { Check, ChevronDown, KeyRound, LogIn, LogOut, User, X } from 'lucide-react';
 import {
   OperatorIdentity,
   formatOperatorDisplay,
@@ -15,6 +15,15 @@ interface OperatorIdentityBarProps {
   onLogout?: () => void;
   onOpenLogin?: () => void;
   authUsername?: string | null;
+  authRole?: string | null;
+}
+
+const DEFAULT_OPERATOR_NAME = '质检复核员';
+
+function roleLabel(role?: string | null): string {
+  if (role === 'admin') return '管理员';
+  if (role === 'reviewer') return '复核员';
+  return role?.trim() || '已登录';
 }
 
 export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
@@ -24,6 +33,7 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
   onLogout,
   onOpenLogin,
   authUsername,
+  authRole,
 }) => {
   const [open, setOpen] = useState(false);
   const [nameDraft, setNameDraft] = useState(identity.name);
@@ -32,6 +42,7 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
   const [tokenNotice, setTokenNotice] = useState<string | null>(null);
   const [savedToast, setSavedToast] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const loggedIn = Boolean(authUsername);
 
   useEffect(() => {
     setNameDraft(identity.name);
@@ -75,97 +86,48 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
     setTokenNotice(null);
     onChangeIdentity(saved);
     setSavedToast(true);
-    window.setTimeout(() => {
-      setSavedToast(false);
-      setOpen(false);
-    }, 350);
+    window.setTimeout(() => setSavedToast(false), 1200);
   };
 
   const hasAdminToken = Boolean(getStoredAdminToken());
-  const displayLabel = formatOperatorDisplay(identity);
+  const customName = identity.name.trim();
+  const accountLabel =
+    customName && customName !== DEFAULT_OPERATOR_NAME
+      ? customName
+      : authUsername || formatOperatorDisplay(identity);
 
-  return (
-    <div ref={wrapRef} className="relative">
-      <div className="wb-glass-well inline-flex items-center gap-1.5 rounded-full px-2.5 py-1">
-        <button
-          type="button"
-          onClick={() => {
-            setTokenDraft(getStoredAdminToken());
-            setOpen((prev) => !prev);
-          }}
-          aria-expanded={open}
-          aria-label="设置复核人身份"
-          className="inline-flex h-7 items-center gap-1.5 rounded-full px-2 text-[13px] font-medium text-ink-900 transition-colors hover:bg-surface-0/75 hover:text-brand-700"
-          title="点击设置当前复核人姓名与工号"
-        >
-          <UserCheck className="w-3.5 h-3.5 text-brand-600 shrink-0" strokeWidth={1.6} />
-          <span className="max-w-[160px] truncate">{displayLabel}</span>
-          {(adminTokenRequired || hasAdminToken) && (
-            <KeyRound
-              className={`w-3 h-3 shrink-0 ${
-                hasAdminToken ? 'text-brand-600' : 'text-warning'
-              }`}
-              aria-hidden="true"
-            />
-          )}
-        </button>
-
-        {onLogout && authUsername ? (
-          <button
-            type="button"
-            onClick={onLogout}
-            className="wb-btn-ghost h-7 rounded-full px-2.5 text-[13px]"
-            title={`退出账号 ${authUsername}`}
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>退出登录</span>
-          </button>
-        ) : onOpenLogin ? (
-          <button
-            type="button"
-            onClick={onOpenLogin}
-            className="wb-btn-ghost h-7 rounded-full px-2.5 text-[13px] text-brand-700"
-            title="打开登录页面"
-          >
-            <LogIn className="w-3.5 h-3.5" />
-            <span>登录</span>
-          </button>
-        ) : null}
-      </div>
-
-      {open && (
-        <div
-          role="dialog"
-          aria-label="复核人身份设置"
-          className="wb-glass-panel absolute right-0 top-full mt-2 z-40 w-[300px] sm:w-[320px] p-4 space-y-3.5"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <div className="wb-card-title text-ink-900">当前复核人标识</div>
-              <p className="wb-meta text-[12px]">
-                保存在本地浏览器，随归档、删除、跑批请求记入操作审计。
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setOpen(false)}
-              className="grid size-7 place-items-center rounded-md text-ink-500 hover:bg-surface-2 hover:text-ink-900 shrink-0"
-              aria-label="关闭复核人身份弹窗"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
+  const menu = open ? (
+    <div
+      role="menu"
+      aria-label={loggedIn ? '账号菜单' : '访问口令'}
+      className="wb-glass-panel absolute right-0 top-full z-50 mt-2 w-[300px] space-y-3 p-3 sm:w-[320px]"
+    >
+      {loggedIn && (
+        <div className="flex items-center gap-3 px-1 py-1">
+          <span className="grid size-9 shrink-0 place-items-center rounded-full bg-brand-600 text-white">
+            <User className="size-4" strokeWidth={1.8} />
+          </span>
+          <div className="min-w-0">
+            <div className="truncate text-[14px] font-medium text-ink-900">{accountLabel}</div>
+            <p className="wb-meta truncate text-[12px]">
+              工号 {authUsername} · {roleLabel(authRole)}
+            </p>
           </div>
+        </div>
+      )}
 
-          {tokenNotice && (
-            <div
-              role="alert"
-              className="rounded-lg border border-warning-line bg-warning-soft px-3 py-2 text-[12px] font-medium text-warning"
-            >
-              {tokenNotice}
-            </div>
-          )}
+      {tokenNotice && (
+        <div
+          role="alert"
+          className="rounded-lg border border-warning-line bg-warning-soft px-3 py-2 text-[12px] font-medium text-warning"
+        >
+          {tokenNotice}
+        </div>
+      )}
 
-          <form onSubmit={handleSave} className="space-y-3">
+      <form onSubmit={handleSave} className="space-y-3">
+        {loggedIn && (
+          <>
             <label className="block space-y-1">
               <span className="wb-meta font-medium text-ink-900">复核人姓名</span>
               <input
@@ -177,7 +139,6 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
                 className="wb-input w-full"
               />
             </label>
-
             <label className="block space-y-1">
               <span className="wb-meta font-medium text-ink-900">工号（选填）</span>
               <input
@@ -189,55 +150,133 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
                 className="wb-input wb-num w-full"
               />
             </label>
+          </>
+        )}
 
-            {(adminTokenRequired || tokenNotice || hasAdminToken) && (
-              <label className="block space-y-1">
-                <span className="wb-meta font-medium text-ink-900 flex items-center justify-between">
-                  <span>访问口令 (ADMIN_ACCESS_TOKEN)</span>
-                  {hasAdminToken && (
-                    <span className="text-[11px] text-brand-700 font-medium">已填写</span>
-                  )}
-                </span>
-                <input
-                  type="password"
-                  value={tokenDraft}
-                  onChange={(e) => setTokenDraft(e.target.value)}
-                  placeholder="请输入服务端配置的访问口令"
-                  autoComplete="off"
-                  className="wb-input w-full"
-                />
-              </label>
-            )}
-
-            <div className="flex items-center justify-between gap-2 pt-1">
-              {!adminTokenRequired && !tokenNotice && !hasAdminToken ? (
-                <button
-                  type="button"
-                  onClick={() => setTokenNotice('若后端配置了 ADMIN_ACCESS_TOKEN，可在此输入访问口令。')}
-                  className="wb-meta text-[12px] text-ink-500 hover:text-brand-600 underline underline-offset-2"
-                >
-                  配置访问口令
-                </button>
-              ) : (
-                <span className="wb-meta text-[12px] text-ink-500">
-                  {adminTokenRequired ? '口令校验已开启' : '口令为可选项'}
-                </span>
+        {(adminTokenRequired || tokenNotice || hasAdminToken) && (
+          <label className="block space-y-1">
+            <span className="wb-meta flex items-center justify-between font-medium text-ink-900">
+              <span>访问口令</span>
+              {hasAdminToken && (
+                <span className="text-[11px] font-medium text-brand-700">已填写</span>
               )}
+            </span>
+            <input
+              type="password"
+              value={tokenDraft}
+              onChange={(e) => setTokenDraft(e.target.value)}
+              placeholder="服务端开启校验时填写"
+              autoComplete="off"
+              className="wb-input w-full"
+            />
+          </label>
+        )}
 
-              <button type="submit" className="wb-btn-primary h-8 px-3.5 text-[13px]">
-                {savedToast ? (
-                  <>
-                    <Check className="w-3.5 h-3.5" />
-                    <span>已更新</span>
-                  </>
-                ) : (
-                  <span>保存身份</span>
-                )}
-              </button>
-            </div>
-          </form>
+        <div className="flex items-center justify-between gap-2">
+          {!adminTokenRequired && !tokenNotice && !hasAdminToken ? (
+            <button
+              type="button"
+              onClick={() => setTokenNotice('若后端配置了 ADMIN_ACCESS_TOKEN，可在此输入访问口令。')}
+              className="wb-meta text-left text-[12px] text-ink-500 underline underline-offset-2 hover:text-brand-600"
+            >
+              配置访问口令
+            </button>
+          ) : (
+            <span className="wb-meta text-[12px] text-ink-500">
+              {adminTokenRequired ? '口令校验已开启' : '口令为可选项'}
+            </span>
+          )}
+          <button type="submit" className="wb-btn-primary h-8 px-3.5 text-[13px]">
+            {savedToast ? (
+              <>
+                <Check className="size-3.5" />
+                <span>已保存</span>
+              </>
+            ) : (
+              <span>保存</span>
+            )}
+          </button>
         </div>
+      </form>
+
+      {loggedIn && onLogout && (
+        <>
+          <div className="h-px bg-border-strong/70" />
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onLogout();
+            }}
+            className="wb-btn-danger-ghost h-9 w-full justify-start rounded-lg px-3 text-[13px]"
+          >
+            <LogOut className="size-3.5" />
+            <span>退出登录</span>
+          </button>
+        </>
       )}
+
+      {!loggedIn && (
+        <button
+          type="button"
+          onClick={() => setOpen(false)}
+          className="wb-btn-ghost h-8 w-full text-[13px]"
+        >
+          <X className="size-3.5" />
+          <span>关闭</span>
+        </button>
+      )}
+    </div>
+  ) : null;
+
+  if (!loggedIn) {
+    return (
+      <div ref={wrapRef} className="relative">
+        <button
+          type="button"
+          onClick={() => onOpenLogin?.()}
+          className="wb-btn-primary h-9 rounded-full px-4 text-[13px]"
+          title="登录"
+        >
+          <LogIn className="size-3.5" />
+          <span>登录</span>
+        </button>
+        {menu}
+      </div>
+    );
+  }
+
+  return (
+    <div ref={wrapRef} className="relative">
+      <button
+        type="button"
+        onClick={() => {
+          setTokenDraft(getStoredAdminToken());
+          setOpen((prev) => !prev);
+        }}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        aria-label={`账号 ${accountLabel}`}
+        title="账号菜单"
+        className="wb-glass-well wb-account-chip inline-flex h-10 items-center gap-2 py-1 pl-1 pr-2.5 text-[13px] font-medium text-ink-900 outline-none transition-colors hover:bg-white/75 focus-visible:shadow-[var(--wb-focus)]"
+      >
+        <span className="grid size-8 shrink-0 place-items-center rounded-full bg-brand-600 text-white">
+          <User className="size-4" strokeWidth={1.8} />
+        </span>
+        <span className="max-w-[4.5rem] truncate">{accountLabel}</span>
+        {(adminTokenRequired || hasAdminToken) && (
+          <KeyRound
+            className={`size-3 shrink-0 ${hasAdminToken ? 'text-brand-600' : 'text-warning'}`}
+            aria-hidden="true"
+          />
+        )}
+        <ChevronDown
+          className={`size-3.5 shrink-0 text-ink-500 transition-transform ${open ? 'rotate-180' : ''}`}
+          aria-hidden="true"
+        />
+      </button>
+      {menu}
     </div>
   );
 };

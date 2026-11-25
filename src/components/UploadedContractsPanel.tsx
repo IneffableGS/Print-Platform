@@ -39,11 +39,10 @@ export const UploadedContractsPanel: React.FC<UploadedContractsPanelProps> = ({
         </button>
       </div>
 
-      <section className="dir-tray">
-        <div className="dir-sheet wb-studio-frame wb-sheet-pad space-y-4">
+      <section className="glass-panel wb-sheet-pad space-y-4">
           <h3 className="wb-subtitle">当前工作台</h3>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="wb-glass-kpi wb-feature-card space-y-2.5">
+            <div className="glass-subcard wb-glass-kpi space-y-2.5">
               <div className="wb-eyebrow">01 · Baseline PDF</div>
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 wb-card-title text-ink-900">
@@ -64,7 +63,7 @@ export const UploadedContractsPanel: React.FC<UploadedContractsPanelProps> = ({
                 <p className="wb-meta">尚未上传</p>
               )}
             </div>
-            <div className="wb-glass-kpi wb-feature-card space-y-2.5">
+            <div className="glass-subcard wb-glass-kpi space-y-2.5">
               <div className="wb-eyebrow">02 · Candidate PDF</div>
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 wb-card-title text-ink-900">
@@ -86,11 +85,9 @@ export const UploadedContractsPanel: React.FC<UploadedContractsPanelProps> = ({
               )}
             </div>
           </div>
-        </div>
       </section>
 
-      <section className="dir-tray">
-        <div className="dir-sheet wb-studio-frame overflow-hidden">
+      <section className="glass-panel overflow-hidden">
           <div className="px-5 py-4 border-b border-border-strong/75 flex items-center justify-between gap-2">
             <h3 className="wb-subtitle">已归档合同文件</h3>
             <span className="wb-badge wb-num">{records.length}</span>
@@ -142,7 +139,6 @@ export const UploadedContractsPanel: React.FC<UploadedContractsPanelProps> = ({
               </table>
             </div>
           )}
-        </div>
       </section>
     </div>
   );

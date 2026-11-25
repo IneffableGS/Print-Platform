@@ -70,6 +70,7 @@ def write_workbench_settings(
     }
 
 
+@router.post("/email-tests", dependencies=[Depends(require_admin_access)])
 @router.post("/test-email", dependencies=[Depends(require_admin_access)])
 def test_workbench_alert_email(
     request: Request,

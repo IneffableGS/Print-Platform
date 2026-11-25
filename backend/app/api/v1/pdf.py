@@ -37,6 +37,7 @@ def read_vision_health() -> dict:
     return {"data": vision_health()}
 
 
+@router.post("/page-recognitions")
 @router.post("/recognize-page")
 def recognize_one(body: dict = Body(...)) -> JSONResponse:
     page_number = body.get("pageNumber")
@@ -60,6 +61,7 @@ def recognize_one(body: dict = Body(...)) -> JSONResponse:
     return JSONResponse(content={"data": {"result": result}})
 
 
+@router.post("/page-recognition-batches")
 @router.post("/recognize-batch")
 def recognize_many(body: dict = Body(...)) -> JSONResponse:
     pages = body.get("pages")
@@ -75,6 +77,7 @@ def recognize_many(body: dict = Body(...)) -> JSONResponse:
     return JSONResponse(content={"data": payload})
 
 
+@router.post("/page-comparisons")
 @router.post("/compare-page")
 def compare_page(body: dict = Body(...)) -> JSONResponse:
     page_number = body.get("pageNumber")
@@ -100,6 +103,7 @@ def compare_page(body: dict = Body(...)) -> JSONResponse:
     return JSONResponse(content={"data": {"aiAudit": audit}})
 
 
+@router.post("/page-audits")
 @router.post("/one-click-page")
 def one_click_page(body: dict = Body(...)) -> JSONResponse:
     """一键核对：单页识别（旧/新图）+ 语义核对，走 one_click 场景。"""
@@ -145,6 +149,7 @@ def one_click_page(body: dict = Body(...)) -> JSONResponse:
     return JSONResponse(content={"data": payload})
 
 
+@router.post("/final-verifications")
 @router.post("/final-verify")
 def final_verify(
     body: dict = Body(...),

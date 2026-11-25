@@ -248,6 +248,7 @@ def _handle_restore(record_id: str, request: Request, session: Session) -> dict:
     return {"data": {"restored": True, "record": restored}}
 
 
+@router.post("/{record_id}/restorations", dependencies=[Depends(require_admin_access)])
 @router.post("/{record_id}/restore", dependencies=[Depends(require_admin_access)])
 def restore_verification_record(
     record_id: str,
@@ -257,6 +258,7 @@ def restore_verification_record(
     return _handle_restore(record_id, request, session)
 
 
+@router.post("/exports", dependencies=[Depends(require_admin_access)])
 @restore_alias_router.post("/export", dependencies=[Depends(require_admin_access)])
 def export_records_bundle(
     request: Request,
@@ -323,6 +325,7 @@ def export_records_bundle(
     )
 
 
+@router.post("/{record_id}/evidence", dependencies=[Depends(require_admin_access)])
 @restore_alias_router.post("/{record_id}/evidence", dependencies=[Depends(require_admin_access)])
 def upload_record_evidence(
     record_id: str,

@@ -2,9 +2,9 @@
 
 唯一的前端视觉规范。模式是 **Operate**：保险电子保单新旧平台双版本比对工作台。
 
-最后更新：2026-11-24（v2）。在完整保留四字体族栈与冷白纯蓝 `@theme` 色板的前提下，吸收 Nectarline Studio 细节工艺，完成全站动效入场（遮罩文字滑升 + `.is-scrolled` 滚动响应顶导航 + `.wb-reveal`）、4 列发丝边框统计带（`.wb-stats-strip`）、带生长高亮顶线的 3 步流程条（`.wb-steps-strip`）、SVG 立方平滑迷你折线与 `1.75fr / 1fr` 双序列趋势图（`StudioAnalytics`）、`.wb-studio-frame` 顶部镜面高光线与多栏结构化页脚升级；同步移除 `DirectoryPrimitives.tsx` 中已退役的死代码导出。
+最后更新：2026-11-25。在完整保留四字体族栈与冷白纯蓝 `@theme` 色板的前提下，工作台玻璃改为高通透单层：外层面板 25%、嵌套子卡片 20%、玻璃按钮 30%。品牌色、语义色与字号均未改值。
 
-视觉系统以 `src/index.css` 的冷白与纯蓝 `@theme` 色板为核心（品牌强调色 `#2563eb` / `--color-brand-600`），通过背景光学网格与低对比冰蓝光晕提供真实折射层次，避免“纯白叠纯白”造成的玻璃质感缺失。
+视觉系统以 `src/index.css` 的冷白与纯蓝 `@theme` 色板为核心（品牌强调色 `#2563eb` / `--color-brand-600`）。页面底用 11% 品牌蓝网格和两处品牌色弥散光斑给玻璃提供折射，玻璃本身只降透明度，不换色相。
 
 ## Design Philosophy
 
@@ -12,7 +12,7 @@
 
 - 冰白底（`#f1f6fe`–`#fbfdff` + 冷蓝柔光网）承担全局折射衬底，纯蓝（`#2563eb`）只承担品牌标记、主按钮、当前步骤、焦点与链接。
 - 旧平台与新平台信息统一使用默认文本色（`ink-900` / `ink-700`）与中性玻璃底色，不再用绿色/红色区分新旧平台；绿、琥珀、红只表达通过、警告/印章页、以及真实存在的差异或错误。
-- 玻璃表面靠校准透明度、1px 顶部镜面高光、冷蓝细发丝边框与柔化冷色调投影建立层级，而非厚重实线框。
+- 玻璃表面靠三层透明度（面板 25% / 子卡片 20% / 按钮 30%）建立层级。主容器有漫反射外阴影和顶部内高光，常态没有描边。拖拽进入与输入焦点仍用品牌蓝 `#2563eb`。
 - 悬浮步骤导航为磨砂胶囊；当前项是深色文字加 6px 蓝点。
 - 不把作品集窄栏带进 PDF 双屏和表格；数据区保持紧凑可读，区块之间留出清晰呼吸间距。
 
@@ -22,19 +22,20 @@
 
 | 测量对象 | 实测 / Token 值 | 工作台用法 |
 |---|---|---|
-| 页面折射衬底 | `#f1f6fe` 渐变 + 多点冰蓝径向光晕 + `44px` 极淡冷蓝建筑网格（`body::before`） | 为全站 `backdrop-filter` 提供真实光学折射介质 |
+| 页面折射衬底 | `#f1f6fe` 渐变 + 两处品牌色径向光斑（品牌蓝 16%、品牌亮蓝 14%，`blur(100px)`）+ `44px` 网格（`color-mix(brand-600 11%)`，`body::before` / `body::after`） | 为全站 `backdrop-filter` 提供可被磨砂的折射介质 |
 | 正文色 | `#334155` / `#475569` | 正文与 14px 以下次要文字，对比度满足 WCAG AA ≥ 4.5:1 |
 | 强文字 | `#0b1220` | 标题、当前导航、主数据 |
-| 输入 / 井 | `rgba(235, 243, 254, 0.62)` + 白高光边，高 40px，圆角 8px | `.wb-input` |
-| 次级玻璃井 | `rgba(232, 241, 253, 0.48)` + `blur(12px)`，圆角 10px | `.wb-glass-well`、工具条、设置分区 |
+| 输入 / 井 | `rgba(235, 243, 254, 0.62)`，高 40px，圆角 8px，无描边；顶部内高光 + 轻外阴影；聚焦为品牌蓝焦点环 | `.wb-input` |
+| 次级玻璃井 | `rgba(255, 255, 255, 0.20)` + `blur(12px) saturate(150%)`，圆角 10px，无描边、无外阴影 | `.wb-glass-well`、工具条、设置分区 |
 | 强调色 | `#2563eb` | 主按钮、蓝点、焦点环 |
 | 焦点 | `0 0 0 2px color-mix(in srgb, #2563eb 35%, transparent)` | 全局 `:focus-visible` |
-| 卡片阴影 | `--glass-shadow-sm`（`--glass-inset` 顶部白高光 + 冷蓝外描边 + 柔投影） | `.wb-card` / `.wb-glass-card` / `.wb-glass-kpi` / `.dir-sheet` |
-| 抬起阴影 | `--glass-shadow-md` / `--glass-shadow-lg` | `.wb-glass-panel` / `.wb-glass-nav` / `.wb-glass-modal` |
+| 玻璃外阴影与内高光 | `--glass-shadow-panel`：`0 8px 32px rgba(11, 18, 32, 0.05)` + `inset 0 1px 1px rgba(255, 255, 255, 0.8)` | `.glass-panel` / `.dir-sheet` / `.wb-glass-panel` / 导航 |
+| 玻璃描边 | 常态 `border: none` | 面板、子卡片、玻璃按钮、输入框、导航、弹窗、登录卡 |
+| 拖拽 / 焦点 | 拖拽 `.is-hot` 为 `1px solid #2563eb`；输入聚焦为 `--wb-focus` | 上传区与 `.wb-input:focus` |
 | 列表行 | 14px / 500，内边距 10px 12px，间距 12px，圆角 8px | `.wb-row` |
 | 行内名字悬停变强调色 | 150ms | 选中缺陷名使用 `--color-brand-600` / `--color-brand-700` |
 | 筛选按钮 | 高 30–36px，13–14px（`--text-control`）/ 500，圆角 6–8px | `.wb-chip`、`.wb-btn-*` |
-| 数字与指标 | `Inter` `--font-num` 11–34px，`tabular-nums lining-nums` | `.wb-stat-value`、`.wb-kpi-value`、`.wb-count`、`.wb-num`、`.wb-data`、SVG 图表 |
+| 数字与指标 | `Inter` `--font-num` 11–26px，`tabular-nums lining-nums` | `.wb-kpi-value`、`.wb-count`、`.wb-num`、`.wb-data`、SVG 图表 |
 | 缓动 | `cubic-bezier(.2,.7,.2,1)` / `cubic-bezier(.2,.75,.2,1)` / `cubic-bezier(.22,1,.36,1)` | 滚动显隐、入场滑升、曲线绘制、弹性悬停 |
 
 不带走：居中 540px 作品集窄栏、左侧悬浮分类、紫色/紫罗兰色板、3D 模型或 WebGL/GLSL 着色器特效。
@@ -73,7 +74,7 @@
 |---|---|---|
 | `--color-brand-50` | `#eff6ff` | 极浅选中底、矩阵偶行 |
 | `--color-brand-100` | `#dbeafe` | 品牌徽章底、矩阵默认表头 |
-| `--color-brand-200` | `#bfdbfe` | 浅色伴随与冷蓝玻璃外发丝边 |
+| `--color-brand-200` | `#bfdbfe` | 浅色伴随、矩阵表头分隔 |
 | `--color-brand-400` | `#3b82f6` | 主按钮高光起色、焦点线 |
 | `--color-brand-600` | `#2563eb` | 主按钮、品牌蓝标记、当前蓝点 |
 | `--color-brand-700` | `#1d4ed8` | 主按钮悬停、选中名称 |
@@ -90,17 +91,21 @@
 
 ## Glassmorphism Surface System
 
-为解决高不透明度白卡叠白底“看不出毛玻璃”的问题，全局通过 **「冷蓝环境光网底 + 校准半透表面（46%–82%）+ 镜面白色顶边与发丝蓝框」** 形成清晰可读的光学玻璃层次：
+高通透玻璃只调透明度和模糊，色相全部来自既有 `--color-brand-*`、`--color-ink-*` 与语义色。常态玻璃没有描边。主容器保留外阴影和顶部内高光；子卡片与上传进度条没有外阴影。工作台卡片不再使用「外层托盘 + 内层实心白卡」双框。
 
-- **光学折射底层（`body` & `body::before`）**：在 `#f1f6fe` 渐变底色之上叠加 4 组径向柔光与 `body::before` 固定蓝调光晕球 + `44px` 极细建筑网格（`rgba(37, 99, 235, 0.032)`）。`< 640px` 移动端改为 `background-attachment: scroll` 并适度收敛模糊半径（`8 / 12 / 16px`）以保持流畅滑动。
-- **模糊与高光 Token**：`--glass-blur-sm`（`blur(12px) saturate(165%)`）、`--glass-blur-md`（`blur(18px) saturate(175%)`）、`--glass-blur-lg`（`blur(24px) saturate(190%)`），搭配 `1px solid var(--glass-border)`（`rgba(255, 255, 255, 0.88–0.95)`）与 `--glass-inset`（顶部 `1px` 高光 + 底部微冷反光），外圈辅以 `0.5px` `--glass-ring-blue`。
-- **五大可复用玻璃表面变体 + 玻璃井 + Studio 镜面框**：
-  1. **标准玻璃卡（`.wb-glass-card` / `.wb-card` / `.wb-feature-card`）**：`--glass-bg-card`（76%→52% 渐变透明）+ `--glass-blur-md` + `--glass-shadow-sm`；`.wb-feature-card` 悬停轻抬 `translateY(-4px)`（450ms `--ease-nectar`）并点亮冷蓝边框。
-  2. **抬起玻璃面板（`.wb-glass-panel` / `.wb-card-lifted`）**：`--glass-bg-elevated`（82%→60%）+ `--glass-blur-lg` + `--glass-shadow-md`，用于**登录右侧表单卡片**、首屏扇形卡、AI 语义审查报告、保存验证记录抽屉与批量单合同详情。
-  3. **玻璃导航胶囊（`.wb-glass-nav` + `.is-scrolled`）**：`--glass-bg-nav`（68%→50%）+ `--glass-blur-lg` + `--glass-shadow-md`，用于顶部悬浮导航 `DirectoryFloatingPillNav`（圆角 `12px` 外框 + `8px` 标签项）；页面滚动超过 `44px` 时自动附加 `.is-scrolled`，加深磨砂背板至 `88%→76%` 并增强冷蓝边缘光晕。
-  4. **玻璃 KPI 指标卡（`.wb-glass-kpi`）**：160° 半透梯度底（78%→46%）+ `--glass-blur-md`，悬停轻抬 `translateY(-2px)`；上传两槽采用中性玻璃 KPI 卡，偏差清单 / 批量统计支持 `-brand` / `-success` / `-warning` / `-danger` 语义微调并内置 `StudioSparkline` 立方平滑迷你曲线。
-  5. **玻璃遮罩与弹窗（`.wb-glass-backdrop` + `.wb-glass-modal`）**：`z-50` 弹窗使用柔焦半透遮罩（`blur(10px)`）与高可读磨砂面板（90%→84%），配合 `wb-fade-in` / `wb-modal-in` 动效。
-  6. **托盘 `.dir-tray`、纸面 `.dir-sheet`、`.wb-studio-frame` 与内凹井 `.wb-glass-well`**：`.dir-tray` 使用 `42%` 冰蓝透光托盘；`.dir-sheet` 与 `.wb-studio-frame` 在顶部 `10%–90%` 区间绘制 `1px` 镜面渐变高光条（`::before`），`.wb-studio-frame` 额外附加 `5px` 极浅品牌光环；`.wb-glass-well` 使用 `48%` 凹陷浅蓝磨砂井（用于工具条、页码索引、右上角账号栏、设置分区与页脚 CST 时钟）。
+- **光学折射底层**：`body` 保持 `#f1f6fe` 冷白渐变。`body::before` 是 `80px` 网格，线条仍为 `color-mix(in srgb, var(--color-brand-600) 11%, transparent)`。网格用多层径向 `mask-image` 叠一张 22% 的均匀蒙版，`mask-composite: add`，让同一色调在不同区域渐深、渐浅或近乎隐去。`body::after` 叠加两处径向光斑：品牌蓝 16%（左上）与 `--color-brand-400` 14%（右上），`filter: blur(100px)`。两层都是 `pointer-events: none`、`z-index: -1`。`< 640px` 时 `background-attachment: scroll`，面板模糊降为 `14px`，光斑模糊降为 `72px`。
+- **模糊 Token**：`--glass-blur-sm` 为 `blur(12px) saturate(150%)`，`--glass-blur-md` 为 `blur(16px) saturate(150%)`，`--glass-blur-panel` / `--glass-blur-lg` 为 `blur(20px) saturate(150%)`。`< 640px` 降为 `8px / 12px / 14px`。
+- **三层可复用表面**（上传区直接使用，全站同类卡片共用同一套参数）：
+  1. **外层玻璃面板（`.glass-panel`，并同步 `.dir-sheet` / `.wb-glass-panel` / `.wb-card-lifted` / `.wb-glass-nav` / `.wb-glass-modal` / `.wb-login-card` / `.wb-collage-card`）**：底 `rgba(255, 255, 255, 0.25)`（导航、弹窗、扇形卡和登录卡保持各自原有透明度与模糊），圆角 `16px`。常态 `border: none`，阴影为 `--glass-shadow-panel`（外阴影 `0 8px 32px rgba(11, 18, 32, 0.05)` 与顶部内高光 `inset 0 1px 1px rgba(255, 255, 255, 0.8)`）。弹窗用 `--glass-shadow-lg`。`.dir-tray` 不再绘制第二层框。
+  2. **嵌套玻璃子卡片（`.glass-subcard`，并同步 `.wb-glass-card` / `.wb-card` / `.wb-glass-kpi` / `.wb-glass-well` / `.wb-matrix-wrap`）**：常态底 `rgba(255, 255, 255, 0.20)`，圆角 `12px`（井为 `10px`），`border: none; box-shadow: none`。悬停底升至 `rgba(255, 255, 255, 0.30)`，`200ms`，不位移。拖拽进入（`.is-hot`）时才出现 `1px solid var(--color-brand-600)`。语义变体 `-brand` / `-success` / `-warning` / `-danger` 只把对应 soft token 混入同一白玻璃，不新增色相，也不加描边。
+  3. **玻璃按钮（`.glass-button`，并同步 `.wb-drop` / `.wb-btn-secondary` / `.wb-btn-raised`）**：底 `rgba(255, 255, 255, 0.30)`，悬停 `0.50`，按下 `0.60`，`blur(12px) saturate(150%)`，常态 `border: none`，阴影 `0 2px 8px rgba(11, 18, 32, 0.03)`。悬停文字转为 `--color-brand-700`。拖拽悬停（`.is-hot`）才使用 `--color-brand-600` 描边并叠 `--wb-focus`。主按钮 `.wb-btn-primary` 仍是 `#3b82f6 → #2563eb`，不改色。
+  4. **输入框 `.wb-input`**：底色、高度和圆角不变，常态 `border: none`，带顶部内高光和轻外阴影。`:focus` 使用 `--wb-focus` 品牌蓝焦点环；错误态使用危险色环。悬停只提亮底色。
+- **状态徽章**：未上传 / 中性 `.wb-badge` 为 `rgba(255, 255, 255, 0.35)` 底、`rgba(255, 255, 255, 0.50)` 边、文字 `--color-ink-600`。成功 / 警告 / 错误 / 品牌徽章沿用原语义字色，底改为对应 soft token 约 70% 透明度。
+- **保持更高不透明度的表面**（否则文字会掉到复杂背景上）：
+  - 导航 `.wb-glass-nav` 静息约 42%→28%，滚动 `.is-scrolled` 后约 56%→40%，无描边，带面板外阴影和顶部内高光。
+  - 弹窗 `.wb-glass-modal` 维持 90%→84%，遮罩 `.wb-glass-backdrop` 不变。弹窗无描边，阴影为 `--glass-shadow-lg`。
+  - 登录卡 `.wb-login-card` 底为白 25%（落在 22%–28%），`blur(40px) saturate(160%)`，无描边，外阴影 `0 8px 32px rgba(11, 18, 32, 0.05)`，顶部 `1px` 内高光。`< 640px` 时模糊降为 `24px`、饱和度 `150%`。
+  - 首屏扇形卡 `.wb-collage-card` 不走 25% 面板。它保持原先抬起玻璃的底色与模糊（白 82%→冷蓝 60%，`blur(24px) saturate(190%)`，圆角 14px），无描边，有顶部内高光和外阴影。内页是 `surface-0` 72% 的圆角纸面，无白边。悬停时卡片转正、上移 16px、扇面撑开，阴影加深，并在下方浮出 `.wb-collage-caption`。
 
 ## Typography
 
@@ -122,7 +127,6 @@
 |---|---|---|---|---|---|---|
 | `.wb-display` | `1.875rem` (30px) | `1.5rem` (24px) `< 640px` | `400` | `1.22` | `0.025em` | 汇文明朝体；Hero 与登录品牌展示名 |
 | `.wb-tagline` | `0.9375rem` (15px) | `0.875rem` (14px) `< 640px` | `400` | `1.5` | `0.035em` | 汇文明朝体；Hero 品牌标语 |
-| `.wb-stat-value` | `2.125rem` (34px) | `1.625rem` (26px) `≤ 820px` | `500` | `1` | `-0.03em` | Inter (`--font-num`)；`.wb-stats-strip` 核心指标 |
 | `.wb-kpi-value` | `1.625rem` (26px) | `1.3125rem` (21px) `≤ 820px` / `1.25rem` (20px) `< 640px` | `600` | `1.1` | `-0.025em` | Inter (`--font-num`)；KPI 卡片主数值 |
 | `.wb-title` | `1.375rem` (22px) | `1.1875rem` (19px) `< 640px` | `600` | `1.34` | `0.005em` | 思源宋体 SC；页面与主要分区标题（`h2`） |
 | `.wb-subtitle` | `1.0625rem` (17px) | `1rem` (16px) `< 640px` | `600` | `1.42` | `0.008em` | 思源宋体 SC；子区块、弹窗与面板标题（`h3`） |
@@ -156,32 +160,32 @@
 | `--space-card-pad` | `1.25rem` (20px) | `1.25rem` (20px) | `0.9375rem` (15px) | 标准卡片内边距 |
 | `--space-sheet-pad` (`.wb-sheet-pad`) | `1.75rem` (28px) | `1.375rem` (22px) | `1rem` (16px) | `.dir-sheet` 统一业务内边距 |
 | `<main>` 外边距 | `px-10 pt-28 pb-24` | `px-8 pt-28 pb-24` | `px-4 pt-24 pb-24` | 适配悬浮顶导航与页脚呼吸 |
-| `.dir-tray` | `12px` | `12px` | `8px` | 浅蓝玻璃外框 |
+| `.dir-tray` | `0` | `0` | `0` | 已退役的外框，不再占视觉层级 |
 | `.wb-glass-kpi` | `16px 18px` | `16px 18px` | `14px` | 指标卡片内部留白 |
 | `.wb-table` / `.wb-matrix` | `13px 16px` / `14px 16px` | `13px 16px` | `10px 12px`（table） | 表格与矩阵单元格内边距 |
 
 布局约定：
-- 顶部导航：`DirectoryFloatingPillNav` 居中悬浮磨砂胶囊（`z-40`），不显示菜单右侧计数，不使用宽屏后台 sticky 顶栏与左侧筛选轨。
+- 顶部导航：`DirectoryFloatingPillNav` 在固定顶栏内水平居中（`z-40`），右上角只放账号入口，不显示菜单计数，也不再显示 CST 时钟。`sm` 以上导航最大宽度为 `calc(100% - 22rem)`，给右侧账号胶囊留出空位。
 - 顶部边缘氛围：`DirectoryEdgeScrims`（`z-30`），不遮挡 `z-40` 导航与 `z-50` 弹窗。
 - 不使用页面底部悬浮 `DirectoryStickyCta`；「保存为验证记录」入口置于核心字段矩阵标题右侧，批量导出置于「偏差清单」工具区。
 - 业务视图覆盖：对比验证 / 上传合同 / 偏差清单 / 验收看板 / 批量任务 / 设置 / 实施指南，双屏 PDF 在内容柱内横向滚动，画布尺寸契约不变。
 
 ## Component Design
 
-### 壳层、统计带与页脚（`DirectoryPrimitives.tsx`、`OperatorIdentityBar.tsx`）
-- 品牌锁区 `.wb-brand-lockup`：瑞众保险 Logo（高 `52px`）+ 桌面端竖线分隔 + `.wb-line-mask` 遮罩滑升入场的汇文明朝体 `.wb-display`「保险电子保单比对」与 `.wb-tagline`「双版比对 · 智能核验 · 归档溯源」；右侧放置 `LiveStatusChip`（`AI 基座已就绪 / 视觉引擎已就绪 / 本地核验就绪`）与轻量复核人身份组件 `OperatorIdentityBar`（`.wb-glass-well` 包裹的桌面胶囊与弹层：维护复核人姓名/工号并写入 `localStorage`，请求头自动携带 `X-Operator-Name`；仅当后端开启 `ADMIN_ACCESS_TOKEN` 时在弹层显式呈现管理口令输入，当启用 `VITE_REQUIRE_LOGIN=true` 时才显示「退出登录」）。
-- 4 列发丝边框统计带 `WorkbenchStatsStrip`（`.wb-stats-strip` + `.wb-stats-cell`）：紧接 5 张 `DirectoryCollage` 扇形卡下方，绑定实时的已归档保单数、验收通过率、当前载入页数与默认关注字段数。
+### 壳层与页脚（`DirectoryPrimitives.tsx`、`OperatorIdentityBar.tsx`）
+- 品牌锁区 `.wb-brand-lockup`：瑞众保险 Logo（高 `72px`）+ 桌面端竖线分隔 + `.wb-line-mask` 遮罩滑升入场的汇文明朝体 `.wb-display`「保险电子保单比对」。页头不再放品牌标语、就绪状态芯片和核心运行统计带。
+- 账号入口：`OperatorIdentityBar` 固定在页面右上角，与居中导航同一水平线（`top-6`，账号胶囊高 `40px`）。未登录时只显示一枚 `.wb-btn-primary`「登录」，打开 `LoginPage`。登录后该按钮消失，改为 `.wb-account-chip`（品牌色圆形用户标 + 姓名，姓名过长截断）。点击芯片从右侧向下展开账号菜单，可改复核人姓名/工号，并提供「退出登录」。退出会清除本地会话并回到登录页。复核人姓名/工号写入 `localStorage`，请求头携带 `X-Operator-Name`；仅当后端开启 `ADMIN_ACCESS_TOKEN` 或用户主动配置时，菜单才呈现访问口令。`< 640px` 时导航单独一行，账号落到导航下方右侧，主内容上边距增至 `128px`。
 - 3 步编号流程条 `WorkbenchStepsStrip`（`.wb-steps-strip`）：进入视口时顶部 `1.5px` 蓝色渐变高光线从 `0` 延展至 `62%`（1.4s），用于「对比验证」空态引导及「实施指南」上线路线图。
-- 数据源上传仅保留「旧平台 PDF」与「新平台 PDF」**两列**中性玻璃 KPI 卡片（搭配裸标签 `.wb-eyebrow` 与 `1.4px` 细线图标），支持「单边预核对」与「双版本比对」两种状态，不涉及 XML 上传与三方对比。
-- 多栏工作室页脚 `DirectoryFooter`：左侧展示工作台简介与脉冲状态徽章 `LiveStatusChip`（「系统运行正常」），右侧提供工作台模块、批处理与配置快速跳转及核验体系摘要，底栏展示模板链接与 CST 实时时钟，末行饰以低透明渐变裁剪水印字标 `.wb-footer-wordmark`（「电子保单双版比对」，`aria-hidden="true"`）。
+- 数据源上传是单层 `.glass-panel`。其内「旧平台 PDF」与「新平台 PDF」两列是 `.glass-subcard`，上传控件是 `.glass-button`。选择文件后，每列在按钮上方显示 `.wb-upload-track` 进度条：轨道为白 20%、`blur(12px)`、无描边、无阴影，填充为 `--color-brand-600`，右侧用 `.wb-num` 显示实时百分比。进度来自文件读取字节和 PDF 页解析，覆盖上传中、上传完成和失败重试。搭配裸标签 `.wb-eyebrow` 与 `1.4px` 细线图标，支持「单边预核对」与「双版本比对」两种状态，不涉及 XML 上传与三方对比。拖拽进入时子卡片与按钮边框变为 `--color-brand-600`。
+- 多栏工作室页脚 `DirectoryFooter`：左侧展示工作台简介，右侧提供工作台模块、批处理与配置快速跳转及核验体系摘要，底栏展示模板链接。页脚不再展示「电子保单双版比对」水印，页面也不再展示 CST 时钟。
 
-### 可选登录门禁 `LoginPage.tsx`（`.wb-login-stage` + `.wb-login-topbar` + `.wb-login-card`）
-- 默认单机模式（方案 A）免登录直入工作台，同时在工作台顶栏 `OperatorIdentityBar` 提供一键「登录 / 退出登录」入口（或通过 `?login=1` / `#login` 及 `VITE_REQUIRE_LOGIN=true` 门禁触发）。
+### 登录页 `LoginPage.tsx`（`.wb-login-stage` + `.wb-login-topbar` + `.wb-login-card`）
+- 默认入口是 `/login`。未登录访问 `/` 或其他业务路径时替换到 `/login`。登录成功进入 `/`。右上角在已登录后只显示账号芯片；退出登录调用 `DELETE /api/v1/sessions/current`，清除本地会话并回到 `/login`。
 - 全屏背景层 `.wb-login-stage`：使用瑞众主题壁纸 `/assets/RUI_wallpaper.jpg`（`background-size: cover; background-position: center bottom`）铺满视口，叠加亮色冰蓝柔光渐变面纱（`::before`），在完整呈现底部群山云海画面的同时确保顶栏与居中卡片具备高可读对比度。
-- 顶部通栏悬浮玻璃导航 `.wb-login-topbar`（`.wb-enter-nav`）：左侧为 `← Back` 返回按钮（`.wb-btn-ghost`），居中为瑞众保险 Logo + 汇文明朝体 `.wb-display`「保险电子保单比对」，右侧为 `Contact support` 技术支持弹窗触发按钮。
+- 登录页顶栏 `.wb-login-topbar` 不再铺玻璃底和底边。左侧保留 `← Back`，右侧保留 `Contact support`，不放 Logo 和产品名。
 - 居中核心玻璃拟态登录卡片 `.wb-studio-frame.wb-login-card`（最大宽度 `420px`，响应式自适应）：
-  - 头部：左对齐思源宋体 `.wb-title` 主标题 `Log in to 保险电子保单比对` 与 `.wb-meta` 副标题。
-  - 第三方 / 快捷登录区：3 个等宽并排的玻璃态图标按钮（`.wb-btn-raised`，`grid-cols-3 gap-2.5`）。
+  - 头部：左对齐思源宋体 `.wb-title`「保险电子保单比对」，无副标题。
+  - 统一认证：一枚通栏 `.wb-btn-raised`「统一认证平台登录」。已配置 `VITE_SSO_AUTH_URL` 时跳转该地址，未配置时提示改用工号密码。
   - 分割线：居中的 `or` 文本 + 两侧半透明细线（`bg-border-strong/80`）。
   - 表单区：`工号` 标签与玻璃态输入框（`.wb-input wb-num`）、`密码` 标签与支持显隐切换的玻璃态密码输入框（`.wb-input`），聚焦时边框高亮为主题蓝（`--wb-focus`）。
   - 主操作按钮：全站统一的主题蓝渐变 `.wb-btn-primary`「登录」按钮。不含任何注册入口或文案。
@@ -198,21 +202,21 @@
 - **操作审计弹窗（`AuditLogsModal`）**：独立 `z-50` 玻璃弹窗，查询 `/api/v1/audit-logs`，提供全部/新增台账/编辑台账/软删除/恢复台账/批量导出/触发批量/取消批量/修改设置/清理文件等 `.wb-chip` 筛选与关键字过滤，展示操作人、行为、目标 ID 与摘要上下文。
 - **批量任务（`BatchJobsPanel`）**：顶部展示 4 张带 `StudioSparkline` 的玻璃 KPI 统计卡 + `1.75fr / 1fr` 批次合同处理趋势图与状态分布条 + `LiveStatusChip` 与双端源状态徽章（`本地目录` / `青云 S3`） + 内嵌 `.wb-glass-well` 定时调度设置栏；列表与详情头对 `INTERRUPTED` / `FAILED` / `COMPLETED_WITH_ERRORS` 任务呈现「断点续跑 / 重试失败项」操作；明细行标注 `S3旧件` 与「待补齐配对 / 已重配」徽章；异常汇总支持识别 `exempted` 白名单豁免状态。
 - **设置（`WorkbenchSettingsPanel`）**：统一使用 `.wb-glass-well` 包裹「默认关注字段（AI 重点核对字段）」「批量任务（定时开关 + 每天时刻 + 新合同前缀 + 旧合同本地/青云 S3 双模切换与前缀）」「容差与忽略白名单（`ignore_rules` 新增/启停/删除管理区）」「本地保单原件保留与 TTL 清理（天数配置 + `0/3/7/30` 快捷芯片 +「立即清理过期文件」与清理统计回执）」「告警与推送（自动告警开关 + STARTTLS + SMTP 参数 + 值班收件人 + 测试邮件）」五大分区及顶部「查看操作审计日志」入口；异步读取/保存全链路具备 `try / catch / finally` 兜底。
-- **实施指南（`MethodologyGuide`）**：顶部采用 4 列 `.wb-feature-card` 悬浮升起卡片，第 3 节嵌入 `WorkbenchStepsStrip` 展示上线割接三阶段路线图。
+- **实施指南（`MethodologyGuide`）**：顶部采用 4 列 `.wb-feature-card` 高通透玻璃卡，悬停只把底色提到 30%，第 3 节嵌入 `WorkbenchStepsStrip` 展示上线割接三阶段路线图。
 
 ### 通用控件与数据可视化
-- 按钮 `.wb-btn-*`：高 36px，圆角 8px，`14px` / `500`；主按钮采用微渐变品牌蓝 + 顶高光，悬停轻抬 `-1px`。
-- 输入 `.wb-input`：高 40px，半透浅蓝玻璃底 + 白高光边，搜索框内部不叠加放大镜图标或角标；错误态 `.wb-input-error`。
-- 分段与徽章 `.wb-seg` / `.wb-chip` / `.wb-badge` / `.wb-chip-live` / `.wb-arrow-link`：磨砂轨道 + 抬起白芯片；脉冲 `live` 徽章用 `6px` 绿色微光点标识健康运行；链接箭头 `.wb-arrow-link` 悬停右移 `4px`。
-- 弹窗：`.wb-glass-backdrop`（`blur(10px)`）+ `.wb-glass-modal`（`z-50`，圆角 16px，`--glass-shadow-lg`）。
+- 按钮 `.wb-btn-*`：高 36px，圆角 8px，`14px` / `500`。主按钮仍是品牌蓝渐变 `#3b82f6 → #2563eb`，悬停轻抬 `-1px`。次级 `.wb-btn-secondary` 与 `.wb-btn-raised` 使用 `.glass-button` 的 30% / 50% / 60% 白玻璃，不改字号。
+- 输入 `.wb-input`：高 40px，半透浅蓝玻璃底，常态无描边，带顶部内高光和轻外阴影。聚焦显示品牌蓝焦点环，错误态显示危险色环。搜索框内部不叠加放大镜图标或角标。
+- 分段与徽章 `.wb-seg` / `.wb-chip` / `.wb-badge` / `.wb-chip-live` / `.wb-arrow-link`：磨砂轨道 + 抬起白芯片。中性徽章底为白 35%、边为白 50%、字为 `--color-ink-600`；语义徽章只降低对应 soft 底的不透明度。脉冲 `live` 徽章用 `6px` 绿色微光点标识健康运行；链接箭头 `.wb-arrow-link` 悬停右移 `4px`。
+- 弹窗：`.wb-glass-backdrop`（`blur(10px)`）+ `.wb-glass-modal`（`z-50`，圆角 16px，无描边，`--glass-shadow-lg`）。
 - 动效与无障碍：`ScrollReveal`（`.wb-reveal.is-visible { opacity: 1; transform: none; }` 防止阻断 `fixed` 弹窗定位）、`.wb-svg-draw`（`stroke-dashoffset: 1 -> 0`）、`.wb-bar-fill`、`.wb-enter-*`；`@media (prefers-reduced-motion: reduce)` 强制所有文字滑升、折线绘制、步骤高光线与脉动点直接呈现终态并禁用位移过渡。
 
 ## Responsive Design
 
 | 宽度 | 行为 |
 |---|---|
-| `< 640px` | 启动移动端缩阶排版（`.wb-display` 24px、`.wb-kpi-value` 20px、`.wb-title` 19px、`.wb-body` 14px）与收敛间距（`--space-section` 36px、`--space-sheet-pad` 16px、`.dir-tray` 8px、`.wb-glass-kpi` 14px、表格 `10px 12px`），切换 `background-attachment: scroll` 与降阶玻璃模糊（`8 / 12 / 16px`） |
-| `≤ 820px` | `.wb-stats-strip` 由 4 列自动切换为 `2×2`（第 3 格去除左发丝边框并补上顶边框），`.wb-stat-value` 收敛至 `26px`，`.wb-kpi-value` 收敛至 `21px`，`.wb-steps-strip` 折叠为单列，`StudioDualTrendChart` 高度收敛至 `140px`，页脚链接网格切换 2 列且保持 `0px` 横向溢出 |
+| `< 640px` | 启动移动端缩阶排版（`.wb-display` 24px、`.wb-kpi-value` 20px、`.wb-title` 19px、`.wb-body` 14px）与收敛间距（`--space-section` 36px、`--space-sheet-pad` 16px、`.wb-glass-kpi` 14px、表格 `10px 12px`），切换 `background-attachment: scroll` 与降阶玻璃模糊（`8 / 12 / 14px`，光斑 `72px`） |
+| `≤ 820px` | `.wb-kpi-value` 收敛至 `21px`，`.wb-steps-strip` 折叠为单列，`StudioDualTrendChart` 高度收敛至 `140px`，页脚链接网格切换 2 列且保持 `0px` 横向溢出 |
 | `640px–1023px` | `.wb-sheet-pad` 自动收敛至 `22px`；Hero 竖线与标语横向排布 |
 | `≥ 1024px` | 上传区 2 列；登录页 1:1 左右分栏；内容柱 `max-w-[1160px]`；`.wb-sheet-pad` `28px`；图表行 `1.75fr / 1fr` 并排 |
 | 任意宽度 | 悬浮 pill 顶导航保留；双屏 PDF 在 tray/sheet 内横向滚动 |
@@ -225,10 +229,10 @@
 | 字体 | `index.html`（Google Fonts `Inter` / `Noto Sans SC` / `Noto Serif SC` / `JetBrains Mono` + jsDelivr `汇文明朝体`） |
 | 壳层与原语 | `src/App.tsx` + `src/components/DirectoryPrimitives.tsx` + `src/components/OperatorIdentityBar.tsx`（已移除未使用的 `DirectoryMark` / `DirectoryFilterRail` / `DirectorySubmitPopover` / `DirectorySearchField` / `DirectoryViewToggle` / `DirectoryHoverPreview` / `DirectoryStickyCta` / `DirectoryActionLink`） |
 | 图表组件 | `src/components/StudioAnalytics.tsx`（`StudioSparkline` / `StudioDualTrendChart` / `StudioDistributionBars`） |
-| 治理与门禁 | `src/components/AuditLogsModal.tsx`（审计弹窗）+ `src/components/QuickExemptControl.tsx`（白名单快捷豁免）+ `src/components/LoginPage.tsx`（默认方案 A 直入，仅 `VITE_REQUIRE_LOGIN=true` 时启用） |
-| 结构类 | `.dir-tray` `.dir-sheet` `.wb-studio-frame` `.wb-sheet-pad` `.dir-divider` `.wb-row` `.wb-stats-strip` `.wb-steps-strip` |
-| 玻璃与动效类 | `.wb-glass-card` `.wb-feature-card` `.wb-glass-panel` `.wb-glass-nav` `.wb-glass-kpi` `.wb-glass-well` `.wb-glass-backdrop` `.wb-glass-modal` `.wb-chip-live` `.wb-arrow-link` `.wb-reveal` `.wb-svg-draw` `.wb-bar-fill` `.wb-enter-*` |
-| 字体类 | `.wb-display` `.wb-tagline` `.wb-title` `.wb-subtitle` `.wb-card-title` `.wb-body` `.wb-meta` `.wb-eyebrow` `.wb-kpi-value` `.wb-stat-value` `.wb-num` `.wb-data` `.wb-count` `.wb-brand-lockup` `.wb-brand-logo` `.wb-footer-wordmark` |
+| 治理与门禁 | `src/components/AuditLogsModal.tsx`（审计弹窗）+ `src/components/QuickExemptControl.tsx`（白名单快捷豁免）+ `src/components/LoginPage.tsx`（默认入口 `/login`，未登录不可进入业务路由）+ `src/workbenchRoutes.ts` |
+| 结构类 | `.dir-tray` `.dir-sheet` `.wb-studio-frame` `.wb-sheet-pad` `.dir-divider` `.wb-row` `.wb-steps-strip` `.wb-account-chip` |
+| 玻璃与动效类 | `.glass-panel` `.glass-subcard` `.glass-button` `.wb-glass-card` `.wb-feature-card` `.wb-glass-panel` `.wb-glass-nav` `.wb-glass-kpi` `.wb-glass-well` `.wb-glass-backdrop` `.wb-glass-modal` `.wb-chip-live` `.wb-arrow-link` `.wb-reveal` `.wb-svg-draw` `.wb-bar-fill` `.wb-enter-*` |
+| 字体类 | `.wb-display` `.wb-tagline` `.wb-title` `.wb-subtitle` `.wb-card-title` `.wb-body` `.wb-meta` `.wb-eyebrow` `.wb-kpi-value` `.wb-num` `.wb-data` `.wb-count` `.wb-brand-lockup` `.wb-brand-logo` |
 | 控件类 | `.wb-card` `.wb-btn-*` `.wb-chip` `.wb-seg` `.wb-input` `.wb-input-error` `.wb-badge*` `.wb-code` `.wb-table` `.wb-matrix` `.wb-drop` |
 | 面板 | `src/components/*.tsx` |
 
@@ -240,6 +244,33 @@
 - 详情弹窗的 `z-50` 层次（高于 `z-30` scrim 与 `z-40` 导航）
 
 ## Change Log
+
+### 2026-11-25 (Login gate, grid, upload progress)
+
+- 未登录默认进入 `/login`，业务路由在登录后使用资源路径。接口 `401` 清除会话并回到登录页。
+- 背景网格改为 `80px`，并用多层径向蒙版做出同一色调的虚实变化。
+- 旧平台与新平台 PDF 上传位增加无描边、无阴影的玻璃进度条，绑定文件读取和页面解析进度。
+
+### 2026-11-25 (Footer wordmark and glass shadow)
+
+- 页脚去掉「电子保单双版比对」水印。玻璃主容器、导航、弹窗、登录卡、扇形卡、玻璃按钮和输入框恢复外阴影与顶部内高光，描边仍为无。
+
+### 2026-11-25 (Glass chrome)
+
+- 玻璃主容器、子卡片、玻璃按钮和输入框的常态去掉描边、外阴影和顶部内高光。底色、透明度、模糊和主题色不变。输入聚焦与文件拖拽仍保留品牌色提示。
+
+### 2026-11-25 (Login card)
+
+- 登录顶栏去掉玻璃底、Logo 和产品名，只留 Back 与 Contact support。卡片标题改为「保险电子保单比对」，快捷入口收成「统一认证平台登录」。登录卡改为白 25% 底、`blur(40px) saturate(160%)`、1px 白边和顶部内高光。
+
+### 2026-11-25 (Account menu)
+
+- 对比验证页移除核心运行统计带与 CST 时钟。右上角账号入口改为未登录只显示「登录」、登录后显示用户芯片；点击芯片可退出并回到登录页。
+
+### 2026-11-25 (High-Transparency Glass)
+
+- **单层高通透玻璃（`src/index.css`、`ThreeWayUploadPanel.tsx`、`UploadedContractsPanel.tsx`）**：退役 `.dir-tray` 外框。面板 25%、子卡片 20%、上传/次级按钮 30%，模糊 `saturate(150%)`，只保留 1px 白边与克制内高光。拖拽悬停边框仍为 `#2563eb`。品牌色、语义色和字体 Token 未改。
+- **折射底**：网格透明度提到品牌蓝 11%，并增加两处品牌色弥散光斑。导航、弹窗和登录卡保持更高不透明度，避免字落到滚动内容或壁纸上。
 
 ### 2026-11-25 (Login Page Redesign — Full-Screen RUI Wallpaper × Centered Glassmorphism Card)
 

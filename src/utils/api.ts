@@ -163,6 +163,10 @@ export async function apiJson<T = unknown>(
   const contentType = response.headers.get('content-type') || '';
   const raw = await response.text();
 
+  if (response.status === 204 || (response.ok && raw.trim() === '')) {
+    return { response, data: {} as T };
+  }
+
   if (!contentType.includes('application/json')) {
     throw new Error(
       response.ok
@@ -178,12 +182,18 @@ export async function apiJson<T = unknown>(
     throw new Error('接口返回了无效 JSON');
   }
 
-  if (
-    response.status === 401 &&
-    typeof window !== 'undefined' &&
-    (data as { error?: { code?: string } })?.error?.code === 'admin_token_required'
-  ) {
-    window.dispatchEvent(new CustomEvent('wb-admin-token-required'));
+  if (response.status === 401 && typeof window !== 'undefined') {
+    const errorCode = (data as { error?: { code?: string } })?.error?.code;
+    const method = (init?.method || 'GET').toUpperCase();
+    const isCredentialAttempt =
+      method === 'POST' &&
+      (path === '/api/v1/sessions' || path === '/api/v1/auth/login');
+    if (errorCode === 'admin_token_required') {
+      window.dispatchEvent(new CustomEvent('wb-admin-token-required'));
+    } else if (!isCredentialAttempt) {
+      clearAuthSession();
+      window.dispatchEvent(new CustomEvent('wb-auth-expired'));
+    }
   }
 
   return { response, data };
@@ -194,7 +204,7 @@ export function recordExportAuditEvent(payload: {
   policyNos: string[];
   format?: string;
 }): void {
-  void apiJson('/api/v1/audit-logs/export-event', {
+  void apiJson('/api/v1/audit-logs', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -225,14 +235,26 @@ export async function downloadRecordsExport(
   const adminToken = getStoredAdminToken();
   if (adminToken) headers.set('X-Admin-Token', adminToken);
 
-  const response = await fetch(apiUrl('/api/v1/records/export'), {
+  const response = await fetch(apiUrl('/api/v1/verification-records/exports'), {
     method: 'POST',
     headers,
     body: JSON.stringify({ recordIds, format }),
   });
 
   if (response.status === 401 && typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('wb-admin-token-required'));
+    let errorCode = '';
+    try {
+      const errJson = (await response.clone().json()) as { error?: { code?: string } };
+      errorCode = errJson?.error?.code || '';
+    } catch {
+      errorCode = '';
+    }
+    if (errorCode === 'admin_token_required') {
+      window.dispatchEvent(new CustomEvent('wb-admin-token-required'));
+    } else {
+      clearAuthSession();
+      window.dispatchEvent(new CustomEvent('wb-auth-expired'));
+    }
   }
 
   if (!response.ok) {

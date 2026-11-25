@@ -122,7 +122,7 @@ export function DirectoryFloatingPillNav<T extends string>({
   return (
     <nav
       aria-label="工作台视图切换"
-      className="fixed top-6 left-1/2 z-40 -translate-x-1/2 max-sm:top-3.5 max-w-[calc(100vw-20px)]"
+      className="pointer-events-auto max-w-full max-sm:w-full sm:max-w-[calc(100%-22rem)]"
     >
       <div
         role="tablist"
@@ -206,42 +206,7 @@ export const ArrowActionLink: React.FC<{
   </button>
 );
 
-/* 4. Hairline 4-Column Workbench Stats Row (collapses 2x2 <= 820px) */
-export interface WorkbenchStatItem {
-  value: string | number;
-  title: string;
-  subtitle: string;
-  tone?: 'default' | 'brand' | 'success';
-}
-
-export const WorkbenchStatsStrip: React.FC<{
-  items: WorkbenchStatItem[];
-  className?: string;
-}> = ({ items, className = '' }) => (
-  <section aria-label="工作台核心运行概览" className={`wb-stats-strip ${className}`}>
-    {items.slice(0, 4).map((item) => (
-      <div key={item.title} className="wb-stats-cell">
-        <div
-          className={`wb-stat-value ${
-            item.tone === 'brand'
-              ? 'text-brand-700'
-              : item.tone === 'success'
-                ? 'text-success'
-                : 'text-ink-900'
-          }`}
-        >
-          {item.value}
-        </div>
-        <div className="mt-2.5 wb-meta text-ink-700 leading-[1.4]">
-          <div className="font-semibold text-ink-900">{item.title}</div>
-          <div className="text-ink-500 mt-0.5">{item.subtitle}</div>
-        </div>
-      </div>
-    ))}
-  </section>
-);
-
-/* 5. 3-Column Numbered Steps Strip with Animated Top-Border Highlight */
+/* 4. 3-Column Numbered Steps Strip with Animated Top-Border Highlight */
 export interface WorkbenchStepItem {
   index: string;
   title: string;
@@ -380,9 +345,9 @@ export const DirectoryCollage: React.FC<{
               transition:
                 'transform 480ms cubic-bezier(0.22, 1, 0.36, 1)',
             }}
-            className="wb-glass-panel wb-glass-interactive absolute top-1/2 left-1/2 block w-[212px] rounded-xl p-[5px] text-left outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
+            className="wb-collage-card absolute top-1/2 left-1/2 block w-[212px] rounded-xl p-[5px] text-left outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
           >
-            <div className="aspect-[16/10] w-full rounded-[8px] bg-surface-0/72 backdrop-blur-sm border border-white/85 p-2.5 flex flex-col justify-between overflow-hidden">
+            <div className="aspect-[16/10] w-full rounded-[8px] bg-surface-0/72 backdrop-blur-sm border-none shadow-none p-2.5 flex flex-col justify-between overflow-hidden">
               <div className="flex items-center justify-between gap-1.5">
                 <span className="wb-card-title text-[13px] text-ink-900 truncate">
                   {card.subtitle}
@@ -426,7 +391,7 @@ export const DirectoryCollage: React.FC<{
         className="pointer-events-none absolute inset-x-0 -bottom-2 flex h-6 justify-center max-sm:-bottom-4"
       >
         {hoveredIdx !== null && cards[hoveredIdx] && (
-          <p className="wb-glass-well rounded-full px-3 py-0.5 wb-card-title text-[13px] whitespace-nowrap text-ink-900 shadow-xs">
+          <p className="wb-collage-caption px-3 py-0.5 wb-card-title text-[13px] whitespace-nowrap text-ink-900">
             {cards[hoveredIdx].title}
           </p>
         )}
@@ -435,7 +400,7 @@ export const DirectoryCollage: React.FC<{
   );
 };
 
-/* 7. Structured Multi-Column Studio Footer with Live CST Clock & Ghosted Wordmark */
+/* 7. Structured Multi-Column Studio Footer with Ghosted Wordmark */
 export type FooterNavTab =
   | 'visual'
   | 'uploads'
@@ -450,22 +415,6 @@ export const DirectoryFooter: React.FC<{
   onOpenMethodology: () => void;
   onSelectTab?: (tab: FooterNavTab) => void;
 }> = ({ templateCode, onOpenMethodology, onSelectTab }) => {
-  const [nowText, setNowText] = useState<string>('');
-
-  useEffect(() => {
-    const fmt = new Intl.DateTimeFormat('zh-CN', {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hour12: false,
-      timeZone: 'Asia/Shanghai',
-    });
-    const tick = () => setNowText(fmt.format(new Date()));
-    tick();
-    const timer = setInterval(tick, 1000);
-    return () => clearInterval(timer);
-  }, []);
-
   const go = (tab: FooterNavTab) => {
     if (onSelectTab) {
       onSelectTab(tab);
@@ -483,9 +432,6 @@ export const DirectoryFooter: React.FC<{
           <p className="wb-meta text-ink-600 max-w-[300px] leading-relaxed">
             瑞众保险电子保单新旧打印平台双版本差异核验、坐标溯源与批量自动化回归工作台。
           </p>
-          <div className="pt-1">
-            <LiveStatusChip label="系统运行正常" />
-          </div>
         </div>
 
         <div className="space-y-2.5">
@@ -587,13 +533,6 @@ export const DirectoryFooter: React.FC<{
             模板 {templateCode || '标准保单'}
           </button>
         </p>
-        <p className="wb-glass-well rounded-full px-3 py-1 wb-data tracking-wide">
-          {nowText || '--:--:--'} CST
-        </p>
-      </div>
-
-      <div aria-hidden="true" className="wb-footer-wordmark pt-2">
-        电子保单双版比对
       </div>
     </footer>
   );

@@ -11,18 +11,76 @@ import {
   FileText,
 } from 'lucide-react';
 
+export type PdfSlotProgress = {
+  phase: 'uploading' | 'done' | 'failed';
+  percent: number;
+  message?: string;
+};
+
 interface ThreeWayUploadPanelProps {
   oldPdf: UploadedPdfDoc | null;
   newPdf: UploadedPdfDoc | null;
   isParsing: boolean;
   parseProgress?: { current: number; total: number } | null;
   parseError: string | null;
+  oldProgress?: PdfSlotProgress | null;
+  newProgress?: PdfSlotProgress | null;
   engineNote?: string | null;
   onUploadOldPdf: (file: File) => void;
   onUploadNewPdf: (file: File) => void;
+  onRetryOldPdf?: () => void;
+  onRetryNewPdf?: () => void;
   onClearOldPdf: () => void;
   onClearNewPdf: () => void;
   onResetWorkspace: () => void;
+}
+
+function UploadProgress({
+  progress,
+  onRetry,
+}: {
+  progress: PdfSlotProgress;
+  onRetry?: () => void;
+}) {
+  const label =
+    progress.phase === 'done'
+      ? '上传完成'
+      : progress.phase === 'failed'
+        ? '上传失败'
+        : '正在上传';
+  const percent = Math.max(0, Math.min(100, Math.round(progress.percent)));
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-3">
+        <span className="wb-meta">{label}</span>
+        <span className="wb-num text-[12px] font-medium text-ink-900">{percent}%</span>
+      </div>
+      <div
+        className="wb-upload-track h-1.5 overflow-hidden rounded-full bg-white/20 backdrop-blur-md border-none shadow-none"
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent}
+        aria-label={label}
+      >
+        <span
+          className="wb-upload-fill block h-full rounded-full bg-brand-600 transition-[width] duration-200"
+          style={{ width: `${percent}%` }}
+        />
+      </div>
+      {progress.phase === 'failed' && (
+        <div className="flex items-center justify-between gap-2">
+          <span className="wb-meta text-danger">{progress.message || '上传失败，请重试'}</span>
+          {onRetry && (
+            <button type="button" onClick={onRetry} className="wb-btn-ghost">
+              重试
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }
 
 function formatFileSize(bytes: number): string {
@@ -37,9 +95,13 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
   isParsing,
   parseProgress,
   parseError,
+  oldProgress,
+  newProgress,
   engineNote,
   onUploadOldPdf,
   onUploadNewPdf,
+  onRetryOldPdf,
+  onRetryNewPdf,
   onClearOldPdf,
   onClearNewPdf,
   onResetWorkspace,
@@ -81,8 +143,7 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
         </div>
       </div>
 
-      <div className="dir-tray">
-      <div className="dir-sheet wb-studio-frame wb-sheet-pad space-y-6">
+      <div className="glass-panel wb-sheet-pad space-y-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0 space-y-2">
             <p className="wb-body text-ink-600">
@@ -142,7 +203,7 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
         {parseError && (
           <div
             role="alert"
-            className="px-3.5 py-2.5 rounded-lg border border-danger-line bg-danger-soft text-[13px] font-medium text-danger flex items-center gap-2"
+            className="px-3.5 py-2.5 rounded-lg border border-danger-line bg-danger-soft/70 text-[13px] font-medium text-danger flex items-center gap-2"
           >
             <AlertCircle className="w-4 h-4 text-danger shrink-0" />
             <span>{parseError}</span>
@@ -151,7 +212,7 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
 
         {!collapsed && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
-            <div className="wb-glass-kpi wb-feature-card flex flex-col justify-between gap-5 min-h-[164px]">
+            <div className={`glass-subcard wb-glass-kpi flex flex-col justify-between gap-5 min-h-[164px] ${dragTarget === 'old' ? 'is-hot' : ''}`}>
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="wb-eyebrow">01 · Baseline PDF</span>
@@ -186,6 +247,7 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
                   )}
                 </div>
               </div>
+              {oldProgress && <UploadProgress progress={oldProgress} onRetry={onRetryOldPdf} />}
               <label
                 onDragOver={(e) => {
                   e.preventDefault();
@@ -193,7 +255,7 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
                 }}
                 onDragLeave={() => setDragTarget(null)}
                 onDrop={(e) => handleDrop(e, 'old')}
-                className={`wb-drop ${dragTarget === 'old' ? 'is-hot' : ''}`}
+                className={`glass-button wb-drop ${dragTarget === 'old' ? 'is-hot' : ''}`}
               >
                 <Upload className="w-3.5 h-3.5" />
                 <span>{oldPdf ? '替换旧平台 PDF' : '上传旧平台合同 PDF (.pdf)'}</span>
@@ -211,7 +273,7 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
               </label>
             </div>
 
-            <div className="wb-glass-kpi wb-feature-card flex flex-col justify-between gap-5 min-h-[164px]">
+            <div className={`glass-subcard wb-glass-kpi flex flex-col justify-between gap-5 min-h-[164px] ${dragTarget === 'new' ? 'is-hot' : ''}`}>
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="wb-eyebrow">02 · Candidate PDF</span>
@@ -246,6 +308,7 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
                   )}
                 </div>
               </div>
+              {newProgress && <UploadProgress progress={newProgress} onRetry={onRetryNewPdf} />}
               <label
                 onDragOver={(e) => {
                   e.preventDefault();
@@ -253,7 +316,7 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
                 }}
                 onDragLeave={() => setDragTarget(null)}
                 onDrop={(e) => handleDrop(e, 'new')}
-                className={`wb-drop ${dragTarget === 'new' ? 'is-hot' : ''}`}
+                className={`glass-button wb-drop ${dragTarget === 'new' ? 'is-hot' : ''}`}
               >
                 <Upload className="w-3.5 h-3.5" />
                 <span>{newPdf ? '替换新平台 PDF' : '上传新平台合同 PDF (.pdf)'}</span>
@@ -272,7 +335,6 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
             </div>
           </div>
         )}
-      </div>
       </div>
     </section>
   );

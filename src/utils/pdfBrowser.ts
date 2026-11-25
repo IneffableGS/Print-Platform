@@ -189,13 +189,41 @@ async function decodeQrMarks(
 }
 
 /**
+ * Reads a local PDF and reports byte progress from the file reader.
+ */
+export function readFileWithProgress(
+  file: File,
+  onProgress?: (loaded: number, total: number) => void
+): Promise<ArrayBuffer> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onprogress = (event) => {
+      if (!onProgress || !event.lengthComputable) return;
+      onProgress(event.loaded, event.total || file.size);
+    };
+    reader.onload = () => {
+      if (reader.result instanceof ArrayBuffer) {
+        onProgress?.(file.size, file.size || 1);
+        resolve(reader.result);
+        return;
+      }
+      reject(new Error('无法读取 PDF'));
+    };
+    reader.onerror = () => {
+      reject(reader.error ?? new Error('读取 PDF 失败'));
+    };
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+/**
  * Parses an uploaded PDF File
  */
 export async function parsePdfFile(
   file: File,
   onProgress?: (current: number, total: number) => void
 ): Promise<UploadedPdfDoc> {
-  const arrayBuffer = await file.arrayBuffer();
+  const arrayBuffer = await readFileWithProgress(file);
   return parsePdfArrayBuffer(arrayBuffer, file.name, file.size, onProgress);
 }
 

@@ -236,7 +236,7 @@ export function WorkbenchSettingsPanel({
       const { response, data } = await apiJson<{
         data?: { ok?: boolean; alerts?: AlertSettings };
         error?: { message?: string };
-      }>('/api/v1/workbench-settings/test-email', {
+      }>('/api/v1/workbench-settings/email-tests', {
         method: 'POST',
       });
       if (!response.ok || !data?.data?.ok) {
@@ -272,7 +272,7 @@ export function WorkbenchSettingsPanel({
           };
         };
         error?: { message?: string };
-      }>('/api/v1/system/cleanup-files', {
+      }>('/api/v1/system/file-cleanups', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ retentionDays: fileRetentionDays }),

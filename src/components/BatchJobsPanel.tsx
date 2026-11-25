@@ -382,7 +382,7 @@ export function BatchJobsPanel({
       const { response, data } = await apiJson<{
         data?: { job?: BatchJob };
         error?: { message?: string };
-      }>('/api/v1/batch/run', {
+      }>('/api/v1/batch/jobs', {
         method: 'POST',
         headers: { ...jsonHeaders(), 'Idempotency-Key': idempotencyKey },
         body: JSON.stringify({}),
@@ -409,7 +409,7 @@ export function BatchJobsPanel({
       const { response, data } = await apiJson<{
         data?: { job?: BatchJob };
         error?: { message?: string };
-      }>(`/api/v1/batch/jobs/${jobId}/cancel`, {
+      }>(`/api/v1/batch/jobs/${jobId}/cancellations`, {
         method: 'POST',
       });
       if (!response.ok || !data?.data?.job) {
@@ -431,7 +431,7 @@ export function BatchJobsPanel({
       const { response, data } = await apiJson<{
         data?: { job?: BatchJob };
         error?: { message?: string };
-      }>(`/api/v1/batch/jobs/${jobId}/resume`, {
+      }>(`/api/v1/batch/jobs/${jobId}/runs`, {
         method: 'POST',
         headers: jsonHeaders(),
         body: JSON.stringify({}),
