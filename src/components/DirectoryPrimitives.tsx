@@ -405,16 +405,16 @@ export type FooterNavTab =
   | 'visual'
   | 'uploads'
   | 'reconciliation'
-  | 'dashboard'
   | 'batch'
   | 'settings'
-  | 'methodology';
+  | 'methodology'
+  | 'roadmap';
 
 export const DirectoryFooter: React.FC<{
-  templateCode: string;
+  templateCode?: string;
   onOpenMethodology: () => void;
   onSelectTab?: (tab: FooterNavTab) => void;
-}> = ({ templateCode, onOpenMethodology, onSelectTab }) => {
+}> = ({ onOpenMethodology, onSelectTab }) => {
   const go = (tab: FooterNavTab) => {
     if (onSelectTab) {
       onSelectTab(tab);
@@ -425,8 +425,8 @@ export const DirectoryFooter: React.FC<{
   };
 
   return (
-    <footer className="mt-16 sm:mt-20 border-t border-border-strong/75 pt-8 pb-4 space-y-6">
-      <div className="grid grid-cols-2 lg:grid-cols-[1.6fr_1fr_1fr_1fr] gap-8 pb-6 border-b border-border-subtle/80">
+    <footer className="mt-16 sm:mt-20 border-t border-border-strong/75 pt-8 pb-4">
+      <div className="grid grid-cols-2 lg:grid-cols-[1.6fr_1fr_1fr_1fr] gap-8">
         <div className="col-span-2 lg:col-span-1 space-y-3">
           <div className="wb-subtitle text-ink-900">瑞智核芯•电子保单核验</div>
           <p className="wb-meta text-ink-600 max-w-[300px] leading-relaxed">
@@ -452,33 +452,9 @@ export const DirectoryFooter: React.FC<{
                 onClick={() => go('uploads')}
                 className="text-ink-600 hover:text-brand-600 transition-colors"
               >
-                上传合同
+                合同文件
               </button>
             </li>
-            <li>
-              <button
-                type="button"
-                onClick={() => go('reconciliation')}
-                className="text-ink-600 hover:text-brand-600 transition-colors"
-              >
-                偏差清单
-              </button>
-            </li>
-            <li>
-              <button
-                type="button"
-                onClick={() => go('dashboard')}
-                className="text-ink-600 hover:text-brand-600 transition-colors"
-              >
-                验收看板
-              </button>
-            </li>
-          </ul>
-        </div>
-
-        <div className="space-y-2.5">
-          <div className="wb-eyebrow">批处理与配置</div>
-          <ul className="space-y-2 text-[14px]">
             <li>
               <button
                 type="button"
@@ -491,6 +467,21 @@ export const DirectoryFooter: React.FC<{
             <li>
               <button
                 type="button"
+                onClick={() => go('reconciliation')}
+                className="text-ink-600 hover:text-brand-600 transition-colors"
+              >
+                验收台账
+              </button>
+            </li>
+          </ul>
+        </div>
+
+        <div className="space-y-2.5">
+          <div className="wb-eyebrow">配置与文档</div>
+          <ul className="space-y-2 text-[14px]">
+            <li>
+              <button
+                type="button"
                 onClick={() => go('settings')}
                 className="text-ink-600 hover:text-brand-600 transition-colors"
               >
@@ -500,10 +491,10 @@ export const DirectoryFooter: React.FC<{
             <li>
               <button
                 type="button"
-                onClick={onOpenMethodology}
+                onClick={() => go('roadmap')}
                 className="text-ink-600 hover:text-brand-600 transition-colors"
               >
-                实施指南
+                更新日志
               </button>
             </li>
           </ul>
@@ -517,22 +508,6 @@ export const DirectoryFooter: React.FC<{
             <li>SMTP 值班异常推送</li>
           </ul>
         </div>
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 wb-body text-[13px] font-medium">
-        <p className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 text-ink-600">
-          <span>打印服务提供商 PDF × 打印平台 PDF 双版本核对</span>
-          <span aria-hidden="true" className="text-ink-400">
-            ·
-          </span>
-          <button
-            type="button"
-            onClick={onOpenMethodology}
-            className="text-ink-900 underline decoration-border-strong underline-offset-4 transition-colors hover:text-brand-600 hover:decoration-brand-600"
-          >
-            模板 {templateCode || '标准保单'}
-          </button>
-        </p>
       </div>
     </footer>
   );
@@ -573,7 +548,7 @@ export function buildCollageCards(params: {
       lines: [
         contNo || '待从 PDF 解析保单号',
         oldPdf && newPdf ? '新旧双版本已配对' : '请上传打印服务提供商与打印平台 PDF',
-        '点击进入上传管理',
+        '点击查看合同文件',
       ],
       onClick: onGoUploads,
     },
@@ -614,16 +589,16 @@ export function buildCollageCards(params: {
     },
     {
       id: 'ledger',
-      title: '已归档保单验证台账',
-      subtitle: '验证台账',
+      title: '已归档保单验收台账',
+      subtitle: '验收台账',
       tag: `${recordsCount} 条`,
       accent: 'brand',
       lines: [
         `已归档 ${recordsCount} 份验证`,
         '支持 PASS / FAIL 追溯',
-        '点击管理对比记录',
+        '点击管理验收记录',
       ],
-      onClick: onGoBatch || onGoRecords,
+      onClick: onGoRecords,
     },
   ];
 }

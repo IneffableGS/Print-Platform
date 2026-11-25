@@ -343,7 +343,7 @@ export function WorkbenchSettingsPanel({
     <div className="space-y-6 sm:space-y-7">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-2">
-          <h2 className="wb-title">设置</h2>
+          <h2 className="wb-title">系统设置</h2>
           <p className="wb-body text-ink-600">
             关注字段是手工归档的默认勾选，也是批量终验使用的字段。告警邮件可通知值班收件人。密钥类比对凭证仍不在这里修改。
           </p>

@@ -22,7 +22,7 @@
   --font-mono: "JetBrains Mono", "Inter", ui-monospace, "SFMono-Regular", Menlo, Consolas,
     monospace;
 
-  --text-display: 1.875rem;
+  --text-display: 2.125rem;
   --text-tagline: 0.9375rem;
   --text-kpi: 1.625rem;
   --text-title: 1.375rem;
@@ -66,6 +66,10 @@
   --color-danger: #c42323;
   --color-danger-soft: #fdf2f2;
   --color-danger-line: #f0c8c8;
+  --color-orange-bright: #f97316;
+  --color-roadmap-ui: #0d9488;
+  --color-roadmap-engine: #0ea5e9;
+  --color-roadmap-fix: #ef4444;
 
   --radius-sm: 6px;
   --radius-md: 6px;
@@ -295,7 +299,7 @@ body::after {
 
 @media (max-width: 639px) {
   :root {
-    --text-display: 1.5rem;
+    --text-display: 1.6875rem;
     --text-tagline: 0.875rem;
     --text-kpi: 1.25rem;
     --text-title: 1.1875rem;
@@ -331,7 +335,7 @@ body::after {
 .wb-display {
   font-family: var(--font-display);
   font-size: var(--text-display);
-  line-height: 1.22;
+  line-height: 1.15;
   font-weight: 400;
   font-synthesis: none;
   letter-spacing: 0.025em;
@@ -440,17 +444,26 @@ body::after {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 10px;
+  gap: 6px 10px;
 }
 
 .wb-brand-logo {
-  height: 72px;
+  height: 86px;
   width: auto;
-  max-width: 320px;
+  max-width: 340px;
+  margin: -27px -39px -24px -39px;
   object-fit: contain;
   object-position: left center;
-  border-radius: 6px;
+  border-radius: 0;
   flex-shrink: 0;
+  pointer-events: none;
+}
+
+@media (max-width: 639px) {
+  .wb-brand-logo {
+    height: 74px;
+    margin: -23px -34px -20px -34px;
+  }
 }
 
 ::selection {
@@ -1436,7 +1449,7 @@ textarea.wb-input {
 
 .wb-line-mask {
   overflow: hidden;
-  padding-bottom: 3px;
+  padding-block: 3px;
 }
 
 @keyframes wb-slide-down {
@@ -1571,6 +1584,195 @@ textarea.wb-input {
   to {
     opacity: 1;
     transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+/*
+ * Pure static, transparent, glass-free multi-level directory tree for Roadmap.
+ * True nested hierarchy with exact 32px cumulative left indentation per level:
+ *   L1 (Date) = 0px, L2 = 32px, L3 = 64px, L4 = 96px, L5 = 128px.
+ * Uses crisp 1px black vertical spines and detached short horizontal dashes
+ * with generous row spacing.
+ */
+.wb-filetree {
+  --wb-tree-line: color-mix(in srgb, var(--color-ink-900) 54%, transparent);
+  --wb-tree-line-width: 1px;
+  --wb-tree-step-margin: 4px;
+  --wb-tree-step-pad: 28px;
+  --wb-tree-dash-left: -20px;
+  --wb-tree-dash-width: 12px;
+  --wb-tree-row-gap: 14px;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+  border: none;
+  font-family: var(--font-sans);
+  color: var(--color-ink-700);
+}
+
+.wb-filetree ul {
+  list-style: none;
+}
+
+.wb-filetree-day + .wb-filetree-day {
+  margin-top: 2.25rem;
+  padding-top: 2rem;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+/* L1: Date heading (0px left indent) — always crisp dark ink */
+.wb-filetree-date {
+  display: flex;
+  align-items: baseline;
+  gap: 0.625rem;
+  font-family: var(--font-num);
+  font-size: 1.375rem;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -0.015em;
+  font-variant-numeric: tabular-nums lining-nums;
+  color: var(--color-ink-900);
+  margin: 0;
+}
+
+.wb-filetree-relative-date {
+  font-family: var(--font-num);
+  font-size: 0.875rem;
+  font-weight: 400;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  color: var(--color-ink-400);
+}
+
+.wb-filetree-relative-date.is-today {
+  font-weight: 500;
+  color: var(--color-brand-400);
+}
+
+/* Every nested level shifts entire node + subtree exactly 32px (4px + 28px) right */
+.wb-filetree .wb-filetree-level {
+  position: relative;
+  margin: 12px 0 0 var(--wb-tree-step-margin);
+  padding: 0 0 0 var(--wb-tree-step-pad);
+  border-left: var(--wb-tree-line-width) solid var(--wb-tree-line);
+  display: flex;
+  flex-direction: column;
+  gap: var(--wb-tree-row-gap);
+}
+
+.wb-filetree .wb-filetree-node {
+  position: relative;
+  margin: 0;
+  padding: 0;
+}
+
+/* Thin 1px horizontal dash aligned to vertical midpoint of each node's first line */
+.wb-filetree-level > .wb-filetree-node::after {
+  content: "";
+  position: absolute;
+  left: var(--wb-tree-dash-left);
+  top: 12px;
+  width: var(--wb-tree-dash-width);
+  height: var(--wb-tree-line-width);
+  background-color: var(--wb-tree-line);
+  pointer-events: none;
+}
+
+.wb-filetree-node-body {
+  min-width: 0;
+}
+
+/* L2: Category (32px) — bright, clean, minimalist palette harmonious with theme blue */
+.wb-filetree-category {
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 24px;
+  letter-spacing: -0.005em;
+  color: var(--color-brand-400);
+}
+
+.wb-filetree-category[data-category="feature"] {
+  color: var(--color-brand-400);
+}
+
+.wb-filetree-category[data-category="ui"] {
+  color: var(--color-roadmap-ui);
+}
+
+.wb-filetree-category[data-category="engine"] {
+  color: var(--color-roadmap-engine);
+}
+
+.wb-filetree-category[data-category="infra"] {
+  color: var(--color-orange-bright);
+}
+
+.wb-filetree-category[data-category="fix"] {
+  color: var(--color-roadmap-fix);
+}
+
+/* L3: Specific delivered item (64px) */
+.wb-filetree-item-title {
+  font-size: 0.9375rem;
+  font-weight: 500;
+  line-height: 24px;
+  color: var(--color-ink-900);
+}
+
+.wb-filetree-item-summary {
+  margin-top: 6px;
+  font-size: 0.875rem;
+  font-weight: 400;
+  line-height: 1.65;
+  color: var(--color-ink-700);
+}
+
+/* L4: Granular change breakdown (96px) */
+.wb-filetree-detail {
+  font-size: 0.875rem;
+  font-weight: 400;
+  line-height: 24px;
+  color: var(--color-ink-600);
+}
+
+/* L5: Deeper nested sub-item (128px) */
+.wb-filetree-subdetail {
+  font-size: 0.8125rem;
+  font-weight: 400;
+  line-height: 24px;
+  color: var(--color-ink-400);
+}
+
+@media (max-width: 639px) {
+  .wb-filetree {
+    --wb-tree-row-gap: 12px;
+  }
+
+  .wb-filetree-day + .wb-filetree-day {
+    margin-top: 1.75rem;
+    padding-top: 1.5rem;
+  }
+
+  .wb-filetree-date {
+    font-size: 1.1875rem;
+  }
+
+  .wb-filetree-relative-date {
+    font-size: 0.8125rem;
+  }
+
+  .wb-filetree-category {
+    font-size: 0.9375rem;
+  }
+
+  .wb-filetree-item-title {
+    font-size: 0.875rem;
+  }
+
+  .wb-filetree-item-summary,
+  .wb-filetree-detail {
+    font-size: 0.8125rem;
   }
 }
 

@@ -169,6 +169,7 @@ def ensure_schema(engine: Engine) -> None:
     from app.models.batch import BatchJobEventRow, BatchJobFindingRow  # noqa: F401
     from app.models.governance import IgnoreRuleRow  # noqa: F401
     from app.models.pdf_compare import PdfCompareTaskRow  # noqa: F401
+    from app.models.roadmap import RoadmapEntryRow  # noqa: F401
     from app.models.workbench_settings import WorkbenchSettingsRow  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
@@ -252,6 +253,13 @@ def ensure_schema(engine: Engine) -> None:
                         "ON audit_logs (action)"
                     )
                 )
+            if "roadmap_entries" in tables:
+                conn.execute(
+                    text(
+                        "CREATE INDEX IF NOT EXISTS ix_roadmap_entries_entry_date "
+                        "ON roadmap_entries (entry_date)"
+                    )
+                )
         else:
             for table_name, index_name, col_name in (
                 ("verification_records", "ix_verification_records_deleted_at", "deleted_at"),
@@ -265,6 +273,7 @@ def ensure_schema(engine: Engine) -> None:
                 ("ignore_rules", "ix_ignore_rules_enabled", "enabled"),
                 ("audit_logs", "ix_audit_logs_created_at", "created_at"),
                 ("audit_logs", "ix_audit_logs_action", "action"),
+                ("roadmap_entries", "ix_roadmap_entries_entry_date", "entry_date"),
             ):
                 if table_name not in tables:
                     continue

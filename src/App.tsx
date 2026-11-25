@@ -29,7 +29,6 @@ import {
   ContractFieldDiff,
   DomesticVisionProviderInfo,
   IgnoreRule,
-  LedgerDrillFilter,
   PageComparableElements,
   QuickExemptDraft,
   UploadedPdfDoc,
@@ -45,6 +44,7 @@ import {
   TAB_PATH,
   WorkbenchTab,
   initialWorkbenchPath,
+  isAnalyticsAliasPath,
   normalizePath,
   tabFromPath,
 } from './workbenchRoutes';
@@ -52,8 +52,8 @@ import { PdfCompareTask } from './types/pdfCompare';
 import { RealPdfDualViewer } from './components/RealPdfDualViewer';
 import { AiPageAuditState } from './components/PageElementsInspector';
 import { MethodologyGuide } from './components/MethodologyGuide';
+import { RoadmapPanel } from './components/RoadmapPanel';
 import { VerificationRecordsPanel } from './components/VerificationRecordsPanel';
-import { AcceptanceDashboardPanel } from './components/AcceptanceDashboardPanel';
 import { BatchJobsPanel } from './components/BatchJobsPanel';
 import { WorkbenchSettings, WorkbenchSettingsPanel } from './components/WorkbenchSettingsPanel';
 import { defaultCoreFieldKeys } from './utils/coreFields';
@@ -152,7 +152,7 @@ export default function App() {
     if (path === LOGIN_PATH || tabFromPath(path) === null) go('/', 'replace');
   }, [authSession, routePath, go]);
   const [recordFocusId, setRecordFocusId] = useState<string | null>(null);
-  const [ledgerDrillFilter, setLedgerDrillFilter] = useState<LedgerDrillFilter | null>(null);
+  const [analyticsRefreshTrigger, setAnalyticsRefreshTrigger] = useState<number>(0);
   const [defaultFocusKeys, setDefaultFocusKeys] = useState<string[]>(() => defaultCoreFieldKeys());
   const [ignoreRules, setIgnoreRules] = useState<IgnoreRule[]>([]);
   const [selectedDiffId, setSelectedDiffId] = useState<string | null>(null);
@@ -1749,6 +1749,7 @@ export default function App() {
         total: prev.total + 1,
         pass: prev.pass + (created.verdict === 'PASS' ? 1 : 0),
       }));
+      setAnalyticsRefreshTrigger((n) => n + 1);
     } catch (err) {
       setRecordsError(
         err instanceof Error ? err.message : '保存对比验证记录失败'
@@ -1784,6 +1785,7 @@ export default function App() {
     setVerificationRecords((prev) =>
       prev.map((r) => (r.id === id ? data.data!.record! : r))
     );
+    setAnalyticsRefreshTrigger((n) => n + 1);
   };
 
   const handleDeleteVerificationRecord = async (id: string) => {
@@ -1807,6 +1809,7 @@ export default function App() {
       total: Math.max(0, prev.total - 1),
       pass: Math.max(0, prev.pass - (target?.verdict === 'PASS' ? 1 : 0)),
     }));
+    setAnalyticsRefreshTrigger((n) => n + 1);
   };
 
   const handleRestoreVerificationRecord = async (id: string) => {
@@ -1833,6 +1836,7 @@ export default function App() {
     } else {
       await fetchVerificationRecords(recordsScope);
     }
+    setAnalyticsRefreshTrigger((n) => n + 1);
   };
 
   const handleChangeRecordsScope = (nextScope: 'exclude' | 'only') => {
@@ -1848,19 +1852,18 @@ export default function App() {
 
   const navItems = [
     { id: 'visual' as const, label: '对比验证' },
-    { id: 'uploads' as const, label: '上传合同' },
-    { id: 'reconciliation' as const, label: '偏差清单' },
-    { id: 'dashboard' as const, label: '验收看板' },
+    { id: 'uploads' as const, label: '合同文件' },
     { id: 'batch' as const, label: '批量任务' },
-    { id: 'settings' as const, label: '设置' },
-    { id: 'methodology' as const, label: '实施指南' },
+    { id: 'reconciliation' as const, label: '验收台账' },
+    { id: 'settings' as const, label: '系统设置' },
+    { id: 'roadmap' as const, label: '更新日志' },
   ];
 
   const exportEnabled =
     activeTab === 'reconciliation' && selectedExportIds.length > 0;
   const exportTitle =
     activeTab !== 'reconciliation'
-      ? '仅在「偏差清单」页可导出'
+      ? '仅在「验收台账」页可导出'
       : selectedExportIds.length === 0
         ? '请先勾选保单合同号'
         : `导出已选 ${selectedExportIds.length} 份记录`;
@@ -1934,7 +1937,7 @@ export default function App() {
             />
             <span
               aria-hidden="true"
-              className="hidden sm:block h-10 w-px bg-border-strong/80 shrink-0"
+              className="hidden sm:block h-8 w-px bg-border-strong/80 shrink-0"
             />
             <div className="min-w-0">
               <div className="wb-line-mask">
@@ -2063,7 +2066,7 @@ export default function App() {
                           {
                             index: '03',
                             title: '核心字段终验与归档',
-                            description: '围绕默认关注字段完成核查并归档至偏差台账，随时导出问题清单定责修复。',
+                            description: '围绕默认关注字段完成核查并归档至验收台账，随时导出问题清单定责修复。',
                           },
                         ]}
                       />
@@ -2094,7 +2097,7 @@ export default function App() {
               <div className="dir-sheet wb-studio-frame wb-sheet-pad">
                 <VerificationRecordsPanel
                   initialRecordId={recordFocusId}
-                  drillFilter={ledgerDrillFilter}
+                  onClearInitialRecord={() => setRecordFocusId(null)}
                   records={verificationRecords}
                   trashedCount={trashedCount}
                   recordsScope={recordsScope}
@@ -2117,31 +2120,10 @@ export default function App() {
                   onDeleteRecord={handleDeleteVerificationRecord}
                   onRestoreRecord={handleRestoreVerificationRecord}
                   onOpenAuditLogs={() => setAuditModalOpen(true)}
-                  onRefresh={() => void fetchVerificationRecords(recordsScope)}
-                />
-              </div>
-            </div>
-          </ScrollReveal>
-        )}
-
-        {activeTab === 'dashboard' && (
-          <ScrollReveal key="dashboard">
-            <div className="dir-tray">
-              <div className="dir-sheet wb-studio-frame wb-sheet-pad">
-                <AcceptanceDashboardPanel
-                  onDrillToLedger={(filter) => {
-                    if (recordsScope !== 'exclude') {
-                      setRecordsScope('exclude');
-                      void fetchVerificationRecords('exclude');
-                    }
-                    setLedgerDrillFilter({
-                      ...filter,
-                      token: Date.now(),
-                    });
-                    setRecordFocusId(filter.recordId ?? null);
-                    setActiveTab('reconciliation');
-                  }}
                   onGoToBatchJobs={() => setActiveTab('batch')}
+                  onRefresh={() => void fetchVerificationRecords(recordsScope)}
+                  analyticsRefreshTrigger={analyticsRefreshTrigger}
+                  defaultAnalyticsExpanded={isAnalyticsAliasPath(routePath)}
                 />
               </div>
             </div>
@@ -2154,6 +2136,10 @@ export default function App() {
               <div className="dir-sheet wb-studio-frame wb-sheet-pad">
                 <BatchJobsPanel
                   onOpenRecord={(recordId) => {
+                    if (recordsScope !== 'exclude') {
+                      setRecordsScope('exclude');
+                    }
+                    void fetchVerificationRecords('exclude');
                     setRecordFocusId(recordId);
                     setActiveTab('reconciliation');
                   }}
@@ -2185,6 +2171,12 @@ export default function App() {
                 <MethodologyGuide />
               </div>
             </div>
+          </ScrollReveal>
+        )}
+
+        {activeTab === 'roadmap' && (
+          <ScrollReveal key="roadmap">
+            <RoadmapPanel defaultAuthor={formatOperatorDisplay(operatorIdentity)} />
           </ScrollReveal>
         )}
 

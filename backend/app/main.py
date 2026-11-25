@@ -21,6 +21,7 @@ from app.models.identity import SessionRow, UserRow  # noqa: F401 - register tab
 from app.models.batch import BatchJobItemRow, BatchJobRow  # noqa: F401 - register tables
 from app.models.pdf_compare import PdfCompareTaskRow  # noqa: F401 - register tables
 from app.models.records import Base, VerificationRecordRow  # noqa: F401 - register tables
+from app.models.roadmap import RoadmapEntryRow  # noqa: F401 - register tables
 from app.services.auth import ensure_bootstrap_admin
 from app.services.records import ApiError
 from app.services.schema_migrate import ensure_schema
@@ -114,6 +115,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             except Exception:
                 session.rollback()
                 logger.warning("bootstrap admin skipped")
+        with OrmSession(engine) as session:
+            try:
+                from app.services.roadmap import ensure_seed_roadmap_entries
+
+                ensure_seed_roadmap_entries(session)
+                session.commit()
+            except Exception:
+                session.rollback()
+                logger.warning("roadmap seed skipped", exc_info=True)
 
         def _scheduled_run() -> None:
             from sqlalchemy.orm import sessionmaker

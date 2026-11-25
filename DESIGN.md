@@ -86,6 +86,10 @@
 | `--color-success` | `#0a7d32` | `#eef8f2` | `#c5e4d0` | 通过、一致 |
 | `--color-warning` | `#9a3412` | `#fbf6ee` | `#ead4b4` | 严重、待复测、印章页（非蓝色） |
 | `--color-danger` | `#c42323` | `#fdf2f2` | `#f0c8c8` | 失败、致命、实际比对差异与不一致 |
+| `--color-orange-bright` | `#f97316` | — | — | 路线图「架构调整」分类标题亮橙强调色 |
+| `--color-roadmap-ui` | `#0d9488` | — | — | 路线图「界面与交互」分类标题明亮冷青绿 |
+| `--color-roadmap-engine` | `#0ea5e9` | — | — | 路线图「比对引擎」分类标题明亮天蓝 |
+| `--color-roadmap-fix` | `#ef4444` | — | — | 路线图「Bug 修复」分类标题明亮柔红 |
 
 打印服务提供商与打印平台信息统一使用中性文本色（`ink-900` / `ink-700`）与中性底色，不以绿/红区分新旧版本。禁止引入紫色/紫罗兰色板、Three.js 3D 物体或 WebGL 特效。
 
@@ -125,7 +129,7 @@
 
 | 角色 / 类名 | 桌面端 (`≥ 640px`) | 平板 / 移动端 (`≤ 820px` / `< 640px`) | 字重 | 行高 | 字间距 | 字体与用途 |
 |---|---|---|---|---|---|---|
-| `.wb-display` | `1.875rem` (30px) | `1.5rem` (24px) `< 640px` | `400` | `1.22` | `0.025em` | 汇文明朝体；Hero 与登录品牌展示名 |
+| `.wb-display` | `2.125rem` (34px) | `1.6875rem` (27px) `< 640px` | `400` | `1.15` | `0.025em` | 汇文明朝体；Hero 品牌展示名（与 Logo 高度齐平略微溢出） |
 | `.wb-tagline` | `0.9375rem` (15px) | `0.875rem` (14px) `< 640px` | `400` | `1.5` | `0.035em` | 汇文明朝体；Hero 品牌标语 |
 | `.wb-kpi-value` | `1.625rem` (26px) | `1.3125rem` (21px) `≤ 820px` / `1.25rem` (20px) `< 640px` | `600` | `1.1` | `-0.025em` | Inter (`--font-num`)；KPI 卡片主数值 |
 | `.wb-title` | `1.375rem` (22px) | `1.1875rem` (19px) `< 640px` | `600` | `1.34` | `0.005em` | 思源宋体 SC；页面与主要分区标题（`h2`） |
@@ -167,17 +171,17 @@
 布局约定：
 - 顶部导航：`DirectoryFloatingPillNav` 在固定顶栏内水平居中（`z-40`），右上角只放账号入口，不显示菜单计数，也不再显示 CST 时钟。`sm` 以上导航最大宽度为 `calc(100% - 22rem)`，给右侧账号胶囊留出空位。
 - 顶部边缘氛围：`DirectoryEdgeScrims`（`z-30`），不遮挡 `z-40` 导航与 `z-50` 弹窗。
-- 不使用页面底部悬浮 `DirectoryStickyCta`；「保存为验证记录」入口置于核心字段矩阵标题右侧，批量导出置于「偏差清单」工具区。
-- 业务视图覆盖：对比验证 / 上传合同 / 偏差清单 / 验收看板 / 批量任务 / 设置 / 实施指南，双屏 PDF 在内容柱内横向滚动，画布尺寸契约不变。
+- 不使用页面底部悬浮 `DirectoryStickyCta`；「保存为验证记录」入口置于核心字段矩阵标题右侧，批量导出置于「验收台账」工具区。
+- 业务视图覆盖：对比验证 / 合同文件 / 批量任务 / 验收台账 / 系统设置 / 更新日志（共 6 项主导航，「批量任务」位于「验收台账」之前以契合“执行跑批 → 质量验收与裁定”工作流；`/analytics` 保留为「验收台账」并自动展开深度分析区的兼容别名）。「实施指南」保留 `/guides` 与 `MethodologyGuide` 代码，但不在主导航与页脚入口展示。双屏 PDF 在内容柱内横向滚动，画布尺寸契约不变。
 
 ## Component Design
 
 ### 壳层与页脚（`DirectoryPrimitives.tsx`、`OperatorIdentityBar.tsx`）
-- 品牌锁区 `.wb-brand-lockup`：瑞众保险 Logo（高 `72px`）+ 桌面端竖线分隔 + `.wb-line-mask` 遮罩滑升入场的汇文明朝体 `.wb-display`「瑞智核芯•电子保单核验」。Logo 与标题横向间距收紧为 `gap: 8px 10px`。页头不再放品牌标语、就绪状态芯片和核心运行统计带。
+- 品牌锁区 `.wb-brand-lockup`：瑞众保险 Logo（桌面端高 `86px`、移动端 `74px`，配合负外边距补偿素材透明留白使可视主体高约 `31px`、左对齐并贴近竖线）+ 桌面端 `32px` 竖线分隔 + `.wb-line-mask` 遮罩滑升入场的汇文明朝体 `.wb-display`「瑞智核芯•电子保单核验」。Logo 与标题间距收紧为 `gap: 6px 10px`。页头不再放品牌标语、就绪状态芯片和核心运行统计带。
 - 账号入口：`OperatorIdentityBar` 固定在页面右上角，与居中导航同一水平线（`top-6`，账号胶囊高 `40px`）。未登录时只显示一枚 `.wb-btn-primary`「登录」，打开 `LoginPage`。登录后该按钮消失，改为 `.wb-account-chip`（品牌色圆形用户标 + 姓名，姓名过长截断）。点击芯片从右侧向下展开账号菜单，可改复核人姓名/工号，并提供「退出登录」。退出会清除本地会话并回到登录页。复核人姓名/工号写入 `localStorage`，请求头携带 `X-Operator-Name`；仅当后端开启 `ADMIN_ACCESS_TOKEN` 或用户主动配置时，菜单才呈现访问口令。`< 640px` 时导航单独一行，账号落到导航下方右侧，主内容上边距增至 `128px`。
 - 3 步编号流程条 `WorkbenchStepsStrip`（`.wb-steps-strip`）：进入视口时顶部 `1.5px` 蓝色渐变高光线从 `0` 延展至 `62%`（1.4s），用于「对比验证」空态引导及「实施指南」上线路线图。
 - 数据源上传是单层 `.glass-panel`。标题旁不再放「已就绪 n / 2」胶囊。其内「打印服务提供商 PDF」与「打印平台 PDF」两列是 `.glass-subcard`，眉题只留文字，不放文件图标；上传控件是 `.glass-button`。选择文件后，每列在按钮上方显示 `.wb-upload-track` 进度条：轨道为白 20%、`blur(12px)`、无描边、无阴影，填充为 `--color-brand-600`，右侧用 `.wb-num` 显示实时百分比。进度来自文件读取字节和 PDF 页解析，覆盖上传中、上传完成和失败重试。比对进行中不展示「后端正在解析两份 PDF」提示。支持「单边预核对」与「双版本比对」两种状态，不涉及 XML 上传与三方对比。拖拽进入时子卡片与按钮边框变为 `--color-brand-600`。
-- 多栏工作室页脚 `DirectoryFooter`：左侧展示工作台简介，右侧提供工作台模块、批处理与配置快速跳转及核验体系摘要，底栏展示模板链接。页脚不再展示「电子保单双版比对」水印，页面也不再展示 CST 时钟。
+- 多栏工作室页脚 `DirectoryFooter`：左侧展示工作台简介，右侧提供工作台模块、批处理与配置快速跳转及核验体系摘要。页脚不再展示「电子保单双版比对」水印及底部模板说明条，页面也不再展示 CST 时钟。
 
 ### 登录页 `LoginPage.tsx`（`.wb-login-stage` + `.wb-login-topbar` + `.wb-login-card`）
 - 默认入口是 `/login`。未登录访问 `/` 或其他业务路径时替换到 `/login`。登录成功进入 `/`。右上角在已登录后只显示账号芯片；退出登录调用 `DELETE /api/v1/sessions/current`，清除本地会话并回到 `/login`。
@@ -197,13 +201,16 @@
 - 引擎逐页差异与 `.wb-matrix` 非一致字段均集成共享控件 `QuickExemptControl`（「加入豁免白名单」）：支持就地提交字段级/归一化坐标区域容差规则至 `/api/v1/ignore-rules`，命中白名单的差异移除红框与高风险告警并折叠收入「本页已豁免差异（不计入阻断结论）」审计抽屉。
 - `.wb-matrix` 仅包含 **4 列**：核对字段、打印服务提供商 PDF 抽取值、打印平台 PDF 抽取值、比对结论；`wb-matrix-col-old` 与 `wb-matrix-col-new` 统一采用中性表头，不以绿/红区分通道；新旧均未检出时标为「均未检出」（`warning`），不判为一致。
 
-### 台账、验收看板、批量任务、审计与设置（`AcceptanceDashboardPanel.tsx`、`StudioAnalytics.tsx`、`AuditLogsModal.tsx`）
-- **偏差清单（`VerificationRecordsPanel`）**：顶部包含 4 张语义玻璃 KPI 卡（累计归档 / 通过 / 差异 / 待复测）与 `1.75fr / 1fr` Studio 图表行；数据工具条上方嵌套高信息密度「上线质量评估概览条」（`.wb-glass-well`：实时展示已验证合同数、最新一轮通过率、致命待清零合同数及可点选筛选的高频缺陷 Top 5）；列表支持「最新轮次 / 全部归档」视图切换、来源筛选（`全部来源 / 手工 / 批量S3`）、风险等级筛选（`全部等级 / 通过 / 严禁上线(致命) / 严重 / 轻微`）、终验引擎筛选、`第 N 轮` 复测徽章、多轮合同行内 `历史(N)` 折叠时间线、「正常台账 / 回收站 (`trashedCount`)」视图切换与回收站「恢复记录」、勾选导出「图文 ZIP / HTML 报告」及顶部「操作审计」按钮；每行与详情弹窗均显式标注终验引擎来源徽章（`AI 终验` / `规则降级终验` / `本地 OCR 预览`），对 `local_ocr_preview` 呈现语义化琥珀警告横幅；详情弹窗（`z-50` `.wb-glass-modal`）额外承载同合同多轮演化对比（「已复测关闭 / 仍未修复 / 本轮新增」）、缺陷现场双版局部对比截图（点击开启 `z-50` 放大预览灯箱）、快捷白名单豁免与已豁免审计折叠条，不含 XML 列。
-- **验收看板（`AcceptanceDashboardPanel`）**：顶栏提供「最新合同口径（去重）/ 全部流水口径」与「近 7 天 / 近 30 天 / 全部历史」分段筛选（`.wb-seg`）及手动刷新按钮；首层为 4 张紧凑玻璃 KPI 指标卡（总验证量、综合通过率、待清零「严禁上线」阻断项、严重/轻微缺陷数）；主视图采用 `1:1` 左右双栏对照卡片（左栏「手工上传轨道」、右栏「批量 S3 轨道」），各自内置原生 CSS 验收通过率进度条（`.wb-bar-fill`）、4 格结论风险等级矩阵（通过 / 严禁上线·致命 / 严重 / 轻微）、终验引擎占比条与最近 5 条验证动态；底层采用 `1.15fr / 1fr` 双栏展示高频缺陷字段 Top 8 双轨横向条形对比、每日双轨验收率原生 SVG 趋势图与 `batch_jobs` 任务及配对自愈汇总。看板所有状态数字与缺陷字段均设为可点击下钻控件，点击后自动切换至「偏差清单」并同步预填过滤条件。
+### 验收台账、批量任务、审计与设置（`VerificationRecordsPanel.tsx`、`AcceptanceAnalyticsSection.tsx`、`StudioAnalytics.tsx`、`AuditLogsModal.tsx`）
+- **批量任务（`BatchJobsPanel` — 跑批执行调度与异常定位中心）**：顶部展示 4 张带 `StudioSparkline` 的玻璃 KPI 统计卡 + `1.75fr / 1fr` 批次合同处理趋势图与状态分布条（轮询时附 `LiveStatusChip`） + 内嵌 `.wb-glass-well` 定时调度设置栏；列表与详情头对 `INTERRUPTED` / `FAILED` / `COMPLETED_WITH_ERRORS` 任务呈现「断点续跑 / 重试失败项」操作；明细区提供「仅看异常/差异」快捷筛选芯片，明细行标注 `S3旧件` 与「待补齐配对 / 已重配」徽章；已归档合同提供一键「验收台账详情」直达验收台账完整裁定弹窗，页内「单份合同问题速览与执行诊断」不再重复渲染 4 列核心字段矩阵，仅保留轻量问题速览、双端文件哈希、执行异常原因、原始引擎报告链接与单合同执行事件；本批次异常与问题汇总同样支持一键跳转「验收台账」或定位合同诊断，并识别 `exempted` 白名单豁免状态。
+- **验收台账（`VerificationRecordsPanel` + `AcceptanceAnalyticsSection` — 质量验收与缺陷治理中心）**：合并原「偏差清单」与「验收看板」，采用方案 A 同页分层结构，由顶栏统一的「最新合同口径（去重）/ 全部流水」与「近 7 天 / 近 30 天 / 全部」分段控件（`.wb-seg`）同步驱动上方统计与下方台账明细，彻底消除口径不一致与重复卡片：
+  1. **顶层 4 张放行 KPI 卡（常驻）**：已验证总合同（含手工/批量计数）、综合验收通过率（含双轨通过率）、严禁上线（致命阻断合同数与阻断项数）、严重/轻微缺陷与待复测计数；点击任意卡片或数值就地筛选下方台账并高亮当前激活态。
+  2. **双轨健康摘要条与可折叠深度分析区**：常驻 `.wb-glass-well` 紧凑条并排展示「手工上传轨道」与「批量 S3 轨道」通过率进度条、致命/待配对摘要及「展开深度分析 / 收起深度分析」开关（持久化于 `localStorage`，经 `/analytics` 兼容路径进入时自动展开）。展开后呈现 `1:1` 双轨拆解卡片（通过率进度条、4 格可点击风险等级矩阵、终验引擎构成）与 `1.15fr / 1fr` 高频缺陷字段 Top 8 分轨排行、每日双轨通过率趋势及新增致命分布，并以轻量跳转条链接至「批量任务」（不再重复渲染 `batch_jobs` 运行统计卡）；所有统计数字与字段芯片均支持就地过滤下方列表。
+  3. **核心保单明细台账与权威裁定弹窗（常驻）**：完整保留归档表单抽屉、关键字检索、「正常台账 / 回收站 (`trashedCount`)」切换与恢复、来源/风险等级/结论过滤及可逐项清除的生效筛选条、复选框批量导出「图文 ZIP / HTML 报告」、`第 N 轮` 徽章与多轮合同行内 `历史(N)` 折叠时间线、终验引擎徽章（`AI 终验` / `规则降级终验` / `本地 OCR 预览` 及琥珀警告横幅）、权威合同详情弹窗（`z-50` `.wb-glass-modal`：4 列核心字段矩阵、多轮演化对比、缺陷现场局部对比截图与 `z-[60]` 放大灯箱、快捷白名单豁免与已豁免审计抽屉、结论/复核人/备注编辑及图文导出）及顶部「操作审计」入口。
 - **操作审计弹窗（`AuditLogsModal`）**：独立 `z-50` 玻璃弹窗，查询 `/api/v1/audit-logs`，提供全部/新增台账/编辑台账/软删除/恢复台账/批量导出/触发批量/取消批量/修改设置/清理文件等 `.wb-chip` 筛选与关键字过滤，展示操作人、行为、目标 ID 与摘要上下文。
-- **批量任务（`BatchJobsPanel`）**：顶部展示 4 张带 `StudioSparkline` 的玻璃 KPI 统计卡 + `1.75fr / 1fr` 批次合同处理趋势图与状态分布条 + `LiveStatusChip` 与双端源状态徽章（`本地目录` / `青云 S3`） + 内嵌 `.wb-glass-well` 定时调度设置栏；列表与详情头对 `INTERRUPTED` / `FAILED` / `COMPLETED_WITH_ERRORS` 任务呈现「断点续跑 / 重试失败项」操作；明细行标注 `S3旧件` 与「待补齐配对 / 已重配」徽章；异常汇总支持识别 `exempted` 白名单豁免状态。
-- **设置（`WorkbenchSettingsPanel`）**：统一使用 `.wb-glass-well` 包裹「默认关注字段（AI 重点核对字段）」「批量任务（定时开关 + 每天时刻 + 新合同前缀 + 旧合同本地/青云 S3 双模切换与前缀）」「容差与忽略白名单（`ignore_rules` 新增/启停/删除管理区）」「告警与推送（自动告警开关 + STARTTLS + SMTP 参数 + 值班收件人 + 测试邮件）」四大分区及顶部「查看操作审计日志」入口；不提供本地保单原件 TTL 清理配置界面。异步读取/保存全链路具备 `try / catch / finally` 兜底。
-- **实施指南（`MethodologyGuide`）**：顶部采用 4 列 `.wb-feature-card` 高通透玻璃卡，悬停只把底色提到 30%，第 3 节嵌入 `WorkbenchStepsStrip` 展示上线割接三阶段路线图。
+- **系统设置（`WorkbenchSettingsPanel`）**：统一使用 `.wb-glass-well` 包裹「默认关注字段（AI 重点核对字段）」「批量任务（定时开关 + 每天时刻 + 新合同前缀 + 旧合同本地/青云 S3 双模切换与前缀）」「容差与忽略白名单（`ignore_rules` 新增/启停/删除管理区）」「告警与推送（自动告警开关 + STARTTLS + SMTP 参数 + 值班收件人 + 测试邮件）」四大分区及顶部「查看操作审计日志」入口；不提供本地保单原件 TTL 清理配置界面。异步读取/保存全链路具备 `try / catch / finally` 兜底。
+- **实施指南（`MethodologyGuide`，菜单隐藏）**：组件与 `/guides` 路由保留，不在主导航/页脚展示。顶部采用 4 列 `.wb-feature-card` 高通透玻璃卡，悬停只把底色提到 30%，第 3 节嵌入 `WorkbenchStepsStrip` 展示上线割接三阶段路线图。
+- **更新日志（`RoadmapPanel` + `RoadmapFileTree`）**：主导航第 7 项（`/roadmap`），纯只读轻量化展示页（无任何点击、展开、折叠、筛选或编辑交互）。页面直接置于冰白折射背景画布上，移除外层 `.dir-sheet` 及所有玻璃态（`backdrop-filter` / 阴影 / 子图层），仅展示已完成并实际交付的系统变更，不展示规划中、待开发、进行中事项，也不展示任何代码片段、文件名或文件路径。目录树采用真实多层级嵌套结构（`.wb-filetree-level` / `.wb-filetree-node`）：L1 日期 `0px` → L2 开发类别 `32px` → L3 具体开发事项 `64px` → L4 细分内容 `96px` → L5 更细分内容 `128px`（每级固定递增 `32px`，作用于完整节点及子树）；采用 `1px` 细黑线（`color-mix(in srgb, var(--color-ink-900) 54%, transparent)`）绘制连续纵向主线与独立短横线分支（`::after`），行距宽松易扫读，不使用任何文件夹或文件图标。文字色阶严格复用本规范 `@theme` 色板：全部 L1 日期统一采用黑色 `--color-ink-900`，基线右侧并排呈现 `14px`（移动端 `13px`）`--font-num` 无边框相对时间小字（如 `today`、`yesterday`、`2 days ago`、`last week`、`2 weeks ago`、`last month` 等；当日 `today` 使用 `--color-brand-400`，过往日期使用 `--color-ink-400`）；L2 开发类别统一采用与主题蓝协调的明亮简约色阶（功能迭代 `--color-brand-400` `#3b82f6`、界面与交互 `--color-roadmap-ui` `#0d9488`、比对引擎 `--color-roadmap-engine` `#0ea5e9`、架构调整 `--color-orange-bright` `#f97316`、Bug 修复 `--color-roadmap-fix` `#ef4444`）；L3 事项标题 `--color-ink-900`、摘要 `--color-ink-700`、L4 细分 `--color-ink-600`、L5 更细分 `--color-ink-400`，逐级降阶清晰可读。
 
 ### 通用控件与数据可视化
 - 按钮 `.wb-btn-*`：高 36px，圆角 8px，`14px` / `500`。主按钮仍是品牌蓝渐变 `#3b82f6 → #2563eb`，悬停轻抬 `-1px`。次级 `.wb-btn-secondary` 与 `.wb-btn-raised` 使用 `.glass-button` 的 30% / 50% / 60% 白玻璃，不改字号。
@@ -216,7 +223,7 @@
 
 | 宽度 | 行为 |
 |---|---|
-| `< 640px` | 启动移动端缩阶排版（`.wb-display` 24px、`.wb-kpi-value` 20px、`.wb-title` 19px、`.wb-body` 14px）与收敛间距（`--space-section` 36px、`--space-sheet-pad` 16px、`.wb-glass-kpi` 14px、表格 `10px 12px`），切换 `background-attachment: scroll` 与降阶玻璃模糊（`8 / 12 / 14px`，光斑 `72px`） |
+| `< 640px` | 启动移动端缩阶排版（`.wb-display` 27px、`.wb-kpi-value` 20px、`.wb-title` 19px、`.wb-body` 14px）与收敛间距（`--space-section` 36px、`--space-sheet-pad` 16px、`.wb-glass-kpi` 14px、表格 `10px 12px`），切换 `background-attachment: scroll` 与降阶玻璃模糊（`8 / 12 / 14px`，光斑 `72px`） |
 | `≤ 820px` | `.wb-kpi-value` 收敛至 `21px`，`.wb-steps-strip` 折叠为单列，`StudioDualTrendChart` 高度收敛至 `140px`，页脚链接网格切换 2 列且保持 `0px` 横向溢出 |
 | `640px–1023px` | `.wb-sheet-pad` 自动收敛至 `22px`；Hero 竖线与标语横向排布 |
 | `≥ 1024px` | 上传区 2 列；登录页 1:1 左右分栏；内容柱 `max-w-[1160px]`；`.wb-sheet-pad` `28px`；图表行 `1.75fr / 1fr` 并排 |
@@ -234,8 +241,8 @@
 | 结构类 | `.dir-tray` `.dir-sheet` `.wb-studio-frame` `.wb-sheet-pad` `.dir-divider` `.wb-row` `.wb-steps-strip` `.wb-account-chip` |
 | 玻璃与动效类 | `.glass-panel` `.glass-subcard` `.glass-button` `.wb-glass-card` `.wb-feature-card` `.wb-glass-panel` `.wb-glass-nav` `.wb-glass-kpi` `.wb-glass-well` `.wb-glass-backdrop` `.wb-glass-modal` `.wb-chip-live` `.wb-arrow-link` `.wb-reveal` `.wb-svg-draw` `.wb-bar-fill` `.wb-enter-*` |
 | 字体类 | `.wb-display` `.wb-tagline` `.wb-title` `.wb-subtitle` `.wb-card-title` `.wb-body` `.wb-meta` `.wb-eyebrow` `.wb-kpi-value` `.wb-num` `.wb-data` `.wb-count` `.wb-brand-lockup` `.wb-brand-logo` |
-| 控件类 | `.wb-card` `.wb-btn-*` `.wb-chip` `.wb-seg` `.wb-input` `.wb-input-error` `.wb-badge*` `.wb-code` `.wb-table` `.wb-matrix` `.wb-drop` |
-| 面板 | `src/components/*.tsx` |
+| 控件类 | `.wb-card` `.wb-btn-*` `.wb-chip` `.wb-seg` `.wb-input` `.wb-input-error` `.wb-badge*` `.wb-code` `.wb-table` `.wb-matrix` `.wb-drop` `.wb-filetree*` |
+| 面板 | `src/components/*.tsx`（含 `RoadmapFileTree.tsx`） |
 
 以下交互与功能契约不可破坏：
 - `pdfBrowser` / `RealPdfDualViewer` 的画布尺寸与缩放公式
@@ -245,6 +252,29 @@
 - 详情弹窗的 `z-50` 层次（高于 `z-30` scrim 与 `z-40` 导航）
 
 ## Change Log
+
+### 2026-11-25 (Batch Jobs vs Acceptance Ledger Responsibility Split & Nav Reorder)
+
+- 顶部主导航与页脚将「批量任务」调整至「验收台账」之前（`对比验证 / 合同文件 / 批量任务 / 验收台账 / 系统设置 / 更新日志`），契合先执行跑批、再复核验收的业务流程。「实施指南」入口已从菜单隐藏，代码保留。
+- 彻底消除「批量任务」与「验收台账」的双向功能重叠：
+  - `BatchJobsPanel.tsx` 移除页内重复渲染的 4 列核心字段对照矩阵，改为轻量「单份合同问题速览与执行诊断」+ 一键「验收台账详情」直达裁定弹窗；合同明细新增「仅看异常/差异」快捷筛选芯片，本批次问题汇总新增直达「验收台账」入口，并将旧标签「偏差台账」统一为「验收台账」。
+  - `AcceptanceAnalyticsSection.tsx` 移除深度分析区重复的「批量任务与新旧配对汇总（batch_jobs）」指标卡，保留轻量「前往批量任务 →」跳转条及待配对/待续跑提示。
+  - `VerificationRecordsPanel.tsx` 与 `App.tsx` 支持关闭详情弹窗时重置聚焦 ID，确保从「批量任务」反复跳转同一合同详情始终稳定弹出。
+
+### 2026-11-25 (Roadmap Transparent Glass-Free Delivered Directory Tree & Development Log)
+
+- 将「路线图」（`/roadmap`）精简为仅保留 `roadmap/` 主体展示区域的透明无玻璃态视图：移除外层 `.dir-sheet` 玻璃面板、顶部独立标题与 4 张 KPI 子图层，直接呈现于轻量通透的冰白网格画布上。
+- 严格仅展示已完成并实际交付的系统变更（不展示规划中、待开发或进行中事项），彻底移除代码片段、接口/文件路径及技术标识符展示；目录树通过四级递增首段缩进（`.wb-filetree-l1`–`l4`）与 `1px` 无图标连接线逐级清晰呈现日期、开发类别与易读事项描述。
+- 新增根目录 `development-log.md` Markdown 开发文档，按日期沉淀系统每日开发内容与变更记录。
+
+### 2026-11-25 (Unified Acceptance Ledger — Merge 偏差清单 & 验收看板)
+
+- 按方案 A 将原「偏差清单」与「验收看板」合并为单一主导航页 **「验收台账」**（`/verification-records`，主导航收敛为 7 项；保留 `/analytics` 路由别名并自动展开深度分析区）。
+- 新增模块化子组件 `AcceptanceAnalyticsSection.tsx` 并移除旧 `AcceptanceDashboardPanel.tsx`：顶栏统一「最新合同口径（去重）/ 全部流水」与「近 7 天 / 近 30 天 / 全部」联动控制上方统计与下方台账；退役原偏差清单重复的 4 枚 sparkline KPI 卡、16 条旧趋势/分布图及 Top 5 评估条，保留 4 枚放行 KPI 卡 + 双轨健康摘要条 + 可折叠深度分析区（双轨 4 格矩阵、引擎占比、Top 8 缺陷分轨排行、每日双轨通过率趋势、`batch_jobs` 配对汇总），点击任意指标就地筛选下方明细列表。
+
+### 2026-11-25 (Daily Development Roadmap & System Changelog)
+
+- 主导航新增第 8 项「路线图」（`/roadmap`）及页脚入口，引入 `RoadmapPanel.tsx` 按日时间轴展示系统演进与每日开发内容，支持按状态/分类/日期/关键字筛选、在线增删改、状态快捷流转与 Markdown 导出，并配套 `/api/v1/roadmap-entries` 持久化接口与审计留痕。
 
 ### 2026-11-25 (Terminology, brand, settings)
 

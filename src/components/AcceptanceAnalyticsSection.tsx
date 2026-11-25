@@ -1,0 +1,1025 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  BarChart3,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Cpu,
+  FolderSync,
+  Layers,
+  ShieldAlert,
+  Upload,
+  XCircle,
+} from 'lucide-react';
+import {
+  AnalyticsOverviewPayload,
+  AnalyticsTrackSummary,
+  RecordSeverityTier,
+  VerificationSource,
+  VerifyEngineSource,
+} from '../types/contract';
+import { apiJson } from '../utils/api';
+import { StudioDualTrendChart } from './StudioAnalytics';
+
+export interface LedgerInPlaceFilterPatch {
+  source?: 'ALL' | VerificationSource;
+  severityTier?: 'ALL' | RecordSeverityTier;
+  verdict?: string;
+  verifyEngine?: 'ALL' | VerifyEngineSource;
+  fieldLabel?: string | null;
+  resetOthers?: boolean;
+}
+
+export interface LedgerActiveFilterState {
+  source: 'ALL' | VerificationSource;
+  severityTier: 'ALL' | RecordSeverityTier;
+  verdict: string;
+  verifyEngine: 'ALL' | VerifyEngineSource;
+  fieldLabel: string | null;
+}
+
+interface AcceptanceAnalyticsSectionProps {
+  dedupByContract: boolean;
+  days: number | null;
+  refreshTrigger: number;
+  expanded: boolean;
+  onToggleExpanded: () => void;
+  activeFilter: LedgerActiveFilterState;
+  onApplyFilter: (patch: LedgerInPlaceFilterPatch) => void;
+  onGoToBatchJobs?: () => void;
+  onLoadingChange?: (loading: boolean) => void;
+}
+
+const EMPTY_TRACK: AnalyticsTrackSummary = {
+  totalCount: 0,
+  passCount: 0,
+  passRate: 0,
+  blockerCount: 0,
+  majorCount: 0,
+  minorCount: 0,
+  pendingRetestCount: 0,
+  defectItems: { blocker: 0, major: 0, minor: 0 },
+  engineBreakdown: {
+    aiFinalCount: 0,
+    aiFinalRate: 0,
+    ruleFallbackCount: 0,
+    ruleFallbackRate: 0,
+    localOcrCount: 0,
+    localOcrRate: 0,
+  },
+  recentRecords: [],
+};
+
+function formatRate(total: number, rate: number): string {
+  if (total <= 0) return '—';
+  return `${Number.isInteger(rate) ? rate : rate.toFixed(1)}%`;
+}
+
+export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProps> = ({
+  dedupByContract,
+  days,
+  refreshTrigger,
+  expanded,
+  onToggleExpanded,
+  activeFilter,
+  onApplyFilter,
+  onGoToBatchJobs,
+  onLoadingChange,
+}) => {
+  const [overview, setOverview] = useState<AnalyticsOverviewPayload | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const fetchOverview = useCallback(async () => {
+    onLoadingChange?.(true);
+    setError(null);
+    try {
+      const params = new URLSearchParams();
+      params.set('dedup_by_contract', dedupByContract ? 'true' : 'false');
+      if (days !== null && days > 0) {
+        params.set('days', String(days));
+      }
+      const { response, data } = await apiJson<{
+        data?: AnalyticsOverviewPayload;
+        error?: { message?: string };
+      }>(`/api/v1/analytics/overview?${params.toString()}`);
+      if (!response.ok || !data?.data) {
+        throw new Error(data?.error?.message || '获取验收统计概览失败');
+      }
+      setOverview(data.data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '加载验收统计概览失败');
+    } finally {
+      onLoadingChange?.(false);
+    }
+  }, [days, dedupByContract, onLoadingChange]);
+
+  useEffect(() => {
+    void fetchOverview();
+  }, [fetchOverview, refreshTrigger]);
+
+  const overall = overview?.overall ?? EMPTY_TRACK;
+  const manualTrack = overview?.by_source?.manual ?? EMPTY_TRACK;
+  const batchTrack = overview?.by_source?.batch ?? EMPTY_TRACK;
+  const topDefects = overview?.top_defect_fields ?? [];
+  const trends = overview?.trends ?? [];
+  const batchSummary = overview?.batch_summary ?? {
+    totalJobs: 0,
+    completedJobs: 0,
+    interruptedJobs: 0,
+    failedJobs: 0,
+    runningJobs: 0,
+    pairedSuccessItems: 0,
+    skippedUnpairedItems: 0,
+    waitingPairItems: 0,
+    repairedItems: 0,
+    failedItems: 0,
+  };
+
+  const scopeUnit = dedupByContract ? '份' : '次';
+  const maxDefectCount = Math.max(1, ...topDefects.map((d) => d.totalCount));
+
+  const isNoFilterActive =
+    activeFilter.source === 'ALL' &&
+    activeFilter.severityTier === 'ALL' &&
+    activeFilter.verdict === 'ALL' &&
+    activeFilter.verifyEngine === 'ALL' &&
+    activeFilter.fieldLabel === null;
+
+  const isPassActive =
+    activeFilter.source === 'ALL' &&
+    activeFilter.severityTier === 'PASS' &&
+    activeFilter.verifyEngine === 'ALL' &&
+    activeFilter.fieldLabel === null;
+
+  const isBlockerActive =
+    activeFilter.source === 'ALL' &&
+    activeFilter.severityTier === 'BLOCKER' &&
+    activeFilter.verifyEngine === 'ALL' &&
+    activeFilter.fieldLabel === null;
+
+  const isMajorActive =
+    activeFilter.source === 'ALL' &&
+    activeFilter.severityTier === 'MAJOR' &&
+    activeFilter.verifyEngine === 'ALL' &&
+    activeFilter.fieldLabel === null;
+
+  const isMinorActive =
+    activeFilter.source === 'ALL' &&
+    activeFilter.severityTier === 'MINOR' &&
+    activeFilter.verifyEngine === 'ALL' &&
+    activeFilter.fieldLabel === null;
+
+  const isPendingActive =
+    activeFilter.verdict === 'PENDING_RETEST' &&
+    activeFilter.severityTier === 'ALL';
+
+  const renderTrackCard = (
+    source: VerificationSource,
+    title: string,
+    subtitle: string,
+    icon: React.ReactNode,
+    track: AnalyticsTrackSummary
+  ) => {
+    const engine = track.engineBreakdown ?? EMPTY_TRACK.engineBreakdown!;
+    const hasData = track.totalCount > 0;
+    const trackSelected = activeFilter.source === source;
+
+    const buckets: Array<{
+      tier: RecordSeverityTier;
+      label: string;
+      sublabel: string;
+      count: number;
+      toneCls: string;
+      valueCls: string;
+      dotCls: string;
+    }> = [
+      {
+        tier: 'PASS',
+        label: '验收通过',
+        sublabel: '零未豁免阻断',
+        count: track.passCount,
+        toneCls: 'hover:border-success-line hover:bg-success-soft/45',
+        valueCls: 'text-success',
+        dotCls: 'bg-success',
+      },
+      {
+        tier: 'BLOCKER',
+        label: '严禁上线 (致命)',
+        sublabel: `${track.defectItems?.blocker ?? 0} 项致命差异`,
+        count: track.blockerCount,
+        toneCls: 'hover:border-danger-line hover:bg-danger-soft/45',
+        valueCls: track.blockerCount > 0 ? 'text-danger' : 'text-ink-900',
+        dotCls: 'bg-danger',
+      },
+      {
+        tier: 'MAJOR',
+        label: '严重缺陷',
+        sublabel: `${track.defectItems?.major ?? 0} 项严重差异`,
+        count: track.majorCount,
+        toneCls: 'hover:border-warning-line hover:bg-warning-soft/45',
+        valueCls: track.majorCount > 0 ? 'text-warning' : 'text-ink-900',
+        dotCls: 'bg-warning',
+      },
+      {
+        tier: 'MINOR',
+        label: '轻微缺陷',
+        sublabel: `${track.defectItems?.minor ?? 0} 项轻微/待复核`,
+        count: track.minorCount,
+        toneCls: 'hover:border-brand-200 hover:bg-brand-50/55',
+        valueCls: 'text-ink-900',
+        dotCls: 'bg-brand-600',
+      },
+    ];
+
+    const engines: Array<{
+      key: VerifyEngineSource;
+      label: string;
+      count: number;
+      rate: number;
+    }> = [
+      {
+        key: 'ai_final',
+        label: 'AI 终验',
+        count: engine.aiFinalCount,
+        rate: engine.aiFinalRate,
+      },
+      {
+        key: 'rule_fallback',
+        label: '规则降级终验',
+        count: engine.ruleFallbackCount,
+        rate: engine.ruleFallbackRate,
+      },
+      {
+        key: 'local_ocr_preview',
+        label: '本地 OCR 预览',
+        count: engine.localOcrCount,
+        rate: engine.localOcrRate,
+      },
+    ];
+
+    return (
+      <section
+        aria-label={title}
+        className="wb-glass-card p-4 sm:p-5 flex flex-col justify-between gap-3.5"
+      >
+        <div className="space-y-3.5">
+          {/* Track Header */}
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2">
+                {icon}
+                <h3 className="wb-subtitle text-ink-900">{title}</h3>
+                <span className="wb-badge wb-num">
+                  {track.totalCount} {scopeUnit}
+                </span>
+              </div>
+              <p className="wb-meta">{subtitle}</p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() =>
+                onApplyFilter({
+                  source: trackSelected && activeFilter.severityTier === 'ALL' && activeFilter.verifyEngine === 'ALL' && !activeFilter.fieldLabel ? 'ALL' : source,
+                  resetOthers: true,
+                })
+              }
+              className={`wb-btn-ghost h-7 px-2.5 text-[12px] inline-flex items-center gap-1 ${
+                trackSelected ? 'text-brand-700 font-semibold' : 'text-brand-700'
+              }`}
+              title={`在下方台账中筛选${title}记录`}
+            >
+              <span>{trackSelected ? '已筛选此轨道' : '筛选此轨道'}</span>
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {/* Pass Rate Progress Strip */}
+          <div className="wb-glass-well p-3 space-y-2">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="wb-meta font-medium text-ink-700">轨道验收通过率</span>
+              <div className="flex items-baseline gap-2">
+                <span className="wb-meta wb-num">
+                  通过 {track.passCount} / {track.totalCount} {scopeUnit}
+                </span>
+                <span
+                  className={`wb-data text-[16px] font-semibold ${
+                    !hasData
+                      ? 'text-ink-500'
+                      : track.passRate >= 90
+                        ? 'text-success'
+                        : track.blockerCount > 0
+                          ? 'text-danger'
+                          : 'text-brand-700'
+                  }`}
+                >
+                  {formatRate(track.totalCount, track.passRate)}
+                </span>
+              </div>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-surface-3/90">
+              <div
+                className="wb-bar-fill h-full rounded-full"
+                style={{
+                  width: hasData ? `${Math.max(3, Math.min(100, track.passRate))}%` : '0%',
+                  background:
+                    track.passRate >= 90
+                      ? 'linear-gradient(90deg, var(--color-success), color-mix(in srgb, var(--color-success) 72%, #ffffff))'
+                      : 'linear-gradient(90deg, var(--color-brand-600), var(--color-brand-400))',
+                }}
+              />
+            </div>
+          </div>
+
+          {/* 4-Cell Clickable Conclusion & Severity Distribution */}
+          <div className="grid grid-cols-2 gap-2.5">
+            {buckets.map((b) => {
+              const active =
+                activeFilter.source === source && activeFilter.severityTier === b.tier;
+              return (
+                <button
+                  key={b.tier}
+                  type="button"
+                  onClick={() =>
+                    onApplyFilter(
+                      active
+                        ? { resetOthers: true }
+                        : { source, severityTier: b.tier, resetOthers: true }
+                    )
+                  }
+                  aria-label={`${title} - ${b.label} ${b.count} ${scopeUnit}`}
+                  className={`group text-left rounded-lg border px-3 py-2.5 transition-all duration-150 outline-none focus-visible:shadow-[var(--wb-focus)] ${
+                    active
+                      ? 'border-brand-600 bg-brand-50/75 ring-1 ring-brand-600/30'
+                      : `border-border-subtle/90 bg-surface-0/65 ${b.toneCls}`
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="inline-flex items-center gap-1.5 wb-meta font-medium text-ink-700">
+                      <span className={`size-2 rounded-full ${b.dotCls}`} />
+                      <span>{b.label}</span>
+                    </span>
+                    <ArrowUpRight className="w-3.5 h-3.5 text-ink-400 opacity-70 group-hover:text-brand-600 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
+                  </div>
+                  <div className="mt-1 flex items-baseline justify-between gap-2">
+                    <span className={`wb-kpi-value text-[20px] ${b.valueCls}`}>
+                      {b.count}
+                      <span className="wb-meta font-normal ml-1">{scopeUnit}</span>
+                    </span>
+                    <span className="wb-meta text-[11px] truncate">{b.sublabel}</span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Verify Engine Breakdown */}
+        <div className="space-y-1.5 pt-2 border-t border-border-subtle/75">
+          <div className="flex items-center justify-between text-[12px] text-ink-600">
+            <span className="inline-flex items-center gap-1 font-medium">
+              <Cpu className="w-3.5 h-3.5 text-brand-600" />
+              <span>终验引擎构成（点击就地过滤）</span>
+            </span>
+            <span className="wb-meta wb-num">
+              AI 占比 {formatRate(track.totalCount, engine.aiFinalRate)}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {engines.map((eng) => {
+              const active =
+                activeFilter.source === source && activeFilter.verifyEngine === eng.key;
+              return (
+                <button
+                  key={eng.key}
+                  type="button"
+                  onClick={() =>
+                    onApplyFilter(
+                      active
+                        ? { resetOthers: true }
+                        : { source, verifyEngine: eng.key, resetOthers: true }
+                    )
+                  }
+                  className={`wb-chip wb-num text-[12px] h-7 px-2.5 ${
+                    active
+                      ? 'wb-chip-active'
+                      : eng.count > 0
+                        ? 'text-ink-900'
+                        : 'text-ink-500'
+                  }`}
+                  title={`筛选 ${title} · ${eng.label}`}
+                >
+                  <span>{eng.label}</span>
+                  <span className="font-semibold">{eng.count}</span>
+                  <span className="text-ink-500">
+                    ({hasData ? `${eng.rate}%` : '0%'})
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+    );
+  };
+
+  return (
+    <div className="space-y-3.5">
+      {error && (
+        <div
+          role="alert"
+          className="px-3.5 py-2.5 rounded-md bg-danger-soft border border-danger-line text-xs text-danger flex items-center gap-2"
+        >
+          <AlertTriangle className="w-4 h-4 text-danger shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {/* Layer 1A: 4 Gatekeeper KPI Cards (Always Visible, Click-to-Filter In Place) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-3.5">
+        <button
+          type="button"
+          onClick={() => onApplyFilter({ resetOthers: true })}
+          className={`wb-glass-kpi wb-glass-kpi-brand text-left flex flex-col justify-between gap-2 group outline-none focus-visible:shadow-[var(--wb-focus)] ${
+            isNoFilterActive ? 'ring-1 ring-brand-600/45' : ''
+          }`}
+          title="显示当前口径下的全部记录"
+        >
+          <div className="flex items-center justify-between gap-2 w-full">
+            <span className="wb-meta">
+              {dedupByContract ? '已验证总合同' : '总验证流水'}
+            </span>
+            <span className="wb-badge wb-badge-brand wb-num">
+              {isNoFilterActive ? '全部显示' : '查看全部'}
+            </span>
+          </div>
+          <div className="wb-kpi-value">
+            {overall.totalCount}
+            <span className="wb-meta font-normal ml-1">{scopeUnit}</span>
+          </div>
+          <div className="wb-meta wb-num text-[12px] flex items-center justify-between">
+            <span>手工 {manualTrack.totalCount}</span>
+            <span>·</span>
+            <span>批量 {batchTrack.totalCount}</span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() =>
+            onApplyFilter(
+              isPassActive ? { resetOthers: true } : { severityTier: 'PASS', resetOthers: true }
+            )
+          }
+          className={`wb-glass-kpi wb-glass-kpi-success text-left flex flex-col justify-between gap-2 group outline-none focus-visible:shadow-[var(--wb-focus)] ${
+            isPassActive ? 'ring-1 ring-success/60' : ''
+          }`}
+          title="点击筛选验收通过合同"
+        >
+          <div className="flex items-center justify-between gap-2 w-full">
+            <span className="wb-meta">综合验收通过率</span>
+            <span className="wb-badge wb-badge-success wb-num inline-flex items-center gap-0.5">
+              <CheckCircle2 className="w-3 h-3" />
+              <span>通过 {overall.passCount}</span>
+            </span>
+          </div>
+          <div className="wb-kpi-value text-success">
+            {formatRate(overall.totalCount, overall.passRate)}
+          </div>
+          <div className="wb-meta wb-num text-[12px] flex items-center justify-between">
+            <span>手工 {formatRate(manualTrack.totalCount, manualTrack.passRate)}</span>
+            <span>·</span>
+            <span>批量 {formatRate(batchTrack.totalCount, batchTrack.passRate)}</span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() =>
+            onApplyFilter(
+              isBlockerActive
+                ? { resetOthers: true }
+                : { severityTier: 'BLOCKER', resetOthers: true }
+            )
+          }
+          className={`wb-glass-kpi wb-glass-kpi-danger text-left flex flex-col justify-between gap-2 group outline-none focus-visible:shadow-[var(--wb-focus)] ${
+            isBlockerActive ? 'ring-1 ring-danger/60' : ''
+          }`}
+          title="点击筛选严禁上线（致命阻断）合同"
+        >
+          <div className="flex items-center justify-between gap-2 w-full">
+            <span className="wb-meta">严禁上线 (致命)</span>
+            <span className="wb-badge wb-badge-danger wb-num inline-flex items-center gap-0.5">
+              <XCircle className="w-3 h-3" />
+              <span>{overall.defectItems?.blocker ?? 0} 项阻断</span>
+            </span>
+          </div>
+          <div className="wb-kpi-value text-danger">
+            {overall.blockerCount}
+            <span className="wb-meta font-normal ml-1">{scopeUnit}</span>
+          </div>
+          <div className="wb-meta wb-num text-[12px] flex items-center justify-between">
+            <span>手工 {manualTrack.blockerCount}</span>
+            <span>·</span>
+            <span>批量 {batchTrack.blockerCount}</span>
+          </div>
+        </button>
+
+        <div className="wb-glass-kpi wb-glass-kpi-warning flex flex-col justify-between gap-2">
+          <div className="flex items-center justify-between gap-2 w-full">
+            <span className="wb-meta">严重 / 轻微缺陷</span>
+            <button
+              type="button"
+              onClick={() =>
+                onApplyFilter(
+                  isPendingActive
+                    ? { resetOthers: true }
+                    : { verdict: 'PENDING_RETEST', resetOthers: true }
+                )
+              }
+              className={`wb-badge wb-badge-warning wb-num cursor-pointer transition-opacity hover:opacity-85 ${
+                isPendingActive ? 'ring-1 ring-warning/60' : ''
+              }`}
+              title="点击筛选待复测合同"
+            >
+              待复测 {overall.pendingRetestCount}
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-2 pt-0.5">
+            <button
+              type="button"
+              onClick={() =>
+                onApplyFilter(
+                  isMajorActive
+                    ? { resetOthers: true }
+                    : { severityTier: 'MAJOR', resetOthers: true }
+                )
+              }
+              className={`text-left rounded-md border px-2.5 py-1.5 transition-colors outline-none focus-visible:shadow-[var(--wb-focus)] ${
+                isMajorActive
+                  ? 'bg-warning-soft/85 border-warning-line'
+                  : 'bg-surface-0/70 hover:bg-warning-soft/70 border-border-subtle'
+              }`}
+              title="点击筛选严重缺陷合同"
+            >
+              <span className="wb-meta block text-[11px]">严重</span>
+              <span className="wb-data text-[16px] font-semibold text-warning">
+                {overall.majorCount} {scopeUnit}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onApplyFilter(
+                  isMinorActive
+                    ? { resetOthers: true }
+                    : { severityTier: 'MINOR', resetOthers: true }
+                )
+              }
+              className={`text-left rounded-md border px-2.5 py-1.5 transition-colors outline-none focus-visible:shadow-[var(--wb-focus)] ${
+                isMinorActive
+                  ? 'bg-brand-50/90 border-brand-200'
+                  : 'bg-surface-0/70 hover:bg-brand-50/70 border-border-subtle'
+              }`}
+              title="点击筛选轻微缺陷合同"
+            >
+              <span className="wb-meta block text-[11px]">轻微</span>
+              <span className="wb-data text-[16px] font-semibold text-ink-900">
+                {overall.minorCount} {scopeUnit}
+              </span>
+            </button>
+          </div>
+          <div className="wb-meta text-[12px]">
+            点击卡片或数值就地筛选台账
+          </div>
+        </div>
+      </div>
+
+      {/* Layer 1B: Compact Dual-Track Health Summary Bar + Deep Analytics Toggle */}
+      <div
+        aria-label="双轨验收健康摘要"
+        className="wb-glass-well px-3.5 sm:px-4 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+      >
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 flex-1 min-w-0">
+          {/* Manual Track Compact Strip */}
+          <button
+            type="button"
+            onClick={() =>
+              onApplyFilter(
+                activeFilter.source === 'MANUAL' && activeFilter.severityTier === 'ALL'
+                  ? { resetOthers: true }
+                  : { source: 'MANUAL', resetOthers: true }
+              )
+            }
+            className={`text-left rounded-lg px-3 py-2 transition-colors outline-none focus-visible:shadow-[var(--wb-focus)] ${
+              activeFilter.source === 'MANUAL'
+                ? 'bg-brand-50/70 ring-1 ring-brand-600/35'
+                : 'bg-surface-0/45 hover:bg-surface-0/75'
+            }`}
+            title="点击仅看手工上传轨道记录"
+          >
+            <div className="flex items-center justify-between gap-2 text-[12px]">
+              <span className="inline-flex items-center gap-1.5 font-medium text-ink-900">
+                <Upload className="w-3.5 h-3.5 text-brand-600 shrink-0" />
+                <span>手工上传轨道</span>
+                <span className="wb-meta wb-num">
+                  {manualTrack.passCount}/{manualTrack.totalCount} {scopeUnit}
+                </span>
+              </span>
+              <span className="inline-flex items-center gap-2 wb-num">
+                {manualTrack.blockerCount > 0 && (
+                  <span className="text-danger font-medium">
+                    致命 {manualTrack.blockerCount}
+                  </span>
+                )}
+                <strong
+                  className={
+                    manualTrack.totalCount <= 0
+                      ? 'text-ink-500'
+                      : manualTrack.passRate >= 90
+                        ? 'text-success'
+                        : 'text-brand-700'
+                  }
+                >
+                  {formatRate(manualTrack.totalCount, manualTrack.passRate)}
+                </strong>
+              </span>
+            </div>
+            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-surface-3/90">
+              <div
+                className="wb-bar-fill h-full rounded-full"
+                style={{
+                  width:
+                    manualTrack.totalCount > 0
+                      ? `${Math.max(3, Math.min(100, manualTrack.passRate))}%`
+                      : '0%',
+                  background:
+                    manualTrack.passRate >= 90
+                      ? 'var(--color-success)'
+                      : 'var(--color-brand-600)',
+                }}
+              />
+            </div>
+          </button>
+
+          {/* Batch S3 Track Compact Strip */}
+          <button
+            type="button"
+            onClick={() =>
+              onApplyFilter(
+                activeFilter.source === 'BATCH_S3' && activeFilter.severityTier === 'ALL'
+                  ? { resetOthers: true }
+                  : { source: 'BATCH_S3', resetOthers: true }
+              )
+            }
+            className={`text-left rounded-lg px-3 py-2 transition-colors outline-none focus-visible:shadow-[var(--wb-focus)] ${
+              activeFilter.source === 'BATCH_S3'
+                ? 'bg-brand-50/70 ring-1 ring-brand-600/35'
+                : 'bg-surface-0/45 hover:bg-surface-0/75'
+            }`}
+            title="点击仅看批量 S3 轨道记录"
+          >
+            <div className="flex items-center justify-between gap-2 text-[12px]">
+              <span className="inline-flex items-center gap-1.5 font-medium text-ink-900">
+                <FolderSync className="w-3.5 h-3.5 text-brand-600 shrink-0" />
+                <span>批量 S3 轨道</span>
+                <span className="wb-meta wb-num">
+                  {batchTrack.passCount}/{batchTrack.totalCount} {scopeUnit}
+                </span>
+              </span>
+              <span className="inline-flex items-center gap-2 wb-num">
+                {batchSummary.waitingPairItems > 0 && (
+                  <span className="text-warning font-medium">
+                    待配对 {batchSummary.waitingPairItems}
+                  </span>
+                )}
+                {batchTrack.blockerCount > 0 && (
+                  <span className="text-danger font-medium">
+                    致命 {batchTrack.blockerCount}
+                  </span>
+                )}
+                <strong
+                  className={
+                    batchTrack.totalCount <= 0
+                      ? 'text-ink-500'
+                      : batchTrack.passRate >= 90
+                        ? 'text-success'
+                        : 'text-brand-700'
+                  }
+                >
+                  {formatRate(batchTrack.totalCount, batchTrack.passRate)}
+                </strong>
+              </span>
+            </div>
+            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-surface-3/90">
+              <div
+                className="wb-bar-fill h-full rounded-full"
+                style={{
+                  width:
+                    batchTrack.totalCount > 0
+                      ? `${Math.max(3, Math.min(100, batchTrack.passRate))}%`
+                      : '0%',
+                  background:
+                    batchTrack.passRate >= 90
+                      ? 'var(--color-success)'
+                      : 'var(--color-brand-600)',
+                }}
+              />
+            </div>
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between lg:justify-end gap-2.5 shrink-0 pt-1 lg:pt-0 border-t lg:border-t-0 lg:border-l border-border-subtle/75 lg:pl-3.5">
+          <span className="wb-meta text-[12px] hidden sm:inline">
+            双轨拆解 · Top 8 缺陷 · 趋势
+          </span>
+          <button
+            type="button"
+            onClick={onToggleExpanded}
+            aria-expanded={expanded}
+            className="wb-btn-secondary h-9 px-3 text-[13px] inline-flex items-center gap-1.5"
+          >
+            <BarChart3 className="w-3.5 h-3.5 text-brand-600" />
+            <span>{expanded ? '收起深度分析' : '展开深度分析'}</span>
+            {expanded ? (
+              <ChevronUp className="w-3.5 h-3.5 text-ink-500" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5 text-ink-500" />
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* Layer 2: Collapsible Deep Analytics Area */}
+      {expanded && (
+        <div className="space-y-4 pt-0.5" aria-label="深度质量分析区">
+          {/* Row A: Left Manual Track vs Right Batch S3 Track */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
+            {renderTrackCard(
+              'MANUAL',
+              '手工上传轨道',
+              '工作台双屏比对确认后归档记录（source = MANUAL）',
+              <Upload className="w-4 h-4 text-brand-600 shrink-0" />,
+              manualTrack
+            )}
+            {renderTrackCard(
+              'BATCH_S3',
+              '批量 S3 轨道',
+              '青云对象存储 / 本地旧件自动配对跑批记录（source = BATCH_S3）',
+              <FolderSync className="w-4 h-4 text-brand-600 shrink-0" />,
+              batchTrack
+            )}
+          </div>
+
+          {/* Row B: Top 8 Defect Fields (Left) + Daily Trends & Batch Job Summary (Right) */}
+          <div className="grid grid-cols-1 lg:grid-cols-[1.15fr_1fr] gap-4 items-stretch">
+            {/* Top 8 Defect Fields Ranking */}
+            <section
+              aria-label="高频缺陷字段排行 Top 8"
+              className="wb-glass-card p-4 sm:p-5 flex flex-col justify-between gap-3.5"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h3 className="wb-card-title text-ink-900 flex items-center gap-1.5">
+                    <ShieldAlert className="w-4 h-4 text-brand-600" />
+                    <span>高频缺陷字段排行（Top 8 · 分轨分布）</span>
+                  </h3>
+                  <p className="wb-meta mt-0.5">
+                    统计未豁免差异命中频次最高的 8 个字段；点击字段或轨道计数就地筛选下方台账。
+                  </p>
+                </div>
+                <div className="flex items-center gap-3 text-[12px] text-ink-600">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="size-2 rounded-[2px] bg-brand-600" />
+                    <span>手工轨道</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="size-2 rounded-[2px] bg-warning" />
+                    <span>批量 S3</span>
+                  </span>
+                </div>
+              </div>
+
+              {topDefects.length === 0 ? (
+                <div className="flex-1 min-h-[190px] flex flex-col items-center justify-center rounded-lg border border-dashed border-border-strong bg-surface-1/50 px-4 py-8 text-center gap-1.5">
+                  <Layers className="w-5 h-5 text-ink-400" />
+                  <span className="wb-meta font-medium text-ink-700">
+                    当前统计范围暂无未豁免缺陷字段记录（0 项）
+                  </span>
+                  <span className="wb-meta text-[12px]">
+                    当归档记录检出核心字段或版式差异后，此处自动生成手工与批量分轨排行。
+                  </span>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {topDefects.map((item, idx) => {
+                    const manualWidth = Math.round((item.manualCount / maxDefectCount) * 100);
+                    const batchWidth = Math.round((item.batchCount / maxDefectCount) * 100);
+                    const fieldActive = activeFilter.fieldLabel === item.fieldLabel;
+                    return (
+                      <div
+                        key={item.fieldLabel}
+                        className={`rounded-lg border px-3 py-2.5 space-y-1.5 transition-colors ${
+                          fieldActive
+                            ? 'border-brand-600 bg-brand-50/65'
+                            : 'border-border-subtle/85 bg-surface-0/65'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onApplyFilter(
+                                fieldActive && activeFilter.source === 'ALL'
+                                  ? { resetOthers: true }
+                                  : { fieldLabel: item.fieldLabel, resetOthers: true }
+                              )
+                            }
+                            className="group inline-flex items-center gap-2 text-left outline-none focus-visible:shadow-[var(--wb-focus)] rounded"
+                            title={`点击筛选命中字段「${item.fieldLabel}」的合同`}
+                          >
+                            <span className="wb-eyebrow text-ink-400">
+                              {String(idx + 1).padStart(2, '0')}
+                            </span>
+                            <span className="text-[13px] font-semibold text-ink-900 group-hover:text-brand-600 transition-colors">
+                              {item.fieldLabel}
+                            </span>
+                            {item.fieldKey && item.fieldKey !== item.fieldLabel && (
+                              <span className="wb-code text-[11px] text-ink-500">
+                                {item.fieldKey}
+                              </span>
+                            )}
+                            <span
+                              className={`wb-badge text-[11px] ${
+                                item.severity === 'blocker'
+                                  ? 'wb-badge-danger'
+                                  : item.severity === 'major'
+                                    ? 'wb-badge-warning'
+                                    : ''
+                              }`}
+                            >
+                              {item.severity === 'blocker'
+                                ? '致命'
+                                : item.severity === 'major'
+                                  ? '严重'
+                                  : '轻微'}
+                            </span>
+                          </button>
+
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onApplyFilter({
+                                  source: 'MANUAL',
+                                  fieldLabel: item.fieldLabel,
+                                  resetOthers: true,
+                                })
+                              }
+                              className={`wb-chip wb-num h-6 px-2 text-[11px] ${
+                                fieldActive && activeFilter.source === 'MANUAL'
+                                  ? 'wb-chip-active'
+                                  : ''
+                              }`}
+                              title={`筛选手工轨道中的「${item.fieldLabel}」缺陷`}
+                            >
+                              <span>手工</span>
+                              <strong className="text-brand-700">{item.manualCount}</strong>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onApplyFilter({
+                                  source: 'BATCH_S3',
+                                  fieldLabel: item.fieldLabel,
+                                  resetOthers: true,
+                                })
+                              }
+                              className={`wb-chip wb-num h-6 px-2 text-[11px] ${
+                                fieldActive && activeFilter.source === 'BATCH_S3'
+                                  ? 'wb-chip-active'
+                                  : ''
+                              }`}
+                              title={`筛选批量 S3 轨道中的「${item.fieldLabel}」缺陷`}
+                            >
+                              <span>批量</span>
+                              <strong className="text-warning">{item.batchCount}</strong>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onApplyFilter({
+                                  fieldLabel: item.fieldLabel,
+                                  resetOthers: true,
+                                })
+                              }
+                              className="wb-badge wb-badge-brand wb-num cursor-pointer"
+                              title={`筛选全部「${item.fieldLabel}」缺陷`}
+                            >
+                              共 {item.totalCount} {scopeUnit}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-3/90 flex">
+                          {item.manualCount > 0 && (
+                            <div
+                              className="h-full bg-brand-600 transition-all duration-300"
+                              style={{ width: `${Math.max(4, manualWidth)}%` }}
+                            />
+                          )}
+                          {item.batchCount > 0 && (
+                            <div
+                              className="h-full bg-warning transition-all duration-300"
+                              style={{ width: `${Math.max(4, batchWidth)}%` }}
+                            />
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* Right Column: Daily Trends (pure acceptance quality metrics; batch run ops live in 批量任务) */}
+            <div className="flex flex-col justify-between gap-4">
+              <div className="space-y-2.5 flex-1 flex flex-col justify-between">
+                <StudioDualTrendChart
+                  title="每日手工 vs 批量验收通过率趋势 (%)"
+                  subtitle="按日期对比双轨道每日通过率变化，底部标注每日新增致命阻断合同数"
+                  primaryLabel="手工通过率%"
+                  primaryValues={trends.map((t) => t.manualPassRate)}
+                  primaryTone="brand"
+                  secondaryLabel="批量通过率%"
+                  secondaryValues={trends.map((t) => t.batchPassRate)}
+                  secondaryTone="success"
+                  labels={trends.map((t) => t.date)}
+                  emptyText="当前时间范围暂无按日验收趋势数据（0 条记录）。"
+                />
+                {trends.length > 0 && (
+                  <div className="wb-glass-well px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                    <span className="wb-meta font-medium text-ink-700">
+                      每日新增致命缺陷分布：
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {trends.slice(-6).map((pt) => (
+                        <button
+                          key={pt.date}
+                          type="button"
+                          onClick={() =>
+                            onApplyFilter({
+                              severityTier: 'BLOCKER',
+                              resetOthers: true,
+                            })
+                          }
+                          className={`wb-chip wb-num h-6 px-2 text-[11px] ${
+                            pt.newBlockerCount > 0
+                              ? 'text-danger font-semibold'
+                              : 'text-ink-500'
+                          }`}
+                          title={`${pt.date}：手工 ${pt.manualPass}/${pt.manualTotal} (${pt.manualPassRate}%)，批量 ${pt.batchPass}/${pt.batchTotal} (${pt.batchPassRate}%)，新增致命 ${pt.newBlockerCount}`}
+                        >
+                          <span>{pt.date.slice(5)}</span>
+                          <span>致命 {pt.newBlockerCount}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {onGoToBatchJobs && (
+                <div className="wb-glass-well px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="wb-meta text-[12px] text-ink-700 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <span>跑批调度、失败重试与缺单配对状态请前往「批量任务」查看</span>
+                    {batchSummary.waitingPairItems > 0 && (
+                      <span className="wb-badge wb-badge-warning wb-num">
+                        待配对 {batchSummary.waitingPairItems} 份
+                      </span>
+                    )}
+                    {batchSummary.interruptedJobs > 0 && (
+                      <span className="wb-badge wb-badge-warning wb-num">
+                        待续跑 {batchSummary.interruptedJobs} 批
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onGoToBatchJobs}
+                    className="wb-btn-ghost h-7 px-2.5 text-[12px] text-brand-700 inline-flex items-center gap-1 shrink-0"
+                  >
+                    <span>前往批量任务</span>
+                    <ArrowUpRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,528 @@
+from __future__ import annotations
+
+import json
+import re
+import secrets
+from datetime import datetime, timezone
+from typing import Any
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.models.roadmap import RoadmapEntryRow
+from app.services.records import ApiError
+
+ROADMAP_CATEGORIES = ("feature", "ui", "engine", "infra", "fix")
+ROADMAP_STATUSES = ("done", "in_progress", "planned")
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+SEED_ROADMAP_ENTRIES: list[dict[str, Any]] = [
+    {
+        "id": "RM-20261128-01",
+        "entryDate": "2026-11-28",
+        "title": "多险种回归基线库与模板版本对比",
+        "summary": "规划按险种模板维度沉淀历史回归基线，支持新旧模板迭代前后的差异回归率横向对照。",
+        "category": "feature",
+        "status": "planned",
+        "module": "验收看板",
+        "highlights": [
+            "按险种与模板号聚合近 30 天回归通过率与高频退化字段",
+            "支持导出版本发布前签核报告并关联历史复测轮次",
+        ],
+        "affectedPaths": ["/analytics", "backend/app/services/analytics.py"],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261126-01",
+        "entryDate": "2026-11-26",
+        "title": "批量任务差异自动归因与厂商整改单导出",
+        "summary": "正在将高频缺陷字段与模板定位规则联动，自动按外采模板归类生成限期整改清单。",
+        "category": "engine",
+        "status": "in_progress",
+        "module": "批量任务",
+        "highlights": [
+            "聚合批量跑批中的同源版式错位与 XPath 映射缺陷",
+            "一键打包带坐标截图的供应商定责清单",
+        ],
+        "affectedPaths": ["/batch-jobs", "backend/app/services/batch_pipeline.py"],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261125-04",
+        "entryDate": "2026-11-25",
+        "title": "新增开发路线图与每日变更日志页",
+        "summary": "在工作台主导航新增「路线图」页面（/roadmap），按日时间轴展示系统历次更改与后续迭代规划，支持在线登记、编辑与导出。",
+        "category": "feature",
+        "status": "done",
+        "module": "工作台壳层",
+        "highlights": [
+            "新增 roadmap_entries 数据表与 /api/v1/roadmap-entries CRUD 接口及操作审计留痕",
+            "支持按日期时间轴、状态、分类与关键字检索每日系统变更，并提供 Markdown 导出",
+            "支持在界面内新增、修订、切换状态及删除开发记录",
+        ],
+        "affectedPaths": [
+            "/roadmap",
+            "src/components/RoadmapPanel.tsx",
+            "backend/app/api/v1/roadmap.py",
+        ],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261125-03",
+        "entryDate": "2026-11-25",
+        "title": "统一业务术语、品牌命名与设置项精简",
+        "summary": "全站将「旧平台 / 新平台」统一规范为「打印服务提供商 / 打印平台」，品牌名定为「瑞智核芯•电子保单核验」，并精简界面冗余元素。",
+        "category": "ui",
+        "status": "done",
+        "module": "比对工作台",
+        "highlights": [
+            "统一核心字段矩阵、上传区、台账与文档中的双端术语与品牌锁区间距",
+            "原件画面预览标题与双屏画布合并为单块玻璃卡片，要素页去除冗余识别引擎说明",
+            "设置页移除本地保单原件 TTL 清理配置分区及相关前端状态",
+        ],
+        "affectedPaths": [
+            "src/components/ThreeWayUploadPanel.tsx",
+            "src/components/RealPdfDualViewer.tsx",
+            "src/components/WorkbenchSettingsPanel.tsx",
+        ],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261125-02",
+        "entryDate": "2026-11-25",
+        "title": "高通透单层光学玻璃体系与上传解析进度条",
+        "summary": "重构全局玻璃拟态表面，退役嵌套双框，升级 80px 径向蒙版光学网格背景，并为双端 PDF 上传增加实时解析进度反馈。",
+        "category": "ui",
+        "status": "done",
+        "module": "设计系统",
+        "highlights": [
+            "建立面板 25% / 子卡片 20% / 按钮 30% 无描边高通透玻璃层级与顶部内高光",
+            "背景网格升级为 80px 多层径向蒙版，页脚移除水印并收敛主内容呼吸节奏",
+            "打印服务提供商与打印平台 PDF 上传槽新增无描边玻璃进度条，绑定读取与逐页解析百分比",
+        ],
+        "affectedPaths": ["src/index.css", "DESIGN.md", "src/components/ThreeWayUploadPanel.tsx"],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261125-01",
+        "entryDate": "2026-11-25",
+        "title": "全屏壁纸登录门禁与 RESTful 资源路径改造",
+        "summary": "默认入口收敛至 /login 会话门禁，采用瑞众主题全屏壁纸与居中玻璃登录卡片，并将业务视图与 API 统一为资源路径。",
+        "category": "infra",
+        "status": "done",
+        "module": "认证与治理",
+        "highlights": [
+            "未登录访问业务路径自动重定向至 /login，接口返回 401 时清除会话并回退登录页",
+            "登录页重构为 RUI_wallpaper 全屏壁纸 + 居中 25% 通透玻璃卡，支持统一认证与工号密码",
+            "工作台路由切换为 /、/contracts、/verification-records、/analytics、/batch-jobs 等资源路径",
+        ],
+        "affectedPaths": [
+            "src/components/LoginPage.tsx",
+            "src/workbenchRoutes.ts",
+            "backend/app/api/v1/auth.py",
+        ],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261124-04",
+        "entryDate": "2026-11-24",
+        "title": "双轨验收看板上线与台账一键下钻",
+        "summary": "新增 /analytics「验收看板」视图，分轨道核算手工上传与批量 S3 的通过率、风险等级与高频缺陷字段，并支持点击指标直达偏差清单。",
+        "category": "feature",
+        "status": "done",
+        "module": "验收看板",
+        "highlights": [
+            "新增 GET /api/v1/analytics/overview，支持最新合同去重口径与近 7/30 天/全部历史切换",
+            "左右 1:1 对照呈现手工上传轨道与批量 S3 轨道通过率进度条、终验引擎占比与最近动态",
+            "Top 8 高频缺陷字段与每日双轨趋势支持点击一键下钻并预填偏差清单筛选条件",
+        ],
+        "affectedPaths": [
+            "src/components/AcceptanceDashboardPanel.tsx",
+            "backend/app/api/v1/analytics.py",
+            "backend/app/services/analytics.py",
+        ],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261124-03",
+        "entryDate": "2026-11-24",
+        "title": "误报白名单、缺陷截图固化与多轮复测对比",
+        "summary": "围绕上线验收痛点落地字段/区域容差白名单、缺陷现场局部截图持久化、多轮复测演化对比及批量中断断点续跑。",
+        "category": "feature",
+        "status": "done",
+        "module": "偏差清单",
+        "highlights": [
+            "新增 ignore_rules 字段与归一化坐标区域白名单，支持就地快捷豁免并折叠留痕审计",
+            "自动裁剪固化缺陷局部截图至 .data/evidence，支持台账放大灯箱与带图 ZIP / 离线 HTML 导出",
+            "台账新增上线质量评估概览条、同合同多轮复测对比（已复测关闭 / 仍未修复 / 本轮新增）",
+            "批量任务支持旧合同本地目录 / 青云 S3 双模配置、跨批补齐配对与失败断点续跑",
+        ],
+        "affectedPaths": [
+            "src/components/QuickExemptControl.tsx",
+            "src/components/VerificationRecordsPanel.tsx",
+            "backend/app/services/ignore_rules.py",
+            "backend/app/services/evidence_crop.py",
+        ],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261124-02",
+        "entryDate": "2026-11-24",
+        "title": "合规治理加固：操作审计日志、回收站与终验引擎标识",
+        "summary": "补齐台账软删除回收站与恢复、全链路操作审计日志弹窗，并显式标注每份记录的终验引擎来源（AI 终验 / 规则降级 / 本地 OCR 预览）。",
+        "category": "infra",
+        "status": "done",
+        "module": "认证与治理",
+        "highlights": [
+            "新增 audit_logs 审计表与 AuditLogsModal 查看器，记录归档、编辑、删改、导出与跑批动作",
+            "台账支持软删除进入回收站与一键恢复，并对 local_ocr_preview 展示琥珀风险提示横幅",
+            "引入 OperatorIdentityBar 维护复核人姓名/工号并随 X-Operator-Name 请求头上报",
+        ],
+        "affectedPaths": [
+            "src/components/AuditLogsModal.tsx",
+            "src/components/OperatorIdentityBar.tsx",
+            "backend/app/api/v1/governance.py",
+        ],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261124-01",
+        "entryDate": "2026-11-24",
+        "title": "值班邮件告警推送与四字体视觉基线确立",
+        "summary": "实现批量失败、致命阻断与定时调度异常的 SMTP 邮件告警通道，并确立「汇文明朝体 + 思源宋体 + 思源黑体 + Inter」四字体排版体系。",
+        "category": "feature",
+        "status": "done",
+        "module": "批量任务",
+        "highlights": [
+            "workbench_settings 扩展 alerts_json 配置，支持 STARTTLS、多值班收件人与测试邮件发送",
+            "告警发送失败与批处理主流程隔离，避免网络异常阻断批量任务结算",
+            "确立冷白纯蓝四字体规范与 StudioAnalytics 零依赖 SVG 趋势图表组件",
+        ],
+        "affectedPaths": [
+            "backend/app/services/alert_notify.py",
+            "src/components/StudioAnalytics.tsx",
+            "src/components/WorkbenchSettingsPanel.tsx",
+        ],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261120-01",
+        "entryDate": "2026-11-20",
+        "title": "批量任务全链路审计与中断自愈体系重构",
+        "summary": "重构批量任务持久化链路：任务在扫描前落库，每份合同独立事务提交，新增执行事件与字段差异表，服务重启自动标识中断任务。",
+        "category": "infra",
+        "status": "done",
+        "module": "批量任务",
+        "highlights": [
+            "新增 batch_job_events 与 batch_job_findings 表，实现任务→合同→字段三级差异溯源",
+            "缺侧未配对合同保留为 SKIPPED 待补齐态，不再静默消失",
+            "服务重启时自动将遗留 RUNNING 任务置为 INTERRUPTED，避免误判成功",
+        ],
+        "affectedPaths": [
+            "backend/app/services/batch_audit.py",
+            "backend/app/services/batch_runner.py",
+            "src/components/BatchJobsPanel.tsx",
+        ],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261119-01",
+        "entryDate": "2026-11-19",
+        "title": "PDF 深度比对引擎 Phases 3–5 交付",
+        "summary": "补齐矢量图元与嵌入图片比对、ECC 配准视觉热力图、扫描页 OCR 与二维码解码能力，并建立标注语料库精确率/召回率评测。",
+        "category": "engine",
+        "status": "done",
+        "module": "PDF 引擎",
+        "highlights": [
+            "实现 graphics.py 矢量绘图与图片几何特征提取和差异比对",
+            "实现 visual.py 渲染配准、SSIM 前后指标计算与差异热力图接口",
+            "实现 ocr_qr.py 无矢量文字页 OCR 补充与二维码内容解码，建立语料库自动化回归测试",
+        ],
+        "affectedPaths": [
+            "backend/app/services/pdf_compare/graphics.py",
+            "backend/app/services/pdf_compare/visual.py",
+            "backend/app/services/pdf_compare/ocr_qr.py",
+        ],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261117-01",
+        "entryDate": "2026-11-17",
+        "title": "青云 S3 批量验证流水线与 MySQL 持久化支持",
+        "summary": "新增服务端青云 S3 批量拉取、并发比对与定时调度能力，支持 SQLite 本地与 MySQL 生产双模式平滑切换。",
+        "category": "infra",
+        "status": "done",
+        "module": "批量任务",
+        "highlights": [
+            "建立 batch_jobs / batch_job_items 任务表与 incoming/processing/done/failed 对象生命周期",
+            "集成 APScheduler 每日定时跑批与进程内并发控制",
+            "支持通过 DATABASE_URL 切换生产 MySQL（PyMySQL）持久化",
+        ],
+        "affectedPaths": [
+            "backend/app/services/s3_client.py",
+            "backend/app/services/batch_scheduler.py",
+            "backend/app/api/v1/batch.py",
+        ],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261116-01",
+        "entryDate": "2026-11-16",
+        "title": "初始化电子保单核验工作台与核心数据表",
+        "summary": "完成 FastAPI + React/Vite 全栈骨架、Alembic 初始迁移（验证记录与认证会话表）及双版本 PDF 浏览器预览与核心字段比对原型。",
+        "category": "feature",
+        "status": "done",
+        "module": "比对工作台",
+        "highlights": [
+            "创建 verification_records、users、sessions 初始数据库表结构与迁移脚本",
+            "落地浏览器端 PDF 双屏渲染、核心字段抽取对账矩阵与验证台账归档能力",
+        ],
+        "affectedPaths": [
+            "backend/alembic/versions/20261116_0001_verification_records.py",
+            "backend/alembic/versions/20261116_0002_users_and_sessions.py",
+            "src/App.tsx",
+        ],
+        "author": "研发团队",
+    },
+]
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _new_entry_id(entry_date: str) -> str:
+    compact = entry_date.replace("-", "")
+    return f"RM-{compact}-{secrets.token_hex(2).upper()}"
+
+
+def _iso(value: datetime | None) -> str | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _load_str_list(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, list):
+            return [str(x).strip() for x in parsed if str(x).strip()]
+    except Exception:
+        pass
+    return []
+
+
+def _parse_str_list(value: object, *, max_items: int = 20, max_len: int = 300) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        items = [line.strip() for line in value.splitlines() if line.strip()]
+    elif isinstance(value, list):
+        items = [str(x).strip() for x in value if str(x).strip()]
+    else:
+        raise ApiError(400, "validation_error", "列表字段格式无效")
+    return [item[:max_len] for item in items[:max_items]]
+
+
+def _validate_date(value: object) -> str:
+    raw = str(value or "").strip()
+    if not _DATE_RE.match(raw):
+        raise ApiError(400, "validation_error", "变更日期格式必须为 YYYY-MM-DD")
+    try:
+        datetime.strptime(raw, "%Y-%m-%d")
+    except ValueError as exc:
+        raise ApiError(400, "validation_error", "变更日期不是有效日历日期") from exc
+    return raw
+
+
+def to_api(row: RoadmapEntryRow) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "entryDate": row.entry_date,
+        "title": row.title,
+        "summary": row.summary or "",
+        "category": row.category,
+        "status": row.status,
+        "module": row.module or "比对工作台",
+        "highlights": _load_str_list(row.highlights_json),
+        "affectedPaths": _load_str_list(row.affected_paths_json),
+        "author": row.author or "研发团队",
+        "createdAt": _iso(row.created_at),
+        "updatedAt": _iso(row.updated_at),
+    }
+
+
+def ensure_seed_roadmap_entries(session: Session) -> int:
+    existing_count = session.scalar(select(func.count()).select_from(RoadmapEntryRow)) or 0
+    if existing_count > 0:
+        return 0
+    now = _now()
+    for idx, item in enumerate(SEED_ROADMAP_ENTRIES):
+        ts = now.replace(microsecond=max(0, 999999 - idx * 1000))
+        row = RoadmapEntryRow(
+            id=str(item["id"]),
+            entry_date=str(item["entryDate"]),
+            title=str(item["title"]),
+            summary=str(item.get("summary") or ""),
+            category=str(item.get("category") or "feature"),
+            status=str(item.get("status") or "done"),
+            module=str(item.get("module") or "比对工作台"),
+            highlights_json=json.dumps(item.get("highlights") or [], ensure_ascii=False),
+            affected_paths_json=json.dumps(item.get("affectedPaths") or [], ensure_ascii=False),
+            author=str(item.get("author") or "研发团队"),
+            created_at=ts,
+            updated_at=ts,
+        )
+        session.add(row)
+    session.flush()
+    return len(SEED_ROADMAP_ENTRIES)
+
+
+def list_roadmap_entries(
+    session: Session,
+    *,
+    status: str | None = None,
+    category: str | None = None,
+    module: str | None = None,
+    query: str | None = None,
+) -> list[dict[str, Any]]:
+    stmt = select(RoadmapEntryRow)
+    if status and status.strip() and status.strip().upper() != "ALL":
+        st = status.strip().lower()
+        if st not in ROADMAP_STATUSES:
+            raise ApiError(400, "validation_error", "无效的变更状态筛选")
+        stmt = stmt.where(RoadmapEntryRow.status == st)
+    if category and category.strip() and category.strip().upper() != "ALL":
+        cat = category.strip().lower()
+        if cat not in ROADMAP_CATEGORIES:
+            raise ApiError(400, "validation_error", "无效的变更分类筛选")
+        stmt = stmt.where(RoadmapEntryRow.category == cat)
+    if module and module.strip() and module.strip().upper() != "ALL":
+        stmt = stmt.where(RoadmapEntryRow.module == module.strip())
+
+    rows = list(
+        session.scalars(
+            stmt.order_by(RoadmapEntryRow.entry_date.desc(), RoadmapEntryRow.created_at.desc())
+        ).all()
+    )
+    items = [to_api(row) for row in rows]
+    if query and query.strip():
+        needle = query.strip().lower()
+        items = [
+            it
+            for it in items
+            if needle in it["title"].lower()
+            or needle in it["summary"].lower()
+            or needle in it["module"].lower()
+            or needle in it["entryDate"].lower()
+            or needle in it["author"].lower()
+            or any(needle in h.lower() for h in it["highlights"])
+            or any(needle in p.lower() for p in it["affectedPaths"])
+        ]
+    return items
+
+
+def create_roadmap_entry(
+    session: Session,
+    payload: object,
+    *,
+    author: str,
+) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise ApiError(400, "validation_error", "请求体必须为 JSON 对象")
+    entry_date = _validate_date(payload.get("entryDate"))
+    title = str(payload.get("title") or "").strip()[:200]
+    if not title:
+        raise ApiError(400, "validation_error", "请填写变更标题")
+    summary = str(payload.get("summary") or "").strip()[:2000]
+    category = str(payload.get("category") or "feature").strip().lower()
+    if category not in ROADMAP_CATEGORIES:
+        raise ApiError(400, "validation_error", "变更分类无效")
+    status = str(payload.get("status") or "done").strip().lower()
+    if status not in ROADMAP_STATUSES:
+        raise ApiError(400, "validation_error", "变更状态无效")
+    module = str(payload.get("module") or "比对工作台").strip()[:120] or "比对工作台"
+    highlights = _parse_str_list(payload.get("highlights"), max_items=15, max_len=300)
+    affected_paths = _parse_str_list(payload.get("affectedPaths"), max_items=15, max_len=200)
+    resolved_author = str(payload.get("author") or author or "研发团队").strip()[:200] or "研发团队"
+
+    now = _now()
+    row = RoadmapEntryRow(
+        id=_new_entry_id(entry_date),
+        entry_date=entry_date,
+        title=title,
+        summary=summary,
+        category=category,
+        status=status,
+        module=module,
+        highlights_json=json.dumps(highlights, ensure_ascii=False),
+        affected_paths_json=json.dumps(affected_paths, ensure_ascii=False),
+        author=resolved_author,
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(row)
+    session.flush()
+    return to_api(row)
+
+
+def update_roadmap_entry(
+    session: Session,
+    entry_id: str,
+    payload: object,
+) -> dict[str, Any] | None:
+    if not isinstance(payload, dict):
+        raise ApiError(400, "validation_error", "请求体必须为 JSON 对象")
+    row = session.get(RoadmapEntryRow, entry_id)
+    if row is None:
+        return None
+    if "entryDate" in payload:
+        row.entry_date = _validate_date(payload.get("entryDate"))
+    if "title" in payload:
+        title = str(payload.get("title") or "").strip()[:200]
+        if not title:
+            raise ApiError(400, "validation_error", "变更标题不能为空")
+        row.title = title
+    if "summary" in payload:
+        row.summary = str(payload.get("summary") or "").strip()[:2000]
+    if "category" in payload:
+        category = str(payload.get("category") or "").strip().lower()
+        if category not in ROADMAP_CATEGORIES:
+            raise ApiError(400, "validation_error", "变更分类无效")
+        row.category = category
+    if "status" in payload:
+        status = str(payload.get("status") or "").strip().lower()
+        if status not in ROADMAP_STATUSES:
+            raise ApiError(400, "validation_error", "变更状态无效")
+        row.status = status
+    if "module" in payload:
+        row.module = str(payload.get("module") or "").strip()[:120] or "比对工作台"
+    if "highlights" in payload:
+        highlights = _parse_str_list(payload.get("highlights"), max_items=15, max_len=300)
+        row.highlights_json = json.dumps(highlights, ensure_ascii=False)
+    if "affectedPaths" in payload:
+        paths = _parse_str_list(payload.get("affectedPaths"), max_items=15, max_len=200)
+        row.affected_paths_json = json.dumps(paths, ensure_ascii=False)
+    if "author" in payload:
+        author = str(payload.get("author") or "").strip()[:200]
+        if author:
+            row.author = author
+
+    row.updated_at = _now()
+    session.flush()
+    return to_api(row)
+
+
+def delete_roadmap_entry(session: Session, entry_id: str) -> dict[str, Any] | None:
+    row = session.get(RoadmapEntryRow, entry_id)
+    if row is None:
+        return None
+    snapshot = to_api(row)
+    session.delete(row)
+    session.flush()
+    return snapshot

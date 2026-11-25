@@ -45,6 +45,12 @@ function actionBadge(action: string) {
       return <span className="wb-badge">导出清单</span>;
     case 'CLEANUP_FILES':
       return <span className="wb-badge wb-badge-warning">TTL 清理</span>;
+    case 'CREATE_ROADMAP_ENTRY':
+      return <span className="wb-badge wb-badge-brand">新增路线图</span>;
+    case 'UPDATE_ROADMAP_ENTRY':
+      return <span className="wb-badge">更新路线图</span>;
+    case 'DELETE_ROADMAP_ENTRY':
+      return <span className="wb-badge wb-badge-warning">删除路线图</span>;
     default:
       return <span className="wb-badge">{action}</span>;
   }

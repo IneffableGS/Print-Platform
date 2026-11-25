@@ -1,8 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   DomesticVisionProviderInfo,
-  LedgerDrillFilter,
   QuickExemptDraft,
   RecordSeverityTier,
   RoundComparisonResult,
@@ -25,6 +24,7 @@ import {
   Image as ImageIcon,
   Loader2,
   Plus,
+  RefreshCw,
   RotateCcw,
   Trash2,
   XCircle,
@@ -45,10 +45,11 @@ import {
 } from '../utils/coreFields';
 import { QuickExemptControl } from './QuickExemptControl';
 import {
-  StudioDistributionBars,
-  StudioDualTrendChart,
-  StudioSparkline,
-} from './StudioAnalytics';
+  AcceptanceAnalyticsSection,
+  LedgerInPlaceFilterPatch,
+} from './AcceptanceAnalyticsSection';
+
+const ANALYTICS_EXPANDED_STORAGE_KEY = 'wb.ledger.analyticsExpanded.v1';
 
 interface VerificationRecordsPanelProps {
   defaultFocusKeys?: string[];
@@ -100,9 +101,12 @@ interface VerificationRecordsPanelProps {
   onDeleteRecord: (id: string) => Promise<void>;
   onRestoreRecord?: (id: string) => Promise<void>;
   onOpenAuditLogs?: () => void;
+  onGoToBatchJobs?: () => void;
   onRefresh: () => void;
   initialRecordId?: string | null;
-  drillFilter?: LedgerDrillFilter | null;
+  onClearInitialRecord?: () => void;
+  analyticsRefreshTrigger?: number;
+  defaultAnalyticsExpanded?: boolean;
 }
 
 const CORE_BLOCKER_KEYS = new Set([
@@ -285,16 +289,32 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
   onDeleteRecord,
   onRestoreRecord,
   onOpenAuditLogs,
+  onGoToBatchJobs,
   onRefresh,
   initialRecordId,
-  drillFilter,
+  onClearInitialRecord,
+  analyticsRefreshTrigger = 0,
+  defaultAnalyticsExpanded = false,
 }) => {
+  const [dedupByContract, setDedupByContract] = useState<boolean>(true);
+  const [days, setDays] = useState<number | null>(null);
+  const [analyticsExpanded, setAnalyticsExpanded] = useState<boolean>(() => {
+    if (defaultAnalyticsExpanded) return true;
+    try {
+      return window.localStorage.getItem(ANALYTICS_EXPANDED_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [localAnalyticsTick, setLocalAnalyticsTick] = useState<number>(0);
+  const [analyticsLoading, setAnalyticsLoading] = useState<boolean>(false);
+  const ledgerToolbarRef = useRef<HTMLDivElement | null>(null);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [verdictFilter, setVerdictFilter] = useState<string>('ALL');
   const [sourceFilter, setSourceFilter] = useState<'ALL' | VerificationSource>('ALL');
   const [severityTierFilter, setSeverityTierFilter] = useState<'ALL' | RecordSeverityTier>('ALL');
   const [engineFilter, setEngineFilter] = useState<'ALL' | VerifyEngineSource>('ALL');
-  const [showAllRounds, setShowAllRounds] = useState<boolean>(false);
   const [topFieldFilter, setTopFieldFilter] = useState<string | null>(null);
   const [expandedPolicies, setExpandedPolicies] = useState<Record<string, boolean>>({});
   const [selectedId, setSelectedId] = useState<string | null>(initialRecordId ?? null);
@@ -304,25 +324,71 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
   const [showExemptedDetail, setShowExemptedDetail] = useState(false);
   const [exportingFormat, setExportingFormat] = useState<string | null>(null);
 
+  const showAllRounds = !dedupByContract;
+
   useEffect(() => {
     if (initialRecordId) setSelectedId(initialRecordId);
   }, [initialRecordId]);
 
   useEffect(() => {
-    if (!drillFilter) return;
-    setSourceFilter(drillFilter.source ?? 'ALL');
-    setSeverityTierFilter(drillFilter.severityTier ?? 'ALL');
-    setVerdictFilter(drillFilter.verdict ?? 'ALL');
-    setEngineFilter(drillFilter.verifyEngine ?? 'ALL');
-    setTopFieldFilter(drillFilter.fieldLabel ?? null);
-    setSearchQuery(drillFilter.searchQuery ?? '');
-    if (typeof drillFilter.showAllRounds === 'boolean') {
-      setShowAllRounds(drillFilter.showAllRounds);
+    if (defaultAnalyticsExpanded) {
+      setAnalyticsExpanded(true);
     }
-    if (drillFilter.recordId) {
-      setSelectedId(drillFilter.recordId);
-    }
-  }, [drillFilter]);
+  }, [defaultAnalyticsExpanded]);
+
+  const handleToggleAnalytics = useCallback(() => {
+    setAnalyticsExpanded((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(ANALYTICS_EXPANDED_STORAGE_KEY, next ? '1' : '0');
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  }, []);
+
+  const handleApplyAnalyticsFilter = useCallback(
+    (patch: LedgerInPlaceFilterPatch) => {
+      if (recordsScope !== 'exclude') {
+        onChangeRecordsScope?.('exclude');
+      }
+      if (patch.resetOthers) {
+        setSourceFilter(patch.source ?? 'ALL');
+        setSeverityTierFilter(patch.severityTier ?? 'ALL');
+        setVerdictFilter(patch.verdict ?? 'ALL');
+        setEngineFilter(patch.verifyEngine ?? 'ALL');
+        setTopFieldFilter(patch.fieldLabel ?? null);
+      } else {
+        if (patch.source !== undefined) setSourceFilter(patch.source);
+        if (patch.severityTier !== undefined) setSeverityTierFilter(patch.severityTier);
+        if (patch.verdict !== undefined) setVerdictFilter(patch.verdict);
+        if (patch.verifyEngine !== undefined) setEngineFilter(patch.verifyEngine);
+        if (patch.fieldLabel !== undefined) setTopFieldFilter(patch.fieldLabel);
+      }
+      if (ledgerToolbarRef.current) {
+        const rect = ledgerToolbarRef.current.getBoundingClientRect();
+        if (rect.top > window.innerHeight - 120 || rect.bottom < 80) {
+          ledgerToolbarRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }
+    },
+    [onChangeRecordsScope, recordsScope]
+  );
+
+  const handleRefreshAll = useCallback(() => {
+    setLocalAnalyticsTick((n) => n + 1);
+    onRefresh();
+  }, [onRefresh]);
+
+  const handleQuickExemptWithRefresh = useCallback(
+    async (draft: QuickExemptDraft) => {
+      if (!onQuickExempt) return;
+      await onQuickExempt(draft);
+      setLocalAnalyticsTick((n) => n + 1);
+    },
+    [onQuickExempt]
+  );
 
   // Create form local state
   const [newVerdict, setNewVerdict] = useState<VerificationVerdict>(
@@ -369,17 +435,43 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
   }, [records]);
 
   const baseScopeRecords = useMemo(() => {
-    if (recordsScope === 'only' || showAllRounds) {
+    if (recordsScope === 'only') {
       return records;
     }
+    const cutoffMs =
+      days !== null && days > 0 ? Date.now() - days * 24 * 60 * 60 * 1000 : null;
+    const windowRows =
+      cutoffMs !== null
+        ? records.filter((rec) => {
+            const ts = new Date(rec.createdAt).getTime();
+            return Number.isFinite(ts) && ts >= cutoffMs;
+          })
+        : records;
+
+    if (!dedupByContract) {
+      return [...windowRows].sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+    }
+    const sortedForDedup = [...windowRows].sort((a, b) => {
+      const roundDiffNum = (b.roundNo || 1) - (a.roundNo || 1);
+      if (roundDiffNum !== 0) return roundDiffNum;
+      const timeDiff = new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      if (timeDiff !== 0) return timeDiff;
+      return b.id.localeCompare(a.id);
+    });
+    const seen = new Set<string>();
     const latest: VerificationRecord[] = [];
-    for (const arr of roundsByPolicy.values()) {
-      if (arr[0]) latest.push(arr[0]);
+    for (const rec of sortedForDedup) {
+      const key = (rec.policyNo || rec.id).trim();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      latest.push(rec);
     }
     return latest.sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
-  }, [records, recordsScope, showAllRounds, roundsByPolicy]);
+  }, [records, recordsScope, days, dedupByContract]);
 
   const matchesRecordQuery = (rec: VerificationRecord, needleRaw: string) => {
     const needle = needleRaw.trim().toLowerCase();
@@ -455,70 +547,6 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
     topFieldFilter,
   ]);
 
-  // Template/filter-scoped readiness evaluation strip (latest-per-policy under active filters)
-  const evaluationMetrics = useMemo(() => {
-    const latestMatching: VerificationRecord[] = [];
-    for (const arr of roundsByPolicy.values()) {
-      const top = arr[0];
-      if (!top) continue;
-      if (!matchesActiveFilters(top)) continue;
-      latestMatching.push(top);
-    }
-    const totalContracts = latestMatching.length;
-    const passContracts = latestMatching.filter((r) => r.verdict === 'PASS').length;
-    const passRate = totalContracts > 0 ? Math.round((passContracts / totalContracts) * 100) : 0;
-    const blockerContracts = latestMatching.filter(
-      (r) => (r.stats?.blockerCount ?? 0) > 0 || r.verdict === 'FAIL'
-    ).length;
-
-    const defectCounts = new Map<string, number>();
-    const nonBlock = new Set([
-      'MATCH',
-      'OLD_MATCH_XML_ONLY',
-      'NEW_MATCH_XML_ONLY',
-      'XML_ONLY',
-    ]);
-    for (const rec of latestMatching) {
-      const seenInContract = new Set<string>();
-      for (const chk of rec.checksSnapshot || []) {
-        if (chk.exempted || nonBlock.has(chk.status)) continue;
-        const label = (chk.fieldLabel || chk.fieldKey || '').trim();
-        if (label && !seenInContract.has(label)) {
-          seenInContract.add(label);
-          defectCounts.set(label, (defectCounts.get(label) || 0) + 1);
-        }
-      }
-      for (const diff of rec.compareDiffsSnapshot || []) {
-        if (diff.exempted) continue;
-        const label = (diff.fieldLabel || diff.diffType || '').trim();
-        if (label && !seenInContract.has(label)) {
-          seenInContract.add(label);
-          defectCounts.set(label, (defectCounts.get(label) || 0) + 1);
-        }
-      }
-    }
-    const topDefects = Array.from(defectCounts.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 5)
-      .map(([label, count]) => ({ label, count }));
-
-    return {
-      totalContracts,
-      passContracts,
-      passRate,
-      blockerContracts,
-      topDefects,
-    };
-  }, [
-    roundsByPolicy,
-    sourceFilter,
-    severityTierFilter,
-    engineFilter,
-    verdictFilter,
-    searchQuery,
-    topFieldFilter,
-  ]);
-
   const selectedRecord = useMemo(
     () =>
       selectedId
@@ -559,16 +587,8 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
     setRoundDiff(null);
     setLightboxImage(null);
     setShowExemptedDetail(false);
+    onClearInitialRecord?.();
   };
-
-  const counts = useMemo(() => {
-    return {
-      total: records.length,
-      pass: records.filter((r) => r.verdict === 'PASS').length,
-      fail: records.filter((r) => r.verdict === 'FAIL').length,
-      pending: records.filter((r) => r.verdict === 'PENDING_RETEST').length,
-    };
-  }, [records]);
 
   useEffect(() => {
     if (!saveFormOpen && defaultFocusKeys && defaultFocusKeys.length > 0) {
@@ -693,49 +713,44 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
 
   const armedVisionCount = visionProviders.filter((p) => p.configured).length;
 
-  const totalNonZero = Math.max(1, counts.total);
-  const passPct = counts.total > 0 ? Math.round((counts.pass / counts.total) * 100) : 0;
-  const failPct = counts.total > 0 ? Math.round((counts.fail / counts.total) * 100) : 0;
-  const pendingPct = counts.total > 0 ? Math.round((counts.pending / counts.total) * 100) : 0;
-
-  const analytics = useMemo(() => {
-    const ordered = [...records]
-      .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
-      .slice(-16);
-    const manualCount = records.filter((r) => r.source !== 'BATCH_S3').length;
-    const batchS3Count = records.filter((r) => r.source === 'BATCH_S3').length;
-    return {
-      totalSeries: ordered.map((r) => r.stats?.totalChecks ?? 0),
-      matchedSeries: ordered.map((r) => r.stats?.matchedCount ?? 0),
-      diffSeries: ordered.map((r) => r.stats?.diffCount ?? 0),
-      pendingSeries: ordered.map((r) => (r.verdict === 'PENDING_RETEST' ? 1 : 0)),
-      labels: ordered.map((r) => r.policyNo || r.id.slice(0, 8)),
-      manualCount,
-      batchS3Count,
-    };
-  }, [records]);
-
   return (
     <div className="space-y-5">
-      <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* Unified Header & Scope Controls */}
+      <div className="space-y-3.5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1.5">
             <h2 className="wb-title flex items-center gap-2">
               <BookmarkCheck className="w-4 h-4 text-brand-600" strokeWidth={1.6} />
-              <span>偏差清单 · 已验证保单合同</span>
+              <span>验收台账</span>
             </h2>
             <p className="wb-body text-ink-600">
-              每份记录一行；勾选保单合同号后可批量导出；点击行打开详情。
+              手工上传与批量 S3 双轨质量核算及已验证保单明细台账；点击上方指标或缺陷字段可就地筛选列表，点击行查看详情与截图证据。
             </p>
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            {onOpenAuditLogs && (
+              <button
+                type="button"
+                onClick={onOpenAuditLogs}
+                className="wb-btn-secondary"
+              >
+                <History className="w-3.5 h-3.5" />
+                <span>操作审计</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={onRefresh}
+              onClick={handleRefreshAll}
+              disabled={loading || analyticsLoading}
               className="wb-btn-secondary"
             >
-              刷新台账
+              {loading || analyticsLoading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="w-3.5 h-3.5" />
+              )}
+              <span>刷新</span>
             </button>
             <button
               type="button"
@@ -748,79 +763,43 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
           </div>
         </div>
 
-        {/* Studio KPI Tiles with Cubic Sparklines */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-3.5">
-          <div className="wb-glass-kpi wb-glass-kpi-brand flex flex-col justify-between gap-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="wb-meta">累计归档</span>
-              <span className="wb-badge wb-badge-brand wb-num">{counts.total} 份</span>
+        {recordsScope === 'exclude' && (
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="wb-seg" role="group" aria-label="统计与列表去重口径切换">
+              <button
+                type="button"
+                onClick={() => setDedupByContract(true)}
+                className={dedupByContract ? 'wb-chip wb-chip-active' : 'wb-chip'}
+              >
+                最新合同口径（去重）
+              </button>
+              <button
+                type="button"
+                onClick={() => setDedupByContract(false)}
+                className={!dedupByContract ? 'wb-chip wb-chip-active' : 'wb-chip'}
+              >
+                全部流水
+              </button>
             </div>
-            <div className="wb-kpi-value">{counts.total}</div>
-            <StudioSparkline values={analytics.totalSeries} tone="brand" />
-          </div>
-          <div className="wb-glass-kpi wb-glass-kpi-success flex flex-col justify-between gap-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="wb-meta">校验通过</span>
-              <span className="wb-badge wb-badge-success wb-num">{passPct}%</span>
-            </div>
-            <div className="wb-kpi-value text-success">{counts.pass}</div>
-            <StudioSparkline values={analytics.matchedSeries} tone="success" />
-          </div>
-          <div className="wb-glass-kpi wb-glass-kpi-danger flex flex-col justify-between gap-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="wb-meta">存在差异</span>
-              <span className="wb-badge wb-badge-danger wb-num">{failPct}%</span>
-            </div>
-            <div className="wb-kpi-value text-danger">{counts.fail}</div>
-            <StudioSparkline values={analytics.diffSeries} tone="danger" />
-          </div>
-          <div className="wb-glass-kpi wb-glass-kpi-warning flex flex-col justify-between gap-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="wb-meta">待复测</span>
-              <span className="wb-badge wb-badge-warning wb-num">{pendingPct}%</span>
-            </div>
-            <div className="wb-kpi-value text-warning">{counts.pending}</div>
-            <StudioSparkline values={analytics.pendingSeries} tone="warning" />
-          </div>
-        </div>
 
-        {/* 1.75fr / 1fr Studio Chart Row */}
-        <div className="grid grid-cols-1 lg:grid-cols-[1.75fr_1fr] gap-3.5 items-stretch">
-          <StudioDualTrendChart
-            title="核验字段与通过趋势"
-            subtitle="按近期归档时间序展示核心核对字段数与一致项数"
-            primaryLabel="核对字段数"
-            primaryValues={analytics.totalSeries}
-            primaryTone="brand"
-            secondaryLabel="一致项数"
-            secondaryValues={analytics.matchedSeries}
-            secondaryTone="success"
-            labels={analytics.labels}
-          />
-          <StudioDistributionBars
-            title="验收结论与来源分布"
-            headerBadge={
-              <span className="wb-badge wb-badge-success wb-num">通过率 {passPct}%</span>
-            }
-            items={[
-              { label: '校验通过', count: counts.pass, pct: passPct, tone: 'success' },
-              { label: '存在差异', count: counts.fail, pct: failPct, tone: 'danger' },
-              { label: '待复测', count: counts.pending, pct: pendingPct, tone: 'warning' },
-              {
-                label: '手工归档',
-                count: analytics.manualCount,
-                pct: counts.total > 0 ? Math.round((analytics.manualCount / totalNonZero) * 100) : 0,
-                tone: 'brand',
-              },
-              {
-                label: '批量 S3',
-                count: analytics.batchS3Count,
-                pct: counts.total > 0 ? Math.round((analytics.batchS3Count / totalNonZero) * 100) : 0,
-                tone: 'neutral',
-              },
-            ]}
-          />
-        </div>
+            <div className="wb-seg" role="group" aria-label="统计与列表时间范围切换">
+              {[
+                { value: 7, label: '近 7 天' },
+                { value: 30, label: '近 30 天' },
+                { value: null, label: '全部' },
+              ].map((opt) => (
+                <button
+                  key={opt.label}
+                  type="button"
+                  onClick={() => setDays(opt.value)}
+                  className={days === opt.value ? 'wb-chip wb-chip-active wb-num' : 'wb-chip wb-num'}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Save Current Comparison Form Drawer */}
@@ -1010,87 +989,32 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
         </div>
       )}
 
+      {/* Layer 1 + Collapsible Layer 2: Gatekeeper KPIs, Dual-Track Summary & Deep Analytics */}
       {recordsScope === 'exclude' && (
-        <section
-          aria-label="上线质量评估概览"
-          className="wb-glass-well px-4 py-3 space-y-2.5"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-4 sm:gap-6">
-              <div>
-                <span className="wb-meta block">已验证合同</span>
-                <span className="wb-data text-[15px] font-semibold text-ink-900">
-                  {evaluationMetrics.totalContracts} 份
-                  <span className="wb-meta font-normal ml-1">({records.length} 轮)</span>
-                </span>
-              </div>
-              <div>
-                <span className="wb-meta block">最新一轮通过率</span>
-                <span className="wb-data text-[15px] font-semibold text-success">
-                  {evaluationMetrics.passRate}%
-                  <span className="wb-meta font-normal ml-1">
-                    ({evaluationMetrics.passContracts}/{evaluationMetrics.totalContracts})
-                  </span>
-                </span>
-              </div>
-              <div>
-                <span className="wb-meta block">致命待清零合同</span>
-                <span className="inline-flex items-center gap-1.5">
-                  <strong
-                    className={`wb-data text-[15px] font-semibold ${
-                      evaluationMetrics.blockerContracts > 0 ? 'text-danger' : 'text-success'
-                    }`}
-                  >
-                    {evaluationMetrics.blockerContracts} 份
-                  </strong>
-                  {evaluationMetrics.blockerContracts === 0 && evaluationMetrics.totalContracts > 0 ? (
-                    <span className="wb-badge wb-badge-success">阻断已清零</span>
-                  ) : evaluationMetrics.blockerContracts > 0 ? (
-                    <span className="wb-badge wb-badge-danger">严禁上线阻断</span>
-                  ) : null}
-                </span>
-              </div>
-            </div>
-
-            {topFieldFilter && (
-              <button
-                type="button"
-                onClick={() => setTopFieldFilter(null)}
-                className="wb-btn-ghost h-7 px-2 text-[12px] text-brand-700"
-              >
-                清除缺陷筛选：{topFieldFilter} ×
-              </button>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-border-subtle/70">
-            <span className="wb-meta mr-1">高频缺陷 Top 5：</span>
-            {evaluationMetrics.topDefects.length === 0 ? (
-              <span className="wb-meta">当前筛选范围未检出高频未豁免缺陷</span>
-            ) : (
-              evaluationMetrics.topDefects.map((item) => {
-                const active = topFieldFilter === item.label;
-                return (
-                  <button
-                    key={item.label}
-                    type="button"
-                    onClick={() =>
-                      setTopFieldFilter((prev) => (prev === item.label ? null : item.label))
-                    }
-                    className={active ? 'wb-chip wb-chip-active wb-num' : 'wb-chip wb-num'}
-                    title="点击筛选命中的合同"
-                  >
-                    <span>{item.label}</span>
-                    <span className="font-semibold">({item.count})</span>
-                  </button>
-                );
-              })
-            )}
-          </div>
-        </section>
+        <AcceptanceAnalyticsSection
+          dedupByContract={dedupByContract}
+          days={days}
+          refreshTrigger={analyticsRefreshTrigger + localAnalyticsTick}
+          expanded={analyticsExpanded}
+          onToggleExpanded={handleToggleAnalytics}
+          activeFilter={{
+            source: sourceFilter,
+            severityTier: severityTierFilter,
+            verdict: verdictFilter,
+            verifyEngine: engineFilter,
+            fieldLabel: topFieldFilter,
+          }}
+          onApplyFilter={handleApplyAnalyticsFilter}
+          onGoToBatchJobs={onGoToBatchJobs}
+          onLoadingChange={setAnalyticsLoading}
+        />
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* Layer 3: Core Ledger Search & Filter Bar */}
+      <div
+        ref={ledgerToolbarRef}
+        className="flex flex-wrap items-center justify-between gap-3 scroll-mt-24"
+      >
         <div className="flex-1 min-w-[200px]">
           <input
             type="text"
@@ -1102,25 +1026,6 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {recordsScope === 'exclude' && (
-            <div className="wb-seg" role="group" aria-label="轮次汇总视图">
-              <button
-                type="button"
-                onClick={() => setShowAllRounds(false)}
-                className={!showAllRounds ? 'wb-chip wb-chip-active' : 'wb-chip'}
-              >
-                最新轮次
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowAllRounds(true)}
-                className={showAllRounds ? 'wb-chip wb-chip-active' : 'wb-chip'}
-              >
-                全部归档
-              </button>
-            </div>
-          )}
-
           {onChangeRecordsScope && (
             <div className="wb-seg" role="group" aria-label="台账与回收站切换">
               <button
@@ -1200,17 +1105,6 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
               </button>
             ))}
           </div>
-
-          {onOpenAuditLogs && (
-            <button
-              type="button"
-              onClick={onOpenAuditLogs}
-              className="wb-btn-secondary h-9"
-            >
-              <History className="w-3.5 h-3.5" />
-              <span>操作审计</span>
-            </button>
-          )}
         </div>
       </div>
 
@@ -1219,6 +1113,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
         verdictFilter !== 'ALL' ||
         engineFilter !== 'ALL' ||
         topFieldFilter !== null ||
+        days !== null ||
         searchQuery.trim() !== '') && (
         <div
           aria-label="当前生效的筛选条件"
@@ -1226,13 +1121,33 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
         >
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="wb-meta font-medium text-ink-700">当前筛选：</span>
+            {days !== null && (
+              <button
+                type="button"
+                onClick={() => setDays(null)}
+                className="wb-badge wb-badge-brand wb-num cursor-pointer"
+                title="点击清除时间范围限制"
+              >
+                近 {days} 天 ×
+              </button>
+            )}
             {sourceFilter !== 'ALL' && (
-              <span className="wb-badge wb-badge-brand">
-                来源：{sourceFilter === 'BATCH_S3' ? '批量S3' : '手工'}
-              </span>
+              <button
+                type="button"
+                onClick={() => setSourceFilter('ALL')}
+                className="wb-badge wb-badge-brand cursor-pointer"
+                title="点击清除来源筛选"
+              >
+                来源：{sourceFilter === 'BATCH_S3' ? '批量S3' : '手工'} ×
+              </button>
             )}
             {severityTierFilter !== 'ALL' && (
-              <span className="wb-badge wb-badge-brand">
+              <button
+                type="button"
+                onClick={() => setSeverityTierFilter('ALL')}
+                className="wb-badge wb-badge-brand cursor-pointer"
+                title="点击清除等级筛选"
+              >
                 等级：
                 {severityTierFilter === 'PASS'
                   ? '通过'
@@ -1240,27 +1155,61 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                     ? '严禁上线 (致命)'
                     : severityTierFilter === 'MAJOR'
                       ? '严重'
-                      : '轻微'}
-              </span>
+                      : '轻微'}{' '}
+                ×
+              </button>
             )}
             {verdictFilter !== 'ALL' && (
-              <span className="wb-badge wb-badge-brand">结论：{verdictFilter}</span>
+              <button
+                type="button"
+                onClick={() => setVerdictFilter('ALL')}
+                className="wb-badge wb-badge-brand cursor-pointer"
+                title="点击清除结论筛选"
+              >
+                结论：
+                {verdictFilter === 'PASS'
+                  ? '通过'
+                  : verdictFilter === 'FAIL'
+                    ? '差异'
+                    : '待复测'}{' '}
+                ×
+              </button>
             )}
             {engineFilter !== 'ALL' && (
-              <span className="wb-badge wb-badge-brand">
+              <button
+                type="button"
+                onClick={() => setEngineFilter('ALL')}
+                className="wb-badge wb-badge-brand cursor-pointer"
+                title="点击清除引擎筛选"
+              >
                 引擎：
                 {engineFilter === 'ai_final'
                   ? 'AI 终验'
                   : engineFilter === 'local_ocr_preview'
                     ? '本地 OCR 预览'
-                    : '规则降级终验'}
-              </span>
+                    : '规则降级终验'}{' '}
+                ×
+              </button>
             )}
             {topFieldFilter && (
-              <span className="wb-badge wb-badge-brand">缺陷字段：{topFieldFilter}</span>
+              <button
+                type="button"
+                onClick={() => setTopFieldFilter(null)}
+                className="wb-badge wb-badge-brand cursor-pointer"
+                title="点击清除缺陷字段筛选"
+              >
+                缺陷字段：{topFieldFilter} ×
+              </button>
             )}
             {searchQuery.trim() !== '' && (
-              <span className="wb-badge">关键字：{searchQuery.trim()}</span>
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="wb-badge cursor-pointer"
+                title="点击清除关键字"
+              >
+                关键字：{searchQuery.trim()} ×
+              </button>
             )}
           </div>
           <button
@@ -1271,6 +1220,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
               setVerdictFilter('ALL');
               setEngineFilter('ALL');
               setTopFieldFilter(null);
+              setDays(null);
               setSearchQuery('');
             }}
             className="wb-btn-ghost h-7 px-2 text-[12px] text-brand-700"
@@ -1875,7 +1825,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                                       fieldKey: chk.fieldKey,
                                       reason: `忽略字段 ${chk.fieldLabel} (${chk.fieldKey}) 差异`,
                                     }}
-                                    onSubmit={onQuickExempt}
+                                    onSubmit={handleQuickExemptWithRefresh}
                                     compact
                                   />
                                 )}
@@ -1993,7 +1943,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                                               reason: `台账详情快捷豁免`,
                                             }
                                       }
-                                      onSubmit={onQuickExempt}
+                                      onSubmit={handleQuickExemptWithRefresh}
                                       compact
                                     />
                                   )}

@@ -29,7 +29,6 @@ import {
   BatchJobItem,
   BatchJobStatus,
 } from '../types/batch';
-import { ThreeWayStatus } from '../types/contract';
 
 function jsonHeaders(): Record<string, string> {
   return { 'Content-Type': 'application/json' };
@@ -140,18 +139,6 @@ function outcomeBadge(outcome?: string) {
   return <span className="wb-badge wb-badge-warning">{label}</span>;
 }
 
-function checkStatusBadge(status: ThreeWayStatus, oldVal?: string, newVal?: string) {
-  if (status === 'MATCH') return <span className="wb-badge wb-badge-success">新旧一致</span>;
-  if (status === 'OLD_PLATFORM_DIFF') return <span className="wb-badge wb-badge-warning">旧版差异</span>;
-  if (status === 'BOTH_DIFF' && !oldVal && !newVal) {
-    return <span className="wb-badge wb-badge-warning">均未检出</span>;
-  }
-  if (status === 'NEW_PLATFORM_ERR' || status === 'BOTH_DIFF') {
-    return <span className="wb-badge wb-badge-danger">存在差异</span>;
-  }
-  return <span className="wb-badge">{status}</span>;
-}
-
 function formatDuration(ms?: number): string {
   if (!ms) return '—';
   if (ms < 1000) return `${ms} 毫秒`;
@@ -197,6 +184,7 @@ export function BatchJobsPanel({
   const [itemsTotal, setItemsTotal] = useState(0);
   const [itemStatusFilter, setItemStatusFilter] = useState('');
   const [itemSeverityFilter, setItemSeverityFilter] = useState('');
+  const [itemIssuesOnly, setItemIssuesOnly] = useState(false);
   const [itemSortBy, setItemSortBy] = useState<'policyNo' | 'diffCount' | 'issueCount' | 'durationMs' | 'status'>('policyNo');
   const [itemSortOrder, setItemSortOrder] = useState<'asc' | 'desc'>('asc');
   const [itemQuery, setItemQuery] = useState('');
@@ -668,31 +656,6 @@ export function BatchJobsPanel({
 
       {health && (
         <div className="space-y-3.5">
-          <div className="flex flex-wrap items-center gap-2">
-            {health.s3Configured ? (
-              <LiveStatusChip label="新合同源：青云 S3 已配置" />
-            ) : (
-              <span className="wb-badge wb-badge-warning">新合同源：青云 S3 未配置</span>
-            )}
-            <span
-              className="wb-badge wb-num"
-              title={
-                health.oldSourceMode === 'S3_PREFIX'
-                  ? health.oldScanPrefix || ''
-                  : health.oldContractDir || ''
-              }
-            >
-              {health.oldSourceMode === 'S3_PREFIX'
-                ? `旧合同源：青云 S3 (${health.oldScanPrefix || 'OLD_S3_PREFIX'})`
-                : `旧合同目录：${health.oldContractDir || 'oldContracts'}`}
-            </span>
-            <span className="wb-badge wb-num">
-              定时调度：{health.scheduleEnabled ? '已开启' : '已关闭'} · {health.scheduleTime || '08:00'}（{health.cron || '—'}）
-            </span>
-            <span className="wb-badge wb-num">共 {total} 条任务</span>
-            {live && <LiveStatusChip label="每 3 秒准实时刷新中" />}
-          </div>
-
           <section
             aria-label="定时调度设置"
             className="wb-glass-well p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3.5"
@@ -1067,8 +1030,23 @@ export function BatchJobsPanel({
           {/* 2. 合同处理明细 */}
           <section className="space-y-3 border-t border-border-strong pt-5" aria-label="合同处理明细">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="wb-subtitle">合同处理明细 (<span className="wb-num">{itemsTotal}</span>)</h3>
+              <div className="space-y-0.5">
+                <h3 className="wb-subtitle">
+                  合同处理明细 (<span className="wb-num">{itemsTotal}</span>)
+                </h3>
+                <p className="wb-meta text-[12px]">
+                  快速定位本批次中存在差异、执行失败或缺单跳过的合同；已归档合同可一键直达「验收台账」查看截图与终验矩阵
+                </p>
+              </div>
               <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  className={itemIssuesOnly ? 'wb-chip wb-chip-active' : 'wb-chip'}
+                  onClick={() => setItemIssuesOnly((v) => !v)}
+                  title="仅展示存在差异、失败、中断或缺单跳过的合同"
+                >
+                  仅看异常/差异
+                </button>
                 <div>
                   <input
                     className="wb-input"
@@ -1134,87 +1112,115 @@ export function BatchJobsPanel({
               </div>
             </div>
 
-            {items.length === 0 ? (
-              <p className="wb-meta">本次扫描或筛选条件下没有合同明细。</p>
-            ) : (
-              <div className="space-y-1.5">
-                {items.map((item) => {
-                  const activeItem = selectedItemId === item.id;
-                  return (
-                    <div
-                      key={item.id}
-                      className={`wb-row flex flex-wrap items-center gap-2 ${activeItem ? 'bg-surface-2' : ''}`}
-                    >
-                      <div className="min-w-[200px] flex-1">
-                        <span className={`wb-data block ${activeItem ? 'text-brand-700' : 'text-ink-900'}`}>
-                          {item.policyNo}
-                          {item.contractName && item.contractName !== item.policyNo
-                            ? ` · ${item.contractName}`
-                            : ''}
-                        </span>
-                        <span className="wb-meta block">
-                          旧：{item.oldPdfName || '—'} ({item.oldPageCount ?? 0}页) · 新：{item.newPdfName || '—'} ({item.newPageCount ?? 0}页)
-                          {item.contractVersion ? ` · 版本 ${item.contractVersion}` : ''}
-                        </span>
-                      </div>
+            {(() => {
+              const displayedItems = itemIssuesOnly
+                ? items.filter(
+                    (it) =>
+                      it.status !== 'SUCCESS' ||
+                      it.outcome === 'FAIL' ||
+                      (it.diffCount ?? 0) > 0 ||
+                      (it.issueCount ?? 0) > 0 ||
+                      it.pairingState === 'WAITING_PAIR'
+                  )
+                : items;
 
-                      {statusBadge(item.status)}
-                      {item.oldSourceKind === 'S3' && (
-                        <span className="wb-badge wb-badge-brand">S3旧件</span>
-                      )}
-                      {item.pairingState === 'WAITING_PAIR' && (
-                        <span className="wb-badge wb-badge-warning">待补齐配对</span>
-                      )}
-                      {item.pairingState === 'REPAIRED' && (
-                        <span className="wb-badge wb-badge-success">
-                          已重配{item.repairedByJobId ? ` (${item.repairedByJobId})` : ''}
-                        </span>
-                      )}
-                      {outcomeBadge(item.outcome)}
-                      {severityBadge(item.severity)}
+              if (displayedItems.length === 0) {
+                return (
+                  <p className="wb-meta">
+                    {itemIssuesOnly
+                      ? '本页合同均无异常或差异（可关闭「仅看异常/差异」查看全部合同）。'
+                      : '本次扫描或筛选条件下没有合同明细。'}
+                  </p>
+                );
+              }
 
-                      <span className="wb-data shrink-0">
-                        差异 {item.diffCount ?? 0} · 问题 {item.issueCount ?? 0}
-                      </span>
-                      <span className="wb-meta shrink-0">{formatDuration(item.durationMs)}</span>
-
-                      <button
-                        type="button"
-                        className="wb-btn-secondary"
-                        onClick={() => void openItemDetail(item.id)}
+              return (
+                <div className="space-y-1.5">
+                  {displayedItems.map((item) => {
+                    const activeItem = selectedItemId === item.id;
+                    const hasIssue =
+                      item.status !== 'SUCCESS' ||
+                      item.outcome === 'FAIL' ||
+                      (item.diffCount ?? 0) > 0 ||
+                      (item.issueCount ?? 0) > 0;
+                    return (
+                      <div
+                        key={item.id}
+                        className={`wb-row flex flex-wrap items-center gap-2 ${activeItem ? 'bg-surface-2' : ''}`}
                       >
-                        <FileText className="w-3.5 h-3.5" />
-                        对比详情
-                      </button>
+                        <div className="min-w-[200px] flex-1">
+                          <span className={`wb-data block ${activeItem ? 'text-brand-700' : 'text-ink-900'}`}>
+                            {item.policyNo}
+                            {item.contractName && item.contractName !== item.policyNo
+                              ? ` · ${item.contractName}`
+                              : ''}
+                          </span>
+                          <span className="wb-meta block">
+                            旧：{item.oldPdfName || '—'} ({item.oldPageCount ?? 0}页) · 新：{item.newPdfName || '—'} ({item.newPageCount ?? 0}页)
+                            {item.contractVersion ? ` · 版本 ${item.contractVersion}` : ''}
+                          </span>
+                        </div>
 
-                      {item.verificationRecordId && onOpenRecord && (
+                        {statusBadge(item.status)}
+                        {item.oldSourceKind === 'S3' && (
+                          <span className="wb-badge wb-badge-brand">S3旧件</span>
+                        )}
+                        {item.pairingState === 'WAITING_PAIR' && (
+                          <span className="wb-badge wb-badge-warning">待补齐配对</span>
+                        )}
+                        {item.pairingState === 'REPAIRED' && (
+                          <span className="wb-badge wb-badge-success">
+                            已重配{item.repairedByJobId ? ` (${item.repairedByJobId})` : ''}
+                          </span>
+                        )}
+                        {outcomeBadge(item.outcome)}
+                        {severityBadge(item.severity)}
+
+                        <span className="wb-data shrink-0">
+                          差异 {item.diffCount ?? 0} · 问题 {item.issueCount ?? 0}
+                        </span>
+                        <span className="wb-meta shrink-0">{formatDuration(item.durationMs)}</span>
+
+                        {item.verificationRecordId && onOpenRecord && (
+                          <button
+                            type="button"
+                            className={hasIssue ? 'wb-btn-primary' : 'wb-btn-secondary'}
+                            onClick={() => onOpenRecord(item.verificationRecordId!)}
+                            title="前往验收台账打开完整字段矩阵、局部缺陷截图、白名单豁免与导出"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            验收台账详情
+                          </button>
+                        )}
+
                         <button
                           type="button"
-                          className="wb-btn-ghost"
-                          onClick={() => onOpenRecord(item.verificationRecordId!)}
+                          className={item.verificationRecordId && onOpenRecord ? 'wb-btn-ghost' : 'wb-btn-secondary'}
+                          onClick={() => void openItemDetail(item.id)}
+                          title="在当前页快速预览该合同检出问题、文件哈希与执行诊断"
                         >
-                          <ExternalLink className="w-3.5 h-3.5" />
-                          偏差台账
+                          <FileText className="w-3.5 h-3.5" />
+                          问题速览 / 诊断
                         </button>
-                      )}
 
-                      {(item.errorMessage || item.skipReason) && (
-                        <span
-                          className={`wb-meta w-full ${
-                            item.status === 'FAILED' || item.status === 'INTERRUPTED'
-                              ? 'text-danger'
-                              : 'text-warning'
-                          }`}
-                        >
-                          {item.skipReason ? `[${SKIP_REASON_LABEL[item.skipReason] || item.skipReason}] ` : ''}
-                          {item.errorMessage}
-                        </span>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+                        {(item.errorMessage || item.skipReason) && (
+                          <span
+                            className={`wb-meta w-full ${
+                              item.status === 'FAILED' || item.status === 'INTERRUPTED'
+                                ? 'text-danger'
+                                : 'text-warning'
+                            }`}
+                          >
+                            {item.skipReason ? `[${SKIP_REASON_LABEL[item.skipReason] || item.skipReason}] ` : ''}
+                            {item.errorMessage}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
 
             {itemsTotal > itemPageSize && (
               <div className="flex items-center justify-between">
@@ -1243,19 +1249,29 @@ export function BatchJobsPanel({
             )}
           </section>
 
-          {/* 单份合同独立对比详情（页内展开） */}
+          {/* 单份合同问题速览与执行诊断（轻量页内展开；完整字段矩阵、截图与裁定在验收台账） */}
           {(selectedItemId || itemDetailLoading) && (
             <section
               ref={itemDetailRef}
               className="wb-glass-panel space-y-4 p-4 sm:p-5"
-              aria-label="单份合同对比详情"
+              aria-label="单份合同问题速览与执行诊断"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="wb-subtitle">
-                  单份合同对比详情
+                  单份合同问题速览与执行诊断
                   {itemDetail ? ` · ${itemDetail.item.policyNo}` : ''}
                 </h3>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {itemDetail?.item.verificationRecordId && onOpenRecord && (
+                    <button
+                      type="button"
+                      className="wb-btn-primary"
+                      onClick={() => onOpenRecord(itemDetail.item.verificationRecordId!)}
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      在验收台账打开完整详情
+                    </button>
+                  )}
                   {itemDetail && (
                     <button
                       type="button"
@@ -1263,7 +1279,7 @@ export function BatchJobsPanel({
                       onClick={() => downloadContractReport(itemDetail)}
                     >
                       <Download className="w-3.5 h-3.5" />
-                      导出对比报告
+                      导出诊断 JSON
                     </button>
                   )}
                   <button
@@ -1284,7 +1300,7 @@ export function BatchJobsPanel({
               {itemDetailLoading && !itemDetail ? (
                 <p className="inline-flex items-center gap-2 wb-meta text-brand-700">
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  正在加载合同完整对比明细...
+                  正在加载合同问题与执行诊断...
                 </p>
               ) : (
                 itemDetail && (
@@ -1299,6 +1315,22 @@ export function BatchJobsPanel({
                       )}
                       <span className="wb-badge">耗时：{formatDuration(itemDetail.item.durationMs)}</span>
                     </div>
+
+                    {itemDetail.item.verificationRecordId && onOpenRecord && (
+                      <div className="wb-glass-well px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                        <span className="wb-meta text-ink-800">
+                          已归档至「验收台账」（<span className="wb-data">{itemDetail.item.verificationRecordId}</span>）：完整 4 列核心字段矩阵、缺陷现场截图、白名单豁免、多轮复测对比及图文报告导出均在验收台账中统一处理。
+                        </span>
+                        <button
+                          type="button"
+                          className="wb-btn-ghost h-8 px-2.5 text-[12px] text-brand-700 shrink-0"
+                          onClick={() => onOpenRecord(itemDetail.item.verificationRecordId!)}
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          前往验收台账
+                        </button>
+                      </div>
+                    )}
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                       <div className="wb-glass-well p-3.5 space-y-1">
@@ -1321,58 +1353,15 @@ export function BatchJobsPanel({
                       </div>
                     )}
 
-                    {/* 复用的核心字段新旧对照矩阵 */}
-                    {itemDetail.verificationRecord && itemDetail.verificationRecord.checksSnapshot.length > 0 && (
-                      <div className="space-y-2">
-                        <h4 className="wb-meta text-ink-900">
-                          核心字段新旧对照（台账 {itemDetail.verificationRecord.id}）
-                        </h4>
-                        <div className="wb-matrix-wrap">
-                          <table className="wb-matrix">
-                            <thead>
-                              <tr>
-                                <th>核对字段</th>
-                                <th className="wb-matrix-col-old">打印服务提供商 PDF</th>
-                                <th className="wb-matrix-col-new">打印平台 PDF</th>
-                                <th>比对结论</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {itemDetail.verificationRecord.checksSnapshot.map((chk, idx) => {
-                                const mismatch =
-                                  chk.status !== 'MATCH' &&
-                                  chk.status !== 'OLD_MATCH_XML_ONLY' &&
-                                  chk.status !== 'NEW_MATCH_XML_ONLY';
-                                return (
-                                  <tr key={`${chk.fieldKey}-${idx}`} className={mismatch ? 'is-mismatch' : ''}>
-                                    <td>
-                                      <div className="wb-matrix-field">{chk.fieldLabel}</div>
-                                      <div className="wb-matrix-xpath">{chk.fieldKey}</div>
-                                    </td>
-                                    <td className="wb-matrix-value text-ink-900">{chk.oldPdfValue || '—'}</td>
-                                    <td className={`wb-matrix-value ${mismatch ? 'text-danger font-semibold' : 'text-ink-900'}`}>{chk.newPdfValue || '—'}</td>
-                                    <td>
-                                      {checkStatusBadge(chk.status, chk.oldPdfValue, chk.newPdfValue)}
-                                      {chk.note && <div className="wb-matrix-note">{chk.note}</div>}
-                                    </td>
-                                  </tr>
-                                );
-                              })}
-                            </tbody>
-                          </table>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* 完整差异与问题清单 */}
+                    {/* 本合同检出问题速览 */}
                     <div className="space-y-2">
                       <h4 className="wb-meta text-ink-900">
-                        完整差异与问题清单 ({itemDetail.findings.length})
+                        本合同检出差异与问题速览 ({itemDetail.findings.length})
                       </h4>
                       {itemDetail.findings.length === 0 ? (
                         <p className="wb-meta">该合同未检出字段或内容差异。</p>
                       ) : (
-                        <div className="space-y-1.5 max-h-[380px] overflow-y-auto">
+                        <div className="space-y-1.5 max-h-[340px] overflow-y-auto">
                           {itemDetail.findings.map((f) => {
                             const focused = highlightedFindingId === f.id;
                             return (
@@ -1449,10 +1438,15 @@ export function BatchJobsPanel({
             </section>
           )}
 
-          {/* 3. 执行异常与问题汇总 */}
-          <section className="space-y-3 border-t border-border-strong pt-5" aria-label="执行异常与问题汇总">
+          {/* 3. 本批次执行异常与问题汇总 */}
+          <section className="space-y-3 border-t border-border-strong pt-5" aria-label="本批次执行异常与问题汇总">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="wb-subtitle">执行异常与问题汇总 (<span className="wb-num">{findings.length}</span>)</h3>
+              <div className="space-y-0.5">
+                <h3 className="wb-subtitle">本批次执行异常与问题汇总 (<span className="wb-num">{findings.length}</span>)</h3>
+                <p className="wb-meta text-[12px]">
+                  汇总本批次全部执行报错与字段/内容差异；点击任意问题可定位合同诊断，或直接跳转「验收台账」复核裁定
+                </p>
+              </div>
               <div className="flex flex-wrap items-center gap-2">
                 <input
                   className="wb-input"
@@ -1508,7 +1502,7 @@ export function BatchJobsPanel({
                     <span className="wb-data text-danger">{item.policyNo}</span>
                     {statusBadge(item.status)}
                     <span className="wb-meta text-danger flex-1 min-w-0">{item.errorMessage || '执行异常'}</span>
-                    <span className="wb-meta text-brand-700">定位合同</span>
+                    <span className="wb-meta text-brand-700">查看诊断</span>
                   </button>
                 ))}
               </div>
@@ -1518,39 +1512,58 @@ export function BatchJobsPanel({
               <p className="wb-meta">当前筛选条件下没有字段或内容差异问题。</p>
             ) : (
               <div className="space-y-1.5 max-h-[360px] overflow-y-auto">
-                {findings.map((finding) => (
-                  <button
-                    key={finding.id}
-                    type="button"
-                    className="wb-row w-full flex flex-wrap items-start gap-2 text-left"
-                    onClick={() => void openItemDetail(finding.itemId, finding.id)}
-                  >
-                    {finding.policyNo && <span className="wb-data text-brand-700">{finding.policyNo}</span>}
-                    <span className="wb-data text-ink-900">{finding.fieldLabel}</span>
-                    <span className="wb-badge">{finding.section || '合同正文'}</span>
-                    <span className="wb-badge">{DIFF_TYPE_LABEL[finding.diffType] || finding.diffType}</span>
-                    {finding.status === 'exempted' ? (
-                      <span className="wb-badge">已白名单豁免</span>
-                    ) : (
-                      severityBadge(finding.severity)
-                    )}
-                    {finding.status !== 'exempted' && finding.isRuleException && (
-                      <span className="wb-badge wb-badge-danger">规则异常</span>
-                    )}
-                    {finding.status !== 'exempted' && finding.needsReview && (
-                      <span className="wb-badge wb-badge-warning">待复核</span>
-                    )}
-                    {(finding.oldPage || finding.newPage) && (
-                      <span className="wb-meta">
-                        旧P.{finding.oldPage ?? '—'} / 新P.{finding.newPage ?? '—'}
-                      </span>
-                    )}
-                    <span className="wb-meta w-full break-all">
-                      旧：{finding.oldValue || '（空）'} · 新：{finding.newValue || '（空）'}
-                    </span>
-                    <span className="wb-meta w-full">{finding.basis}</span>
-                  </button>
-                ))}
+                {findings.map((finding) => {
+                  const matchedItem = items.find((it) => it.id === finding.itemId);
+                  const linkedRecordId = matchedItem?.verificationRecordId;
+                  return (
+                    <div
+                      key={finding.id}
+                      className="wb-row w-full flex flex-wrap items-start gap-2"
+                    >
+                      <button
+                        type="button"
+                        className="flex-1 min-w-[240px] flex flex-wrap items-start gap-2 text-left outline-none"
+                        onClick={() => void openItemDetail(finding.itemId, finding.id)}
+                      >
+                        {finding.policyNo && <span className="wb-data text-brand-700">{finding.policyNo}</span>}
+                        <span className="wb-data text-ink-900">{finding.fieldLabel}</span>
+                        <span className="wb-badge">{finding.section || '合同正文'}</span>
+                        <span className="wb-badge">{DIFF_TYPE_LABEL[finding.diffType] || finding.diffType}</span>
+                        {finding.status === 'exempted' ? (
+                          <span className="wb-badge">已白名单豁免</span>
+                        ) : (
+                          severityBadge(finding.severity)
+                        )}
+                        {finding.status !== 'exempted' && finding.isRuleException && (
+                          <span className="wb-badge wb-badge-danger">规则异常</span>
+                        )}
+                        {finding.status !== 'exempted' && finding.needsReview && (
+                          <span className="wb-badge wb-badge-warning">待复核</span>
+                        )}
+                        {(finding.oldPage || finding.newPage) && (
+                          <span className="wb-meta">
+                            旧P.{finding.oldPage ?? '—'} / 新P.{finding.newPage ?? '—'}
+                          </span>
+                        )}
+                        <span className="wb-meta w-full break-all">
+                          旧：{finding.oldValue || '（空）'} · 新：{finding.newValue || '（空）'}
+                        </span>
+                        <span className="wb-meta w-full">{finding.basis}</span>
+                      </button>
+
+                      {linkedRecordId && onOpenRecord && (
+                        <button
+                          type="button"
+                          className="wb-btn-ghost h-8 px-2.5 text-[12px] text-brand-700 shrink-0"
+                          onClick={() => onOpenRecord(linkedRecordId)}
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          验收台账
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </section>

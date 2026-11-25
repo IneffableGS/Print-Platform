@@ -1,28 +1,32 @@
 export const LOGIN_PATH = '/login';
+export const ANALYTICS_ALIAS_PATH = '/analytics';
 
 export type WorkbenchTab =
   | 'visual'
   | 'uploads'
   | 'reconciliation'
-  | 'dashboard'
   | 'batch'
   | 'settings'
-  | 'methodology';
+  | 'methodology'
+  | 'roadmap';
 
 /** Resource paths for the seven workbench views. `/` is the comparison workspace. */
 export const TAB_PATH: Record<WorkbenchTab, string> = {
   visual: '/',
   uploads: '/contracts',
   reconciliation: '/verification-records',
-  dashboard: '/analytics',
   batch: '/batch-jobs',
   settings: '/settings',
   methodology: '/guides',
+  roadmap: '/roadmap',
 };
 
-const PATH_TAB = new Map<string, WorkbenchTab>(
-  (Object.entries(TAB_PATH) as [WorkbenchTab, string][]).map(([tab, path]) => [path, tab])
-);
+const PATH_TAB = new Map<string, WorkbenchTab>([
+  ...(Object.entries(TAB_PATH) as [WorkbenchTab, string][]).map(
+    ([tab, path]): [string, WorkbenchTab] => [path, tab]
+  ),
+  [ANALYTICS_ALIAS_PATH, 'reconciliation'],
+]);
 
 export function normalizePath(pathname: string): string {
   const raw = (pathname || '/').split('?')[0].split('#')[0];
@@ -32,6 +36,10 @@ export function normalizePath(pathname: string): string {
 
 export function tabFromPath(pathname: string): WorkbenchTab | null {
   return PATH_TAB.get(normalizePath(pathname)) ?? null;
+}
+
+export function isAnalyticsAliasPath(pathname: string): boolean {
+  return normalizePath(pathname) === ANALYTICS_ALIAS_PATH;
 }
 
 /** Unauthenticated entry is always `/login`. Unknown paths fall back to `/` after login. */

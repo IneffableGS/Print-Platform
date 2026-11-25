@@ -29,7 +29,7 @@ export const UploadedContractsPanel: React.FC<UploadedContractsPanelProps> = ({
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="space-y-1.5">
-          <h2 className="wb-title">上传合同</h2>
+          <h2 className="wb-title">合同文件</h2>
           <p className="wb-body text-ink-600">
             当前工作台文件，以及已归档记录中的打印服务提供商 PDF 与打印平台 PDF。
           </p>
