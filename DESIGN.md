@@ -164,7 +164,7 @@
 - 顶部导航：`DirectoryFloatingPillNav` 居中悬浮磨砂胶囊（`z-40`），不显示菜单右侧计数，不使用宽屏后台 sticky 顶栏与左侧筛选轨。
 - 顶部边缘氛围：`DirectoryEdgeScrims`（`z-30`），不遮挡 `z-40` 导航与 `z-50` 弹窗。
 - 不使用页面底部悬浮 `DirectoryStickyCta`；「保存为验证记录」入口置于核心字段矩阵标题右侧，批量导出置于「偏差清单」工具区。
-- 业务视图覆盖：对比验证 / 上传合同 / 偏差清单 / 批量任务 / 设置 / 实施指南，双屏 PDF 在内容柱内横向滚动，画布尺寸契约不变。
+- 业务视图覆盖：对比验证 / 上传合同 / 偏差清单 / 验收看板 / 批量任务 / 设置 / 实施指南，双屏 PDF 在内容柱内横向滚动，画布尺寸契约不变。
 
 ## Component Design
 
@@ -175,10 +175,16 @@
 - 数据源上传仅保留「旧平台 PDF」与「新平台 PDF」**两列**中性玻璃 KPI 卡片（搭配裸标签 `.wb-eyebrow` 与 `1.4px` 细线图标），支持「单边预核对」与「双版本比对」两种状态，不涉及 XML 上传与三方对比。
 - 多栏工作室页脚 `DirectoryFooter`：左侧展示工作台简介与脉冲状态徽章 `LiveStatusChip`（「系统运行正常」），右侧提供工作台模块、批处理与配置快速跳转及核验体系摘要，底栏展示模板链接与 CST 实时时钟，末行饰以低透明渐变裁剪水印字标 `.wb-footer-wordmark`（「电子保单双版比对」，`aria-hidden="true"`）。
 
-### 可选登录门禁 `LoginPage.tsx`（`.wb-login-brand` + `.wb-studio-frame`）
-- 默认单机模式（方案 A）免登录直入工作台；仅当构建时显式配置 `VITE_REQUIRE_LOGIN=true` 时才作为前置门禁启用：桌面端（`lg` 起）采用 `1:1` 左右分栏全屏布局（`min-h-screen grid-cols-1 lg:grid-cols-2`），移动端折叠为单栏居中卡片。
-- 左侧品牌展示区 `.wb-login-brand`：深蓝渐变与几何弧线之上放置暗调半透磨砂玻璃品牌框（`.wb-enter-card`），内含 `.wb-line-mask` 滑升入场的瑞众保险 Logo、`.wb-display` 白色主标（`text-white`）与 `.wb-tagline` 标语（`text-white/80`）。
-- 右侧透光表单区：在全局冰蓝折射底衬上居中放置 `.wb-studio-frame.wb-glass-panel` 登录卡片（最大宽度 `420px`），包含 `.wb-title`「登录」、统一认证平台按钮（`.wb-btn-raised`）、分隔线「或」、工号/密码输入（支持 `.wb-input-error` 与密码显隐）、`.wb-btn-primary`「登录」按钮。不含任何注册入口或文案。
+### 可选登录门禁 `LoginPage.tsx`（`.wb-login-stage` + `.wb-login-topbar` + `.wb-login-card`）
+- 默认单机模式（方案 A）免登录直入工作台，同时在工作台顶栏 `OperatorIdentityBar` 提供一键「登录 / 退出登录」入口（或通过 `?login=1` / `#login` 及 `VITE_REQUIRE_LOGIN=true` 门禁触发）。
+- 全屏背景层 `.wb-login-stage`：使用瑞众主题壁纸 `/assets/RUI_wallpaper.jpg`（`background-size: cover; background-position: center bottom`）铺满视口，叠加亮色冰蓝柔光渐变面纱（`::before`），在完整呈现底部群山云海画面的同时确保顶栏与居中卡片具备高可读对比度。
+- 顶部通栏悬浮玻璃导航 `.wb-login-topbar`（`.wb-enter-nav`）：左侧为 `← Back` 返回按钮（`.wb-btn-ghost`），居中为瑞众保险 Logo + 汇文明朝体 `.wb-display`「保险电子保单比对」，右侧为 `Contact support` 技术支持弹窗触发按钮。
+- 居中核心玻璃拟态登录卡片 `.wb-studio-frame.wb-login-card`（最大宽度 `420px`，响应式自适应）：
+  - 头部：左对齐思源宋体 `.wb-title` 主标题 `Log in to 保险电子保单比对` 与 `.wb-meta` 副标题。
+  - 第三方 / 快捷登录区：3 个等宽并排的玻璃态图标按钮（`.wb-btn-raised`，`grid-cols-3 gap-2.5`）。
+  - 分割线：居中的 `or` 文本 + 两侧半透明细线（`bg-border-strong/80`）。
+  - 表单区：`工号` 标签与玻璃态输入框（`.wb-input wb-num`）、`密码` 标签与支持显隐切换的玻璃态密码输入框（`.wb-input`），聚焦时边框高亮为主题蓝（`--wb-focus`）。
+  - 主操作按钮：全站统一的主题蓝渐变 `.wb-btn-primary`「登录」按钮。不含任何注册入口或文案。
 
 ### 对比展示与双版本核心字段矩阵 `.wb-matrix`（`RealPdfDualViewer.tsx`、`QuickExemptControl.tsx`）
 - 页内控制精简为两个按钮：「本页核对」（`.wb-btn-secondary`）与「全部页核对」（`.wb-btn-primary`）；附 `44×44` 全合同文字可读率环形仪表（`.wb-ring-draw`）与全合同页态分布条（`.wb-bar-grow-x`）。
@@ -186,8 +192,9 @@
 - 引擎逐页差异与 `.wb-matrix` 非一致字段均集成共享控件 `QuickExemptControl`（「加入豁免白名单」）：支持就地提交字段级/归一化坐标区域容差规则至 `/api/v1/ignore-rules`，命中白名单的差异移除红框与高风险告警并折叠收入「本页已豁免差异（不计入阻断结论）」审计抽屉。
 - `.wb-matrix` 仅包含 **4 列**：核对字段、旧平台 PDF 抽取值、新平台 PDF 抽取值、比对结论；`wb-matrix-col-old` 与 `wb-matrix-col-new` 统一采用中性表头，不以绿/红区分通道；新旧均未检出时标为「均未检出」（`warning`），不判为一致。
 
-### 台账、批量任务、审计与设置（`StudioAnalytics.tsx`、`AuditLogsModal.tsx`）
-- **偏差清单（`VerificationRecordsPanel`）**：顶部包含 4 张语义玻璃 KPI 卡（累计归档 / 通过 / 差异 / 待复测）与 `1.75fr / 1fr` Studio 图表行；数据工具条上方嵌套高信息密度「上线质量评估概览条」（`.wb-glass-well`：实时展示已验证合同数、最新一轮通过率、致命待清零合同数及可点选筛选的高频缺陷 Top 5）；列表支持「最新轮次 / 全部归档」视图切换、`第 N 轮` 复测徽章、多轮合同行内 `历史(N)` 折叠时间线、「正常台账 / 回收站 (`trashedCount`)」视图切换与回收站「恢复记录」、勾选导出「图文 ZIP / HTML 报告」及顶部「操作审计」按钮；每行与详情弹窗均显式标注终验引擎来源徽章（`AI 终验` / `规则降级终验` / `本地 OCR 预览`），对 `local_ocr_preview` 呈现语义化琥珀警告横幅；详情弹窗（`z-50` `.wb-glass-modal`）额外承载同合同多轮演化对比（「已复测关闭 / 仍未修复 / 本轮新增」）、缺陷现场双版局部对比截图（点击开启 `z-50` 放大预览灯箱）、快捷白名单豁免与已豁免审计折叠条，不含 XML 列。
+### 台账、验收看板、批量任务、审计与设置（`AcceptanceDashboardPanel.tsx`、`StudioAnalytics.tsx`、`AuditLogsModal.tsx`）
+- **偏差清单（`VerificationRecordsPanel`）**：顶部包含 4 张语义玻璃 KPI 卡（累计归档 / 通过 / 差异 / 待复测）与 `1.75fr / 1fr` Studio 图表行；数据工具条上方嵌套高信息密度「上线质量评估概览条」（`.wb-glass-well`：实时展示已验证合同数、最新一轮通过率、致命待清零合同数及可点选筛选的高频缺陷 Top 5）；列表支持「最新轮次 / 全部归档」视图切换、来源筛选（`全部来源 / 手工 / 批量S3`）、风险等级筛选（`全部等级 / 通过 / 严禁上线(致命) / 严重 / 轻微`）、终验引擎筛选、`第 N 轮` 复测徽章、多轮合同行内 `历史(N)` 折叠时间线、「正常台账 / 回收站 (`trashedCount`)」视图切换与回收站「恢复记录」、勾选导出「图文 ZIP / HTML 报告」及顶部「操作审计」按钮；每行与详情弹窗均显式标注终验引擎来源徽章（`AI 终验` / `规则降级终验` / `本地 OCR 预览`），对 `local_ocr_preview` 呈现语义化琥珀警告横幅；详情弹窗（`z-50` `.wb-glass-modal`）额外承载同合同多轮演化对比（「已复测关闭 / 仍未修复 / 本轮新增」）、缺陷现场双版局部对比截图（点击开启 `z-50` 放大预览灯箱）、快捷白名单豁免与已豁免审计折叠条，不含 XML 列。
+- **验收看板（`AcceptanceDashboardPanel`）**：顶栏提供「最新合同口径（去重）/ 全部流水口径」与「近 7 天 / 近 30 天 / 全部历史」分段筛选（`.wb-seg`）及手动刷新按钮；首层为 4 张紧凑玻璃 KPI 指标卡（总验证量、综合通过率、待清零「严禁上线」阻断项、严重/轻微缺陷数）；主视图采用 `1:1` 左右双栏对照卡片（左栏「手工上传轨道」、右栏「批量 S3 轨道」），各自内置原生 CSS 验收通过率进度条（`.wb-bar-fill`）、4 格结论风险等级矩阵（通过 / 严禁上线·致命 / 严重 / 轻微）、终验引擎占比条与最近 5 条验证动态；底层采用 `1.15fr / 1fr` 双栏展示高频缺陷字段 Top 8 双轨横向条形对比、每日双轨验收率原生 SVG 趋势图与 `batch_jobs` 任务及配对自愈汇总。看板所有状态数字与缺陷字段均设为可点击下钻控件，点击后自动切换至「偏差清单」并同步预填过滤条件。
 - **操作审计弹窗（`AuditLogsModal`）**：独立 `z-50` 玻璃弹窗，查询 `/api/v1/audit-logs`，提供全部/新增台账/编辑台账/软删除/恢复台账/批量导出/触发批量/取消批量/修改设置/清理文件等 `.wb-chip` 筛选与关键字过滤，展示操作人、行为、目标 ID 与摘要上下文。
 - **批量任务（`BatchJobsPanel`）**：顶部展示 4 张带 `StudioSparkline` 的玻璃 KPI 统计卡 + `1.75fr / 1fr` 批次合同处理趋势图与状态分布条 + `LiveStatusChip` 与双端源状态徽章（`本地目录` / `青云 S3`） + 内嵌 `.wb-glass-well` 定时调度设置栏；列表与详情头对 `INTERRUPTED` / `FAILED` / `COMPLETED_WITH_ERRORS` 任务呈现「断点续跑 / 重试失败项」操作；明细行标注 `S3旧件` 与「待补齐配对 / 已重配」徽章；异常汇总支持识别 `exempted` 白名单豁免状态。
 - **设置（`WorkbenchSettingsPanel`）**：统一使用 `.wb-glass-well` 包裹「默认关注字段（AI 重点核对字段）」「批量任务（定时开关 + 每天时刻 + 新合同前缀 + 旧合同本地/青云 S3 双模切换与前缀）」「容差与忽略白名单（`ignore_rules` 新增/启停/删除管理区）」「本地保单原件保留与 TTL 清理（天数配置 + `0/3/7/30` 快捷芯片 +「立即清理过期文件」与清理统计回执）」「告警与推送（自动告警开关 + STARTTLS + SMTP 参数 + 值班收件人 + 测试邮件）」五大分区及顶部「查看操作审计日志」入口；异步读取/保存全链路具备 `try / catch / finally` 兜底。
@@ -233,6 +240,15 @@
 - 详情弹窗的 `z-50` 层次（高于 `z-30` scrim 与 `z-40` 导航）
 
 ## Change Log
+
+### 2026-11-25 (Login Page Redesign — Full-Screen RUI Wallpaper × Centered Glassmorphism Card)
+
+- **全屏壁纸与居中玻璃卡片布局（`LoginPage.tsx`、`src/index.css`）**：退役旧版 `1:1` 左右分栏 `.wb-login-brand`，改为以 `/assets/RUI_wallpaper.jpg`（`cover` + `center bottom`）为全屏背景的 `.wb-login-stage`、通栏悬浮极简玻璃顶栏 `.wb-login-topbar`（左 `← Back`、中瑞众 Logo + 品牌名、右 `Contact support`）以及居中 `.wb-studio-frame.wb-login-card` 核心玻璃面板（3 等宽 `.wb-btn-raised` 快捷认证按钮、`or` 分割线、`工号`/`密码` `.wb-input` 与主题蓝 `.wb-btn-primary`「登录」按钮），并在顶栏 `OperatorIdentityBar` 提供一键打开登录页与返回工作台的闭环交互。
+
+### 2026-11-24 (Acceptance Dashboard — Dual-Track Quality Analytics & Ledger Drill-Down)
+
+- **7 项主导航与「验收看板」（`AcceptanceDashboardPanel.tsx`、`App.tsx`）**：主导航扩展为 7 项（在「偏差清单」与「批量任务」之间新增「验收看板」），严格沿用冷白纯蓝玻璃卡片与四字体规范，采用原生 SVG 与 CSS 进度条呈现全局汇总、左「手工上传轨道」× 右「批量 S3 轨道」对照、Top 8 高频缺陷字段双轨分布、按日趋势及批量配对汇总，无记录时展示 `0` / `—` 空态。
+- **看板与「偏差清单」一键联动下钻（`VerificationRecordsPanel.tsx`、`contract.ts`）**：在「偏差清单」增补来源（手工/批量S3）、风险等级（通过/严禁上线/严重/轻微）及终验引擎过滤芯片，支持从「验收看板」点击任意状态数字或缺陷字段直达对应合同列表。
 
 ### 2026-11-24 (Stage 2 Enhancement — False Positive Suppression, Evidence Persistence, Decision Strip & Batch Recovery)
 

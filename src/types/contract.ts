@@ -557,3 +557,109 @@ export interface VerificationRecord {
   topDiffsSummary: string[];
 }
 
+export type RecordSeverityTier = 'PASS' | 'BLOCKER' | 'MAJOR' | 'MINOR';
+
+export interface LedgerDrillFilter {
+  source?: 'ALL' | VerificationSource;
+  severityTier?: 'ALL' | RecordSeverityTier;
+  verdict?: 'ALL' | VerificationVerdict;
+  verifyEngine?: 'ALL' | VerifyEngineSource;
+  fieldLabel?: string | null;
+  searchQuery?: string;
+  showAllRounds?: boolean;
+  recordId?: string | null;
+  token: number;
+}
+
+export interface AnalyticsEngineBreakdown {
+  aiFinalCount: number;
+  aiFinalRate: number;
+  ruleFallbackCount: number;
+  ruleFallbackRate: number;
+  localOcrCount: number;
+  localOcrRate: number;
+}
+
+export interface AnalyticsRecentRecordItem {
+  id: string;
+  policyNo: string;
+  productName: string;
+  applicantName: string;
+  verdict: VerificationVerdict;
+  severityTier: RecordSeverityTier;
+  verifyEngine: VerifyEngineSource;
+  roundNo: number;
+  createdAt: string | null;
+  diffCount: number;
+  blockerCount: number;
+  majorCount: number;
+  minorCount: number;
+}
+
+export interface AnalyticsTrackSummary {
+  totalCount: number;
+  passCount: number;
+  passRate: number;
+  blockerCount: number;
+  majorCount: number;
+  minorCount: number;
+  pendingRetestCount: number;
+  defectItems: {
+    blocker: number;
+    major: number;
+    minor: number;
+  };
+  engineBreakdown?: AnalyticsEngineBreakdown;
+  recentRecords?: AnalyticsRecentRecordItem[];
+}
+
+export interface AnalyticsDefectFieldStat {
+  fieldKey: string;
+  fieldLabel: string;
+  totalCount: number;
+  manualCount: number;
+  batchCount: number;
+  severity: 'blocker' | 'major' | 'minor';
+}
+
+export interface AnalyticsTrendPoint {
+  date: string;
+  manualTotal: number;
+  manualPass: number;
+  manualPassRate: number;
+  batchTotal: number;
+  batchPass: number;
+  batchPassRate: number;
+  newBlockerCount: number;
+}
+
+export interface AnalyticsBatchSummary {
+  totalJobs: number;
+  completedJobs: number;
+  interruptedJobs: number;
+  failedJobs: number;
+  runningJobs: number;
+  pairedSuccessItems: number;
+  skippedUnpairedItems: number;
+  waitingPairItems: number;
+  repairedItems: number;
+  failedItems: number;
+}
+
+export interface AnalyticsOverviewPayload {
+  filters: {
+    days: number | null;
+    dedupByContract: boolean;
+    generatedAt: string | null;
+  };
+  overall: AnalyticsTrackSummary;
+  by_source: {
+    manual: AnalyticsTrackSummary;
+    batch: AnalyticsTrackSummary;
+  };
+  top_defect_fields: AnalyticsDefectFieldStat[];
+  trends: AnalyticsTrendPoint[];
+  batch_summary: AnalyticsBatchSummary;
+}
+
+

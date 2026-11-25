@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, KeyRound, LogOut, UserCheck, X } from 'lucide-react';
+import { Check, KeyRound, LogIn, LogOut, UserCheck, X } from 'lucide-react';
 import {
   OperatorIdentity,
   formatOperatorDisplay,
@@ -13,6 +13,7 @@ interface OperatorIdentityBarProps {
   onChangeIdentity: (next: OperatorIdentity) => void;
   adminTokenRequired: boolean;
   onLogout?: () => void;
+  onOpenLogin?: () => void;
   authUsername?: string | null;
 }
 
@@ -21,6 +22,7 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
   onChangeIdentity,
   adminTokenRequired,
   onLogout,
+  onOpenLogin,
   authUsername,
 }) => {
   const [open, setOpen] = useState(false);
@@ -108,7 +110,7 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
           )}
         </button>
 
-        {onLogout && authUsername && (
+        {onLogout && authUsername ? (
           <button
             type="button"
             onClick={onLogout}
@@ -118,7 +120,17 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
             <LogOut className="w-3.5 h-3.5" />
             <span>退出登录</span>
           </button>
-        )}
+        ) : onOpenLogin ? (
+          <button
+            type="button"
+            onClick={onOpenLogin}
+            className="wb-btn-ghost h-7 rounded-full px-2.5 text-[13px] text-brand-700"
+            title="打开登录页面"
+          >
+            <LogIn className="w-3.5 h-3.5" />
+            <span>登录</span>
+          </button>
+        ) : null}
       </div>
 
       {open && (

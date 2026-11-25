@@ -2,11 +2,14 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   DomesticVisionProviderInfo,
+  LedgerDrillFilter,
   QuickExemptDraft,
+  RecordSeverityTier,
   RoundComparisonResult,
   ThreeWayStatus,
   VerificationMode,
   VerificationRecord,
+  VerificationSource,
   VerificationVerdict,
   VerifyEngineSource,
 } from '../types/contract';
@@ -99,6 +102,59 @@ interface VerificationRecordsPanelProps {
   onOpenAuditLogs?: () => void;
   onRefresh: () => void;
   initialRecordId?: string | null;
+  drillFilter?: LedgerDrillFilter | null;
+}
+
+const CORE_BLOCKER_KEYS = new Set([
+  'ContNo',
+  'AppntName',
+  'AppntIDNo',
+  'InsuredName',
+  'InsuredIDNo',
+  'Amnt',
+]);
+
+export function classifyRecordSeverityTier(rec: VerificationRecord): RecordSeverityTier {
+  if (rec.verdict === 'PASS') return 'PASS';
+  const nonBlock = new Set([
+    'MATCH',
+    'OLD_MATCH_XML_ONLY',
+    'NEW_MATCH_XML_ONLY',
+    'XML_ONLY',
+  ]);
+  let fbBlocker = 0;
+  let fbMajor = 0;
+  let fbMinor = 0;
+  for (const chk of rec.checksSnapshot || []) {
+    if (chk.exempted || nonBlock.has(chk.status)) continue;
+    if (CORE_BLOCKER_KEYS.has(chk.fieldKey)) fbBlocker += 1;
+    else fbMajor += 1;
+  }
+  for (const diff of rec.compareDiffsSnapshot || []) {
+    if (diff.exempted) continue;
+    const risk = String(diff.risk || 'low').toLowerCase();
+    if (risk === 'high' || (diff.fieldKey && CORE_BLOCKER_KEYS.has(diff.fieldKey))) {
+      fbBlocker += 1;
+    } else if (risk === 'medium') {
+      fbMajor += 1;
+    } else {
+      fbMinor += 1;
+    }
+  }
+  const blocker = Math.max(rec.stats?.blockerCount ?? 0, fbBlocker);
+  const major = Math.max(rec.stats?.majorCount ?? 0, fbMajor);
+  const minor = Math.max(rec.stats?.minorCount ?? 0, fbMinor);
+  if (blocker > 0 || (major === 0 && minor === 0 && rec.verdict === 'FAIL')) {
+    return 'BLOCKER';
+  }
+  if (major > 0) return 'MAJOR';
+  return 'MINOR';
+}
+
+function resolveRecordEngine(rec: VerificationRecord): VerifyEngineSource {
+  if (rec.verifyEngine) return rec.verifyEngine;
+  if ((rec.visionModelsUsed || []).includes('AI 基座终验')) return 'ai_final';
+  return 'rule_fallback';
 }
 
 function getModeLabel(mode: VerificationMode): {
@@ -231,9 +287,13 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
   onOpenAuditLogs,
   onRefresh,
   initialRecordId,
+  drillFilter,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [verdictFilter, setVerdictFilter] = useState<string>('ALL');
+  const [sourceFilter, setSourceFilter] = useState<'ALL' | VerificationSource>('ALL');
+  const [severityTierFilter, setSeverityTierFilter] = useState<'ALL' | RecordSeverityTier>('ALL');
+  const [engineFilter, setEngineFilter] = useState<'ALL' | VerifyEngineSource>('ALL');
   const [showAllRounds, setShowAllRounds] = useState<boolean>(false);
   const [topFieldFilter, setTopFieldFilter] = useState<string | null>(null);
   const [expandedPolicies, setExpandedPolicies] = useState<Record<string, boolean>>({});
@@ -247,6 +307,22 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
   useEffect(() => {
     if (initialRecordId) setSelectedId(initialRecordId);
   }, [initialRecordId]);
+
+  useEffect(() => {
+    if (!drillFilter) return;
+    setSourceFilter(drillFilter.source ?? 'ALL');
+    setSeverityTierFilter(drillFilter.severityTier ?? 'ALL');
+    setVerdictFilter(drillFilter.verdict ?? 'ALL');
+    setEngineFilter(drillFilter.verifyEngine ?? 'ALL');
+    setTopFieldFilter(drillFilter.fieldLabel ?? null);
+    setSearchQuery(drillFilter.searchQuery ?? '');
+    if (typeof drillFilter.showAllRounds === 'boolean') {
+      setShowAllRounds(drillFilter.showAllRounds);
+    }
+    if (drillFilter.recordId) {
+      setSelectedId(drillFilter.recordId);
+    }
+  }, [drillFilter]);
 
   // Create form local state
   const [newVerdict, setNewVerdict] = useState<VerificationVerdict>(
@@ -333,36 +409,59 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
       'XML_ONLY',
     ]);
     for (const chk of rec.checksSnapshot || []) {
-      if (!chk.exempted && !nonBlock.has(chk.status) && (chk.fieldLabel || chk.fieldKey) === key) {
+      if (
+        !chk.exempted &&
+        !nonBlock.has(chk.status) &&
+        ((chk.fieldLabel || chk.fieldKey) === key || chk.fieldKey === key)
+      ) {
         return true;
       }
     }
     for (const diff of rec.compareDiffsSnapshot || []) {
-      if (!diff.exempted && (diff.fieldLabel || diff.diffType) === key) {
+      if (
+        !diff.exempted &&
+        ((diff.fieldLabel || diff.diffType) === key ||
+          diff.fieldKey === key ||
+          diff.diffType === key)
+      ) {
         return true;
       }
     }
     return false;
   };
 
-  const filteredRecords = useMemo(() => {
-    return baseScopeRecords.filter((rec) => {
-      if (verdictFilter !== 'ALL' && rec.verdict !== verdictFilter) return false;
-      if (searchQuery.trim() !== '' && !matchesRecordQuery(rec, searchQuery)) return false;
-      if (topFieldFilter && !recordHasDefectKey(rec, topFieldFilter)) return false;
-      return true;
-    });
-  }, [baseScopeRecords, verdictFilter, searchQuery, topFieldFilter]);
+  const matchesActiveFilters = (rec: VerificationRecord) => {
+    const recSource: VerificationSource = rec.source === 'BATCH_S3' ? 'BATCH_S3' : 'MANUAL';
+    if (sourceFilter !== 'ALL' && recSource !== sourceFilter) return false;
+    if (severityTierFilter !== 'ALL' && classifyRecordSeverityTier(rec) !== severityTierFilter) {
+      return false;
+    }
+    if (engineFilter !== 'ALL' && resolveRecordEngine(rec) !== engineFilter) return false;
+    if (verdictFilter !== 'ALL' && rec.verdict !== verdictFilter) return false;
+    if (searchQuery.trim() !== '' && !matchesRecordQuery(rec, searchQuery)) return false;
+    if (topFieldFilter && !recordHasDefectKey(rec, topFieldFilter)) return false;
+    return true;
+  };
 
-  // Template/filter-scoped readiness evaluation strip (latest-per-policy under active search/verdict)
+  const filteredRecords = useMemo(() => {
+    return baseScopeRecords.filter(matchesActiveFilters);
+  }, [
+    baseScopeRecords,
+    sourceFilter,
+    severityTierFilter,
+    engineFilter,
+    verdictFilter,
+    searchQuery,
+    topFieldFilter,
+  ]);
+
+  // Template/filter-scoped readiness evaluation strip (latest-per-policy under active filters)
   const evaluationMetrics = useMemo(() => {
     const latestMatching: VerificationRecord[] = [];
     for (const arr of roundsByPolicy.values()) {
       const top = arr[0];
       if (!top) continue;
-      if (verdictFilter !== 'ALL' && top.verdict !== verdictFilter) continue;
-      if (searchQuery.trim() !== '' && !matchesRecordQuery(top, searchQuery)) continue;
-      if (topFieldFilter && !recordHasDefectKey(top, topFieldFilter)) continue;
+      if (!matchesActiveFilters(top)) continue;
       latestMatching.push(top);
     }
     const totalContracts = latestMatching.length;
@@ -410,7 +509,15 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
       blockerContracts,
       topDefects,
     };
-  }, [roundsByPolicy, verdictFilter, searchQuery, topFieldFilter]);
+  }, [
+    roundsByPolicy,
+    sourceFilter,
+    severityTierFilter,
+    engineFilter,
+    verdictFilter,
+    searchQuery,
+    topFieldFilter,
+  ]);
 
   const selectedRecord = useMemo(
     () =>
@@ -1034,9 +1141,48 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
             </div>
           )}
 
-          <div className="wb-seg">
+          <div className="wb-seg" role="group" aria-label="来源轨道筛选">
             {[
-              { id: 'ALL', label: '全部' },
+              { id: 'ALL' as const, label: '全部来源' },
+              { id: 'MANUAL' as const, label: '手工' },
+              { id: 'BATCH_S3' as const, label: '批量S3' },
+            ].map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setSourceFilter(opt.id)}
+                className={sourceFilter === opt.id ? 'wb-chip wb-chip-active' : 'wb-chip'}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="wb-seg" role="group" aria-label="风险等级筛选">
+            {[
+              { id: 'ALL' as const, label: '全部等级' },
+              { id: 'PASS' as const, label: '通过' },
+              { id: 'BLOCKER' as const, label: '严禁上线' },
+              { id: 'MAJOR' as const, label: '严重' },
+              { id: 'MINOR' as const, label: '轻微' },
+            ].map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => {
+                  setSeverityTierFilter(opt.id);
+                  setVerdictFilter('ALL');
+                }}
+                className={severityTierFilter === opt.id ? 'wb-chip wb-chip-active' : 'wb-chip'}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="wb-seg" role="group" aria-label="结论筛选">
+            {[
+              { id: 'ALL', label: '全部结论' },
               { id: 'PASS', label: '通过' },
               { id: 'FAIL', label: '差异' },
               { id: 'PENDING_RETEST', label: '待复测' },
@@ -1044,7 +1190,10 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
               <button
                 key={opt.id}
                 type="button"
-                onClick={() => setVerdictFilter(opt.id)}
+                onClick={() => {
+                  setVerdictFilter(opt.id);
+                  setSeverityTierFilter('ALL');
+                }}
                 className={verdictFilter === opt.id ? 'wb-chip wb-chip-active' : 'wb-chip'}
               >
                 {opt.label}
@@ -1064,6 +1213,72 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
           )}
         </div>
       </div>
+
+      {(sourceFilter !== 'ALL' ||
+        severityTierFilter !== 'ALL' ||
+        verdictFilter !== 'ALL' ||
+        engineFilter !== 'ALL' ||
+        topFieldFilter !== null ||
+        searchQuery.trim() !== '') && (
+        <div
+          aria-label="当前生效的筛选条件"
+          className="wb-glass-well px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[12px]"
+        >
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="wb-meta font-medium text-ink-700">当前筛选：</span>
+            {sourceFilter !== 'ALL' && (
+              <span className="wb-badge wb-badge-brand">
+                来源：{sourceFilter === 'BATCH_S3' ? '批量S3' : '手工'}
+              </span>
+            )}
+            {severityTierFilter !== 'ALL' && (
+              <span className="wb-badge wb-badge-brand">
+                等级：
+                {severityTierFilter === 'PASS'
+                  ? '通过'
+                  : severityTierFilter === 'BLOCKER'
+                    ? '严禁上线 (致命)'
+                    : severityTierFilter === 'MAJOR'
+                      ? '严重'
+                      : '轻微'}
+              </span>
+            )}
+            {verdictFilter !== 'ALL' && (
+              <span className="wb-badge wb-badge-brand">结论：{verdictFilter}</span>
+            )}
+            {engineFilter !== 'ALL' && (
+              <span className="wb-badge wb-badge-brand">
+                引擎：
+                {engineFilter === 'ai_final'
+                  ? 'AI 终验'
+                  : engineFilter === 'local_ocr_preview'
+                    ? '本地 OCR 预览'
+                    : '规则降级终验'}
+              </span>
+            )}
+            {topFieldFilter && (
+              <span className="wb-badge wb-badge-brand">缺陷字段：{topFieldFilter}</span>
+            )}
+            {searchQuery.trim() !== '' && (
+              <span className="wb-badge">关键字：{searchQuery.trim()}</span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setSourceFilter('ALL');
+              setSeverityTierFilter('ALL');
+              setVerdictFilter('ALL');
+              setEngineFilter('ALL');
+              setTopFieldFilter(null);
+              setSearchQuery('');
+            }}
+            className="wb-btn-ghost h-7 px-2 text-[12px] text-brand-700"
+          >
+            重置全部筛选 ×
+          </button>
+        </div>
+      )}
 
       {recordsScope === 'only' && (
         <div className="wb-glass-well px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[12px] text-ink-700">

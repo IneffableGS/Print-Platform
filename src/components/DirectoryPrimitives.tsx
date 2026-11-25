@@ -440,6 +440,7 @@ export type FooterNavTab =
   | 'visual'
   | 'uploads'
   | 'reconciliation'
+  | 'dashboard'
   | 'batch'
   | 'settings'
   | 'methodology';
@@ -515,6 +516,15 @@ export const DirectoryFooter: React.FC<{
                 className="text-ink-600 hover:text-brand-600 transition-colors"
               >
                 偏差清单
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                onClick={() => go('dashboard')}
+                className="text-ink-600 hover:text-brand-600 transition-colors"
+              >
+                验收看板
               </button>
             </li>
           </ul>

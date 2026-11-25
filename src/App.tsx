@@ -29,6 +29,7 @@ import {
   ContractFieldDiff,
   DomesticVisionProviderInfo,
   IgnoreRule,
+  LedgerDrillFilter,
   PageComparableElements,
   QuickExemptDraft,
   UploadedPdfDoc,
@@ -44,6 +45,7 @@ import { RealPdfDualViewer } from './components/RealPdfDualViewer';
 import { AiPageAuditState } from './components/PageElementsInspector';
 import { MethodologyGuide } from './components/MethodologyGuide';
 import { VerificationRecordsPanel } from './components/VerificationRecordsPanel';
+import { AcceptanceDashboardPanel } from './components/AcceptanceDashboardPanel';
 import { BatchJobsPanel } from './components/BatchJobsPanel';
 import { WorkbenchSettings, WorkbenchSettingsPanel } from './components/WorkbenchSettingsPanel';
 import { defaultCoreFieldKeys } from './utils/coreFields';
@@ -69,6 +71,7 @@ type WorkbenchTab =
   | 'visual'
   | 'uploads'
   | 'reconciliation'
+  | 'dashboard'
   | 'batch'
   | 'settings'
   | 'methodology';
@@ -113,6 +116,13 @@ export default function App() {
   const [authSession, setAuthSession] = useState<AuthSession | null>(() =>
     getStoredAuthSession()
   );
+  const [showLoginPage, setShowLoginPage] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return (
+      window.location.search.includes('login=1') ||
+      window.location.hash === '#login'
+    );
+  });
   const [operatorIdentity, setOperatorIdentity] = useState<OperatorIdentity>(() =>
     getStoredOperatorIdentity()
   );
@@ -120,6 +130,7 @@ export default function App() {
   const [auditModalOpen, setAuditModalOpen] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<WorkbenchTab>('visual');
   const [recordFocusId, setRecordFocusId] = useState<string | null>(null);
+  const [ledgerDrillFilter, setLedgerDrillFilter] = useState<LedgerDrillFilter | null>(null);
   const [defaultFocusKeys, setDefaultFocusKeys] = useState<string[]>(() => defaultCoreFieldKeys());
   const [ignoreRules, setIgnoreRules] = useState<IgnoreRule[]>([]);
   const [selectedDiffId, setSelectedDiffId] = useState<string | null>(null);
@@ -1778,6 +1789,7 @@ export default function App() {
     { id: 'visual' as const, label: '对比验证' },
     { id: 'uploads' as const, label: '上传合同' },
     { id: 'reconciliation' as const, label: '偏差清单' },
+    { id: 'dashboard' as const, label: '验收看板' },
     { id: 'batch' as const, label: '批量任务' },
     { id: 'settings' as const, label: '设置' },
     { id: 'methodology' as const, label: '实施指南' },
@@ -1814,19 +1826,26 @@ export default function App() {
   const handleLogout = () => {
     clearAuthSession();
     setAuthSession(null);
+    setShowLoginPage(true);
   };
 
-  if (REQUIRE_LOGIN && !authSession) {
+  if ((REQUIRE_LOGIN && !authSession) || showLoginPage) {
     return (
       <LoginPage
         onLoginSuccess={(session) => {
           setAuthSession(session);
+          setShowLoginPage(false);
           const synced = saveOperatorIdentity({
             name: operatorIdentity.name,
             employeeId: session.username,
           });
           setOperatorIdentity(synced);
         }}
+        onBack={
+          !REQUIRE_LOGIN || Boolean(authSession)
+            ? () => setShowLoginPage(false)
+            : undefined
+        }
       />
     );
   }
@@ -1879,8 +1898,9 @@ export default function App() {
                 identity={operatorIdentity}
                 onChangeIdentity={setOperatorIdentity}
                 adminTokenRequired={adminTokenRequired}
-                onLogout={REQUIRE_LOGIN ? handleLogout : undefined}
-                authUsername={REQUIRE_LOGIN ? authSession?.username : undefined}
+                onLogout={handleLogout}
+                onOpenLogin={() => setShowLoginPage(true)}
+                authUsername={authSession?.username}
               />
             </div>
           </div>
@@ -2067,6 +2087,7 @@ export default function App() {
               <div className="dir-sheet wb-studio-frame wb-sheet-pad">
                 <VerificationRecordsPanel
                   initialRecordId={recordFocusId}
+                  drillFilter={ledgerDrillFilter}
                   records={verificationRecords}
                   trashedCount={trashedCount}
                   recordsScope={recordsScope}
@@ -2090,6 +2111,30 @@ export default function App() {
                   onRestoreRecord={handleRestoreVerificationRecord}
                   onOpenAuditLogs={() => setAuditModalOpen(true)}
                   onRefresh={() => void fetchVerificationRecords(recordsScope)}
+                />
+              </div>
+            </div>
+          </ScrollReveal>
+        )}
+
+        {activeTab === 'dashboard' && (
+          <ScrollReveal key="dashboard">
+            <div className="dir-tray">
+              <div className="dir-sheet wb-studio-frame wb-sheet-pad">
+                <AcceptanceDashboardPanel
+                  onDrillToLedger={(filter) => {
+                    if (recordsScope !== 'exclude') {
+                      setRecordsScope('exclude');
+                      void fetchVerificationRecords('exclude');
+                    }
+                    setLedgerDrillFilter({
+                      ...filter,
+                      token: Date.now(),
+                    });
+                    setRecordFocusId(filter.recordId ?? null);
+                    setActiveTab('reconciliation');
+                  }}
+                  onGoToBatchJobs={() => setActiveTab('batch')}
                 />
               </div>
             </div>
