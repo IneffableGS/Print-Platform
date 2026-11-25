@@ -7,7 +7,7 @@ from app.models.records import Base
 
 
 class PdfCompareTaskRow(Base):
-    """新旧平台 PDF 比对任务。原件落在本地目录，结果 JSON 落在主库。"""
+    """打印服务商与打印平台 PDF 比对任务。原件落在本地目录，结果 JSON 落在主库。"""
 
     __tablename__ = "pdf_compare_tasks"
 

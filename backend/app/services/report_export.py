@@ -167,7 +167,7 @@ def _render_html_report(
             f"<span>致命：{stats.get('blockerCount', 0)}</span>"
             f"<span>白名单豁免：{stats.get('exemptedCount', 0)}</span>"
             f"</div>"
-            f"<table><thead><tr><th>核心字段</th><th>旧平台 PDF</th><th>新平台 PDF</th><th>结论</th><th>局部现场截图</th></tr></thead>"
+            f"<table><thead><tr><th>核心字段</th><th>打印服务商 PDF</th><th>打印平台 PDF</th><th>结论</th><th>局部现场截图</th></tr></thead>"
             f"<tbody>{''.join(check_rows)}</tbody></table>"
             + (
                 f"<h3>引擎缺陷现场截图 ({len(diff_cards)})</h3><div class='diff-grid'>{''.join(diff_cards)}</div>"

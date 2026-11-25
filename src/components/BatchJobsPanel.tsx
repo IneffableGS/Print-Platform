@@ -1010,14 +1010,14 @@ export function BatchJobsPanel({
             </dl>
 
             <div className="flex flex-wrap gap-x-6 gap-y-1 wb-meta">
-              <span>任务 ID：<span className="wb-data">{detail.id}</span></span>
+              <span>任务 ID：<span className="wb-mono text-ink-800">{detail.id}</span></span>
               <span>创建：{formatTime(detail.createdAt)}</span>
               <span>开始：{formatTime(detail.startedAt)}</span>
               <span>结束：{formatTime(detail.finishedAt)}</span>
               <span>耗时：{formatDuration(detail.durationMs)}</span>
-              <span>规则版本：<span className="wb-data">{detail.rulesVersion || '—'}</span></span>
-              <span>执行版本：<span className="wb-data">{detail.execVersion || '1.0.0'}</span></span>
-              <span>扫描前缀：<span className="wb-data">{detail.s3Prefix || '—'}</span></span>
+              <span>规则版本：<span className="wb-mono text-ink-800">{detail.rulesVersion || '—'}</span></span>
+              <span>执行版本：<span className="wb-mono text-ink-800">{detail.execVersion || '1.0.0'}</span></span>
+              <span>扫描前缀：<span className="wb-mono text-ink-800">{detail.s3Prefix || '—'}</span></span>
             </div>
 
             {detail.errorSummary && (
@@ -1319,7 +1319,7 @@ export function BatchJobsPanel({
                     {itemDetail.item.verificationRecordId && onOpenRecord && (
                       <div className="wb-glass-well px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
                         <span className="wb-meta text-ink-800">
-                          已归档至「验收台账」（<span className="wb-data">{itemDetail.item.verificationRecordId}</span>）：完整 4 列核心字段矩阵、缺陷现场截图、白名单豁免、多轮复测对比及图文报告导出均在验收台账中统一处理。
+                          已归档至「验收台账」（<span className="wb-mono text-ink-900">{itemDetail.item.verificationRecordId}</span>）：完整 4 列核心字段矩阵、缺陷现场截图、白名单豁免、多轮复测对比及图文报告导出均在验收台账中统一处理。
                         </span>
                         <button
                           type="button"
@@ -1334,16 +1334,16 @@ export function BatchJobsPanel({
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                       <div className="wb-glass-well p-3.5 space-y-1">
-                        <div className="wb-meta text-ink-900 font-medium">打印服务提供商合同文件</div>
+                        <div className="wb-meta text-ink-900 font-medium">打印服务商合同文件</div>
                         <div className="wb-data">{itemDetail.item.oldPdfName || '—'}</div>
-                        <div className="wb-meta">页数：{itemDetail.item.oldPageCount ?? 0} · 路径：{itemDetail.item.oldPdfKey || '—'}</div>
-                        <div className="wb-meta break-all">SHA256：<span className="wb-data">{itemDetail.item.oldSha256 || '—'}</span></div>
+                        <div className="wb-meta">页数：<span className="wb-num">{itemDetail.item.oldPageCount ?? 0}</span> · 路径：<span className="wb-mono text-ink-700 break-all">{itemDetail.item.oldPdfKey || '—'}</span></div>
+                        <div className="wb-meta break-all">SHA256：<span className="wb-mono text-ink-800">{itemDetail.item.oldSha256 || '—'}</span></div>
                       </div>
                       <div className="wb-glass-well p-3.5 space-y-1">
                         <div className="wb-meta text-ink-900 font-medium">打印平台合同文件</div>
                         <div className="wb-data">{itemDetail.item.newPdfName || '—'}</div>
-                        <div className="wb-meta">页数：{itemDetail.item.newPageCount ?? 0} · 路径：{itemDetail.item.newPdfKey || '—'}</div>
-                        <div className="wb-meta break-all">SHA256：<span className="wb-data">{itemDetail.item.newSha256 || '—'}</span></div>
+                        <div className="wb-meta">页数：<span className="wb-num">{itemDetail.item.newPageCount ?? 0}</span> · 路径：<span className="wb-mono text-ink-700 break-all">{itemDetail.item.newPdfKey || '—'}</span></div>
+                        <div className="wb-meta break-all">SHA256：<span className="wb-mono text-ink-800">{itemDetail.item.newSha256 || '—'}</span></div>
                       </div>
                     </div>
 
@@ -1385,7 +1385,7 @@ export function BatchJobsPanel({
                                   )}
                                 </div>
                                 <p className="wb-meta text-ink-800 break-all">
-                                  打印服务提供商：{f.oldValue || '（空）'} → 打印平台：{f.newValue || '（空）'}
+                                  打印服务商：{f.oldValue || '（空）'} → 打印平台：{f.newValue || '（空）'}
                                 </p>
                                 <p className="wb-meta">判断依据：{f.basis || '—'}</p>
                               </div>
@@ -1400,7 +1400,7 @@ export function BatchJobsPanel({
                       <div className="rounded-md bg-surface-0 p-3 space-y-1.5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="wb-meta text-ink-900">
-                            原始 PDF 比对引擎报告：<span className="wb-data">{itemDetail.compareTask.id}</span> · 结论 {itemDetail.compareTask.verdict}
+                            原始 PDF 比对引擎报告：<span className="wb-mono text-ink-800">{itemDetail.compareTask.id}</span> · 结论 <span className="wb-mono text-ink-800">{itemDetail.compareTask.verdict}</span>
                           </span>
                           <a
                             href={`/api/v1/pdf-compare/tasks/${itemDetail.compareTask.id}/report`}

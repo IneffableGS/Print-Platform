@@ -225,7 +225,7 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = () => {
   if (dateTreeNodes.length === 0) {
     return (
       <section aria-label="系统已交付变更目录" className="py-6 space-y-1.5">
-        <h2 className="wb-title text-ink-900">roadmap/</h2>
+        <h2 className="wb-mono text-[16px] font-medium text-ink-900">roadmap/</h2>
         <p className="wb-body text-ink-600">暂无已交付的系统变更记录。</p>
       </section>
     );

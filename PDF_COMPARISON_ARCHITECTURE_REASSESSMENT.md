@@ -198,7 +198,7 @@ flowchart TD
    - 前后端与批量：`RealPdfDualViewer` 与 `summarize_unexempted_diff_counts` 叠加不同引擎的计数，导致运营看板与复核人看到的差异数虚高。
 
 4. **【P1 严重误报】跨平台 PDF 生成器差异引发系统性假阳性**  
-   不同打印平台（例如打印服务提供商 VTS/Inspire vs 打印平台 iText/JasperReports/HTML-to-PDF）即使输出完全相同的业务内容，内部 PDF 结构天然不同：
+   不同打印平台（例如打印服务商 VTS/Inspire vs 打印平台 iText/JasperReports/HTML-to-PDF）即使输出完全相同的业务内容，内部 PDF 结构天然不同：
    - 嵌入图像编码不同（JPEG Q85 vs FlateDecode / DPI 差异）→ `graphics.py` SHA-256 100% 误报 `high`；
    - 矢量表格线/矩形拆法不同（1 个 rect vs 4 条 line）→ `graphics.py` 误报；
    - 字体子集与抗锯齿栅格化微差 → `visual.py` 96 DPI SSIM 跌破 0.97 误报 `high`；
@@ -290,7 +290,7 @@ PDF 对比是一个**复合型多阶段系统任务**，不存在单一公开 Be
 
 **原生解析关键工程结论**：
 - **可精确提取的信息**：页面尺寸/旋转/CropBox、字符与 Span 级 Unicode 文本及精确 BBox、字体名/字号/粗斜体标志/RGB 颜色、显式矢量路径（线/矩形/贝塞尔曲线及其描边填充）、嵌入位图原始流与变换矩阵（CTM）、表单字段/批注/书签。
-- **不同 PDF 生成器的结构差异（不可避免）**：① 同一段落可能被拆为不同粒度的 text block/span；② 伪粗体多次重叠绘制；③ 字体子集前缀随机（`ABCDEF+SimSun`）；④ 表格线可能由细长填充矩形（filled rect）而非描边线（stroke line）绘制；⑤ 老打印服务提供商（如 Inspire/Quadient）常出现缺失或错误的 `ToUnicode` CMap，此时**原生提取不可信，必须动态降级到 OCR**。
+- **不同 PDF 生成器的结构差异（不可避免）**：① 同一段落可能被拆为不同粒度的 text block/span；② 伪粗体多次重叠绘制；③ 字体子集前缀随机（`ABCDEF+SimSun`）；④ 表格线可能由细长填充矩形（filled rect）而非描边线（stroke line）绘制；⑤ 老打印服务商（如 Inspire/Quadient）常出现缺失或错误的 `ToUnicode` CMap，此时**原生提取不可信，必须动态降级到 OCR**。
 - **选型建议**：短期保留 `PyMuPDF` + `pdfplumber`（已在用），但通过 `PdfBackend` 抽象层隔离；将渲染与长远合规替换路径对齐到 `pypdfium2`（已在 `pyproject.toml` 可选依赖中），确保如需商业分发或对外 SaaS 时可平滑替换 AGPL 依赖。
 
 ### 6.2 OCR 与 Document AI 引擎对比
@@ -367,7 +367,7 @@ PDF 对比是一个**复合型多阶段系统任务**，不存在单一公开 Be
 | **整体五层划分（Layer 1 → 2A/2B → 3 → 4 → 5）** | **采纳骨架，升级门控与中间层** | 五层心智模型非常清晰，把 **2A 原生提取** 与 **2B 视觉解析** 明确拆为异构双轨，直击“不依赖单一 OCR/VLM”的核心原则，便于研发与业务对齐。 | 外部图示存在 **4 个结构性缺口**：① Layer 1→2A/2B 缺少**动态路由闸门**（若静态并行全跑 2A+2B，将违背“确定性优先”并引发巨大算力浪费）；② Layer 2A/2B 缺少**统一文档中间表示（Canonical Document IR）**，异构输出无法进入统一对齐；③ Layer 4→5 缺少**跨引擎融合与残差屏蔽层**（会复现当前 `engine.py` 线性拼接导致的重复告警风暴）；④ 缺少**覆盖率与 Fail-Safe 硬门控**（未解析页不可静默判一致）。 |
 | **Layer 1 — Document Ingestion**（旧/新 PDF、扫描件、图文混排） | **采纳并强化** | 明确把扫描件与图文混排纳入入口视角。 | 仅列输入类型不够；需在 Layer 1 内嵌**单次打开会话（`DocumentSession`）**与**7 项确定性页面画像（含 `ToUnicode` 乱码率与未覆盖图像占比）**，真正驱动按页动态路由。 |
 | **Layer 2A — Native Extraction** & **Layer 2B — Visual Parsing** | **吸收双轨理念，驳回 2B 三框架堆砌** | 原生与视觉双轨边界清晰。 | 外部建议在 Layer 2B 同时列举 `PaddleOCR-VL`、`MinerU`、`Docling` 属于典型“热门框架并列罗列”，三者能力高度重叠且前两者强依赖 GPU。本项目坚持**按硬件档位单选**：CPU 离线默认用随仓部署的加固版 `PaddleOCR (200 DPI + _OCR_LOCK)` + 原生/OCR 表格重建；仅 GPU 档位可选 `PP-StructureV3` 或 `PaddleOCR-VL`。 |
-| **Layer 3 — Document Alignment**（页面匹配、区域匹配、坐标配准、**内容锚点**） | **高度认可并重点吸收** | **「内容锚点（Content Anchors）」**是极有价值的补充！当打印服务提供商与打印平台因段落增删、字体宽窄不同导致下半页整体顺延 80pt 时，全局 Affine/ECC 配准会失效，必须依靠标题、表头、字段标签、固定印章等强确定性锚点做**分段区域对齐**。 | 外部建议未说明对齐层次关系。需固化为**三级递进对齐**：① 多模态页级匹配（文本+视觉 pHash，含 1:2/2:1 拆合页流式比对）；② 内容锚点分段区域对齐；③ 几何配准（Affine + ECC，且必须保留配准前/后双指标，绝不隐藏版式偏移）。 |
+| **Layer 3 — Document Alignment**（页面匹配、区域匹配、坐标配准、**内容锚点**） | **高度认可并重点吸收** | **「内容锚点（Content Anchors）」**是极有价值的补充！当打印服务商与打印平台因段落增删、字体宽窄不同导致下半页整体顺延 80pt 时，全局 Affine/ECC 配准会失效，必须依靠标题、表头、字段标签、固定印章等强确定性锚点做**分段区域对齐**。 | 外部建议未说明对齐层次关系。需固化为**三级递进对齐**：① 多模态页级匹配（文本+视觉 pHash，含 1:2/2:1 拆合页流式比对）；② 内容锚点分段区域对齐；③ 几何配准（Affine + ECC，且必须保留配准前/后双指标，绝不隐藏版式偏移）。 |
 | **Layer 4 — Multi-dimensional Difference Detection** | **部分采纳并补齐遗漏维度** | 明确区分 Text / Visual / Layout / Table / Image 五类差异。 | **遗漏了本项目已存在且关键的两维**：**Vector Graphics Diff（矢量图形/流程图/统计图）** 与 **Barcode / QR Diff（`zxing-cpp` 二维码/条码核验）**；且 Visual Diff 必须明确为**残差视觉差（Residual Visual Diff）**而非与文本/表格重复告警的裸像素差。 |
 | **Layer 5 — Comparison & Verification**（定位、分类、置信度、人工复核、报告） | **重构为融合、复核与 Fail-Safe 层** | 保留了人工复核闭环、置信度与报告生成，契合本项目既有工作台定位。 | 命名与 Layer 4 存在语义重叠（Comparison 已在 Layer 4 完成）；更重要的是缺少**证据与语义分离机制**（VLM 输出须经证据回查且不可静默洗白关键数值差异）与 **Fail-Safe 覆盖率门禁**。 |
 

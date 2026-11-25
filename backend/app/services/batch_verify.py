@@ -484,7 +484,7 @@ def _extract_core_checks(
             old_norm, new_norm = _norm(old_val), _norm(new_val)
             if old_norm != new_norm:
                 status = "NEW_PLATFORM_ERR"
-                note = f"旧平台({old_val or '未检出'}) 与新平台({new_val or '未检出'}) 不一致"
+                note = f"打印服务商({old_val or '未检出'}) 与打印平台({new_val or '未检出'}) 不一致"
             else:
                 status = "MATCH"
             checks.append(
@@ -520,7 +520,7 @@ def _extract_core_checks(
                     "oldPage": 1,
                     "newPage": 1,
                     "status": "BOTH_DIFF",
-                    "note": "新旧平台 PDF 均未检出该字段，无法判定一致",
+                    "note": "打印服务商与打印平台 PDF 均未检出该字段，无法判定一致",
                 }
             )
             continue
@@ -529,16 +529,16 @@ def _extract_core_checks(
         new_norm = _canonicalize_field_value(field_key, new_val)
         if old_norm == new_norm:
             status = "MATCH"
-            note = "旧平台与新平台 PDF 抽取一致"
+            note = "打印服务商与打印平台 PDF 抽取一致"
         elif old_val and not new_val:
             status = "NEW_PLATFORM_ERR"
-            note = f"新平台 PDF 未检出该字段（旧平台：{old_val}）"
+            note = f"打印平台 PDF 未检出该字段（打印服务商：{old_val}）"
         elif not old_val and new_val:
             status = "OLD_PLATFORM_DIFF"
-            note = f"旧平台 PDF 未检出该字段（新平台：{new_val}）"
+            note = f"打印服务商 PDF 未检出该字段（打印平台：{new_val}）"
         else:
             status = "NEW_PLATFORM_ERR"
-            note = f"旧平台({old_val}) 与新平台({new_val}) 不一致"
+            note = f"打印服务商({old_val}) 与打印平台({new_val}) 不一致"
         checks.append(
             {
                 "fieldKey": field_key,

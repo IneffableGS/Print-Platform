@@ -367,7 +367,7 @@ def audit_page(page_number: int, old_elements: dict | None, new_elements: dict |
         "newPage": compact(new_elements),
     }
     prompt = (
-        f"请对第 {page_number} 页电子保单的新旧平台元素识别结果与 XML 承保数据进行单页语义核对。\n"
+        f"请对第 {page_number} 页电子保单的打印服务商与打印平台元素识别结果与 XML 承保数据进行单页语义核对。\n"
         "定责：CRITICAL_DIFF=保单合同号/投保人/被保人/保额/保费/险种等关键冲突；"
         "MINOR_DIFF=措辞或非关键差异；CONSISTENT=关键字段语义一致。\n"
         "严格输出 JSON："
@@ -472,9 +472,9 @@ def one_click_verify_page(
             "newPageHint": compact(new_elements),
         }
         prompt = (
-            f"这是「一键核对」任务：对第 {page_number} 页先做结构化识别，再做新旧平台语义核对。"
+            f"这是「一键核对」任务：对第 {page_number} 页先做结构化识别，再做打印服务商与打印平台语义核对。"
             f"{'参考章节：' + section_hint if section_hint else ''}\n"
-            "若有两张图：第一张=旧平台 PDF 页，第二张=新平台 PDF 页。\n"
+            "若有两张图：第一张=打印服务商 PDF 页，第二张=打印平台 PDF 页。\n"
             "严格输出一个 JSON：\n"
             "{\n"
             '  "oldRecognition": {pageNumber, sectionName, pageCode, headings, keyValues, tables, visualElements, paragraphs, fullText},\n'
@@ -527,7 +527,7 @@ def one_click_verify_page(
                 "AI 基座平台",
                 model,
                 [{**trace_base, "side": "old"}],
-                f"一键核对·旧平台页识别 [{model}]",
+                f"一键核对·打印服务商页识别 [{model}]",
             )
             old_result["ocrEngineType"] = "model_scene"
         if new_rec:
@@ -538,7 +538,7 @@ def one_click_verify_page(
                 "AI 基座平台",
                 model,
                 [{**trace_base, "side": "new"}],
-                f"一键核对·新平台页识别 [{model}]",
+                f"一键核对·打印平台页识别 [{model}]",
             )
             new_result["ocrEngineType"] = "model_scene"
 

@@ -44,7 +44,7 @@ test('generateAuditReport outputs complete markdown report with all findings', (
   const diffs = generateContractDiffs(parsed);
   const report = generateAuditReport(parsed, diffs);
   
-  assert.match(report, /新旧电子保单打印平台对比分析与排障定责报告/);
+  assert.match(report, /电子保单打印服务商与打印平台对比分析与排障定责报告/);
   assert.match(report, /SinglePersonMelon\.vts/);
   assert.match(report, /2026155082668088/);
   assert.match(report, /DIFF-001/);

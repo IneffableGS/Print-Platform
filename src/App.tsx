@@ -506,7 +506,7 @@ export default function App() {
     const pendingPages = parsedDoc.pages.filter((p) => p.elements?.needsVisionOcr);
     if (pendingPages.length === 0) return;
 
-    const sideLabel = side === 'old' ? '打印服务提供商' : '打印平台';
+    const sideLabel = side === 'old' ? '打印服务商' : '打印平台';
     setOcrInProgress({
       active: true,
       current: 0,
@@ -582,7 +582,7 @@ export default function App() {
     const setDoc = side === 'old' ? setOldPdf : setNewPdf;
     const setSlot = side === 'old' ? setOldUpload : setNewUpload;
     const fileRef = side === 'old' ? oldUploadFile : newUploadFile;
-    const failureLabel = side === 'old' ? '打印服务提供商 PDF 解析失败' : '打印平台 PDF 解析失败';
+    const failureLabel = side === 'old' ? '打印服务商 PDF 解析失败' : '打印平台 PDF 解析失败';
     fileRef.current = file;
     setFile(file);
     setParseError(null);
@@ -2046,7 +2046,7 @@ export default function App() {
                         <div className="space-y-1.5">
                           <p className="wb-subtitle">尚未上传合同 PDF</p>
                           <p className="wb-body text-ink-600 whitespace-nowrap max-sm:whitespace-normal">
-                            请先在上方载入打印服务提供商与打印平台 PDF，工作台将自动渲染双屏画布与核心字段核对矩阵。
+                            请先在上方载入打印服务商与打印平台 PDF，工作台将自动渲染双屏画布与核心字段核对矩阵。
                           </p>
                         </div>
                       </div>
@@ -2056,7 +2056,7 @@ export default function App() {
                           {
                             index: '01',
                             title: '上传双版合同 PDF',
-                            description: '分别拖入打印服务提供商基准 PDF 与打印平台待验收 PDF，保留原件坐标与文本图层。',
+                            description: '分别拖入打印服务商基准 PDF 与打印平台待验收 PDF，保留原件坐标与文本图层。',
                           },
                           {
                             index: '02',

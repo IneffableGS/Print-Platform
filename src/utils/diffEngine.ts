@@ -294,7 +294,7 @@ textField.setAdjustFontSizeToFit(true);`,
       severity: 'minor',
       category: 'ENUM_CONVERSION_ERROR',
       bbox: { x: 55, y: 39, w: 20, h: 3 },
-      rootCause: '保险核心系统中“长期有效”身份证默认存入占位日期 3000-01-01 或 9999-12-31。打印服务提供商维护了日期字典转换规则，打印平台直接原样输出了原始日期。',
+      rootCause: '保险核心系统中“长期有效”身份证默认存入占位日期 3000-01-01 或 9999-12-31。打印服务商维护了日期字典转换规则，打印平台直接原样输出了原始日期。',
       fixRecommendation: '在打印平台模板脚本中增加字典转换逻辑：if (val.startsWith("3000") || val.startsWith("9999")) return "长期"; else return val;',
       impactAnalysis: '轻微/客户体验缺陷：虽不影响法律效力，但用户看到保单上写“有效期至3000年”产生荒谬感，引发大量客诉。',
       vtsPatch: `Function FormatValidDate(strDate)
@@ -459,7 +459,7 @@ export function generateAuditReport(
       ? '通过验收，具备上线条件'
       : '严禁上线！存在阻断性(Blocker)核心数据缺陷';
 
-  return `# 新旧电子保单打印平台对比分析与排障定责报告
+  return `# 电子保单打印服务商与打印平台对比分析与排障定责报告
 
 **生成时间**: ${now}
 **被评估XML文件**: ${fileName}
@@ -485,7 +485,7 @@ ${diffs.map((d, idx) => `
 - **所在页码**: 第 ${d.page} 页
 - **XML源字段路径**: \`${d.xmlXPath}\`
 - **承保中心XML真实值**: \`${d.xmlValue}\`
-- **打印服务提供商生成值 (基准)**: \`${d.oldPlatformValue}\`
+- **打印服务商生成值 (基准)**: \`${d.oldPlatformValue}\`
 - **打印平台生成值 (异常)**: \`${d.newPlatformValue}\`
 - **根本原因定位**: ${d.rootCause}
 - **法律/合规/业务风险**: ${d.impactAnalysis}

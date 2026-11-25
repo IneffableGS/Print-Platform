@@ -63,7 +63,7 @@ export const DiffTable: React.FC<DiffTableProps> = ({
       '缺陷分类',
       'XML源路径(XPath)',
       '承保XML真实值',
-      '打印服务提供商基准值',
+      '打印服务商基准值',
       '打印平台错误值',
       '根本原因',
       '修复建议',
@@ -90,7 +90,7 @@ export const DiffTable: React.FC<DiffTableProps> = ({
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `新旧保单打印差异核对清单_${Date.now()}.csv`);
+    link.setAttribute('download', `打印服务商与打印平台差异核对清单_${Date.now()}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -176,7 +176,7 @@ export const DiffTable: React.FC<DiffTableProps> = ({
                 <th className="py-2.5 px-2 w-14 text-center">页码</th>
                 <th className="py-2.5 px-3">XML源字段 (XPath)</th>
                 <th className="py-2.5 px-3 text-success">
-                  打印服务提供商基准值 (正确)
+                  打印服务商基准值 (正确)
                 </th>
                 <th className="py-2.5 px-3 text-danger">
                   打印平台生成值 (异常)

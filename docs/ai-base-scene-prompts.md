@@ -22,10 +22,10 @@
 | `title` | ✅ | ✅ | ✅ | 取自任务说明首行，截断 80 字 |
 | `articleContent` | ✅ | ✅ | ✅ | system + 用户任务正文（含 JSON 上下文） |
 | `articleRefineContentLength` | ✅ | ✅ | ✅ | 默认 `200`，可用 `MODEL_CONTENT_LENGTH` 覆盖 |
-| `pageImage` | ✅ | ❌ | ✅（第 1 张） | 打印服务提供商页图；可用 `MODEL_IMAGE_PARAM` 改名 |
+| `pageImage` | ✅ | ❌ | ✅（第 1 张） | 打印服务商页图；可用 `MODEL_IMAGE_PARAM` 改名 |
 | `pageImage2` | 视多图 | ❌ | ✅（第 2 张，若有） | 打印平台页图 |
 
-> 核对场景**不传图**。一键核对：有双 PDF 时第 1 张=打印服务提供商页，第 2 张=打印平台页。
+> 核对场景**不传图**。一键核对：有双 PDF 时第 1 张=打印服务商页，第 2 张=打印平台页。
 
 成功响应仍取 `data.content`（可为裸 JSON 或 ` ```json ` 围栏）；本系统会剥壳后解析。
 
@@ -134,7 +134,7 @@ PDF矢量层已有参考文本（可能仅含侧边栏或部分字段，请以�
 
 ## 场景 2 · 本页 AI 语义核对（`audit`）
 
-**用途**：在**已识别要素**上做打印服务提供商与打印平台 + XML 的语义定责；不再 OCR。  
+**用途**：在**已识别要素**上做打印服务商与打印平台 + XML 的语义定责；不再 OCR。  
 **输入**：仅文本（`articleContent` 内含 `oldPage` / `newPage` / `xmlSummary`）。  
 **输出**：核对结论 JSON。
 
@@ -194,7 +194,7 @@ PDF矢量层已有参考文本（可能仅含侧边栏或部分字段，请以�
 
 ```text
 你是保险打印平台质量审查专家。只根据输入的 oldPage/newPage/xmlSummary 判断，不得编造数值。只输出 JSON，不要 Markdown。
-请对第 5 页电子保单的打印服务提供商与打印平台元素识别结果与 XML 承保数据进行单页语义核对。
+请对第 5 页电子保单的打印服务商与打印平台元素识别结果与 XML 承保数据进行单页语义核对。
 定责：CRITICAL_DIFF=保单合同号/投保人/被保人/保额/保费/险种等关键冲突；MINOR_DIFF=措辞或非关键差异；CONSISTENT=关键字段语义一致。
 严格输出 JSON：{"pageNumber": 5, "verdict": "CONSISTENT | MINOR_DIFF | CRITICAL_DIFF", "summary": "", "keyFindings": [], "fieldFindings": [], "templateFixSuggestion": "", "confidence": "high|medium|low"}
 输入数据：
@@ -224,7 +224,7 @@ PDF矢量层已有参考文本（可能仅含侧边栏或部分字段，请以�
 {
   "pageNumber": 5,
   "verdict": "CRITICAL_DIFF",
-  "summary": "打印平台基本保额与 XML / 打印服务提供商不一致。",
+  "summary": "打印平台基本保额与 XML / 打印服务商不一致。",
   "keyFindings": ["基本保额：XML「500000」vs 打印平台「50000」"],
   "fieldFindings": [
     {
@@ -258,7 +258,7 @@ PDF矢量层已有参考文本（可能仅含侧边栏或部分字段，请以�
 | `title` | `一键核对第 5 页` |
 | `articleContent` | （任务说明 + 上下文 JSON） |
 | `articleRefineContentLength` | `200` |
-| `pageImage` | 打印服务提供商页图 `data:image/jpeg;base64,...` |
+| `pageImage` | 打印服务商页图 `data:image/jpeg;base64,...` |
 | `pageImage2` | 打印平台页图（有双 PDF 时） |
 
 ### 场景提示词（粘贴到瑞博士）
@@ -270,7 +270,7 @@ PDF矢量层已有参考文本（可能仅含侧边栏或部分字段，请以�
 
 【硬约束】
 1. 先忠实识别页图，再给出语义核对结论；严禁编造保单合同号、金额、证件号。
-2. 若有两张图：第一张={pageImage} 对应打印服务提供商 PDF 页，第二张={pageImage2} 对应打印平台 PDF 页。
+2. 若有两张图：第一张={pageImage} 对应打印服务商 PDF 页，第二张={pageImage2} 对应打印平台 PDF 页。
 3. 只有一张图时：将该侧写入对应的 oldRecognition 或 newRecognition，另一侧对象可省略或字段留空。
 4. 只输出一个 JSON 对象，不要 Markdown。
 
@@ -320,8 +320,8 @@ PDF矢量层已有参考文本（可能仅含侧边栏或部分字段，请以�
 
 ```text
 你是保险电子保单一键核对引擎。先忠实识别页图，再给出语义核对结论。严禁编造保单合同号/金额。只输出 JSON。
-这是「一键核对」任务：对第 5 页先做结构化识别，再做打印服务提供商与打印平台语义核对。参考章节：保险单明细
-若有两张图：第一张=打印服务提供商 PDF 页，第二张=打印平台 PDF 页。
+这是「一键核对」任务：对第 5 页先做结构化识别，再做打印服务商与打印平台语义核对。参考章节：保险单明细
+若有两张图：第一张=打印服务商 PDF 页，第二张=打印平台 PDF 页。
 严格输出一个 JSON：
 {
   "oldRecognition": {pageNumber, sectionName, pageCode, headings, keyValues, tables, visualElements, paragraphs, fullText},
@@ -381,7 +381,7 @@ PDF矢量层已有参考文本（可能仅含侧边栏或部分字段，请以�
   "audit": {
     "pageNumber": 5,
     "verdict": "CRITICAL_DIFF",
-    "summary": "打印平台基本保额与打印服务提供商及 XML 不一致。",
+    "summary": "打印平台基本保额与打印服务商及 XML 不一致。",
     "keyFindings": ["基本保额：旧「500000」vs 新「50000」"],
     "fieldFindings": [
       {

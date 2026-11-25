@@ -173,7 +173,7 @@ export const ContractViewer: React.FC<ContractViewerProps> = ({
               <div className="flex items-center justify-between px-2 py-1 bg-success-soft text-success border border-success-line rounded text-xs font-semibold">
                 <div className="flex items-center gap-1.5">
                   <FileCheck2 className="w-4 h-4 text-success" />
-                  <span>【打印服务提供商基准版】(当前生产运行正常·第三方打印回传)</span>
+                  <span>【打印服务商基准版】(当前生产运行正常·第三方打印回传)</span>
                 </div>
                 <span className="text-[10px] bg-success-line px-2 py-0.5 rounded font-mono">
                   BASELINE (V1)

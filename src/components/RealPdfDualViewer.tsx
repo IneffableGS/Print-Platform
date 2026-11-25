@@ -757,7 +757,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                 <div className="space-y-1.5">
                   <div className="wb-glass-well flex items-center justify-between px-3 py-1.5 text-[13px] font-semibold text-ink-900">
                     <span className="truncate">
-                      【打印服务提供商 PDF】
+                      【打印服务商 PDF】
                       {oldPdf ? ` ${oldPdf.fileName}` : ' (未上传)'}
                     </span>
                     <span className="wb-num text-[12px] text-ink-600 shrink-0">
@@ -769,7 +769,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                       doc={oldPdf}
                       pageNumber={currentPage}
                       zoom={zoom}
-                      label="打印服务提供商PDF"
+                      label="打印服务商PDF"
                       compact={true}
                       highlights={highlightsFor('old', currentPage)}
                       onHighlight={onSelectDiff}
@@ -778,7 +778,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                     />
                   ) : (
                     <div className="h-[380px] rounded-xl border border-dashed border-border-strong bg-surface-0/65 flex items-center justify-center wb-meta">
-                      未上传打印服务提供商 PDF
+                      未上传打印服务商 PDF
                     </div>
                   )}
                 </div>
@@ -928,7 +928,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                             </div>
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                               <div className="rounded-lg border border-border-subtle bg-surface-0/75 px-3 py-2 text-ink-900 break-all">
-                                <span className="wb-meta text-[12px] block mb-0.5">打印服务提供商内容</span>
+                                <span className="wb-meta text-[12px] block mb-0.5">打印服务商内容</span>
                                 <span className="wb-data">{ed.oldText || <em className="text-ink-400">（无对应内容）</em>}</span>
                               </div>
                               <div className="rounded-lg border border-danger-line bg-danger-soft/90 px-3 py-2 text-danger break-all">
@@ -1052,7 +1052,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
               <div className="flex items-center gap-1.5 truncate">
                 <FileText className="w-4 h-4 text-ink-700 shrink-0" />
                 <span className="truncate">
-                  【打印服务提供商 PDF】
+                  【打印服务商 PDF】
                   {oldPdf ? ` ${oldPdf.fileName}` : ' (未上传，暂示模拟基准)'}
                 </span>
               </div>
@@ -1066,7 +1066,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                 doc={oldPdf}
                 pageNumber={currentPage}
                 zoom={zoom}
-                label="打印服务提供商PDF"
+                label="打印服务商PDF"
                 highlights={highlightsFor('old', currentPage)}
                 onHighlight={onSelectDiff}
                 scrollRef={leftScrollRef}
@@ -1153,7 +1153,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                   </div>
                   <div className="md:col-span-5 bg-surface-0/75 border border-border-subtle rounded-lg p-2.5 wb-data text-ink-900 break-all">
                     <span className="wb-meta text-[12px] block mb-0.5">
-                      打印服务提供商PDF:
+                      打印服务商PDF:
                     </span>
                     {ld.oldLine || <em className="text-ink-400">(空行)</em>}
                   </div>
@@ -1176,7 +1176,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                     ? `后端结论是「${engineTask.verdict}」。当前页的浏览器行对齐没有列出差异，不能单独当成一致。`
                     : oldPdf && newPdf
                       ? '两侧 PDF 已上传。浏览器行对齐不能作为一致结论，请以上方双版本差异引擎的结果为准。'
-                      : '需同时上传打印服务提供商 PDF 与打印平台 PDF 后，才能做逐页文本行对照。'}
+                      : '需同时上传打印服务商 PDF 与打印平台 PDF 后，才能做逐页文本行对照。'}
             </div>
           )}
         </div>
@@ -1188,7 +1188,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
             <div className="flex items-center gap-2.5 flex-wrap min-w-0">
               <FileText className="w-4 h-4 text-brand-600 shrink-0" />
               <h3 className="wb-subtitle">
-                打印服务提供商PDF × 打印平台PDF 核心字段自动核对矩阵
+                打印服务商PDF × 打印平台PDF 核心字段自动核对矩阵
               </h3>
               {oldPdf && newPdf ? (
                 <span className="wb-badge wb-badge-brand">双版本全量对比中</span>
@@ -1196,7 +1196,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                 <span className="wb-badge wb-badge-brand">
                   {newPdf
                     ? '单边预核对（仅打印平台 PDF）'
-                    : '单边预核对（仅打印服务提供商 PDF）'}
+                    : '单边预核对（仅打印服务商 PDF）'}
                 </span>
               )}
             </div>
@@ -1241,7 +1241,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
               <thead>
                 <tr>
                   <th>核对字段</th>
-                  <th className="wb-matrix-col-old">打印服务提供商 PDF 抽取值</th>
+                  <th className="wb-matrix-col-old">打印服务商 PDF 抽取值</th>
                   <th className="wb-matrix-col-new">打印平台 PDF 抽取值</th>
                   <th>比对结论</th>
                 </tr>
@@ -1314,7 +1314,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                             ) : chk.status === 'MATCH' ? (
                               <span className="wb-badge wb-badge-success">
                                 <CheckCircle2 className="w-3.5 h-3.5" />
-                                新旧一致
+                                双方一致
                               </span>
                             ) : chk.status === 'OLD_MATCH_XML_ONLY' ? (
                               <span className="wb-badge wb-badge-brand">
@@ -1329,7 +1329,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                             ) : chk.status === 'NEW_PLATFORM_ERR' ? (
                               <span className="wb-badge wb-badge-danger">
                                 <XCircle className="w-3.5 h-3.5" />
-                                新旧不一致
+                                双方不一致
                               </span>
                             ) : chk.status === 'OLD_PLATFORM_DIFF' ? (
                               <span className="wb-badge wb-badge-warning">

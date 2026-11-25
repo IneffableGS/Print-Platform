@@ -215,7 +215,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         >
           {/* 卡片头部：主标题 + 副标题 */}
           <header className="text-left">
-            <h1 className="wb-title text-[23px] sm:text-[25px] text-ink-900 tracking-tight">
+            <h1 className="wb-display text-[25px] sm:text-[27px] leading-[1.2] text-ink-900">
               瑞智核芯•电子保单核验
             </h1>
           </header>
@@ -251,7 +251,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             aria-orientation="horizontal"
           >
             <div className="h-px flex-1 bg-border-strong/80" />
-            <span className="wb-meta text-[12px] text-ink-600 select-none">
+            <span className="wb-serif-en italic text-[14px] text-ink-500 select-none">
               or
             </span>
             <div className="h-px flex-1 bg-border-strong/80" />

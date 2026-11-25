@@ -328,16 +328,16 @@ def match_pages(old_pages: list[dict[str, Any]], new_pages: list[dict[str, Any]]
 
     for i in remaining(used_old, len(old_pages)):
         page = old_pages[i]
-        reason = "旧平台这一页没有找到确信对应页"
+        reason = "打印服务商这一页没有找到确信对应页"
         if not page.get("textExtractable") and (page.get("imageCount") or page.get("drawingCount")):
-            reason = "旧平台这一页没有可提取文字，且含图片或矢量，不能按页码强行配对"
+            reason = "打印服务商这一页没有可提取文字，且含图片或矢量，不能按页码强行配对"
         pairs.append(_pair("missing", [old_numbers[i]], [], None, False, True, reason))
 
     for j in remaining(used_new, len(new_pages)):
         page = new_pages[j]
-        reason = "新平台这一页没有找到确信对应页"
+        reason = "打印平台这一页没有找到确信对应页"
         if not page.get("textExtractable") and (page.get("imageCount") or page.get("drawingCount")):
-            reason = "新平台这一页没有可提取文字，且含图片或矢量，不能按页码强行配对"
+            reason = "打印平台这一页没有可提取文字，且含图片或矢量，不能按页码强行配对"
         pairs.append(_pair("added", [], [new_numbers[j]], None, False, True, reason))
 
     pairs.sort(key=lambda item: (item["oldPage"] or 10**6, item["newPage"] or 10**6, item["relation"]))

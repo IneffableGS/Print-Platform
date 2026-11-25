@@ -3,8 +3,8 @@
 已确认的边界：
 
 - 前端是现有 React 应用。PDF 预览、双屏和可选的本地 OCR 留在浏览器。
-- 打印服务提供商与打印平台 PDF 的预检、页面匹配、文本/表格/矢量/图片/视觉/OCR/二维码差异在 API 进程里计算，结果写入数据库表 `pdf_compare_tasks`，原件和热力图写在 `.data/pdf-compare/{任务号}/`。
-- 本平台聚焦新旧双版本 PDF 核对（单边预核对 `SINGLE_PDF` / 双版本比对 `DUAL_PDF`）、验证台账与 S3 批量任务，**不涉及 XML 三方对比**。浏览器不再把写死坐标的页面要素差异当成 PDF 结论。
+- 打印服务商与打印平台 PDF 的预检、页面匹配、文本/表格/矢量/图片/视觉/OCR/二维码差异在 API 进程里计算，结果写入数据库表 `pdf_compare_tasks`，原件和热力图写在 `.data/pdf-compare/{任务号}/`。
+- 本平台聚焦打印服务商与打印平台双版本 PDF 核对（单边预核对 `SINGLE_PDF` / 双版本比对 `DUAL_PDF`）、验证台账与 S3 批量任务，**不涉及 XML 三方对比**。浏览器不再把写死坐标的页面要素差异当成 PDF 结论。
 - 后端是 `backend/` 里的一个 FastAPI 进程，前缀 `/api/v1`。
 - 默认本地主库是嵌入式 **SQLite**（`.data/print_platform.db`）。生产推荐 **MySQL**（`mysql+pymysql://...`）；仍可通过 `DATABASE_URL` 切到 PostgreSQL。应用启动在 `lifespan` 中自动执行幂等建表与字段补齐（兼容 SQLite 与 MySQL 方言，`schema_migrate.py`），生产完整 DDL 见 `docs/mysql-schema.sql`。
 - 手工：服务端归档复核人确认过的快照（经 `/api/v1/pdf-compare` 或本地字段快照归档），同时自动按 BBox 裁剪旧/新 PDF 局部对比图固化至独立证据目录 `.data/evidence/{record_id}/`（WebP/PNG，与原件 TTL 清理隔离），并持久化 `verify_engine`（`ai_final` / `rule_fallback` / `local_ocr_preview`）、`round_no` 与 `previous_record_id`（同合同保留全部历史轮次并提供 `GET /api/v1/verification-records/{id}/round-diff` 与 `POST /api/v1/records/export` 图文 ZIP/HTML 导出）；当仅走本地 OCR 预览时前端与明细明确提示「仅本地 OCR 预览，不作为双版本一致结论」。

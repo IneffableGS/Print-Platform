@@ -252,7 +252,7 @@ export const WorkbenchStepsStrip: React.FC<{
     >
       {steps.map((step) => (
         <li key={step.index} className="wb-step-item">
-          <span className="wb-num text-[12px] font-semibold tracking-wider text-brand-600 shrink-0 pt-0.5">
+          <span className="wb-mono text-[12px] font-semibold tracking-wider text-brand-600 shrink-0 pt-0.5">
             {step.index}
           </span>
           <div className="min-w-0 space-y-1">
@@ -428,9 +428,9 @@ export const DirectoryFooter: React.FC<{
     <footer className="mt-16 sm:mt-20 border-t border-border-strong/75 pt-8 pb-4">
       <div className="grid grid-cols-2 lg:grid-cols-[1.6fr_1fr_1fr_1fr] gap-8">
         <div className="col-span-2 lg:col-span-1 space-y-3">
-          <div className="wb-subtitle text-ink-900">瑞智核芯•电子保单核验</div>
+          <div className="wb-display text-[19px] leading-snug text-ink-900">瑞智核芯•电子保单核验</div>
           <p className="wb-meta text-ink-600 max-w-[300px] leading-relaxed">
-            瑞众保险电子保单打印服务提供商与打印平台双版本差异核验、坐标溯源与批量自动化回归工作台。
+            瑞众保险电子保单打印服务商与打印平台双版本差异核验、坐标溯源与批量自动化回归工作台。
           </p>
         </div>
 
@@ -486,6 +486,15 @@ export const DirectoryFooter: React.FC<{
                 className="text-ink-600 hover:text-brand-600 transition-colors"
               >
                 系统设置
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                onClick={onOpenMethodology}
+                className="text-ink-600 hover:text-brand-600 transition-colors"
+              >
+                实施指南
               </button>
             </li>
             <li>
@@ -547,15 +556,15 @@ export function buildCollageCards(params: {
       accent: 'brand',
       lines: [
         contNo || '待从 PDF 解析保单号',
-        oldPdf && newPdf ? '新旧双版本已配对' : '请上传打印服务提供商与打印平台 PDF',
+        oldPdf && newPdf ? '双版本已配对' : '请上传打印服务商与打印平台 PDF',
         '点击查看合同文件',
       ],
       onClick: onGoUploads,
     },
     {
       id: 'old-pdf',
-      title: '打印服务提供商基准 PDF',
-      subtitle: '打印服务提供商 PDF',
+      title: '打印服务商基准 PDF',
+      subtitle: '打印服务商 PDF',
       tag: oldPdf ? `${oldPdf.pageCount}P` : '待上传',
       accent: oldPdf ? 'brand' : 'neutral',
       lines: oldPdf
@@ -565,7 +574,7 @@ export function buildCollageCards(params: {
     },
     {
       id: 'dual-check',
-      title: '新旧双版本交叉核验中心',
+      title: '双版本交叉核验中心',
       subtitle: '双版本核对',
       tag: diffCount > 0 ? `${diffCount}差` : checksCount > 0 ? '一致' : '待核对',
       accent: diffCount > 0 ? 'danger' : 'brand',

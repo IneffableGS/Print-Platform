@@ -1,26 +1,32 @@
 @import "tailwindcss";
 
 /*
-  Unified 4-Font Typography, Spacing System & Calibrated Light-Mode Glassmorphism
+  Unified 6-Font Typography System, Spacing Scale & Calibrated Light-Mode Glassmorphism
   - Brand palette strictly derived from cool-white (#fbfdff) & royal-blue (#2563eb)
-  - 汇文明朝体 (Huiwen-mincho): Hero display & brand tagline only
-  - 思源宋体 SC (Source Han Serif SC / Noto Serif SC): Primary page & section headings
-  - 思源黑体 SC (Source Han Sans SC / Noto Sans SC): Body, navigation, tables, forms & regular UI
-  - Inter: English, numerals, financial metrics, KPIs, percentages & tabular data
+  - 汇文明朝体 (Huiwen-mincho): Chinese cultural brand expression & hero wordmark
+  - Adobe Jenson Pro (w/ EB Garamond optical webfont companion): English serif titles, taglines & bilingual serif pairing
+  - 源云明体 (GenWanMin2): Chinese page/section headings & key emphasis text
+  - 思源黑体 (Source Han Sans SC / Noto Sans SC): Chinese UI, body copy, navigation & regular information
+  - Inter: English body copy, numerals, KPI metrics & tabular data
+  - Geist Mono: Code, technical parameters, IDs, hashes & system status indicators
 */
 @theme {
-  --font-display: "Huiwen-mincho", "汇文明朝体", "Huiwen Mincho", "Source Han Serif SC",
-    "思源宋体 SC", "Source Han Serif CN", "Noto Serif SC", "Songti SC", "STSong", "SimSun",
-    ui-serif, serif;
-  --font-serif: "Source Han Serif SC", "思源宋体 SC", "Source Han Serif CN", "Noto Serif SC",
-    "Songti SC", "STSong", "SimSun", ui-serif, Georgia, serif;
+  --font-display: "Adobe Jenson Pro", "Adobe Jenson Pro Display", "EB Garamond",
+    "Huiwen-mincho", "汇文明朝体", "Huiwen Mincho", "GenWanMin2 TC R", "Source Han Serif SC",
+    "Noto Serif SC", "Songti SC", "STSong", "SimSun", ui-serif, serif;
+  --font-serif: "Adobe Jenson Pro", "Adobe Jenson Pro Subhead", "EB Garamond",
+    "GenWanMin2 TC R", "GenWanMin2 TW", "GenWanMin TW", "GenWanMin", "源云明体",
+    "Source Han Serif SC", "思源宋体 SC", "Noto Serif SC", "Songti SC", "STSong", "SimSun",
+    Georgia, ui-serif, serif;
+  --font-serif-en: "Adobe Jenson Pro", "Adobe Jenson Pro Display", "EB Garamond",
+    "Iowan Old Style", Georgia, "GenWanMin2 TC R", "Source Han Serif SC", ui-serif, serif;
   --font-sans: "Inter", "Source Han Sans SC", "思源黑体 SC", "Source Han Sans CN", "Noto Sans SC",
     "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont,
     "Segoe UI", sans-serif;
   --font-num: "Inter", "Source Han Sans SC", "思源黑体 SC", "Noto Sans SC", -apple-system,
     BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: "JetBrains Mono", "Inter", ui-monospace, "SFMono-Regular", Menlo, Consolas,
-    monospace;
+  --font-mono: "Geist Mono", "Inter", "Source Han Sans SC", "思源黑体 SC", "Noto Sans SC",
+    ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 
   --text-display: 2.125rem;
   --text-tagline: 0.9375rem;
@@ -202,6 +208,7 @@ body {
   line-height: 1.65;
   font-weight: 400;
   letter-spacing: 0.005em;
+  font-feature-settings: "cv05" 1, "cv11" 1;
   font-kerning: normal;
   text-rendering: optimizeLegibility;
 }
@@ -331,7 +338,7 @@ body::after {
 }
 
 @layer components {
-/* Typography roles */
+/* Typography roles (6-font disciplined hierarchy) */
 .wb-display {
   font-family: var(--font-display);
   font-size: var(--text-display);
@@ -343,30 +350,43 @@ body::after {
 }
 
 .wb-tagline {
-  font-family: var(--font-display);
+  font-family: var(--font-serif-en);
   font-size: var(--text-tagline);
   line-height: 1.5;
   font-weight: 400;
-  font-synthesis: none;
-  letter-spacing: 0.035em;
+  letter-spacing: 0.02em;
   color: var(--color-ink-600);
+}
+
+.wb-serif-en {
+  font-family: var(--font-serif-en);
+  font-weight: 500;
+  letter-spacing: 0.015em;
 }
 
 .wb-title {
   font-family: var(--font-serif);
   font-size: var(--text-title);
-  line-height: 1.34;
+  line-height: 1.36;
   font-weight: 600;
-  letter-spacing: 0.005em;
+  letter-spacing: 0.015em;
+  text-wrap: balance;
   color: var(--color-ink-900);
 }
 
 .wb-subtitle {
   font-family: var(--font-serif);
   font-size: var(--text-subtitle);
-  line-height: 1.42;
+  line-height: 1.44;
   font-weight: 600;
-  letter-spacing: 0.008em;
+  letter-spacing: 0.012em;
+  color: var(--color-ink-900);
+}
+
+.wb-emphasis {
+  font-family: var(--font-serif);
+  font-weight: 500;
+  letter-spacing: 0.015em;
   color: var(--color-ink-900);
 }
 
@@ -398,12 +418,12 @@ body::after {
 }
 
 .wb-eyebrow {
-  font-family: var(--font-num);
-  font-size: 0.6875rem;
-  line-height: 1.2;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1.25;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
   color: var(--color-ink-400);
 }
 
@@ -433,6 +453,15 @@ body::after {
   font-variant-numeric: tabular-nums lining-nums;
   font-feature-settings: "tnum" 1, "cv05" 1, "cv11" 1;
   color: var(--color-ink-800);
+}
+
+.wb-mono {
+  font-family: var(--font-mono);
+  font-size: 0.78125rem;
+  line-height: 1.5;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums lining-nums;
 }
 
 .wb-sheet-pad {
@@ -1077,7 +1106,7 @@ textarea.wb-input {
   user-select: none;
 }
 
-/* Status badges (non-pill rectangular 6px) */
+/* Status badges (Geist Mono for status codes/numerals + Source Han Sans for CJK labels) */
 .wb-badge {
   display: inline-flex;
   align-items: center;
@@ -1088,9 +1117,12 @@ textarea.wb-input {
   background: rgba(255, 255, 255, 0.35);
   border: 1px solid rgba(255, 255, 255, 0.50);
   color: var(--color-ink-600);
+  font-family: var(--font-mono);
   font-size: 12px;
   font-weight: 500;
   line-height: 18px;
+  letter-spacing: -0.005em;
+  font-variant-numeric: tabular-nums lining-nums;
   white-space: nowrap;
   box-shadow: none;
 }
@@ -1398,10 +1430,11 @@ textarea.wb-input {
   background: color-mix(in srgb, var(--color-success-soft) 84%, rgba(255, 255, 255, 0.65));
   border: 1px solid color-mix(in srgb, var(--color-success-line) 85%, #ffffff);
   color: var(--color-success);
-  font-family: var(--font-num);
+  font-family: var(--font-mono);
   font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.01em;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
@@ -1625,23 +1658,24 @@ textarea.wb-input {
 .wb-filetree-date {
   display: flex;
   align-items: baseline;
-  gap: 0.625rem;
-  font-family: var(--font-num);
+  gap: 0.875rem;
+  font-family: var(--font-serif-en);
   font-size: 1.375rem;
   font-weight: 600;
   line-height: 1.4;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.01em;
   font-variant-numeric: tabular-nums lining-nums;
   color: var(--color-ink-900);
   margin: 0;
 }
 
 .wb-filetree-relative-date {
-  font-family: var(--font-num);
-  font-size: 0.875rem;
+  font-family: var(--font-sans);
+  font-style: normal;
+  font-size: 0.9375rem;
   font-weight: 400;
   line-height: 1;
-  letter-spacing: 0.01em;
+  letter-spacing: -0.005em;
   color: var(--color-ink-400);
 }
 
@@ -1683,12 +1717,13 @@ textarea.wb-input {
   min-width: 0;
 }
 
-/* L2: Category (32px) — bright, clean, minimalist palette harmonious with theme blue */
+/* L2: Category (32px) — 源云明体 + bright minimalist palette harmonious with theme blue */
 .wb-filetree-category {
-  font-size: 1rem;
+  font-family: var(--font-serif);
+  font-size: 1.0625rem;
   font-weight: 600;
   line-height: 24px;
-  letter-spacing: -0.005em;
+  letter-spacing: 0.015em;
   color: var(--color-brand-400);
 }
 

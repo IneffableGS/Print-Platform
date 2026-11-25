@@ -49,7 +49,7 @@ def run_task(
     if len(old_bytes) > MAX_BYTES or len(new_bytes) > MAX_BYTES:
         raise ApiError(413, "payload_too_large", "单个 PDF 不能超过 40MB")
     if not old_bytes or not new_bytes:
-        raise ApiError(400, "validation_error", "旧平台 PDF 和新平台 PDF 都不能为空")
+        raise ApiError(400, "validation_error", "打印服务商 PDF 和打印平台 PDF 都不能为空")
 
     task_id = new_task_id()
     root = Path(settings.pdf_compare_dir)
@@ -374,7 +374,7 @@ def enqueue_task(
     if len(old_bytes) > MAX_BYTES or len(new_bytes) > MAX_BYTES:
         raise ApiError(413, "payload_too_large", "单个 PDF 不能超过 40MB")
     if not old_bytes or not new_bytes:
-        raise ApiError(400, "validation_error", "旧平台 PDF 和新平台 PDF 都不能为空")
+        raise ApiError(400, "validation_error", "打印服务商 PDF 和打印平台 PDF 都不能为空")
 
     task_id = new_task_id()
     root = Path(settings.pdf_compare_dir)

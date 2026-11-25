@@ -132,10 +132,10 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
           <div className="min-w-0 space-y-2">
             <p className="wb-body text-ink-600">
               {isDualReady
-                ? '打印服务提供商与打印平台 PDF 都已就绪，可以做双版本比对。'
+                ? '打印服务商与打印平台 PDF 都已就绪，可以做双版本比对。'
                 : hasAnyCustomPdf
-                  ? '目前只有一侧 PDF。上传另一侧之后才能判定打印服务提供商与打印平台是否一致。'
-                  : '请上传打印服务提供商 PDF 与打印平台 PDF，上传后才会出现双屏对比。'}
+                  ? '目前只有一侧 PDF。上传另一侧之后才能判定打印服务商与打印平台是否一致。'
+                  : '请上传打印服务商 PDF 与打印平台 PDF，上传后才会出现双屏对比。'}
             </p>
             {engineNote && (
               <div className="wb-glass-well inline-flex items-center gap-2 rounded-lg px-3 py-1.5 wb-meta font-medium text-ink-900">
@@ -201,7 +201,7 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
                 <span className="wb-eyebrow">01 · Baseline PDF</span>
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="wb-card-title text-ink-900">打印服务提供商 PDF</div>
+                    <div className="wb-card-title text-ink-900">打印服务商 PDF</div>
                     {oldPdf ? (
                       <div
                         className="mt-1 wb-data text-[12px] text-ink-700 truncate"
@@ -218,8 +218,8 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
                       type="button"
                       onClick={onClearOldPdf}
                       className="p-1.5 text-ink-400 hover:text-danger rounded-md hover:bg-danger-soft transition-colors"
-                      aria-label="移除打印服务提供商PDF"
-                      title="移除打印服务提供商PDF"
+                      aria-label="移除打印服务商PDF"
+                      title="移除打印服务商PDF"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -239,11 +239,11 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
                 className={`glass-button wb-drop ${dragTarget === 'old' ? 'is-hot' : ''}`}
               >
                 <Upload className="w-3.5 h-3.5" />
-                <span>{oldPdf ? '替换打印服务提供商 PDF' : '上传打印服务提供商合同 PDF (.pdf)'}</span>
+                <span>{oldPdf ? '替换打印服务商 PDF' : '上传打印服务商合同 PDF (.pdf)'}</span>
                 <input
                   type="file"
                   accept=".pdf,application/pdf"
-                  aria-label="上传打印服务提供商合同PDF"
+                  aria-label="上传打印服务商合同PDF"
                   onChange={(e) => {
                     const f = e.target.files?.[0];
                     if (f) onUploadOldPdf(f);

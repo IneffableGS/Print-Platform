@@ -649,7 +649,7 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
                   <tr className="bg-surface-2 text-ink-900 text-[11px] border-b border-border-strong">
                     <th className="py-2 px-3 font-bold">要素名称 / 标签</th>
                     <th className="py-2 px-3 font-bold text-ink-900 bg-surface-2">
-                      打印服务提供商识别值
+                      打印服务商识别值
                     </th>
                     <th className="py-2 px-3 font-bold text-ink-900 bg-surface-2">
                       打印平台识别值

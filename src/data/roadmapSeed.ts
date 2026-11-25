@@ -63,7 +63,7 @@ export const ROADMAP_SEED_ENTRIES: RoadmapEntry[] = [
     entryDate: '2026-11-25',
     title: '统一业务术语、品牌命名与设置项精简',
     summary:
-      '全站将「旧平台 / 新平台」统一规范为「打印服务提供商 / 打印平台」，品牌名定为「瑞智核芯•电子保单核验」，并精简界面冗余元素。',
+      '全站将「旧平台 / 新平台」统一规范为「打印服务商 / 打印平台」，品牌名定为「瑞智核芯•电子保单核验」，并精简界面冗余元素。',
     category: 'ui',
     status: 'done',
     module: '比对工作台',
@@ -91,7 +91,7 @@ export const ROADMAP_SEED_ENTRIES: RoadmapEntry[] = [
     highlights: [
       '建立面板 25% / 子卡片 20% / 按钮 30% 无描边高通透玻璃层级与顶部内高光',
       '背景网格升级为 80px 多层径向蒙版，页脚移除水印并收敛主内容呼吸节奏',
-      '打印服务提供商与打印平台 PDF 上传槽新增无描边玻璃进度条，绑定读取与逐页解析百分比',
+      '打印服务商与打印平台 PDF 上传槽新增无描边玻璃进度条，绑定读取与逐页解析百分比',
     ],
     affectedPaths: [
       'src/index.css',

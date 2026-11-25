@@ -168,12 +168,12 @@ function getModeLabel(mode: VerificationMode): {
   switch (mode) {
     case 'THREE_WAY_REAL':
       return {
-        label: '新旧双版本对比',
+        label: '双版本对比',
         className: 'bg-brand-100 text-brand-800 border-brand-200',
       };
     case 'OLD_PDF_ONLY':
       return {
-        label: '仅打印服务提供商 PDF',
+        label: '仅打印服务商 PDF',
         className: 'bg-brand-50 text-brand-800 border-brand-100',
       };
     case 'NEW_PDF_ONLY':
@@ -241,7 +241,7 @@ function renderStatusLabel(
 } {
   switch (status) {
     case 'MATCH':
-      return { text: '新旧一致', cls: 'bg-success-soft text-success' };
+      return { text: '双方一致', cls: 'bg-success-soft text-success' };
     case 'OLD_MATCH_XML_ONLY':
       return {
         text: '旧PDF已提取 (待传新PDF)',
@@ -679,7 +679,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
       `- **险种名称**: ${rec.productName || '-'} | **投保人**: ${rec.applicantName || '-'}`,
       `- **比对模式**: ${modeInfo.label}`,
       `- **最终结论**: ${rec.verdict} | **终验引擎**: ${engineText} | **审核人**: ${rec.reviewer}`,
-      `- **打印服务提供商 PDF**: ${rec.oldPdfFileName || '(未上传)'} (${rec.oldPdfPageCount} 页)`,
+      `- **打印服务商 PDF**: ${rec.oldPdfFileName || '(未上传)'} (${rec.oldPdfPageCount} 页)`,
       `- **打印平台 PDF**: ${rec.newPdfFileName || '(未上传)'} (${rec.newPdfPageCount} 页)`,
       `- **视觉大模型**: ${rec.visionModelsUsed.join(' / ') || '纯矢量解析 (未调用视觉OCR)'}`,
       `- **审核备注**: ${rec.notes || '无'}`,
@@ -950,7 +950,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
               rows={2}
               value={newNotes}
               onChange={(e) => setNewNotes(e.target.value)}
-              placeholder="例如：首轮回归验证，已核实打印服务提供商 46 页合同 13 个核心字段与 XML 一致，待打印平台修复 XPath 后上传新 PDF 复测..."
+              placeholder="例如：首轮回归验证，已核实打印服务商 46 页合同 13 个核心字段与 XML 一致，待打印平台修复 XPath 后上传新 PDF 复测..."
               className="wb-input w-full px-2.5 py-1.5"
             />
           </div>
@@ -1489,7 +1489,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                   <span className="wb-badge wb-badge-brand wb-num">
                     第 {selectedRecord.roundNo ?? 1} 轮复测
                   </span>
-                  <span className="wb-meta wb-num truncate">{selectedRecord.id}</span>
+                  <span className="wb-mono text-ink-500 truncate">{selectedRecord.id}</span>
                   {getSourceBadge(selectedRecord.source)}
                   {getVerifyEngineBadge(selectedRecord.verifyEngine)}
                   {getVerdictBadge(selectedRecord.verdict)}
@@ -1648,7 +1648,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                   <span className="text-ink-900">{selectedRecord.source === 'BATCH_S3' ? '批量青云S3' : '手工上传'}</span>
                 </div>
                 <div>
-                  <span className="text-ink-600">打印服务提供商 PDF: </span>
+                  <span className="text-ink-600">打印服务商 PDF: </span>
                   <span className="wb-data text-ink-900 break-all">
                     {selectedRecord.oldPdfFileName
                       ? `${selectedRecord.oldPdfFileName} (${selectedRecord.oldPdfPageCount}P)`

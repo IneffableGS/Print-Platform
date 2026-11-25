@@ -1,8 +1,8 @@
 # Print-Platform Design System
 
-唯一的前端视觉规范。模式是 **Operate**：瑞智核芯•电子保单核验工作台（打印服务提供商 PDF × 打印平台 PDF）。
+唯一的前端视觉规范。模式是 **Operate**：瑞智核芯•电子保单核验工作台（打印服务商 PDF × 打印平台 PDF）。
 
-最后更新：2026-11-25。在完整保留四字体族栈与冷白纯蓝 `@theme` 色板的前提下，工作台玻璃改为高通透单层：外层面板 25%、嵌套子卡片 20%、玻璃按钮 30%。品牌色、语义色与字号均未改值。
+最后更新：2026-11-25。全站升级为「思源黑体 + Inter + 源云明体 + 汇文明朝体 + Adobe Jenson Pro + Geist Mono」六字体体系，同时完整保留冷白纯蓝 `@theme` 色板与单层高通透玻璃表面（外层面板 25%、嵌套子卡片 20%、玻璃按钮 30%）。品牌色与语义色未改值。
 
 视觉系统以 `src/index.css` 的冷白与纯蓝 `@theme` 色板为核心（品牌强调色 `#2563eb` / `--color-brand-600`）。页面底用 11% 品牌蓝网格和两处品牌色弥散光斑给玻璃提供折射，玻璃本身只降透明度，不换色相。
 
@@ -11,7 +11,7 @@
 复核人要在一屏里完成登录、上传、双版比对、定位和归档。界面保持明亮、安静、可扫读。
 
 - 冰白底（`#f1f6fe`–`#fbfdff` + 冷蓝柔光网）承担全局折射衬底，纯蓝（`#2563eb`）只承担品牌标记、主按钮、当前步骤、焦点与链接。
-- 打印服务提供商与打印平台信息统一使用默认文本色（`ink-900` / `ink-700`）与中性玻璃底色，不再用绿色/红色区分打印服务提供商与打印平台；绿、琥珀、红只表达通过、警告/印章页、以及真实存在的差异或错误。
+- 打印服务商与打印平台信息统一使用默认文本色（`ink-900` / `ink-700`）与中性玻璃底色，不再用绿色/红色区分打印服务商与打印平台；绿、琥珀、红只表达通过、警告/印章页、以及真实存在的差异或错误。
 - 玻璃表面靠三层透明度（面板 25% / 子卡片 20% / 按钮 30%）建立层级。主容器有漫反射外阴影和顶部内高光，常态没有描边。拖拽进入与输入焦点仍用品牌蓝 `#2563eb`。
 - 悬浮步骤导航为磨砂胶囊；当前项是深色文字加 6px 蓝点。
 - 不把作品集窄栏带进 PDF 双屏和表格；数据区保持紧凑可读，区块之间留出清晰呼吸间距。
@@ -91,7 +91,7 @@
 | `--color-roadmap-engine` | `#0ea5e9` | — | — | 路线图「比对引擎」分类标题明亮天蓝 |
 | `--color-roadmap-fix` | `#ef4444` | — | — | 路线图「Bug 修复」分类标题明亮柔红 |
 
-打印服务提供商与打印平台信息统一使用中性文本色（`ink-900` / `ink-700`）与中性底色，不以绿/红区分新旧版本。禁止引入紫色/紫罗兰色板、Three.js 3D 物体或 WebGL 特效。
+打印服务商与打印平台信息统一使用中性文本色（`ink-900` / `ink-700`）与中性底色，不以绿/红区分新旧版本。禁止引入紫色/紫罗兰色板、Three.js 3D 物体或 WebGL 特效。
 
 ## Glassmorphism Surface System
 
@@ -113,46 +113,63 @@
 
 ## Typography
 
-整体排版定位：**极简现代、专业理性、精致克制，兼具衬线字体的编辑式美感**。全站统一采用「汇文明朝体 + 思源宋体 SC + 思源黑体 SC + Inter」四字体系统（`JetBrains Mono` 仅保留给源码与字段 Key）。
+整体排版定位：**人文编辑气质与金融级理性克制并存**。全站统一采用「**汇文明朝体 + Adobe Jenson Pro + 源云明体 + 思源黑体 + Inter + Geist Mono**」六字体协同体系：每款字体承担单一、不可替代的语义职责，禁止无序混用或装饰性堆叠。
 
-### 字体组合与适用场景
+### 六字体角色分工与边界
 
-| 字体 | 适用场景 | 对应 Token / 类名 | 约束 |
+| 字体 | 核心定位与适用场景 | 对应 Token / 类名 | 严格约束与禁用范围 |
 |---|---|---|---|
-| **汇文明朝体 (`Huiwen-mincho`)** | 仅用于 Hero / 登录品牌展示名与品牌标语 | `--font-display` / `.wb-display`、`.wb-tagline` | `font-weight: 400; font-synthesis: none`，禁止合成假粗体；不得用于导航、按钮、表格或表单 |
-| **思源宋体 SC (`Source Han Serif SC` / `Noto Serif SC`)** | 页面一级主标题、重要章节标题与弹窗标题 | `--font-serif` / `.wb-title`、`.wb-subtitle` | 统一用于标题与层级锚点，不铺设到常规控件 |
-| **思源黑体 SC (`Source Han Sans SC` / `Noto Sans SC`)** | 正文、顶部导航、卡片文案、表格内容、表单控件及所有常规 UI | `--font-sans` / `.wb-body`、`.wb-card-title`、`.wb-meta`、全局 `body` | 位于 `Inter` 之后作为中文主力字体，兼顾清晰度与长句可读性 |
-| **Inter** | 英文标识、数字、金融指标、KPI 数值、百分比、图表刻度与核对值 | `--font-num` / `.wb-kpi-value`、`.wb-num`、`.wb-data`、`.wb-count`、`.wb-matrix-value` | 置于 `--font-sans` 首位承接西文与数字；全局启用 `tabular-nums lining-nums` 与 `"tnum" 1, "cv05" 1, "cv11" 1` |
-| **JetBrains Mono** | 仅用于代码 `<pre><code>`、字段标识 `.wb-matrix-xpath`、错误堆栈与快捷键徽章 | `--font-mono` / `.wb-code`、`.wb-matrix-xpath`、`.wb-kbd` | 不用于业务数值、页码或 KPI 统计 |
+| **汇文明朝体 (`Huiwen-mincho`)** | 品牌视觉表达与文化质感主标题：Hero 品牌展示名、登录页主品牌标题、页脚品牌名 | `--font-display` / `.wb-display` | `font-weight: 400; font-synthesis: none`，禁止合成假粗体；严禁用于导航、按钮、正文、表单或表格 |
+| **Adobe Jenson Pro**（未本机安装时由光学近亲 WebFont **`EB Garamond`** 无缝承接） | 英文衬线标题、品牌标语、双语卡片眉标与重点编辑展示（如 `01 · Stack`、`01 · Baseline PDF`、`or`、更新日志 L1 日期 `2026-11-25`） | `--font-serif-en` / `.wb-serif-en`、`.wb-tagline`、`.wb-filetree-date`；并置于 `--font-display` 与 `--font-serif` 首位承接其中的拉丁字母 | 仅用于英文标题、标语、更新日志日期及轻克制强调，不用于表格数据、KPI 数值或常规控件 |
+| **源云明体 (`GenWanMin2`)** | 全站中文标题与重点文字：页面主标题（`h2`）、子分区与弹窗标题（`h3`）、重点强调语句、更新日志 L2 分类标题 | `--font-serif` / `.wb-title`、`.wb-subtitle`、`.wb-emphasis`、`.wb-filetree-category` | 与正文黑体形成明确温润的衬线层级锚点；不铺设到常规按钮、输入框、表格单元或长段说明 |
+| **思源黑体 (`Source Han Sans SC` / `Noto Sans SC`)** | 中文界面、正文段落、顶部导航、卡片常规标题、表单控件、表格内容及次要元信息 | `--font-sans` / `.wb-body`、`.wb-card-title`、`.wb-meta`、全局 `body` | 排在 `Inter` 之后作为全站中文主力阅读字，优先保障长时间高密度审阅的可读性与低视觉疲劳 |
+| **Inter** | 英文正文、数字、核心 KPI 指标、百分比、图表刻度、保单号、日期时间及核对值 | `--font-num` / `.wb-kpi-value`、`.wb-num`、`.wb-data`、`.wb-count`、`.wb-matrix-value`；并置于 `--font-sans` 首位承接常规 UI 中的英文与数字 | 全局启用 `tabular-nums lining-nums` 及 `"tnum" 1, "cv05" 1, "cv11" 1`（清晰区分 `l / I / 1` 与单层 `a`） |
+| **Geist Mono** | 代码块、字段路径/XPath、任务与记录 ID、SHA256 哈希、S3 前缀、规则/执行版本号、系统状态徽章与实时轮询芯片 | `--font-mono` / `.wb-mono`、`.wb-code`、`.wb-eyebrow`、`.wb-badge`、`.wb-chip-live`、`.wb-matrix-xpath`、`.wb-kbd` | 排在思源黑体之前使徽章/状态条中的代码、编号与数值呈现精致等宽质感，中文仍清晰回落至思源黑体；不用于大号 KPI 指标卡片 |
 
 ### 字号、字重、行高与字间距规范
 
 | 角色 / 类名 | 桌面端 (`≥ 640px`) | 平板 / 移动端 (`≤ 820px` / `< 640px`) | 字重 | 行高 | 字间距 | 字体与用途 |
 |---|---|---|---|---|---|---|
-| `.wb-display` | `2.125rem` (34px) | `1.6875rem` (27px) `< 640px` | `400` | `1.15` | `0.025em` | 汇文明朝体；Hero 品牌展示名（与 Logo 高度齐平略微溢出） |
-| `.wb-tagline` | `0.9375rem` (15px) | `0.875rem` (14px) `< 640px` | `400` | `1.5` | `0.035em` | 汇文明朝体；Hero 品牌标语 |
-| `.wb-kpi-value` | `1.625rem` (26px) | `1.3125rem` (21px) `≤ 820px` / `1.25rem` (20px) `< 640px` | `600` | `1.1` | `-0.025em` | Inter (`--font-num`)；KPI 卡片主数值 |
-| `.wb-title` | `1.375rem` (22px) | `1.1875rem` (19px) `< 640px` | `600` | `1.34` | `0.005em` | 思源宋体 SC；页面与主要分区标题（`h2`） |
-| `.wb-subtitle` | `1.0625rem` (17px) | `1rem` (16px) `< 640px` | `600` | `1.42` | `0.008em` | 思源宋体 SC；子区块、弹窗与面板标题（`h3`） |
-| `.wb-card-title` | `0.9375rem` (15px) | `0.9375rem` (15px) | `600` | `1.45` | `-0.005em` | Inter + 思源黑体 SC；卡片与清单分组标题 |
-| `.wb-body` / `body` | `0.9375rem` (15px) | `0.875rem` (14px) `< 640px` | `400` | `1.65` | `0.005em` | Inter + 思源黑体 SC；正文与引导说明 |
-| `--text-control` | `0.875rem` (14px) | `0.875rem` (14px) | `500` | `1` / `1.5` | `normal` | 按钮、输入框、分段控件、表格正文 |
-| `.wb-meta` | `0.8125rem` (13px) | `0.75rem` (12px) `< 640px` | `400` | `1.5` | `0.01em` | 次要说明、KPI 标签、表单提示（表头 `600`，`0.02em`） |
-| `.wb-data` | `0.8125rem` (13px) | `0.8125rem` (13px) | `500` | `1.5` | `-0.005em` | Inter (`--font-num`)；保单号、日期时间、核对值 |
-| `.wb-eyebrow` | `0.6875rem` (11px) | `0.6875rem` (11px) | `600` | `1.2` | `0.08em` | Inter (`--font-num`) 大写裸标签（无背景/无边框），用于步骤与卡片编号 |
-| `.wb-badge` / `.wb-count` | `0.75rem` (12px) | `0.75rem` (12px) | `500` | `18px` | `normal` | 状态徽章、计数、图表刻度（最小可读 12px） |
+| `.wb-display` | `2.125rem` (34px) | `1.6875rem` (27px) `< 640px` | `400` | `1.15` | `0.025em` | Adobe Jenson Pro + 汇文明朝体；Hero 品牌展示名（与 Logo 高度齐平略微溢出；登录页 `25–27px`、页脚 `19px`） |
+| `.wb-tagline` | `0.9375rem` (15px) | `0.875rem` (14px) `< 640px` | `400` | `1.5` | `0.02em` | Adobe Jenson Pro + 源云明体；品牌标语与编辑副题 |
+| `.wb-serif-en` | 随上下文 (`12–16px`) | 随上下文 | `500` | 继承 | `0.015em` | Adobe Jenson Pro；英文衬线标语、双语眉标（`Baseline PDF` / `Stack`）与斜体分隔（`or`） |
+| `.wb-kpi-value` | `1.625rem` (26px) | `1.3125rem` (21px) `≤ 820px` / `1.25rem` (20px) `< 640px` | `600` | `1.1` | `-0.025em` | Inter (`--font-num`)；KPI 卡片主数值（等宽数字） |
+| `.wb-title` | `1.375rem` (22px) | `1.1875rem` (19px) `< 640px` | `600` | `1.36` | `0.015em` | Adobe Jenson Pro + 源云明体；页面与主要分区标题（`h2`，启用 `text-wrap: balance`） |
+| `.wb-subtitle` | `1.0625rem` (17px) | `1rem` (16px) `< 640px` | `600` | `1.44` | `0.012em` | Adobe Jenson Pro + 源云明体；子区块、弹窗与面板标题（`h3`） |
+| `.wb-emphasis` | 随上下文 | 随上下文 | `500` | 继承 | `0.015em` | Adobe Jenson Pro + 源云明体；行内中文重点强调词句（较标题略轻，不抢主标题层级） |
+| `.wb-card-title` | `0.9375rem` (15px) | `0.9375rem` (15px) | `600` | `1.45` | `-0.005em` | Inter + 思源黑体；卡片、控件组与清单分组标题 |
+| `.wb-body` / `body` | `0.9375rem` (15px) | `0.875rem` (14px) `< 640px` | `400` | `1.65` | `0.005em` | Inter + 思源黑体；正文段落、导航与引导说明 |
+| `--text-control` | `0.875rem` (14px) | `0.875rem` (14px) | `500` | `1` / `1.5` | `normal` | Inter + 思源黑体；按钮、输入框、分段控件、表格正文 |
+| `.wb-meta` | `0.8125rem` (13px) | `0.75rem` (12px) `< 640px` | `400` | `1.5` | `0.01em` | Inter + 思源黑体；次要说明、KPI 标签、表单提示（表头 `600`，`0.02em`） |
+| `.wb-data` | `0.8125rem` (13px) | `0.8125rem` (13px) | `500` | `1.5` | `-0.005em` | Inter (`--font-num`)；保单号、日期时间、核对值与常规业务数据 |
+| `.wb-mono` | `0.78125rem` (12.5px) | `0.78125rem` (12.5px) | `400` | `1.5` | `-0.01em` | Geist Mono；任务 ID、记录 UUID、SHA256 哈希、S3 前缀、版本号、目录路径与技术标识 |
+| `.wb-eyebrow` | `0.75rem` (12px) | `0.75rem` (12px) | `500` | `1.25` | `0.04em` | Geist Mono；步骤序号与技术眉标（`01 ·` 可与 `.wb-serif-en` 英文衬线组合） |
+| `.wb-badge` / `.wb-chip-live` | `0.75rem` (12px) | `0.75rem` (12px) | `500` | `18px` | `0.01em` | Geist Mono + 思源黑体；状态徽章、系统状态与实时轮询提示（最小可读 12px） |
+| `.wb-count` | `0.75rem` (12px) | `0.75rem` (12px) | `500` | `18px` | `normal` | Inter (`--font-num`)；轻量计数与图表刻度 |
+
+### 中英文混排与光学协调规则
+
+1. **西文优先栈序**：同一语义族内始终将拉丁字体置于中文字体之前（`Adobe Jenson Pro` → `汇文明朝体 / 源云明体`；`Inter` → `思源黑体`；`Geist Mono` → `思源黑体`），确保混排句中的英文、数字与标点自动落入对应拉丁字形，避免中文字体自带西文导致的字宽不均。
+2. **衬线字重克制**：汇文明朝体保持 `400` + `font-synthesis: none`；源云明体（常规分片）在标题级采用 `600`、行内重点 `.wb-emphasis` 采用 `500`，并略放宽字间距（`0.012em`–`0.015em`）与行高（`1.36`–`1.44`），避免笔划粘连。
+3. **双语组合层次**：步骤眉标与卡片顶标允许「Geist Mono 编号 (`01 ·`) + Adobe Jenson Pro 英文衬线词 (`Baseline PDF` / `Stack`)」组合；正文内嵌技术参数（如 ID、哈希、路径）统一包裹 `.wb-mono`，数值指标统一使用 `.wb-num` / `.wb-data`。
+4. **标题平衡换行**：主标题 `.wb-title` 启用 `text-wrap: balance`，防止宽屏或窄屏断行出现孤字。
 
 ### 字体加载与跨平台回退策略
 
-1. **Preconnect 预连接**：`index.html` 预连接 `https://fonts.googleapis.com`、`https://fonts.gstatic.com`、`https://cdn.jsdelivr.net`。
-2. **异步非阻塞加载**：Google Fonts（`display=swap`）引入 `Inter`、`Noto Sans SC`、`Noto Serif SC`、`JetBrains Mono`；汇文明朝体通过 jsDelivr `@chinese-fonts/hwmct/dist/%E6%B1%87%E6%96%87%E6%98%8E%E6%9C%9D%E4%BD%93/result.css` WOFF2 unicode-range 动态分片加载。
+1. **Preconnect 预连接**：`index.html` 预连接 `https://fonts.googleapis.com`、`https://fonts.gstatic.com`、`https://cdn.jsdelivr.net`、`https://fontsapi.zeoseven.com`。
+2. **异步非阻塞分片加载（`display=swap`）**：
+   - **Google Fonts**：加载 `Inter`（400/500/600/700）、`Noto Sans SC`（400/500/600/700）、`Geist Mono`（400/500/600）、`EB Garamond`（400/500/600 及斜体 400/500，作为 `Adobe Jenson Pro` 的文艺复兴旧体光学 WebFont 伴侣）以及 `Noto Serif SC`（400/500/600/700，作为离线/兜底中文衬线）。
+   - **汇文明朝体**：通过 jsDelivr `@chinese-fonts/hwmct/dist/%E6%B1%87%E6%96%87%E6%98%8E%E6%9C%9D%E4%BD%93/result.css` WOFF2 unicode-range 动态按需分片加载。
+   - **源云明体**：通过 ZeoSeven FontsAPI `https://fontsapi.zeoseven.com/301/main/result.css`（`GenWanMin2 TC R`，覆盖 35,348 码位，含全量常用简体汉字）WOFF2 unicode-range 动态按需分片加载。
+   - **Adobe Jenson Pro**：商业版权字体无开放公共 CDN，字体栈优先匹配本机/企业授权安装的 `"Adobe Jenson Pro"` / `"Adobe Jenson Pro Display"` / `"Adobe Jenson Pro Subhead"`；未安装设备自动无缝衔接结构高度接近的 `EB Garamond`（WebFont）。
 3. **跨平台系统字体栈**：
-   - `--font-display`：`Huiwen-mincho` -> `Source Han Serif SC` -> `Noto Serif SC` -> `Songti SC` / `STSong` (macOS) -> `SimSun` (Windows) -> `serif`
-   - `--font-serif`：`Source Han Serif SC` -> `Noto Serif SC` -> `Songti SC` / `STSong` -> `SimSun` -> `Georgia` -> `serif`
-   - `--font-sans`：`Inter` 优先（保证拉丁字母与数字先命中）-> `Source Han Sans SC` -> `Noto Sans SC` -> `PingFang SC` / `Hiragino Sans GB` (macOS) -> `Microsoft YaHei` (Windows) -> `sans-serif`
-   - `--font-num`：`Inter` -> `Source Han Sans SC` -> `Noto Sans SC` -> system sans-serif
-   - `--font-mono`：`JetBrains Mono` -> `Inter` -> `SFMono-Regular` / `Menlo` / `Consolas` -> `monospace`
-4. **抗锯齿渲染**：`html` 开启 `-webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale`；`body` 开启 `font-kerning: normal; text-rendering: optimizeLegibility`。
+   - `--font-display`：`"Adobe Jenson Pro"` -> `"EB Garamond"` -> `"Huiwen-mincho"` -> `"GenWanMin2 TC R"` -> `"Source Han Serif SC"` / `"Noto Serif SC"` -> `Songti SC` / `STSong` -> `SimSun` -> `serif`
+   - `--font-serif`：`"Adobe Jenson Pro"` -> `"EB Garamond"` -> `"GenWanMin2 TC R"` / `"GenWanMin2 TW"` -> `"Source Han Serif SC"` / `"Noto Serif SC"` -> `Songti SC` / `STSong` -> `SimSun` -> `Georgia` -> `serif`
+   - `--font-serif-en`：`"Adobe Jenson Pro"` -> `"EB Garamond"` -> `"Iowan Old Style"` -> `Georgia` -> `"GenWanMin2 TC R"` -> `serif`
+   - `--font-sans`：`"Inter"` -> `"Source Han Sans SC"` / `"Noto Sans SC"` -> `PingFang SC` / `Hiragino Sans GB` -> `Microsoft YaHei` -> `sans-serif`
+   - `--font-num`：`"Inter"` -> `"Source Han Sans SC"` / `"Noto Sans SC"` -> system sans-serif
+   - `--font-mono`：`"Geist Mono"` -> `"Inter"` -> `"Source Han Sans SC"` / `"Noto Sans SC"` -> `SFMono-Regular` / `Menlo` / `Consolas` -> `monospace`
+4. **抗锯齿渲染**：`html` 开启 `-webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale`；`body` 开启 `font-kerning: normal; text-rendering: optimizeLegibility; font-feature-settings: "cv05" 1, "cv11" 1`。
 
 ## Spacing System & Layout
 
@@ -172,7 +189,7 @@
 - 顶部导航：`DirectoryFloatingPillNav` 在固定顶栏内水平居中（`z-40`），右上角只放账号入口，不显示菜单计数，也不再显示 CST 时钟。`sm` 以上导航最大宽度为 `calc(100% - 22rem)`，给右侧账号胶囊留出空位。
 - 顶部边缘氛围：`DirectoryEdgeScrims`（`z-30`），不遮挡 `z-40` 导航与 `z-50` 弹窗。
 - 不使用页面底部悬浮 `DirectoryStickyCta`；「保存为验证记录」入口置于核心字段矩阵标题右侧，批量导出置于「验收台账」工具区。
-- 业务视图覆盖：对比验证 / 合同文件 / 批量任务 / 验收台账 / 系统设置 / 更新日志（共 6 项主导航，「批量任务」位于「验收台账」之前以契合“执行跑批 → 质量验收与裁定”工作流；`/analytics` 保留为「验收台账」并自动展开深度分析区的兼容别名）。「实施指南」保留 `/guides` 与 `MethodologyGuide` 代码，但不在主导航与页脚入口展示。双屏 PDF 在内容柱内横向滚动，画布尺寸契约不变。
+- 业务视图覆盖：对比验证 / 合同文件 / 批量任务 / 验收台账 / 系统设置 / 实施指南 / 更新日志（共 7 项主导航，「批量任务」位于「验收台账」之前以契合“执行跑批 → 质量验收与裁定”工作流；`/analytics` 保留为「验收台账」并自动展开深度分析区的兼容别名），双屏 PDF 在内容柱内横向滚动，画布尺寸契约不变。
 
 ## Component Design
 
@@ -180,7 +197,7 @@
 - 品牌锁区 `.wb-brand-lockup`：瑞众保险 Logo（桌面端高 `86px`、移动端 `74px`，配合负外边距补偿素材透明留白使可视主体高约 `31px`、左对齐并贴近竖线）+ 桌面端 `32px` 竖线分隔 + `.wb-line-mask` 遮罩滑升入场的汇文明朝体 `.wb-display`「瑞智核芯•电子保单核验」。Logo 与标题间距收紧为 `gap: 6px 10px`。页头不再放品牌标语、就绪状态芯片和核心运行统计带。
 - 账号入口：`OperatorIdentityBar` 固定在页面右上角，与居中导航同一水平线（`top-6`，账号胶囊高 `40px`）。未登录时只显示一枚 `.wb-btn-primary`「登录」，打开 `LoginPage`。登录后该按钮消失，改为 `.wb-account-chip`（品牌色圆形用户标 + 姓名，姓名过长截断）。点击芯片从右侧向下展开账号菜单，可改复核人姓名/工号，并提供「退出登录」。退出会清除本地会话并回到登录页。复核人姓名/工号写入 `localStorage`，请求头携带 `X-Operator-Name`；仅当后端开启 `ADMIN_ACCESS_TOKEN` 或用户主动配置时，菜单才呈现访问口令。`< 640px` 时导航单独一行，账号落到导航下方右侧，主内容上边距增至 `128px`。
 - 3 步编号流程条 `WorkbenchStepsStrip`（`.wb-steps-strip`）：进入视口时顶部 `1.5px` 蓝色渐变高光线从 `0` 延展至 `62%`（1.4s），用于「对比验证」空态引导及「实施指南」上线路线图。
-- 数据源上传是单层 `.glass-panel`。标题旁不再放「已就绪 n / 2」胶囊。其内「打印服务提供商 PDF」与「打印平台 PDF」两列是 `.glass-subcard`，眉题只留文字，不放文件图标；上传控件是 `.glass-button`。选择文件后，每列在按钮上方显示 `.wb-upload-track` 进度条：轨道为白 20%、`blur(12px)`、无描边、无阴影，填充为 `--color-brand-600`，右侧用 `.wb-num` 显示实时百分比。进度来自文件读取字节和 PDF 页解析，覆盖上传中、上传完成和失败重试。比对进行中不展示「后端正在解析两份 PDF」提示。支持「单边预核对」与「双版本比对」两种状态，不涉及 XML 上传与三方对比。拖拽进入时子卡片与按钮边框变为 `--color-brand-600`。
+- 数据源上传是单层 `.glass-panel`。标题旁不再放「已就绪 n / 2」胶囊。其内「打印服务商 PDF」与「打印平台 PDF」两列是 `.glass-subcard`，眉题只留文字，不放文件图标；上传控件是 `.glass-button`。选择文件后，每列在按钮上方显示 `.wb-upload-track` 进度条：轨道为白 20%、`blur(12px)`、无描边、无阴影，填充为 `--color-brand-600`，右侧用 `.wb-num` 显示实时百分比。进度来自文件读取字节和 PDF 页解析，覆盖上传中、上传完成和失败重试。比对进行中不展示「后端正在解析两份 PDF」提示。支持「单边预核对」与「双版本比对」两种状态，不涉及 XML 上传与三方对比。拖拽进入时子卡片与按钮边框变为 `--color-brand-600`。
 - 多栏工作室页脚 `DirectoryFooter`：左侧展示工作台简介，右侧提供工作台模块、批处理与配置快速跳转及核验体系摘要。页脚不再展示「电子保单双版比对」水印及底部模板说明条，页面也不再展示 CST 时钟。
 
 ### 登录页 `LoginPage.tsx`（`.wb-login-stage` + `.wb-login-topbar` + `.wb-login-card`）
@@ -188,9 +205,9 @@
 - 全屏背景层 `.wb-login-stage`：使用瑞众主题壁纸 `/assets/RUI_wallpaper.jpg`（`background-size: cover; background-position: center bottom`）铺满视口，叠加亮色冰蓝柔光渐变面纱（`::before`），在完整呈现底部群山云海画面的同时确保顶栏与居中卡片具备高可读对比度。
 - 登录页顶栏 `.wb-login-topbar` 不再铺玻璃底和底边。左侧保留 `← Back`，右侧保留 `Contact support`，不放 Logo 和产品名。
 - 居中核心玻璃拟态登录卡片 `.wb-studio-frame.wb-login-card`（最大宽度 `420px`，响应式自适应）：
-  - 头部：左对齐思源宋体 `.wb-title`「瑞智核芯•电子保单核验」，无副标题。
+  - 头部：左对齐汇文明朝体 `.wb-display`（`25px` / `27px`）「瑞智核芯•电子保单核验」，无副标题。
   - 统一认证：一枚通栏 `.wb-btn-raised`「统一认证平台登录」。已配置 `VITE_SSO_AUTH_URL` 时跳转该地址，未配置时提示改用工号密码。
-  - 分割线：居中的 `or` 文本 + 两侧半透明细线（`bg-border-strong/80`）。
+  - 分割线：居中的斜体 Adobe Jenson Pro（`.wb-serif-en italic`）`or` 文本 + 两侧半透明细线（`bg-border-strong/80`）。
   - 表单区：`工号` 标签与玻璃态输入框（`.wb-input wb-num`）、`密码` 标签与支持显隐切换的玻璃态密码输入框（`.wb-input`），聚焦时边框高亮为主题蓝（`--wb-focus`）。
   - 主操作按钮：全站统一的主题蓝渐变 `.wb-btn-primary`「登录」按钮。不含任何注册入口或文案。
 
@@ -199,7 +216,7 @@
 - 原件画面预览的标题、收起按钮和双屏画布在同一块 `.wb-glass-card` 里，标题行不另铺实心底，也不加分隔线。要素分组不再提供「完整识别文本与段落」，概览里也不再展示实际识别引擎说明。
 - 逐页章节索引宽屏 `lg:grid-cols-8`；图片页自动 OCR 识别；印章页使用非蓝色琥珀语义色（`warning` / `warning-soft`）；含引擎逐页差异明细与画布坐标框选/热力图切换。
 - 引擎逐页差异与 `.wb-matrix` 非一致字段均集成共享控件 `QuickExemptControl`（「加入豁免白名单」）：支持就地提交字段级/归一化坐标区域容差规则至 `/api/v1/ignore-rules`，命中白名单的差异移除红框与高风险告警并折叠收入「本页已豁免差异（不计入阻断结论）」审计抽屉。
-- `.wb-matrix` 仅包含 **4 列**：核对字段、打印服务提供商 PDF 抽取值、打印平台 PDF 抽取值、比对结论；`wb-matrix-col-old` 与 `wb-matrix-col-new` 统一采用中性表头，不以绿/红区分通道；新旧均未检出时标为「均未检出」（`warning`），不判为一致。
+- `.wb-matrix` 仅包含 **4 列**：核对字段、打印服务商 PDF 抽取值、打印平台 PDF 抽取值、比对结论；`wb-matrix-col-old` 与 `wb-matrix-col-new` 统一采用中性表头，不以绿/红区分通道；新旧均未检出时标为「均未检出」（`warning`），不判为一致。
 
 ### 验收台账、批量任务、审计与设置（`VerificationRecordsPanel.tsx`、`AcceptanceAnalyticsSection.tsx`、`StudioAnalytics.tsx`、`AuditLogsModal.tsx`）
 - **批量任务（`BatchJobsPanel` — 跑批执行调度与异常定位中心）**：顶部展示 4 张带 `StudioSparkline` 的玻璃 KPI 统计卡 + `1.75fr / 1fr` 批次合同处理趋势图与状态分布条（轮询时附 `LiveStatusChip`） + 内嵌 `.wb-glass-well` 定时调度设置栏；列表与详情头对 `INTERRUPTED` / `FAILED` / `COMPLETED_WITH_ERRORS` 任务呈现「断点续跑 / 重试失败项」操作；明细区提供「仅看异常/差异」快捷筛选芯片，明细行标注 `S3旧件` 与「待补齐配对 / 已重配」徽章；已归档合同提供一键「验收台账详情」直达验收台账完整裁定弹窗，页内「单份合同问题速览与执行诊断」不再重复渲染 4 列核心字段矩阵，仅保留轻量问题速览、双端文件哈希、执行异常原因、原始引擎报告链接与单合同执行事件；本批次异常与问题汇总同样支持一键跳转「验收台账」或定位合同诊断，并识别 `exempted` 白名单豁免状态。
@@ -209,8 +226,8 @@
   3. **核心保单明细台账与权威裁定弹窗（常驻）**：完整保留归档表单抽屉、关键字检索、「正常台账 / 回收站 (`trashedCount`)」切换与恢复、来源/风险等级/结论过滤及可逐项清除的生效筛选条、复选框批量导出「图文 ZIP / HTML 报告」、`第 N 轮` 徽章与多轮合同行内 `历史(N)` 折叠时间线、终验引擎徽章（`AI 终验` / `规则降级终验` / `本地 OCR 预览` 及琥珀警告横幅）、权威合同详情弹窗（`z-50` `.wb-glass-modal`：4 列核心字段矩阵、多轮演化对比、缺陷现场局部对比截图与 `z-[60]` 放大灯箱、快捷白名单豁免与已豁免审计抽屉、结论/复核人/备注编辑及图文导出）及顶部「操作审计」入口。
 - **操作审计弹窗（`AuditLogsModal`）**：独立 `z-50` 玻璃弹窗，查询 `/api/v1/audit-logs`，提供全部/新增台账/编辑台账/软删除/恢复台账/批量导出/触发批量/取消批量/修改设置/清理文件等 `.wb-chip` 筛选与关键字过滤，展示操作人、行为、目标 ID 与摘要上下文。
 - **系统设置（`WorkbenchSettingsPanel`）**：统一使用 `.wb-glass-well` 包裹「默认关注字段（AI 重点核对字段）」「批量任务（定时开关 + 每天时刻 + 新合同前缀 + 旧合同本地/青云 S3 双模切换与前缀）」「容差与忽略白名单（`ignore_rules` 新增/启停/删除管理区）」「告警与推送（自动告警开关 + STARTTLS + SMTP 参数 + 值班收件人 + 测试邮件）」四大分区及顶部「查看操作审计日志」入口；不提供本地保单原件 TTL 清理配置界面。异步读取/保存全链路具备 `try / catch / finally` 兜底。
-- **实施指南（`MethodologyGuide`，菜单隐藏）**：组件与 `/guides` 路由保留，不在主导航/页脚展示。顶部采用 4 列 `.wb-feature-card` 高通透玻璃卡，悬停只把底色提到 30%，第 3 节嵌入 `WorkbenchStepsStrip` 展示上线割接三阶段路线图。
-- **更新日志（`RoadmapPanel` + `RoadmapFileTree`）**：主导航第 7 项（`/roadmap`），纯只读轻量化展示页（无任何点击、展开、折叠、筛选或编辑交互）。页面直接置于冰白折射背景画布上，移除外层 `.dir-sheet` 及所有玻璃态（`backdrop-filter` / 阴影 / 子图层），仅展示已完成并实际交付的系统变更，不展示规划中、待开发、进行中事项，也不展示任何代码片段、文件名或文件路径。目录树采用真实多层级嵌套结构（`.wb-filetree-level` / `.wb-filetree-node`）：L1 日期 `0px` → L2 开发类别 `32px` → L3 具体开发事项 `64px` → L4 细分内容 `96px` → L5 更细分内容 `128px`（每级固定递增 `32px`，作用于完整节点及子树）；采用 `1px` 细黑线（`color-mix(in srgb, var(--color-ink-900) 54%, transparent)`）绘制连续纵向主线与独立短横线分支（`::after`），行距宽松易扫读，不使用任何文件夹或文件图标。文字色阶严格复用本规范 `@theme` 色板：全部 L1 日期统一采用黑色 `--color-ink-900`，基线右侧并排呈现 `14px`（移动端 `13px`）`--font-num` 无边框相对时间小字（如 `today`、`yesterday`、`2 days ago`、`last week`、`2 weeks ago`、`last month` 等；当日 `today` 使用 `--color-brand-400`，过往日期使用 `--color-ink-400`）；L2 开发类别统一采用与主题蓝协调的明亮简约色阶（功能迭代 `--color-brand-400` `#3b82f6`、界面与交互 `--color-roadmap-ui` `#0d9488`、比对引擎 `--color-roadmap-engine` `#0ea5e9`、架构调整 `--color-orange-bright` `#f97316`、Bug 修复 `--color-roadmap-fix` `#ef4444`）；L3 事项标题 `--color-ink-900`、摘要 `--color-ink-700`、L4 细分 `--color-ink-600`、L5 更细分 `--color-ink-400`，逐级降阶清晰可读。
+- **实施指南（`MethodologyGuide`）**：顶部采用 4 列 `.wb-feature-card` 高通透玻璃卡，悬停只把底色提到 30%，第 3 节嵌入 `WorkbenchStepsStrip` 展示上线割接三阶段路线图。
+- **更新日志（`RoadmapPanel` + `RoadmapFileTree`）**：主导航第 7 项（`/roadmap`），纯只读轻量化展示页（无任何点击、展开、折叠、筛选或编辑交互）。页面直接置于冰白折射背景画布上，移除外层 `.dir-sheet` 及所有玻璃态（`backdrop-filter` / 阴影 / 子图层），仅展示已完成并实际交付的系统变更，不展示规划中、待开发、进行中事项，也不展示任何代码片段、文件名或文件路径。目录树采用真实多层级嵌套结构（`.wb-filetree-level` / `.wb-filetree-node`）：L1 日期 `0px` → L2 开发类别 `32px` → L3 具体开发事项 `64px` → L4 细分内容 `96px` → L5 更细分内容 `128px`（每级固定递增 `32px`，作用于完整节点及子树）；采用 `1px` 细黑线（`color-mix(in srgb, var(--color-ink-900) 54%, transparent)`）绘制连续纵向主线与独立短横线分支（`::after`），行距宽松易扫读，不使用任何文件夹或文件图标。文字色阶与字体严格复用本规范 `@theme`：全部 L1 日期统一采用黑色 `--color-ink-900` 与 Adobe Jenson Pro（`--font-serif-en`），基线右侧并排呈现 `15px`（移动端 `14px`）正体 Inter（`--font-sans`）无边框相对时间小字（如 `today`、`yesterday`、`2 days ago`、`last week`、`2 weeks ago`、`last month` 等；当日 `today` 使用 `--color-brand-400`，过往日期使用 `--color-ink-400`）；L2 开发类别使用源云明体（`--font-serif`）并采用与主题蓝协调的明亮简约色阶（功能迭代 `--color-brand-400` `#3b82f6`、界面与交互 `--color-roadmap-ui` `#0d9488`、比对引擎 `--color-roadmap-engine` `#0ea5e9`、架构调整 `--color-orange-bright` `#f97316`、Bug 修复 `--color-roadmap-fix` `#ef4444`）；L3 事项标题 `--color-ink-900`、摘要 `--color-ink-700`、L4 细分 `--color-ink-600`、L5 更细分 `--color-ink-400`，逐级降阶清晰可读。
 
 ### 通用控件与数据可视化
 - 按钮 `.wb-btn-*`：高 36px，圆角 8px，`14px` / `500`。主按钮仍是品牌蓝渐变 `#3b82f6 → #2563eb`，悬停轻抬 `-1px`。次级 `.wb-btn-secondary` 与 `.wb-btn-raised` 使用 `.glass-button` 的 30% / 50% / 60% 白玻璃，不改字号。
@@ -234,13 +251,13 @@
 | 规范 | 代码 |
 |---|---|
 | Token | `src/index.css` `@theme` 与 `:root`（`--font-*`、`--text-*`、`--space-*`、`--layout-max-w`、`--glass-*`、`--ease-nectar`、`--ease-entrance`） |
-| 字体 | `index.html`（Google Fonts `Inter` / `Noto Sans SC` / `Noto Serif SC` / `JetBrains Mono` + jsDelivr `汇文明朝体`） |
+| 字体 | `index.html`（Google Fonts `Inter` / `Noto Sans SC` / `Geist Mono` / `EB Garamond` / `Noto Serif SC` + jsDelivr `汇文明朝体` + ZeoSeven FontsAPI `源云明体`；本机优先匹配 `Adobe Jenson Pro`） |
 | 壳层与原语 | `src/App.tsx` + `src/components/DirectoryPrimitives.tsx` + `src/components/OperatorIdentityBar.tsx`（已移除未使用的 `DirectoryMark` / `DirectoryFilterRail` / `DirectorySubmitPopover` / `DirectorySearchField` / `DirectoryViewToggle` / `DirectoryHoverPreview` / `DirectoryStickyCta` / `DirectoryActionLink`） |
 | 图表组件 | `src/components/StudioAnalytics.tsx`（`StudioSparkline` / `StudioDualTrendChart` / `StudioDistributionBars`） |
 | 治理与门禁 | `src/components/AuditLogsModal.tsx`（审计弹窗）+ `src/components/QuickExemptControl.tsx`（白名单快捷豁免）+ `src/components/LoginPage.tsx`（默认入口 `/login`，未登录不可进入业务路由）+ `src/workbenchRoutes.ts` |
 | 结构类 | `.dir-tray` `.dir-sheet` `.wb-studio-frame` `.wb-sheet-pad` `.dir-divider` `.wb-row` `.wb-steps-strip` `.wb-account-chip` |
 | 玻璃与动效类 | `.glass-panel` `.glass-subcard` `.glass-button` `.wb-glass-card` `.wb-feature-card` `.wb-glass-panel` `.wb-glass-nav` `.wb-glass-kpi` `.wb-glass-well` `.wb-glass-backdrop` `.wb-glass-modal` `.wb-chip-live` `.wb-arrow-link` `.wb-reveal` `.wb-svg-draw` `.wb-bar-fill` `.wb-enter-*` |
-| 字体类 | `.wb-display` `.wb-tagline` `.wb-title` `.wb-subtitle` `.wb-card-title` `.wb-body` `.wb-meta` `.wb-eyebrow` `.wb-kpi-value` `.wb-num` `.wb-data` `.wb-count` `.wb-brand-lockup` `.wb-brand-logo` |
+| 字体类 | `.wb-display` `.wb-tagline` `.wb-serif-en` `.wb-title` `.wb-subtitle` `.wb-emphasis` `.wb-card-title` `.wb-body` `.wb-meta` `.wb-eyebrow` `.wb-kpi-value` `.wb-num` `.wb-data` `.wb-mono` `.wb-count` `.wb-brand-lockup` `.wb-brand-logo` |
 | 控件类 | `.wb-card` `.wb-btn-*` `.wb-chip` `.wb-seg` `.wb-input` `.wb-input-error` `.wb-badge*` `.wb-code` `.wb-table` `.wb-matrix` `.wb-drop` `.wb-filetree*` |
 | 面板 | `src/components/*.tsx`（含 `RoadmapFileTree.tsx`） |
 
@@ -253,9 +270,19 @@
 
 ## Change Log
 
+### 2026-11-25 (Six-Font Typography System & Editorial Pairing)
+
+- 全站字体体系升级为六字体协同规范，明确单一职责边界并同步更新 `index.html`、`src/index.css`、全站业务组件与 `DESIGN.md`：
+  - **汇文明朝体（`--font-display` / `.wb-display`）**：统一用于 Hero 品牌标题、登录页卡片品牌主标与页脚品牌名，`400` 字重禁止假粗体。
+  - **Adobe Jenson Pro（`--font-serif-en` / `.wb-serif-en`、`EB Garamond` WebFont 光学伴侣）**：承接英文衬线标题、标语、上传卡片/指南双语眉标、登录分隔 `or`、更新日志 L1 日期及衬线标题中的拉丁字母。
+  - **源云明体（`--font-serif` / `.wb-title`、`.wb-subtitle`、`.wb-emphasis`、`GenWanMin2` WOFF2 动态分片）**：全面接管页面主标题、子标题、重点强调文字与更新日志 L2 分类标题，配 `text-wrap: balance` 与舒展行高字距。
+  - **思源黑体（`--font-sans`）**：承接全站中文正文、导航、表格与常规 UI，位于 `Inter` 之后保障中英文自然混排。
+  - **Inter（`--font-num`）**：承接英文正文、KPI 指标、计数、百分比、保单号与核对值，全局启用 `tabular-nums lining-nums` 与 `cv05 / cv11`。
+  - **Geist Mono（`--font-mono` / `.wb-mono`）**：全面替换 `JetBrains Mono`，统一用于代码、字段 XPath、任务/台账/审计 ID、SHA256 哈希、S3 前缀、版本号、技术眉标及系统状态徽章/实时轮询芯片。
+
 ### 2026-11-25 (Batch Jobs vs Acceptance Ledger Responsibility Split & Nav Reorder)
 
-- 顶部主导航与页脚将「批量任务」调整至「验收台账」之前（`对比验证 / 合同文件 / 批量任务 / 验收台账 / 系统设置 / 更新日志`），契合先执行跑批、再复核验收的业务流程。「实施指南」入口已从菜单隐藏，代码保留。
+- 顶部主导航与页脚将「批量任务」调整至「验收台账」之前（`对比验证 / 合同文件 / 批量任务 / 验收台账 / 系统设置 / 实施指南 / 更新日志`），契合先执行跑批、再复核验收的业务流程。
 - 彻底消除「批量任务」与「验收台账」的双向功能重叠：
   - `BatchJobsPanel.tsx` 移除页内重复渲染的 4 列核心字段对照矩阵，改为轻量「单份合同问题速览与执行诊断」+ 一键「验收台账详情」直达裁定弹窗；合同明细新增「仅看异常/差异」快捷筛选芯片，本批次问题汇总新增直达「验收台账」入口，并将旧标签「偏差台账」统一为「验收台账」。
   - `AcceptanceAnalyticsSection.tsx` 移除深度分析区重复的「批量任务与新旧配对汇总（batch_jobs）」指标卡，保留轻量「前往批量任务 →」跳转条及待配对/待续跑提示。
@@ -278,7 +305,7 @@
 
 ### 2026-11-25 (Terminology, brand, settings)
 
-- 「旧平台」统一为「打印服务提供商」，「新平台」统一为「打印平台」。产品名改为「瑞智核芯•电子保单核验」，Logo 与标题间距收紧。
+- 「旧平台」统一为「打印服务商」，「新平台」统一为「打印平台」。产品名改为「瑞智核芯•电子保单核验」，Logo 与标题间距收紧。
 - 设置页移除「本地保单原件保留与 TTL 清理」分区及相关前端状态。
 
 ### 2026-11-25 (Upload and preview chrome)
@@ -290,7 +317,7 @@
 
 - 未登录默认进入 `/login`，业务路由在登录后使用资源路径。接口 `401` 清除会话并回到登录页。
 - 背景网格改为 `80px`，并用多层径向蒙版做出同一色调的虚实变化。
-- 打印服务提供商与打印平台 PDF 上传位增加无描边、无阴影的玻璃进度条，绑定文件读取和页面解析进度。
+- 打印服务商与打印平台 PDF 上传位增加无描边、无阴影的玻璃进度条，绑定文件读取和页面解析进度。
 
 ### 2026-11-25 (Footer wordmark and glass shadow)
 

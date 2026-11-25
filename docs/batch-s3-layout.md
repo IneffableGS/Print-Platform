@@ -20,7 +20,7 @@ s3://{bucket}/
       new-platform.pdf
       error.json
 
-{仓库}/old-contracts/                              # 打印服务提供商 PDF（必有，可改 OLD_CONTRACT_DIR）
+{仓库}/old-contracts/                              # 打印服务商 PDF（必有，可改 OLD_CONTRACT_DIR）
   {policyNo}.pdf                                   # 直接放在这一层，不要放进子目录
   done/{yyyy}/{mm}/{dd}/{policyNo}/
     old-platform.pdf

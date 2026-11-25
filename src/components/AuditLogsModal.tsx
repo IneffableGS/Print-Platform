@@ -246,7 +246,7 @@ export const AuditLogsModal: React.FC<{
                         <span className="wb-badge wb-badge-brand">{item.operator}</span>
                       </td>
                       <td>{actionBadge(item.action)}</td>
-                      <td className="wb-data font-medium text-ink-900 break-all max-w-[200px]">
+                      <td className="wb-mono font-medium text-ink-900 break-all max-w-[200px]">
                         {item.targetId}
                       </td>
                       <td className="wb-meta text-ink-700 break-all">

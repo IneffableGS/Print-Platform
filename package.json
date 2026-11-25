@@ -2,7 +2,7 @@
   "name": "policy-print-diff-workbench",
   "private": true,
   "version": "1.0.0",
-  "description": "保险电子保单新旧打印平台三方比对（XML × 旧平台 PDF × 新平台 PDF）、缺陷定位与验证归档工作台",
+  "description": "保险电子保单打印服务商与打印平台比对（XML × 打印服务商 PDF × 打印平台 PDF）、缺陷定位与验证归档工作台",
   "type": "module",
   "engines": {
     "node": ">=22.18.0"

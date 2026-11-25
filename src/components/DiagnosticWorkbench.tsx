@@ -40,7 +40,7 @@ export const DiagnosticWorkbench: React.FC<DiagnosticWorkbenchProps> = ({
           三方对比全部一致（0 差异）
         </h2>
         <p className="text-xs text-success max-w-lg mx-auto">
-          当前上传的承保 XML、打印服务提供商基准 PDF 与打印平台候选 PDF 在全部核心核对字段上均保持完全一致，未检出模板映射或内容截断缺陷，已满足上线验收标准。
+          当前上传的承保 XML、打印服务商基准 PDF 与打印平台候选 PDF 在全部核心核对字段上均保持完全一致，未检出模板映射或内容截断缺陷，已满足上线验收标准。
         </p>
       </div>
     );
@@ -227,7 +227,7 @@ ${d.vtsPatch}
               </div>
               <div className="bg-success-soft p-3 rounded border border-success-line">
                 <span className="text-[10px] font-mono text-success block">
-                  打印服务提供商基准值 (生产正常)
+                  打印服务商基准值 (生产正常)
                 </span>
                 <span className="font-bold text-success text-sm block mt-1 break-all">
                   {activeDiff.oldPlatformValue || '(无)'}
