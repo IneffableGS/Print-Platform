@@ -428,9 +428,9 @@ export const DirectoryFooter: React.FC<{
     <footer className="mt-16 sm:mt-20 border-t border-border-strong/75 pt-8 pb-4 space-y-6">
       <div className="grid grid-cols-2 lg:grid-cols-[1.6fr_1fr_1fr_1fr] gap-8 pb-6 border-b border-border-subtle/80">
         <div className="col-span-2 lg:col-span-1 space-y-3">
-          <div className="wb-subtitle text-ink-900">保险电子保单比对</div>
+          <div className="wb-subtitle text-ink-900">瑞智核芯•电子保单核验</div>
           <p className="wb-meta text-ink-600 max-w-[300px] leading-relaxed">
-            瑞众保险电子保单新旧打印平台双版本差异核验、坐标溯源与批量自动化回归工作台。
+            瑞众保险电子保单打印服务提供商与打印平台双版本差异核验、坐标溯源与批量自动化回归工作台。
           </p>
         </div>
 
@@ -521,7 +521,7 @@ export const DirectoryFooter: React.FC<{
 
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 wb-body text-[13px] font-medium">
         <p className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 text-ink-600">
-          <span>旧平台 PDF × 新平台 PDF 双版本核对</span>
+          <span>打印服务提供商 PDF × 打印平台 PDF 双版本核对</span>
           <span aria-hidden="true" className="text-ink-400">
             ·
           </span>
@@ -572,15 +572,15 @@ export function buildCollageCards(params: {
       accent: 'brand',
       lines: [
         contNo || '待从 PDF 解析保单号',
-        oldPdf && newPdf ? '新旧双版本已配对' : '请上传新旧平台 PDF',
+        oldPdf && newPdf ? '新旧双版本已配对' : '请上传打印服务提供商与打印平台 PDF',
         '点击进入上传管理',
       ],
       onClick: onGoUploads,
     },
     {
       id: 'old-pdf',
-      title: '旧打印平台基准 PDF',
-      subtitle: '旧平台 PDF',
+      title: '打印服务提供商基准 PDF',
+      subtitle: '打印服务提供商 PDF',
       tag: oldPdf ? `${oldPdf.pageCount}P` : '待上传',
       accent: oldPdf ? 'brand' : 'neutral',
       lines: oldPdf
@@ -603,8 +603,8 @@ export function buildCollageCards(params: {
     },
     {
       id: 'new-pdf',
-      title: '新打印平台待验收 PDF',
-      subtitle: '新平台 PDF',
+      title: '打印平台待验收 PDF',
+      subtitle: '打印平台 PDF',
       tag: newPdf ? `${newPdf.pageCount}P` : '待上传',
       accent: newPdf ? 'brand' : 'neutral',
       lines: newPdf

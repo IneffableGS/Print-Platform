@@ -8,7 +8,7 @@
 
 ```text
 s3://{bucket}/
-  ppf/new/{yyyy}/{MM}/{dd}/{HH}/{policyNo}.pdf     # 新平台 PDF（必有）
+  ppf/new/{yyyy}/{MM}/{dd}/{HH}/{policyNo}.pdf     # 打印平台 PDF（必有）
 
   print-verify/                                    # 本系统归档前缀（S3_PREFIX），只归档新合同
     work/{jobId}/{policyNo}/
@@ -20,7 +20,7 @@ s3://{bucket}/
       new-platform.pdf
       error.json
 
-{仓库}/old-contracts/                              # 旧平台 PDF（必有，可改 OLD_CONTRACT_DIR）
+{仓库}/old-contracts/                              # 打印服务提供商 PDF（必有，可改 OLD_CONTRACT_DIR）
   {policyNo}.pdf                                   # 直接放在这一层，不要放进子目录
   done/{yyyy}/{mm}/{dd}/{policyNo}/
     old-platform.pdf

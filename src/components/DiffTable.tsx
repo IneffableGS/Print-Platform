@@ -63,8 +63,8 @@ export const DiffTable: React.FC<DiffTableProps> = ({
       '缺陷分类',
       'XML源路径(XPath)',
       '承保XML真实值',
-      '旧平台基准值',
-      '新平台错误值',
+      '打印服务提供商基准值',
+      '打印平台错误值',
       '根本原因',
       '修复建议',
     ];
@@ -176,10 +176,10 @@ export const DiffTable: React.FC<DiffTableProps> = ({
                 <th className="py-2.5 px-2 w-14 text-center">页码</th>
                 <th className="py-2.5 px-3">XML源字段 (XPath)</th>
                 <th className="py-2.5 px-3 text-success">
-                  旧平台基准值 (正确)
+                  打印服务提供商基准值 (正确)
                 </th>
                 <th className="py-2.5 px-3 text-danger">
-                  新平台生成值 (异常)
+                  打印平台生成值 (异常)
                 </th>
                 <th className="py-2.5 px-3">根本原因及缺陷类型</th>
                 <th className="py-2.5 px-3 w-28 text-center">操作</th>

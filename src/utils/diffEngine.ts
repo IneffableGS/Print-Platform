@@ -204,8 +204,8 @@ export function generateContractDiffs(data: ParsedXmlDataset): ContractFieldDiff
       severity: 'blocker',
       category: 'XPATH_MAPPING_ERROR',
       bbox: { x: 62, y: 13, w: 32, h: 4 },
-      rootCause: '新打印平台模板绑定XPath错误：新平台开发人员在设计模板时，未直接绑定/DATASET/LCCont/ContNo，而是通过正则从/DATASET/LCCont/Content1（回执联文案中的假名示例占位符）提取，或在脚本中截取末位三位为000。',
-      fixRecommendation: '检查新打印平台模板 SinglePersonMelon.vts 的合同号数据源绑定，将字段路径严格重置为: /DATASET/LCCont/ContNo。',
+      rootCause: '打印平台模板绑定XPath错误：打印平台开发人员在设计模板时，未直接绑定/DATASET/LCCont/ContNo，而是通过正则从/DATASET/LCCont/Content1（回执联文案中的假名示例占位符）提取，或在脚本中截取末位三位为000。',
+      fixRecommendation: '检查打印平台模板 SinglePersonMelon.vts 的合同号数据源绑定，将字段路径严格重置为: /DATASET/LCCont/ContNo。',
       impactAnalysis: '致命业务阻断(Blocker)：客户收到的电子保单合同号与保险核心承保库、银行扣款保单号不一致，导致保单无法在线验真、客户理赔失效、保监合规稽核直接处罚。',
       vtsPatch: `// SinglePersonMelon.vts 修复代码
 [Field: PolicyNumber]
@@ -234,7 +234,7 @@ fieldMapping.put("POLICY_NO", (Document doc) -> {
       severity: 'major',
       category: 'FORMAT_TRUNCATION',
       bbox: { x: 55, y: 72, w: 38, h: 4 },
-      rootCause: '新平台仅映射了数字节点 /DATASET/LCCont/Prem，未映射中文大写金额节点 /DATASET/LCCont/ShiftPremAndPrem，且新平台未内置金额大写格式化函数。',
+      rootCause: '打印平台仅映射了数字节点 /DATASET/LCCont/Prem，未映射中文大写金额节点 /DATASET/LCCont/ShiftPremAndPrem，且打印平台未内置金额大写格式化函数。',
       fixRecommendation: '修改保单模板保费合计栏位映射，优先取 /DATASET/LCCont/ShiftPremAndPrem；若为空再取 ShiftPrem 与 Prem 拼接。',
       impactAnalysis: '严重缺陷(Major)：中国保监会《人身保险保单凭证规范》强制要求保费总额必须同时以中文大写和阿拉伯数字明确标注，缺失中文大写违反合同法与监管要求。',
       vtsPatch: `[Field: TotalPremiumDisplay]
@@ -266,7 +266,7 @@ reportParams.put("TOTAL_PREMIUM_FORMATTED", shiftAndPrem);`,
       severity: 'major',
       category: 'FORMAT_TRUNCATION',
       bbox: { x: 18, y: 84, w: 32, h: 4 },
-      rootCause: '新平台模板中文本框控件设置了“固定宽度并自动截断”，或者字符串截取字段长度设置为了10位（汉字占位计算偏差），导致9位工号被截断为6位。',
+      rootCause: '打印平台模板中文本框控件设置了“固定宽度并自动截断”，或者字符串截取字段长度设置为了10位（汉字占位计算偏差），导致9位工号被截断为6位。',
       fixRecommendation: '将模板业务人员字段控件的自动截断属性(AutoTruncate)关闭，设置属性 AutoFitText=True 或扩大文本框宽度至 120pt。',
       impactAnalysis: '严重缺陷(Major)：营销员佣金追溯、展业合规归属异常，客户打客服电话查询对应代理人时工号缺失导致无法识别服务人员。',
       vtsPatch: `[Field: AgentFullInfo]
@@ -294,8 +294,8 @@ textField.setAdjustFontSizeToFit(true);`,
       severity: 'minor',
       category: 'ENUM_CONVERSION_ERROR',
       bbox: { x: 55, y: 39, w: 20, h: 3 },
-      rootCause: '保险核心系统中“长期有效”身份证默认存入占位日期 3000-01-01 或 9999-12-31。旧打印平台维护了日期字典转换规则，新平台直接原样输出了原始日期。',
-      fixRecommendation: '在新打印平台模板脚本中增加字典转换逻辑：if (val.startsWith("3000") || val.startsWith("9999")) return "长期"; else return val;',
+      rootCause: '保险核心系统中“长期有效”身份证默认存入占位日期 3000-01-01 或 9999-12-31。打印服务提供商维护了日期字典转换规则，打印平台直接原样输出了原始日期。',
+      fixRecommendation: '在打印平台模板脚本中增加字典转换逻辑：if (val.startsWith("3000") || val.startsWith("9999")) return "长期"; else return val;',
       impactAnalysis: '轻微/客户体验缺陷：虽不影响法律效力，但用户看到保单上写“有效期至3000年”产生荒谬感，引发大量客诉。',
       vtsPatch: `Function FormatValidDate(strDate)
     If InStr(strDate, "3000") > 0 Or InStr(strDate, "9999") > 0 Then
@@ -327,7 +327,7 @@ End Function`,
       severity: 'blocker',
       category: 'XPATH_MAPPING_ERROR',
       bbox: { x: 68, y: 56, w: 24, h: 4 },
-      rootCause: '新平台险种明细表格将交费期间列绑定到了 /DATASET/LCPol/ROW/PayToEnd（破折号占位符），而不是 /DATASET/LCPol/ROW/PayYears。',
+      rootCause: '打印平台险种明细表格将交费期间列绑定到了 /DATASET/LCPol/ROW/PayToEnd（破折号占位符），而不是 /DATASET/LCPol/ROW/PayYears。',
       fixRecommendation: '调整新模板主险子表交费期间列的XPath映射为 /DATASET/LCPol/ROW/PayYears。',
       impactAnalysis: '致命业务阻断(Blocker)：保单未明确展示交费期间为“一次交清”，投保人可能误解为免交或欠费，保单缴费凭证争议风险极高。',
       vtsPatch: `[Table: LCPolTable]
@@ -350,8 +350,8 @@ tableColMap.put("PAY_YEARS_COL", "PayYears");`,
       severity: 'blocker',
       category: 'LOOP_PAGINATION_BUG',
       bbox: { x: 42, y: 44, w: 22, h: 3 },
-      rootCause: '新打印平台在生成现金价值表（共36行）跨页表格时，分页组件重置了行循环索引，导致第2页首行（第6保单年度）取值指针越界，默认赋了0.00。',
-      fixRecommendation: '重构新打印平台模板中的 Table Loop 循环逻辑，确保父级游标全局递增，分页不重置 DataSet 游标索引。',
+      rootCause: '打印平台在生成现金价值表（共36行）跨页表格时，分页组件重置了行循环索引，导致第2页首行（第6保单年度）取值指针越界，默认赋了0.00。',
+      fixRecommendation: '重构打印平台模板中的 Table Loop 循环逻辑，确保父级游标全局递增，分页不重置 DataSet 游标索引。',
       impactAnalysis: '致命业务阻断(Blocker)：现金价值是保单核心现金资产凭据，如果第6年显示为0元，客户在第6年退保或保单贷款时将面临巨额法律纠纷。',
       vtsPatch: `// 修复表格跨页游标
 [Repeater: CashValueTable]
@@ -380,7 +380,7 @@ table.setKeepWithNext(true);`,
       severity: 'major',
       category: 'XPATH_MAPPING_ERROR',
       bbox: { x: 58, y: 22, w: 28, h: 4 },
-      rootCause: '新平台回执联第4页再次从 Content1（文例文本）中截取了投保单印刷号 10058682568200，而非直接绑定主数据 /DATASET/LCCont/PrtNo。',
+      rootCause: '打印平台回执联第4页再次从 Content1（文例文本）中截取了投保单印刷号 10058682568200，而非直接绑定主数据 /DATASET/LCCont/PrtNo。',
       fixRecommendation: '将第4页回执联顶部的印刷单号变量彻底修改为绑定 /DATASET/LCCont/PrtNo。',
       impactAnalysis: '严重缺陷(Major)：回执单印刷号与投保人原始投保单不匹配，回执签署归档时无法核销实物或电子回执单。',
       vtsPatch: `[Field: ReceiptPrtNo]
@@ -400,8 +400,8 @@ XPath = "/DATASET/LCCont/PrtNo"`,
       severity: 'minor',
       category: 'FALLBACK_EMPTY_FIELD',
       bbox: { x: 74, y: 27, w: 16, h: 3 },
-      rootCause: '新平台开发人员漏掉了邮政编码标签绑定，导致页面对应位置留白。',
-      fixRecommendation: '在新平台模板投保人地址后方补全 /DATASET/LCCont/AppntZipCode 绑定。',
+      rootCause: '打印平台开发人员漏掉了邮政编码标签绑定，导致页面对应位置留白。',
+      fixRecommendation: '在打印平台模板投保人地址后方补全 /DATASET/LCCont/AppntZipCode 绑定。',
       impactAnalysis: '轻微缺陷(Minor)：纸质保单寄送或信函通知时缺少邮编，邮政分拣效率降低。',
       vtsPatch: `[Field: ZipCodeField]
 XPath = "/DATASET/LCCont/AppntZipCode"`,
@@ -485,8 +485,8 @@ ${diffs.map((d, idx) => `
 - **所在页码**: 第 ${d.page} 页
 - **XML源字段路径**: \`${d.xmlXPath}\`
 - **承保中心XML真实值**: \`${d.xmlValue}\`
-- **旧打印平台生成值 (基准)**: \`${d.oldPlatformValue}\`
-- **新打印平台生成值 (异常)**: \`${d.newPlatformValue}\`
+- **打印服务提供商生成值 (基准)**: \`${d.oldPlatformValue}\`
+- **打印平台生成值 (异常)**: \`${d.newPlatformValue}\`
 - **根本原因定位**: ${d.rootCause}
 - **法律/合规/业务风险**: ${d.impactAnalysis}
 - **模板修复建议**: ${d.fixRecommendation}
@@ -499,7 +499,7 @@ ${d.vtsPatch}
 ---
 
 ## 3. 技术解决路径与自动化比对实施方案
-1. **第一阶段 (定位与模板补丁)**: 按照上述各字段的精确 XPath 路径，直接替换外采新打印平台的 \`.vts\` 样式模板字段绑定。
+1. **第一阶段 (定位与模板补丁)**: 按照上述各字段的精确 XPath 路径，直接替换外采打印平台的 \`.vts\` 样式模板字段绑定。
 2. **第二阶段 (批量回归压测)**: 使用提供的 Python \`pdfplumber + deepdiff\` 脚本对上游最近 10,000 笔承保 XML 批量生成新旧双版 PDF 并自动抽取对账。
 3. **第三阶段 (双轨并行 Shadow Run)**: 在测试环境和预生产环境双写运行 1 周，差异率为 0 时方可切断旧第三方打印外包服务。
 `;

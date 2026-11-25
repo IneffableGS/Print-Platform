@@ -40,7 +40,7 @@ export const DiagnosticWorkbench: React.FC<DiagnosticWorkbenchProps> = ({
           三方对比全部一致（0 差异）
         </h2>
         <p className="text-xs text-success max-w-lg mx-auto">
-          当前上传的承保 XML、旧平台基准 PDF 与新平台候选 PDF 在全部核心核对字段上均保持完全一致，未检出模板映射或内容截断缺陷，已满足上线验收标准。
+          当前上传的承保 XML、打印服务提供商基准 PDF 与打印平台候选 PDF 在全部核心核对字段上均保持完全一致，未检出模板映射或内容截断缺陷，已满足上线验收标准。
         </p>
       </div>
     );
@@ -61,7 +61,7 @@ export const DiagnosticWorkbench: React.FC<DiagnosticWorkbenchProps> = ({
       case 'java':
         return diff.javaPatch;
       case 'python':
-        return `# Python 中间件预处理补丁 (直接在XML喂入新打印平台前清洗修复)
+        return `# Python 中间件预处理补丁 (直接在XML喂入打印平台前清洗修复)
 import xml.etree.ElementTree as ET
 
 def patch_insurance_xml(xml_file_path):
@@ -123,10 +123,10 @@ ${d.vtsPatch}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-[15px] font-medium leading-[22.5px] text-ink-900">
-              新打印平台缺陷根因排障与模板修复代码生成器
+              打印平台缺陷根因排障与模板修复代码生成器
             </h2>
             <p className="text-[13px] font-medium text-ink-600 mt-2 max-w-3xl">
-              结合承保中心原始XML数据模型，自动诊断新打印平台的模板XPath绑定错误、字符截断和表格分页游标丢失，并生成无缝替换代码。
+              结合承保中心原始XML数据模型，自动诊断打印平台的模板XPath绑定错误、字符截断和表格分页游标丢失，并生成无缝替换代码。
             </p>
           </div>
 
@@ -227,7 +227,7 @@ ${d.vtsPatch}
               </div>
               <div className="bg-success-soft p-3 rounded border border-success-line">
                 <span className="text-[10px] font-mono text-success block">
-                  旧打印平台基准值 (生产正常)
+                  打印服务提供商基准值 (生产正常)
                 </span>
                 <span className="font-bold text-success text-sm block mt-1 break-all">
                   {activeDiff.oldPlatformValue || '(无)'}

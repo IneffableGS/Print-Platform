@@ -440,7 +440,7 @@ body::after {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 14px 18px;
+  gap: 8px 10px;
 }
 
 .wb-brand-logo {

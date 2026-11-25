@@ -178,7 +178,7 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
   onOneClickVerify,
 }) => {
   const [activeGroup, setActiveGroup] = useState<
-    'overview' | 'kv' | 'tables' | 'visuals' | 'fulltext'
+    'overview' | 'kv' | 'tables' | 'visuals'
   >('overview');
 
   // Compute global recognition coverage stats
@@ -465,13 +465,6 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
               )}
               )
             </button>
-            <button
-              type="button"
-              onClick={() => setActiveGroup('fulltext')}
-              className={`wb-chip ${activeGroup === 'fulltext' ? 'wb-chip-active' : ''}`}
-            >
-              完整识别文本与段落
-            </button>
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
@@ -603,24 +596,6 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
               </div>
             )}
 
-            {/* OCR engine provenance banner if this page has been OCR'd */}
-            {(activeSingle?.ocrNote || activeSingle?.providerUsed || activeSingle?.modelUsed) && (
-              <div className="wb-glass-well p-3 border-brand-100 text-[13px] text-brand-900 flex items-start gap-2">
-                <CheckCircle2 className="w-4 h-4 text-brand-600 shrink-0 mt-0.5" />
-                <div className="space-y-1 min-w-0">
-                  {(activeSingle.providerUsed || activeSingle.modelUsed) && (
-                    <div className="wb-data font-semibold text-brand-900">
-                      实际识别引擎：
-                      {[activeSingle.providerUsed, activeSingle.modelUsed]
-                        .filter(Boolean)
-                        .join(' / ')}
-                    </div>
-                  )}
-                  {activeSingle.ocrNote && <div>{activeSingle.ocrNote}</div>}
-                </div>
-              </div>
-            )}
-
             {/* Diffs list */}
             {comparison.diffs.length > 0 ? (
               <div className="wb-glass-card border-danger-line overflow-hidden">
@@ -674,10 +649,10 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
                   <tr className="bg-surface-2 text-ink-900 text-[11px] border-b border-border-strong">
                     <th className="py-2 px-3 font-bold">要素名称 / 标签</th>
                     <th className="py-2 px-3 font-bold text-ink-900 bg-surface-2">
-                      旧平台识别值
+                      打印服务提供商识别值
                     </th>
                     <th className="py-2 px-3 font-bold text-ink-900 bg-surface-2">
-                      新平台识别值
+                      打印平台识别值
                     </th>
                     <th className="py-2 px-3 w-24">状态</th>
                   </tr>
@@ -908,27 +883,6 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
           </div>
         )}
 
-        {/* Group 5: Full Recognized Text */}
-        {activeGroup === 'fulltext' && (
-          <div className="p-4 grid grid-cols-1 md:grid-cols-2 gap-4 text-[13px]">
-            <div className="space-y-1.5">
-              <div className="wb-card-title text-ink-900">
-                旧版第 <span className="wb-num">{currentPage}</span> 页完整识别文本
-              </div>
-              <pre className="p-3.5 rounded-xl bg-surface-0/75 border border-border-subtle text-ink-900 font-sans text-[13px] whitespace-pre-wrap max-h-96 overflow-auto leading-[1.65]">
-                {oldElements?.fullText || '(未上传或暂无识别文本)'}
-              </pre>
-            </div>
-            <div className="space-y-1.5">
-              <div className="wb-card-title text-ink-900">
-                新版第 <span className="wb-num">{currentPage}</span> 页完整识别文本
-              </div>
-              <pre className="p-3.5 rounded-xl bg-surface-0/75 border border-border-subtle text-ink-900 font-sans text-[13px] whitespace-pre-wrap max-h-96 overflow-auto leading-[1.65]">
-                {newElements?.fullText || '(未上传或暂无识别文本)'}
-              </pre>
-            </div>
-          </div>
-        )}
       </div>
     </div>
   );

@@ -216,7 +216,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
           {/* 卡片头部：主标题 + 副标题 */}
           <header className="text-left">
             <h1 className="wb-title text-[23px] sm:text-[25px] text-ink-900 tracking-tight">
-              保险电子保单比对
+              瑞智核芯•电子保单核验
             </h1>
           </header>
 

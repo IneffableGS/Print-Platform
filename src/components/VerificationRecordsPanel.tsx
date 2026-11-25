@@ -169,12 +169,12 @@ function getModeLabel(mode: VerificationMode): {
       };
     case 'OLD_PDF_ONLY':
       return {
-        label: '仅旧平台 PDF',
+        label: '仅打印服务提供商 PDF',
         className: 'bg-brand-50 text-brand-800 border-brand-100',
       };
     case 'NEW_PDF_ONLY':
       return {
-        label: '仅新平台 PDF',
+        label: '仅打印平台 PDF',
         className: 'bg-brand-50 text-brand-800 border-brand-100',
       };
     default:
@@ -249,7 +249,7 @@ function renderStatusLabel(
         cls: 'bg-brand-50 text-brand-800 border border-brand-100',
       };
     case 'NEW_PLATFORM_ERR':
-      return { text: '新平台差异/错误', cls: 'bg-danger-soft text-danger' };
+      return { text: '打印平台差异/错误', cls: 'bg-danger-soft text-danger' };
     case 'OLD_PLATFORM_DIFF':
       return { text: '格式/字典差异', cls: 'bg-warning-soft text-warning' };
     case 'BOTH_DIFF':
@@ -659,8 +659,8 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
       `- **险种名称**: ${rec.productName || '-'} | **投保人**: ${rec.applicantName || '-'}`,
       `- **比对模式**: ${modeInfo.label}`,
       `- **最终结论**: ${rec.verdict} | **终验引擎**: ${engineText} | **审核人**: ${rec.reviewer}`,
-      `- **旧平台 PDF**: ${rec.oldPdfFileName || '(未上传)'} (${rec.oldPdfPageCount} 页)`,
-      `- **新平台 PDF**: ${rec.newPdfFileName || '(未上传)'} (${rec.newPdfPageCount} 页)`,
+      `- **打印服务提供商 PDF**: ${rec.oldPdfFileName || '(未上传)'} (${rec.oldPdfPageCount} 页)`,
+      `- **打印平台 PDF**: ${rec.newPdfFileName || '(未上传)'} (${rec.newPdfPageCount} 页)`,
       `- **视觉大模型**: ${rec.visionModelsUsed.join(' / ') || '纯矢量解析 (未调用视觉OCR)'}`,
       `- **审核备注**: ${rec.notes || '无'}`,
       '',
@@ -971,7 +971,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
               rows={2}
               value={newNotes}
               onChange={(e) => setNewNotes(e.target.value)}
-              placeholder="例如：首轮回归验证，已核实旧平台 46 页合同 13 个核心字段与 XML 一致，待新平台修复 XPath 后上传新 PDF 复测..."
+              placeholder="例如：首轮回归验证，已核实打印服务提供商 46 页合同 13 个核心字段与 XML 一致，待打印平台修复 XPath 后上传新 PDF 复测..."
               className="wb-input w-full px-2.5 py-1.5"
             />
           </div>
@@ -1698,7 +1698,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                   <span className="text-ink-900">{selectedRecord.source === 'BATCH_S3' ? '批量青云S3' : '手工上传'}</span>
                 </div>
                 <div>
-                  <span className="text-ink-600">旧平台 PDF: </span>
+                  <span className="text-ink-600">打印服务提供商 PDF: </span>
                   <span className="wb-data text-ink-900 break-all">
                     {selectedRecord.oldPdfFileName
                       ? `${selectedRecord.oldPdfFileName} (${selectedRecord.oldPdfPageCount}P)`
@@ -1706,7 +1706,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                   </span>
                 </div>
                 <div>
-                  <span className="text-ink-600">新平台 PDF: </span>
+                  <span className="text-ink-600">打印平台 PDF: </span>
                   <span className="wb-data text-ink-900 break-all">
                     {selectedRecord.newPdfFileName
                       ? `${selectedRecord.newPdfFileName} (${selectedRecord.newPdfPageCount}P)`
@@ -1949,7 +1949,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                             引擎缺陷与固化局部截图（有效 <span className="wb-num">{activeDiffs.length}</span> 项）
                           </span>
                         </span>
-                        <span className="wb-meta">原 PDF TTL 清理后截图仍长期留存</span>
+                        <span className="wb-meta">缺陷截图长期留存</span>
                       </div>
                       {activeDiffs.length === 0 ? (
                         <div className="p-4 wb-meta">有效引擎差异已全部通过白名单豁免或清零。</div>

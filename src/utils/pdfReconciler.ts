@@ -697,62 +697,62 @@ export function reconcileThreeWay(
     const newMatchesXml = newMatchesExact || newMatchesAlias;
 
     let status: ThreeWayStatus = 'XML_ONLY';
-    let note = '尚未上传旧/新平台PDF';
+    let note = '尚未上传打印服务提供商/打印平台PDF';
 
     if (!hasXml) {
       if (oldPages.length > 0 && newPages.length > 0) {
         if (normOld !== '' && normOld === normNew) {
           status = 'MATCH';
-          note = '旧平台PDF与新平台PDF核对一致';
+          note = '打印服务提供商PDF与打印平台PDF核对一致';
         } else if (normOld === '' && normNew === '') {
           status = 'BOTH_DIFF';
-          note = '新旧平台PDF均未检出该字段，无法判定一致';
+          note = '打印服务提供商与打印平台PDF均未检出该字段，无法判定一致';
         } else if (normOld !== '' && normNew === '') {
           status = 'NEW_PLATFORM_ERR';
-          note = `新平台PDF未检出该字段（旧平台为 ${oldRes.value}）`;
+          note = `打印平台PDF未检出该字段（打印服务提供商为 ${oldRes.value}）`;
         } else if (normOld === '' && normNew !== '') {
           status = 'OLD_PLATFORM_DIFF';
-          note = `旧平台PDF未检出该字段（新平台为 ${newRes.value}）`;
+          note = `打印服务提供商PDF未检出该字段（打印平台为 ${newRes.value}）`;
         } else if (aliases.includes(normOld)) {
           status = 'OLD_PLATFORM_DIFF';
-          note = `旧平台PDF(${oldRes.value})与新平台PDF(${newRes.value})存在字典格式差异`;
+          note = `打印服务提供商PDF(${oldRes.value})与打印平台PDF(${newRes.value})存在字典格式差异`;
         } else {
           status = 'NEW_PLATFORM_ERR';
-          note = `新平台PDF(${newRes.value})与旧平台PDF(${oldRes.value})不一致`;
+          note = `打印平台PDF(${newRes.value})与打印服务提供商PDF(${oldRes.value})不一致`;
         }
       } else if (newPages.length > 0) {
         status = 'NEW_MATCH_XML_ONLY';
         note = normNew
-          ? `新平台PDF已提取(${newRes.value})，待上传旧平台PDF比对`
-          : '新平台PDF未检出该字段，待上传旧平台PDF比对';
+          ? `打印平台PDF已提取(${newRes.value})，待上传打印服务提供商PDF比对`
+          : '打印平台PDF未检出该字段，待上传打印服务提供商PDF比对';
       } else if (oldPages.length > 0) {
         status = 'OLD_MATCH_XML_ONLY';
         note = normOld
-          ? `旧平台PDF已提取(${oldRes.value})，待上传新平台PDF比对`
-          : '旧平台PDF未检出该字段，待上传新平台PDF比对';
+          ? `打印服务提供商PDF已提取(${oldRes.value})，待上传打印平台PDF比对`
+          : '打印服务提供商PDF未检出该字段，待上传打印平台PDF比对';
       }
     } else if (oldPages.length > 0 && newPages.length > 0) {
       if (oldMatchesXml && newMatchesXml && normOld === normNew) {
         status = 'MATCH';
-        note = 'XML、旧平台PDF、新平台PDF 三方一致';
+        note = 'XML、打印服务提供商PDF、打印平台PDF 三方一致';
       } else if (oldMatchesExact && newMatchesExact) {
         status = 'MATCH';
-        note = 'XML、旧平台PDF、新平台PDF 三方一致';
+        note = 'XML、打印服务提供商PDF、打印平台PDF 三方一致';
       } else if (oldMatchesAlias && newMatchesExact) {
         status = 'OLD_PLATFORM_DIFF';
-        note = `旧平台PDF做了字典转换(${xmlVal} → ${oldRes.value})，新平台直接输出原始XML(${newRes.value})`;
+        note = `打印服务提供商PDF做了字典转换(${xmlVal} → ${oldRes.value})，打印平台直接输出原始XML(${newRes.value})`;
       } else if (oldMatchesXml && !newMatchesXml) {
         status = 'NEW_PLATFORM_ERR';
         note =
           normNew === ''
-            ? '新平台PDF未检出该字段（可能漏映射或空白），旧平台与XML一致'
-            : `新平台PDF生成值(${newRes.value})与旧平台/XML(${oldRes.value})不一致`;
+            ? '打印平台PDF未检出该字段（可能漏映射或空白），打印服务提供商与XML一致'
+            : `打印平台PDF生成值(${newRes.value})与打印服务提供商/XML(${oldRes.value})不一致`;
       } else if (!oldMatchesXml && newMatchesXml) {
         status = 'OLD_PLATFORM_DIFF';
-        note = `旧平台PDF(${oldRes.value || '未检出'})与XML(${xmlVal})有格式差异，新平台直接输出XML原值(${newRes.value})`;
+        note = `打印服务提供商PDF(${oldRes.value || '未检出'})与XML(${xmlVal})有格式差异，打印平台直接输出XML原值(${newRes.value})`;
       } else if (normOld === '' && normNew === '') {
         status = 'BOTH_DIFF';
-        note = `旧平台PDF与新平台PDF均未检出该字段（XML值为 ${xmlVal}），无法判定一致`;
+        note = `打印服务提供商PDF与打印平台PDF均未检出该字段（XML值为 ${xmlVal}），无法判定一致`;
       } else if (normOld !== '' && normOld === normNew) {
         status = 'BOTH_DIFF';
         note = `新旧PDF抽取内容一致(${oldRes.value})，但与当前XML(${xmlVal})不符，请确认XML是否匹配`;
@@ -763,18 +763,18 @@ export function reconcileThreeWay(
     } else if (newPages.length > 0) {
       if (newMatchesXml) {
         status = 'NEW_MATCH_XML_ONLY';
-        note = '新平台PDF与承保XML核对一致（旧平台PDF未上传，尚不能判定三方一致）';
+        note = '打印平台PDF与承保XML核对一致（打印服务提供商PDF未上传，尚不能判定三方一致）';
       } else {
         status = 'NEW_PLATFORM_ERR';
-        note = `新平台PDF(${newRes.value || '未检出'})与承保XML(${xmlVal})不一致（旧平台PDF未上传）`;
+        note = `打印平台PDF(${newRes.value || '未检出'})与承保XML(${xmlVal})不一致（打印服务提供商PDF未上传）`;
       }
     } else if (oldPages.length > 0) {
       if (oldMatchesXml) {
         status = 'OLD_MATCH_XML_ONLY';
-        note = '旧平台PDF与承保XML核对一致（新平台PDF未上传，尚不能判定三方一致）';
+        note = '打印服务提供商PDF与承保XML核对一致（打印平台PDF未上传，尚不能判定三方一致）';
       } else {
         status = 'OLD_PLATFORM_DIFF';
-        note = `旧平台PDF(${oldRes.value || '未检出'})与承保XML(${xmlVal})存在差异（新平台PDF未上传）`;
+        note = `打印服务提供商PDF(${oldRes.value || '未检出'})与承保XML(${xmlVal})存在差异（打印平台PDF未上传）`;
       }
     }
 
@@ -818,17 +818,17 @@ export function reconcileThreeWay(
         bbox: { x: 20, y: 20, w: 30, h: 4 },
         rootCause:
           status === 'OLD_PLATFORM_DIFF'
-            ? `旧平台对该字段做了业务字典/格式转换（${oldRes.value}），而新平台输出了不同格式（${newRes.value}）。`
+            ? `打印服务提供商对该字段做了业务字典/格式转换（${oldRes.value}），而打印平台输出了不同格式（${newRes.value}）。`
             : newRes.value === ''
-            ? `新打印平台模板未能成功渲染或抽取到字段 ${spec.fieldLabel}（旧平台值为 "${oldRes.value || xmlVal}"），导致PDF对应位置缺失或空白。`
-            : `新打印平台模板字段输出异常：旧平台输出 "${oldRes.value}"，但新平台错误输出 "${newRes.value}"。`,
-        fixRecommendation: `核对新打印平台模板字段 ${spec.fieldKey} 的数据源绑定路径，并保持与旧平台一致的字典转换与宽度自适应规则。`,
+            ? `打印平台模板未能成功渲染或抽取到字段 ${spec.fieldLabel}（打印服务提供商值为 "${oldRes.value || xmlVal}"），导致PDF对应位置缺失或空白。`
+            : `打印平台模板字段输出异常：打印服务提供商输出 "${oldRes.value}"，但打印平台错误输出 "${newRes.value}"。`,
+        fixRecommendation: `核对打印平台模板字段 ${spec.fieldKey} 的数据源绑定路径，并保持与打印服务提供商一致的字典转换与宽度自适应规则。`,
         impactAnalysis:
           spec.severity === 'blocker'
-            ? '致命阻断(Blocker)：核心保单凭据数据在新旧平台间不一致，直接影响合同法律效力与理赔核验，严禁上线。'
+            ? '致命阻断(Blocker)：核心保单凭据数据在打印服务提供商与打印平台间不一致，直接影响合同法律效力与理赔核验，严禁上线。'
             : spec.severity === 'major'
             ? '严重缺陷(Major)：违反保单凭证规范或影响佣金/单证核销，上线前必须修复。'
-            : '轻微格式差异(Minor)：建议对齐旧平台字典格式化规范以提升客户体验。',
+            : '轻微格式差异(Minor)：建议对齐打印服务提供商字典格式化规范以提升客户体验。',
         vtsPatch: `[Field: ${spec.fieldKey}]\nDataSource = "${parsedXml.control.xmlDataSource}"\nXPath = "${spec.xmlXPath}"\nAutoTruncate = False`,
         xslfoPatch: `<fo:block><xsl:value-of select="${spec.xmlXPath}"/></fo:block>`,
         javaPatch: `fieldMap.put("${spec.fieldKey}", xpath.evaluate("${spec.xmlXPath}", doc));`,
@@ -859,7 +859,7 @@ export function reconcileThreeWay(
           severity: 'blocker',
           category: 'LOOP_PAGINATION_BUG',
           bbox: { x: 40, y: 40, w: 20, h: 3 },
-          rootCause: `新平台PDF在现金价值表第${row.years}保单年度未正确输出金额 ${row.cashValue}（旧平台已正常输出），通常由跨页表格循环游标重置或分页截断引起。`,
+          rootCause: `打印平台PDF在现金价值表第${row.years}保单年度未正确输出金额 ${row.cashValue}（打印服务提供商已正常输出），通常由跨页表格循环游标重置或分页截断引起。`,
           fixRecommendation: `检查模板现金价值循环表(Value/ROW)分页属性，关闭分页重置游标(ResetScopeOnPageBreak=False)。`,
           impactAnalysis: '致命阻断(Blocker)：现金价值利益表数据缺失或归零将引发严重退保/理赔法律纠纷。',
           vtsPatch: `[Repeater: CashValueTable]\nXPath = "/DATASET/Value/ROW"\nKeepCursorAlive = True\nResetScopeOnPageBreak = False`,

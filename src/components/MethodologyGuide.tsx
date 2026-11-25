@@ -20,11 +20,11 @@ export const MethodologyGuide: React.FC = () => {
 # -*- coding: utf-8 -*-
 """
 ========================================================================
-保险电子保单新旧打印平台全自动三方比对与回归测试脚本 (Python Enterprise Pipeline)
+保险电子保单打印服务提供商与打印平台全自动三方比对与回归测试脚本 (Python Enterprise Pipeline)
 核心能力：
 1. 批量读取上游承保XML真实数据 (Ground Truth)
-2. 提取旧打印平台PDF文本与坐标 (Baseline)
-3. 提取新打印平台PDF文本与坐标 (Candidate)
+2. 提取打印服务提供商PDF文本与坐标 (Baseline)
+3. 提取打印平台PDF文本与坐标 (Candidate)
 4. 执行字段级容差对比与规则匹配，直接生成 Excel 差异台账与 HTML 报告
 ========================================================================
 依赖安装: pip install pdfplumber deepdiff openpyxl pandas pydantic
@@ -108,8 +108,8 @@ def run_batch_reconciliation(xml_dir, old_pdf_dir, new_pdf_dir, output_excel="�
                     "保单号": val_xml,
                     "字段": key,
                     "XML真实值": val_xml,
-                    "旧平台值(正确)": val_old,
-                    "新平台值(异常)": val_new,
+                    "打印服务提供商值(正确)": val_old,
+                    "打印平台值(异常)": val_new,
                     "缺陷级别": "Blocker" if key in ["ContNo", "PrtNo"] else "Major",
                     "排障原因": "XPath错误或字段截断"
                 })
@@ -137,7 +137,7 @@ if __name__ == "__main__":
           新旧电子保单合同快速比对与排障上线方法论
         </h2>
         <p className="wb-body text-ink-700">
-          针对保险核心打印系统的新旧平台割接，用文本坐标比对、核心字段核验、批量调度脚本和供应商定责矩阵，快速排完模板缺陷，确保零差异上线门禁。
+          针对保险核心打印系统的打印服务提供商与打印平台割接，用文本坐标比对、核心字段核验、批量调度脚本和供应商定责矩阵，快速排完模板缺陷，确保零差异上线门禁。
         </p>
       </div>
 
@@ -162,7 +162,7 @@ if __name__ == "__main__":
           <div className="space-y-1.5">
             <div className="wb-card-title text-ink-900">双版定位溯源</div>
             <p className="wb-meta text-ink-600 leading-relaxed">
-              将旧平台 PDF 基准与新平台 PDF 逐页对齐，直接标出差异页码与框选坐标。
+              将打印服务提供商 PDF 基准与打印平台 PDF 逐页对齐，直接标出差异页码与框选坐标。
             </p>
           </div>
         </div>
@@ -210,7 +210,7 @@ if __name__ == "__main__":
             <ul className="list-disc pl-4 space-y-1.5 text-danger">
               <li>
                 <strong>字体排版与抗锯齿噪音：</strong>
-                新旧两个打印平台即使内容完全一致，使用的渲染引擎底层（如旧平台是 C++ Windows GDI，新平台是 Java OpenJDK Freetype）生成的文字边缘有微小像素偏移，导致整页 100% 飘红。
+                新旧两个打印平台即使内容完全一致，使用的渲染引擎底层（如打印服务提供商是 C++ Windows GDI，打印平台是 Java OpenJDK Freetype）生成的文字边缘有微小像素偏移，导致整页 100% 飘红。
               </li>
               <li>
                 <strong>行距和外边距微调：</strong>
@@ -316,7 +316,7 @@ if __name__ == "__main__":
               阶段一：拿准证据，召开紧急技术对齐会（第 1 天）
             </h4>
             <p className="wb-body text-[14px] text-ink-700">
-              使用本工作台导出的《新旧保单打印差异核对清单》与带坐标框选的页面截图，直接指出新打印平台的致命缺陷（保单号漏印、交费年限提取错误、现金价值表跨页折行异常）。要求供应商工程师限时完成模板修订。
+              使用本工作台导出的《新旧保单打印差异核对清单》与带坐标框选的页面截图，直接指出打印平台的致命缺陷（保单号漏印、交费年限提取错误、现金价值表跨页折行异常）。要求供应商工程师限时完成模板修订。
             </p>
           </div>
 
@@ -328,7 +328,7 @@ if __name__ == "__main__":
               阶段二：全量多险种批跑回归验证（第 2 天）
             </h4>
             <p className="wb-body text-[14px] text-ink-700">
-              收集近 <span className="wb-num font-medium">1</span> 个月内生产不同险种（年金险、终身寿险、重疾险、医疗附加险）与不同交费方式的样本合同，通过批量任务对新旧打印平台执行回归比对，追踪问题清零。
+              收集近 <span className="wb-num font-medium">1</span> 个月内生产不同险种（年金险、终身寿险、重疾险、医疗附加险）与不同交费方式的样本合同，通过批量任务对打印服务提供商与打印平台执行回归比对，追踪问题清零。
             </p>
           </div>
 
@@ -340,7 +340,7 @@ if __name__ == "__main__":
               阶段三：双轨并行 (Shadow Run) 灰度上线（第 3–7 天）
             </h4>
             <p className="wb-body text-[14px] text-ink-700">
-              采用影子双轨比对机制：旧第三方打印平台与新打印平台同步出单，通过每日定时批量校验与值班邮件告警监控差异率，差异归零且平稳运行后签署割接报告。
+              采用影子双轨比对机制：旧第三方打印平台与打印平台同步出单，通过每日定时批量校验与值班邮件告警监控差异率，差异归零且平稳运行后签署割接报告。
             </p>
           </div>
         </div>

@@ -173,7 +173,7 @@ export const ContractViewer: React.FC<ContractViewerProps> = ({
               <div className="flex items-center justify-between px-2 py-1 bg-success-soft text-success border border-success-line rounded text-xs font-semibold">
                 <div className="flex items-center gap-1.5">
                   <FileCheck2 className="w-4 h-4 text-success" />
-                  <span>【旧打印平台基准版】(当前生产运行正常·第三方打印回传)</span>
+                  <span>【打印服务提供商基准版】(当前生产运行正常·第三方打印回传)</span>
                 </div>
                 <span className="text-[10px] bg-success-line px-2 py-0.5 rounded font-mono">
                   BASELINE (V1)
@@ -217,7 +217,7 @@ export const ContractViewer: React.FC<ContractViewerProps> = ({
           <div className="max-w-3xl mx-auto space-y-2">
             <div className="px-3 py-1.5 bg-brand-50 border border-brand-100 rounded-lg text-xs text-brand-900 flex justify-between items-center">
               <span className="font-semibold">
-                差异热力透视模式：红色框表示新打印平台错误字段，点击可聚焦诊断
+                差异热力透视模式：红色框表示打印平台错误字段，点击可聚焦诊断
               </span>
               <span className="text-[11px] font-mono text-brand-700">
                 本页差异数: {pageDiffs.length}

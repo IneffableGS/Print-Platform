@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { History, Loader2, Plus, ShieldCheck, Trash2 } from 'lucide-react';
+import { History, Loader2, Plus, ShieldCheck } from 'lucide-react';
 import { IgnoreRule, IgnoreRuleType } from '../types/contract';
 import { apiJson } from '../utils/api';
 import { CORE_FIELD_OPTIONS, defaultCoreFieldKeys } from '../utils/coreFields';
@@ -38,7 +38,6 @@ export interface WorkbenchSettings {
   scanPrefix: string;
   oldSourceMode?: 'LOCAL_DIR' | 'S3_PREFIX';
   oldScanPrefix?: string;
-  fileRetentionDays?: number;
   alerts: AlertSettings;
   updatedAt: string;
 }
@@ -84,7 +83,6 @@ export function WorkbenchSettingsPanel({
   const [scanPrefix, setScanPrefix] = useState('');
   const [oldSourceMode, setOldSourceMode] = useState<'LOCAL_DIR' | 'S3_PREFIX'>('LOCAL_DIR');
   const [oldScanPrefix, setOldScanPrefix] = useState('');
-  const [fileRetentionDays, setFileRetentionDays] = useState<number>(7);
   const [alerts, setAlerts] = useState<AlertSettings>(DEFAULT_ALERTS);
   const [smtpPassword, setSmtpPassword] = useState('');
   const [recipientDraft, setRecipientDraft] = useState('');
@@ -104,8 +102,6 @@ export function WorkbenchSettingsPanel({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
-  const [cleaningFiles, setCleaningFiles] = useState(false);
-  const [cleanupSummary, setCleanupSummary] = useState<string | null>(null);
   const [localAuditOpen, setLocalAuditOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedNote, setSavedNote] = useState('');
@@ -133,9 +129,6 @@ export function WorkbenchSettingsPanel({
         setScanPrefix(settings.scanPrefix || '');
         setOldSourceMode(settings.oldSourceMode === 'S3_PREFIX' ? 'S3_PREFIX' : 'LOCAL_DIR');
         setOldScanPrefix(settings.oldScanPrefix || '');
-        if (typeof settings.fileRetentionDays === 'number') {
-          setFileRetentionDays(settings.fileRetentionDays);
-        }
         setAlerts({ ...DEFAULT_ALERTS, ...settings.alerts, events: { ...DEFAULT_ALERTS.events, ...settings.alerts?.events } });
         const rulesRes = await apiJson<{ data?: { items?: IgnoreRule[] } }>('/api/v1/ignore-rules');
         if (!cancelled && rulesRes.response.ok && rulesRes.data?.data?.items) {
@@ -208,7 +201,6 @@ export function WorkbenchSettingsPanel({
           scanPrefix,
           oldSourceMode,
           oldScanPrefix,
-          fileRetentionDays,
           alerts: alertsPayload,
         }),
       });
@@ -254,42 +246,6 @@ export function WorkbenchSettingsPanel({
       setError(err instanceof Error ? err.message : '测试邮件发送失败');
     } finally {
       setTesting(false);
-    }
-  };
-
-  const runCleanupNow = async () => {
-    setCleaningFiles(true);
-    setError(null);
-    setCleanupSummary(null);
-    try {
-      const { response, data } = await apiJson<{
-        data?: {
-          result?: {
-            retentionDays: number;
-            deletedFiles: number;
-            deletedDirs: number;
-            freedBytes: number;
-          };
-        };
-        error?: { message?: string };
-      }>('/api/v1/system/file-cleanups', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ retentionDays: fileRetentionDays }),
-      });
-      if (!response.ok || !data?.data?.result) {
-        setError(data?.error?.message || '清理过期保单文件失败');
-        return;
-      }
-      const res = data.data.result;
-      const kb = (res.freedBytes / 1024).toFixed(1);
-      setCleanupSummary(
-        `已完成清理（>${res.retentionDays} 天）：删除文件 ${res.deletedFiles} 个、空目录 ${res.deletedDirs} 个，释放 ${kb} KB，数据库台账完整保留。`
-      );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '清理过期保单文件失败');
-    } finally {
-      setCleaningFiles(false);
     }
   };
 
@@ -854,75 +810,6 @@ export function WorkbenchSettingsPanel({
             {testing ? '发送中…' : '发送测试邮件'}
           </button>
         </div>
-      </section>
-
-      <section className="wb-glass-well p-4 sm:p-5 space-y-4" aria-label="本地保单文件保留与清理">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="space-y-1">
-            <h3 className="wb-subtitle">本地保单原件保留与 TTL 清理</h3>
-            <p className="wb-meta leading-relaxed">
-              每日 <span className="wb-num">03:30</span> 自动清理超过保留天数的 `.data/pdf-compare/` 与 `oldContracts/` 本地原件，数据库验证台账完整保留。设为 <span className="wb-num">0</span> 表示关闭自动清理。
-            </p>
-          </div>
-          <span className={`wb-badge wb-num ${fileRetentionDays > 0 ? 'wb-badge-brand' : ''}`}>
-            {fileRetentionDays > 0 ? `保留 ${fileRetentionDays} 天` : '自动清理已关闭'}
-          </span>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3">
-          <label className="wb-meta flex items-center gap-2 text-ink-900 font-medium">
-            <span>本地保单原件保留天数</span>
-            <input
-              type="number"
-              min={0}
-              max={365}
-              value={fileRetentionDays}
-              onChange={(event) => {
-                const next = Number(event.target.value);
-                if (Number.isNaN(next)) {
-                  setFileRetentionDays(0);
-                } else {
-                  setFileRetentionDays(Math.max(0, Math.min(365, Math.trunc(next))));
-                }
-              }}
-              aria-label="本地保单原件保留天数"
-              className="wb-input wb-num w-24 px-2.5 py-1"
-            />
-            <span className="text-ink-600 font-normal">天</span>
-          </label>
-
-          <div className="wb-seg">
-            {[0, 3, 7, 30].map((days) => (
-              <button
-                key={days}
-                type="button"
-                onClick={() => setFileRetentionDays(days)}
-                className={fileRetentionDays === days ? 'wb-chip wb-chip-active wb-num' : 'wb-chip wb-num'}
-              >
-                {days === 0 ? '0天(关闭)' : `${days}天`}
-              </button>
-            ))}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => void runCleanupNow()}
-            disabled={cleaningFiles || saving || fileRetentionDays <= 0}
-            className="wb-btn-secondary"
-            title={fileRetentionDays <= 0 ? '保留天数为 0 时不执行清理' : '立即扫描并物理删除超期本地原件'}
-          >
-            {cleaningFiles ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Trash2 className="w-3.5 h-3.5" />
-            )}
-            <span>立即清理过期文件</span>
-          </button>
-        </div>
-
-        {cleanupSummary && (
-          <p className="wb-data text-[13px] font-medium text-success">{cleanupSummary}</p>
-        )}
       </section>
 
       <div className="flex flex-wrap items-center justify-between gap-3 pt-1">

@@ -31,7 +31,7 @@ export const UploadedContractsPanel: React.FC<UploadedContractsPanelProps> = ({
         <div className="space-y-1.5">
           <h2 className="wb-title">上传合同</h2>
           <p className="wb-body text-ink-600">
-            当前工作台文件，以及已归档记录中的旧平台 PDF 与新平台 PDF。
+            当前工作台文件，以及已归档记录中的打印服务提供商 PDF 与打印平台 PDF。
           </p>
         </div>
         <button type="button" onClick={onRefresh} className="wb-btn-secondary">
@@ -47,7 +47,7 @@ export const UploadedContractsPanel: React.FC<UploadedContractsPanelProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 wb-card-title text-ink-900">
                   <FileText className="w-4 h-4 text-ink-500" strokeWidth={1.4} />
-                  旧平台 PDF
+                  打印服务提供商 PDF
                 </div>
                 {oldPdf ? (
                   <span className="wb-badge wb-badge-brand">已上传</span>
@@ -68,7 +68,7 @@ export const UploadedContractsPanel: React.FC<UploadedContractsPanelProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 wb-card-title text-ink-900">
                   <FileText className="w-4 h-4 text-ink-500" strokeWidth={1.4} />
-                  新平台 PDF
+                  打印平台 PDF
                 </div>
                 {newPdf ? (
                   <span className="wb-badge wb-badge-brand">已上传</span>
@@ -109,8 +109,8 @@ export const UploadedContractsPanel: React.FC<UploadedContractsPanelProps> = ({
                 <thead>
                   <tr>
                     <th>保单合同号</th>
-                    <th>旧平台 PDF</th>
-                    <th>新平台 PDF</th>
+                    <th>打印服务提供商 PDF</th>
+                    <th>打印平台 PDF</th>
                     <th>归档时间</th>
                   </tr>
                 </thead>

@@ -1302,13 +1302,13 @@ export function BatchJobsPanel({
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                       <div className="wb-glass-well p-3.5 space-y-1">
-                        <div className="wb-meta text-ink-900 font-medium">旧平台合同文件</div>
+                        <div className="wb-meta text-ink-900 font-medium">打印服务提供商合同文件</div>
                         <div className="wb-data">{itemDetail.item.oldPdfName || '—'}</div>
                         <div className="wb-meta">页数：{itemDetail.item.oldPageCount ?? 0} · 路径：{itemDetail.item.oldPdfKey || '—'}</div>
                         <div className="wb-meta break-all">SHA256：<span className="wb-data">{itemDetail.item.oldSha256 || '—'}</span></div>
                       </div>
                       <div className="wb-glass-well p-3.5 space-y-1">
-                        <div className="wb-meta text-ink-900 font-medium">新平台合同文件</div>
+                        <div className="wb-meta text-ink-900 font-medium">打印平台合同文件</div>
                         <div className="wb-data">{itemDetail.item.newPdfName || '—'}</div>
                         <div className="wb-meta">页数：{itemDetail.item.newPageCount ?? 0} · 路径：{itemDetail.item.newPdfKey || '—'}</div>
                         <div className="wb-meta break-all">SHA256：<span className="wb-data">{itemDetail.item.newSha256 || '—'}</span></div>
@@ -1332,8 +1332,8 @@ export function BatchJobsPanel({
                             <thead>
                               <tr>
                                 <th>核对字段</th>
-                                <th className="wb-matrix-col-old">旧平台 PDF</th>
-                                <th className="wb-matrix-col-new">新平台 PDF</th>
+                                <th className="wb-matrix-col-old">打印服务提供商 PDF</th>
+                                <th className="wb-matrix-col-new">打印平台 PDF</th>
                                 <th>比对结论</th>
                               </tr>
                             </thead>
@@ -1396,7 +1396,7 @@ export function BatchJobsPanel({
                                   )}
                                 </div>
                                 <p className="wb-meta text-ink-800 break-all">
-                                  旧平台：{f.oldValue || '（空）'} → 新平台：{f.newValue || '（空）'}
+                                  打印服务提供商：{f.oldValue || '（空）'} → 打印平台：{f.newValue || '（空）'}
                                 </p>
                                 <p className="wb-meta">判断依据：{f.basis || '—'}</p>
                               </div>

@@ -506,7 +506,7 @@ export default function App() {
     const pendingPages = parsedDoc.pages.filter((p) => p.elements?.needsVisionOcr);
     if (pendingPages.length === 0) return;
 
-    const sideLabel = side === 'old' ? '旧平台' : '新平台';
+    const sideLabel = side === 'old' ? '打印服务提供商' : '打印平台';
     setOcrInProgress({
       active: true,
       current: 0,
@@ -582,7 +582,7 @@ export default function App() {
     const setDoc = side === 'old' ? setOldPdf : setNewPdf;
     const setSlot = side === 'old' ? setOldUpload : setNewUpload;
     const fileRef = side === 'old' ? oldUploadFile : newUploadFile;
-    const failureLabel = side === 'old' ? '旧平台 PDF 解析失败' : '新平台 PDF 解析失败';
+    const failureLabel = side === 'old' ? '打印服务提供商 PDF 解析失败' : '打印平台 PDF 解析失败';
     fileRef.current = file;
     setFile(file);
     setParseError(null);
@@ -1200,7 +1200,7 @@ export default function App() {
             summary:
               cmp.diffCount === 0
                 ? `本地规则预审完成：第 ${pageNumber} 页（${cmp.sectionName}）共比对 ${cmp.comparableCount} 个结构化要素，新旧版保持一致。`
-                : `本地规则预审发现第 ${pageNumber} 页（${cmp.sectionName}）存在 ${cmp.diffCount} 项要素级差异，请重点核查新平台模板映射。`,
+                : `本地规则预审发现第 ${pageNumber} 页（${cmp.sectionName}）存在 ${cmp.diffCount} 项要素级差异，请重点核查打印平台模板映射。`,
             keyFindings:
               cmp.diffs.length > 0
                 ? cmp.diffs
@@ -1214,7 +1214,7 @@ export default function App() {
                   ],
             templateFixSuggestion:
               cmp.diffs.length > 0
-                ? `核对新平台第 ${pageNumber} 页（${cmp.sectionName}）涉及差异字段的 XPath 取数、表格循环条件或字典转义配置。`
+                ? `核对打印平台第 ${pageNumber} 页（${cmp.sectionName}）涉及差异字段的 XPath 取数、表格循环条件或字典转义配置。`
                 : '本页规则预审通过；如含电子印章/二维码，建议配置 AI 基座平台进一步做语义复核。',
             providerUsed: '本地规则预审引擎',
             modelUsed: 'Rule Audit (配置 AI 基座可升级深度语义分析)',
@@ -1938,7 +1938,7 @@ export default function App() {
             />
             <div className="min-w-0">
               <div className="wb-line-mask">
-                <h1 className="wb-display wb-enter-line">保险电子保单比对</h1>
+                <h1 className="wb-display wb-enter-line">瑞智核芯•电子保单核验</h1>
               </div>
             </div>
           </div>
@@ -1961,9 +1961,7 @@ export default function App() {
                 oldProgress={oldUpload}
                 newProgress={newUpload}
                 engineNote={
-                  enginePhase === 'running'
-                    ? '后端正在解析两份 PDF。浏览器预览完成也不代表比对已经结束。'
-                    : enginePhase === 'failed'
+                  enginePhase === 'failed'
                       ? `后端比对失败，结论为无法判定。${engineError || ''}`
                       : enginePhase === 'succeeded' && effectiveEngineTask
                         ? `后端结论：${effectiveEngineTask.verdict}。有效差异 ${effectiveEngineTask.summary.diffCount} 项，高风险 ${effectiveEngineTask.summary.highRiskCount} 项，待复核 ${effectiveEngineTask.summary.reviewCount} 项${exemptApplied.exemptedCount > 0 ? `（已白名单豁免 ${exemptApplied.exemptedCount} 项）` : ''}。`
@@ -2045,7 +2043,7 @@ export default function App() {
                         <div className="space-y-1.5">
                           <p className="wb-subtitle">尚未上传合同 PDF</p>
                           <p className="wb-body text-ink-600 whitespace-nowrap max-sm:whitespace-normal">
-                            请先在上方载入旧平台与新平台 PDF，工作台将自动渲染双屏画布与核心字段核对矩阵。
+                            请先在上方载入打印服务提供商与打印平台 PDF，工作台将自动渲染双屏画布与核心字段核对矩阵。
                           </p>
                         </div>
                       </div>
@@ -2055,7 +2053,7 @@ export default function App() {
                           {
                             index: '01',
                             title: '上传双版合同 PDF',
-                            description: '分别拖入旧打印平台基准 PDF 与新平台待验收 PDF，保留原件坐标与文本图层。',
+                            description: '分别拖入打印服务提供商基准 PDF 与打印平台待验收 PDF，保留原件坐标与文本图层。',
                           },
                           {
                             index: '02',
