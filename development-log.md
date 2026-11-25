@@ -16,7 +16,33 @@
 
 ---
 
-## 2026-11-26（周四 · 进行中）
+## 2026-11-26（周四）
+
+### 架构调整
+- **批量核对全链路加固与文档/Schema 对齐**（`已完成` · 模块：批量任务 · 登记人：研发团队）
+  - 概述：全面审查批量扫描→配对→比对→台账→告警衔接，修复取消/续跑/异步与看板口径问题，并补齐生产 DDL 缺口。
+  - 具体改动：
+    - 前端跑批/续跑支持 `async`；取消在开跑前与下载后中止未完成合同；续跑优先沿用任务旧件来源快照，并支持「含跳过项」
+    - 验收看板「待续跑」排除 `CANCELLED`，新增 `cancelledJobs`；`GET /batch/jobs/{id}` 返回 items；health 校验本地旧合同目录
+    - 批量页定时改为只读并跳转设置；异常合同筛选走服务端 `issuesOnly`；报告链接改用 `apiUrl`
+    - `docs/mysql-schema.sql` 补齐 `roadmap_entries`；更新 `batch-s3-layout.md` 双端旧件约定
+  - 涉及路径：`backend/app/services/batch_runner.py`, `backend/app/services/batch_pipeline.py`, `backend/app/api/v1/batch.py`, `backend/app/services/analytics.py`, `src/components/BatchJobsPanel.tsx`, `docs/mysql-schema.sql`, `docs/batch-s3-layout.md`
+
+### 界面与交互
+- **术语收敛为「打印服务商」并精修更新日志字体**（`已完成` · 模块：比对工作台 / 更新日志 · 登记人：研发团队）
+  - 概述：全站将「打印服务提供商」统一为「打印服务商」，并同步修正后端遗留「旧平台/新平台」对外文案；更新日志日期改衬线、相对时间改无衬线正体并略增间距。
+  - 具体改动：
+    - UI、API 备注、文档、roadmap 种子与导出报告统一术语
+    - `.wb-filetree-date` 使用 `--font-serif-en`，`.wb-filetree-relative-date` 使用 `--font-sans` 正体，间距调至 `0.875rem`
+  - 涉及路径：`src/index.css`, `DESIGN.md`, `PRODUCT.md`, `src/utils/pdfReconciler.ts`, `backend/app/services/batch_verify.py`, `src/components/RoadmapFileTree.tsx`
+
+### 功能迭代
+- **整合 PPf-modify 并隐藏实施指南菜单入口**（`已完成` · 模块：工作台壳层 · 登记人：研发团队）
+  - 概述：以 PPf-modify 同名文件为准合入路线图/验收分析等能力，删除旧验收看板面板；`/guides` 代码保留但不在主导航展示。
+  - 具体改动：
+    - 覆盖合入 11 个关键前后端文件并修复引用
+    - 主导航隐藏「实施指南」，保留路由与页面实现
+  - 涉及路径：`src/components/AcceptanceAnalyticsSection.tsx`, `src/components/RoadmapPanel.tsx`, `src/App.tsx`, `src/workbenchRoutes.ts`
 
 ### 比对引擎
 - **批量任务差异自动归因与厂商整改单导出**（`进行中` · 模块：批量任务 · 登记人：研发团队）
