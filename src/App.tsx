@@ -2143,6 +2143,7 @@ export default function App() {
                     setRecordFocusId(recordId);
                     setActiveTab('reconciliation');
                   }}
+                  onGoToSettings={() => setActiveTab('settings')}
                 />
               </div>
             </div>

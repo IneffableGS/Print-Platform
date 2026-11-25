@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, time, timezone
+from pathlib import Path
 
 from fastapi import APIRouter, Body, Depends, Header, Query, Request
 from sqlalchemy import func, or_, select
@@ -134,10 +135,15 @@ def batch_health(
 
     stored = public_settings(session, settings)
     s3_ok = storage.configured()
+    old_mode = str(stored.get("oldSourceMode") or "LOCAL_DIR").strip().upper()
+    old_dir = Path(settings.old_contract_dir)
+    old_dir_ok = old_mode != "LOCAL_DIR" or (old_dir.exists() and old_dir.is_dir())
+    batch_ready = s3_ok and old_dir_ok
     return {
         "data": {
             "s3Configured": s3_ok,
-            "batchReady": s3_ok,
+            "batchReady": batch_ready,
+            "oldContractDirReady": old_dir_ok,
             "scheduleEnabled": stored["scheduleEnabled"],
             "scheduleTime": stored["scheduleTime"],
             "cron": stored["scheduleCron"],
@@ -177,6 +183,7 @@ def batch_run(
         autocommit=False,
         expire_on_commit=False,
     )
+    run_async = bool(payload.get("async", False)) if isinstance(payload, dict) else False
     job = run_batch(
         session,
         storage,
@@ -186,6 +193,7 @@ def batch_run(
         session_factory=factory,
         actor=operator,
         idempotency_key=(idempotency_key or "").strip() or None,
+        wait_for_completion=not run_async,
     )
     record_audit_log(
         session,
@@ -304,7 +312,14 @@ def batch_job_detail(job_id: str, session: Session = Depends(get_session)) -> di
     job = session.get(BatchJobRow, job_id)
     if job is None:
         raise ApiError(404, "not_found", "未找到批量任务")
-    return {"data": {"job": _job_to_api(job)}}
+    items = list(
+        session.scalars(
+            select(BatchJobItemRow)
+            .where(BatchJobItemRow.job_id == job_id)
+            .order_by(BatchJobItemRow.policy_no)
+        ).all()
+    )
+    return {"data": {"job": _job_to_api(job, items)}}
 
 
 @router.get("/jobs/{job_id}/items")
@@ -314,6 +329,7 @@ def batch_job_items(
     status: str | None = Query(default=None),
     severity: str | None = Query(default=None),
     outcome: str | None = Query(default=None),
+    issues_only: bool = Query(default=False, alias="issuesOnly"),
     q: str | None = Query(default=None),
     sort_by: str = Query(default="policyNo", alias="sortBy"),
     sort_order: str = Query(default="asc", alias="sortOrder"),
@@ -329,6 +345,16 @@ def batch_job_items(
         stmt = stmt.where(BatchJobItemRow.severity == severity.strip())
     if outcome and outcome.strip():
         stmt = stmt.where(BatchJobItemRow.outcome == outcome.strip())
+    if issues_only:
+        stmt = stmt.where(
+            or_(
+                BatchJobItemRow.status.in_(["FAILED", "INTERRUPTED", "SKIPPED", "PENDING", "RUNNING"]),
+                BatchJobItemRow.outcome == "FAIL",
+                BatchJobItemRow.diff_count > 0,
+                BatchJobItemRow.issue_count > 0,
+                BatchJobItemRow.pairing_state == "WAITING_PAIR",
+            )
+        )
     if q and q.strip():
         needle = f"%{q.strip()}%"
         stmt = stmt.where(
@@ -537,6 +563,7 @@ def batch_resume(
     operator = get_operator(request)
     payload = body if isinstance(body, dict) else {}
     include_skipped = bool(payload.get("includeSkipped", False))
+    run_async = bool(payload.get("async", False))
     factory = sessionmaker(
         bind=request.app.state.engine,
         autoflush=False,
@@ -551,6 +578,7 @@ def batch_resume(
         session_factory=factory,
         actor=operator,
         include_skipped=include_skipped,
+        wait_for_completion=not run_async,
     )
     record_audit_log(
         session,

@@ -4,6 +4,7 @@ import hashlib
 import logging
 import re
 import secrets
+import threading
 import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
@@ -108,6 +109,20 @@ def _resolve_old_source_config(
         or settings.resolved_old_s3_root
     )
     return ("S3" if mode == "S3_PREFIX" else "LOCAL", s3_root)
+
+
+def _old_source_from_job(
+    job: BatchJobRow,
+    session: Session,
+    settings: Settings,
+) -> tuple[str, str]:
+    """Prefer the job snapshot so resume keeps the original old-PDF source mode."""
+    cfg = job.config_json if isinstance(job.config_json, dict) else {}
+    kind = str(cfg.get("oldSourceKind") or "").strip().upper()
+    if kind in {"LOCAL", "S3"}:
+        root = str(cfg.get("oldS3Root") or "").strip() or settings.resolved_old_s3_root
+        return kind, root
+    return _resolve_old_source_config(session, settings)
 
 
 def _old_exists(storage: S3Storage, key: str, source_kind: str) -> bool:
@@ -409,6 +424,7 @@ def run_batch(
     session_factory: sessionmaker | None = None,
     actor: str | None = None,
     idempotency_key: str | None = None,
+    wait_for_completion: bool = True,
 ) -> BatchJobRow:
     if not storage.configured():
         raise RuntimeError("S3 未配置")
@@ -595,6 +611,35 @@ def run_batch(
     add_event(session, job_id, "scan", scan_message)
     session.commit()
 
+    if (
+        not wait_for_completion
+        and session_factory is not None
+        and ready
+    ):
+        ready_snapshot = list(ready)
+
+        def _bg_execute() -> None:
+            try:
+                with session_factory() as bg_session:
+                    _execute_ready_bundles(
+                        bg_session,
+                        storage,
+                        settings,
+                        job_id=job_id,
+                        ready=ready_snapshot,
+                        session_factory=session_factory,
+                    )
+            except Exception:  # noqa: BLE001
+                logger.exception("background batch execute failed job=%s", job_id)
+
+        threading.Thread(
+            target=_bg_execute,
+            name=f"batch-exec-{job_id}",
+            daemon=True,
+        ).start()
+        session.expire_all()
+        return session.get(BatchJobRow, job_id) or job
+
     return _execute_ready_bundles(
         session,
         storage,
@@ -680,6 +725,7 @@ def resume_batch_job(
     session_factory: sessionmaker | None = None,
     actor: str = "manual",
     include_skipped: bool = False,
+    wait_for_completion: bool = True,
 ) -> BatchJobRow:
     if not storage.configured():
         raise ApiError(503, "s3_not_configured", "青云 S3 未配置，无法执行续跑")
@@ -713,8 +759,12 @@ def resume_batch_job(
 
     cfg: dict[str, Any] = job.config_json if isinstance(job.config_json, dict) else {}
     date_prefix = str(cfg.get("datePrefix") or _now().astimezone().strftime("%Y/%m/%d"))
-    local_olds = {x.policy_no: x for x in scan_local_old_pdfs(Path(settings.old_contract_dir))}
-    old_kind_cfg, old_s3_root = _resolve_old_source_config(session, settings)
+    old_kind_cfg, old_s3_root = _old_source_from_job(job, session, settings)
+    local_olds = (
+        {x.policy_no: x for x in scan_local_old_pdfs(Path(settings.old_contract_dir))}
+        if old_kind_cfg != "S3"
+        else {}
+    )
     s3_olds = (
         {x.policy_no: x for x in collect_day_old_artifacts(storage, old_s3_root, date_prefix)}
         if old_kind_cfg == "S3"
@@ -778,9 +828,40 @@ def resume_batch_job(
         session,
         job.id,
         "recover",
-        f"操作人 {actor} 发起断点续跑：跳过 {skipped_ok} 份已成功合同，重新执行 {len(ready)} 份待恢复合同",
+        f"操作人 {actor} 发起断点续跑：跳过 {skipped_ok} 份已成功合同，重新执行 {len(ready)} 份待恢复合同"
+        + ("（含跳过项）" if include_skipped else ""),
     )
     session.commit()
+
+    if (
+        not wait_for_completion
+        and session_factory is not None
+        and ready
+    ):
+        ready_snapshot = list(ready)
+        resume_job_id = job.id
+
+        def _bg_resume() -> None:
+            try:
+                with session_factory() as bg_session:
+                    _execute_ready_bundles(
+                        bg_session,
+                        storage,
+                        settings,
+                        job_id=resume_job_id,
+                        ready=ready_snapshot,
+                        session_factory=session_factory,
+                    )
+            except Exception:  # noqa: BLE001
+                logger.exception("background batch resume failed job=%s", resume_job_id)
+
+        threading.Thread(
+            target=_bg_resume,
+            name=f"batch-resume-{resume_job_id}",
+            daemon=True,
+        ).start()
+        session.expire_all()
+        return session.get(BatchJobRow, resume_job_id) or job
 
     return _execute_ready_bundles(
         session,

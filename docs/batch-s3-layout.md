@@ -4,23 +4,32 @@
 
 ## 布局
 
-新合同 PDF 仍按**日+小时**投到青云对象存储。旧合同放到本机目录，不上传对象存储。批量**不读取 XML**。
+新合同 PDF 按**日+小时**投到青云对象存储。旧合同支持双模：
+
+- **LOCAL_DIR（默认）**：本机 `old-contracts/`（可改 `OLD_CONTRACT_DIR`）
+- **S3_PREFIX**：青云旧合同前缀（工作台设置 `oldSourceMode=S3_PREFIX`，或环境变量 `OLD_S3_PREFIX`）
+
+批量**不读取 XML**。
 
 ```text
 s3://{bucket}/
   ppf/new/{yyyy}/{MM}/{dd}/{HH}/{policyNo}.pdf     # 打印平台 PDF（必有）
+  ppf/old/{yyyy}/{MM}/{dd}/{HH}/{policyNo}.pdf     # 可选：双端 S3 时的打印服务商 PDF
 
-  print-verify/                                    # 本系统归档前缀（S3_PREFIX），只归档新合同
+  print-verify/                                    # 本系统归档前缀（S3_PREFIX）
     work/{jobId}/{policyNo}/
       new-platform.pdf
+      old-platform.pdf                             # S3 旧件模式下也会归档
     done/{yyyy}/{mm}/{dd}/{policyNo}/
       new-platform.pdf
+      old-platform.pdf                             # S3 旧件模式
       result.json
     failed/{yyyy}/{mm}/{dd}/{policyNo}/
       new-platform.pdf
+      old-platform.pdf                             # S3 旧件模式
       error.json
 
-{仓库}/old-contracts/                              # 打印服务商 PDF（必有，可改 OLD_CONTRACT_DIR）
+{仓库}/old-contracts/                              # LOCAL_DIR 时打印服务商 PDF（必有，可改 OLD_CONTRACT_DIR）
   {policyNo}.pdf                                   # 直接放在这一层，不要放进子目录
   done/{yyyy}/{mm}/{dd}/{policyNo}/
     old-platform.pdf
@@ -34,8 +43,10 @@ s3://{bucket}/
 
 ## 规则摘要
 
-- 配对键：新合同当天日期 + 合同号，对上本地旧合同的合同号。
-- **旧 PDF 与新 PDF 都必须有**才领取。缺旧合同的新 PDF 留在青云；缺新合同的旧 PDF 留在 `old-contracts/`。
-- **不做 XML 对比**，也不扫描 `ppf/old/`、`ppf/xml/`。
+- 配对键：新合同当天日期 + 合同号，对上旧合同的合同号。
+- **旧 PDF 与新 PDF 都必须有**才进入比对。缺一侧记为 `SKIPPED` + `pairing_state=WAITING_PAIR`，下一轮手动/定时跑批会跨批补齐并标 `REPAIRED`。
+- **不做 XML 对比**，也不扫描 `ppf/xml/`。`ppf/old/` 仅在旧件模式为 `S3_PREFIX` 时扫描。
 - 批量与手工保存前都会做**核心字段终验**（AI 优先，未配置则规则降级）。
-- 处理成功后，旧合同从投递目录移到 `old-contracts/done/`，新合同移到对象存储 `done/`。失败则各自进入 `failed/`。领取前就失败（例如旧文件刚被拿走）时，新合同留在原处，下次再配。
+- LOCAL_DIR：成功后旧合同移入 `old-contracts/done/`，失败入 `failed/`；新合同进对象存储 `done/` / `failed/`。
+- S3_PREFIX：新旧 PDF 均归档到 `print-verify/done|failed/...`。
+- 领取前就失败（例如旧文件刚被拿走）时，新合同留在原处，下次再配。

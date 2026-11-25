@@ -139,6 +139,7 @@ export interface BatchItemDetail {
 export interface BatchHealth {
   s3Configured: boolean;
   batchReady?: boolean;
+  oldContractDirReady?: boolean;
   scheduleEnabled: boolean;
   scheduleTime?: string;
   cron: string;

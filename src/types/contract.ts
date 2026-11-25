@@ -637,6 +637,7 @@ export interface AnalyticsBatchSummary {
   totalJobs: number;
   completedJobs: number;
   interruptedJobs: number;
+  cancelledJobs?: number;
   failedJobs: number;
   runningJobs: number;
   pairedSuccessItems: number;

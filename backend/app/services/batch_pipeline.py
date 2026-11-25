@@ -11,7 +11,7 @@ from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
-from app.models.batch import BatchJobFindingRow, BatchJobItemRow
+from app.models.batch import BatchJobFindingRow, BatchJobItemRow, BatchJobRow
 from app.models.pdf_compare import PdfCompareTaskRow
 from app.services.batch_audit import (
     add_event,
@@ -166,6 +166,26 @@ def process_policy_bundle(
     if item is None:
         raise ValueError(f"missing batch item {item_id}")
 
+    job_row = session.get(BatchJobRow, job_id)
+    if job_row is not None and job_row.status in {"CANCELLING", "CANCELLED"}:
+        transition_item_status(item, "SKIPPED")
+        item.skip_reason = "CANCELLED"
+        item.pairing_state = "PAIRED"
+        item.error_message = "任务已取消，该合同未开始"
+        item.finished_at = _now()
+        item.updated_at = item.finished_at
+        add_event(
+            session,
+            job_id,
+            "item",
+            f"{bundle.policy_no} 因取消未执行",
+            item_id=item_id,
+            level="warning",
+        )
+        refresh_job_counts(session, job_id)
+        session.commit()
+        return "SKIPPED"
+
     old_is_s3 = getattr(bundle, "old_source_kind", "LOCAL") == "S3"
     old_source = Path(bundle.old_pdf_key)
     transition_item_status(item, "RUNNING")
@@ -210,6 +230,25 @@ def process_policy_bundle(
         item.new_pdf_key = work_new_key
         storage.download(work_new_key, new_path)
         session.flush()
+
+        job_live = session.get(BatchJobRow, job_id)
+        if job_live is not None and job_live.status in {"CANCELLING", "CANCELLED"}:
+            transition_item_status(item, "SKIPPED")
+            item.skip_reason = "CANCELLED"
+            item.error_message = "任务已取消，比对未完成"
+            item.finished_at = _now()
+            item.updated_at = item.finished_at
+            add_event(
+                session,
+                job_id,
+                "item",
+                f"{bundle.policy_no} 因取消中止比对",
+                item_id=item_id,
+                level="warning",
+            )
+            refresh_job_counts(session, job_id)
+            session.commit()
+            return "SKIPPED"
 
         from app.services.workbench_settings import get_focus_fields
 

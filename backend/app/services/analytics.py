@@ -20,7 +20,8 @@ _NON_BLOCKING_CHECK_STATUSES = {
 }
 _CORE_BLOCKERS = {"ContNo", "AppntName", "AppntIDNo", "InsuredName", "InsuredIDNo", "Amnt"}
 _COMPLETED_JOB_STATUSES = {"COMPLETED", "SUCCESS", "COMPLETED_WITH_ERRORS", "PARTIAL"}
-_INTERRUPTED_JOB_STATUSES = {"INTERRUPTED", "CANCELLED"}
+_INTERRUPTED_JOB_STATUSES = {"INTERRUPTED"}
+_CANCELLED_JOB_STATUSES = {"CANCELLED"}
 _RUNNING_JOB_STATUSES = {"PENDING", "RUNNING", "CANCELLING"}
 
 
@@ -390,6 +391,7 @@ def build_analytics_overview(
     total_jobs = len(scoped_jobs)
     completed_jobs = sum(1 for j in scoped_jobs if (j.status or "") in _COMPLETED_JOB_STATUSES)
     interrupted_jobs = sum(1 for j in scoped_jobs if (j.status or "") in _INTERRUPTED_JOB_STATUSES)
+    cancelled_jobs = sum(1 for j in scoped_jobs if (j.status or "") in _CANCELLED_JOB_STATUSES)
     failed_jobs = sum(1 for j in scoped_jobs if (j.status or "") == "FAILED")
     running_jobs = sum(1 for j in scoped_jobs if (j.status or "") in _RUNNING_JOB_STATUSES)
 
@@ -412,6 +414,8 @@ def build_analytics_overview(
         "completed_jobs": completed_jobs,
         "interruptedJobs": interrupted_jobs,
         "interrupted_jobs": interrupted_jobs,
+        "cancelledJobs": cancelled_jobs,
+        "cancelled_jobs": cancelled_jobs,
         "failedJobs": failed_jobs,
         "failed_jobs": failed_jobs,
         "runningJobs": running_jobs,

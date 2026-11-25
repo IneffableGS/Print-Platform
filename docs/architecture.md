@@ -89,7 +89,8 @@ start.bat
 |---|---|---|
 | POST | `/api/v1/batch/run` | 手动触发；body 可选 `{ "prefix": "ppf/new/2026/11/18/" }`，只影响新合同扫描日 |
 | GET | `/api/v1/batch/jobs` | 任务列表 |
-| GET | `/api/v1/batch/jobs/{id}` | 任务详情含 items |
+| GET | `/api/v1/batch/jobs/{id}` | 任务详情（含 `items` 全量列表） |
+| GET | `/api/v1/batch/jobs/{id}/items` | 合同明细分页/筛选（支持 `issuesOnly`） |
 | GET | `/api/v1/batch/health` | 青云是否配置、本地旧合同目录、调度开关、最近调度时间 |
 
 环境变量：`S3_*`、`OLD_CONTRACT_DIR`（默认仓库 `old-contracts/`）、`BATCH_SCHEDULE_ENABLED`、`BATCH_CRON`（默认 `0 8 * * *`）、`BATCH_TIMEZONE=Asia/Shanghai`、`BATCH_CONCURRENCY`。本地默认关闭调度。

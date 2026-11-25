@@ -13,7 +13,7 @@ import {
   Square,
   X,
 } from 'lucide-react';
-import { apiJson } from '../utils/api';
+import { apiJson, apiUrl } from '../utils/api';
 import { LiveStatusChip } from './DirectoryPrimitives';
 import {
   StudioDistributionBars,
@@ -158,8 +158,10 @@ function isOpen(status: string | undefined): boolean {
 
 export function BatchJobsPanel({
   onOpenRecord,
+  onGoToSettings,
 }: {
   onOpenRecord?: (recordId: string) => void;
+  onGoToSettings?: () => void;
 }) {
   const [health, setHealth] = useState<BatchHealth | null>(null);
   const [jobs, setJobs] = useState<BatchJob[]>([]);
@@ -215,12 +217,6 @@ export function BatchJobsPanel({
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Schedule settings state
-  const [scheduleEnabled, setScheduleEnabled] = useState(false);
-  const [scheduleTime, setScheduleTime] = useState('08:00');
-  const [scanPrefix, setScanPrefix] = useState('');
-  const [scheduleSaving, setScheduleSaving] = useState(false);
-  const [scheduleNote, setScheduleNote] = useState('');
 
   const load = useCallback(async () => {
     setError(null);
@@ -252,11 +248,6 @@ export function BatchJobsPanel({
       }
       const healthData = healthRes.data?.data ?? null;
       setHealth(healthData);
-      if (healthData) {
-        setScheduleEnabled(Boolean(healthData.scheduleEnabled));
-        setScheduleTime(healthData.scheduleTime || '08:00');
-        setScanPrefix(healthData.scanPrefix || '');
-      }
       setJobs(jobsRes.data?.data?.jobs ?? []);
       setTotal(jobsRes.data?.data?.total ?? 0);
     } catch (err) {
@@ -269,6 +260,7 @@ export function BatchJobsPanel({
       const itemParams = new URLSearchParams();
       if (itemStatusFilter) itemParams.set('status', itemStatusFilter);
       if (itemSeverityFilter) itemParams.set('severity', itemSeverityFilter);
+      if (itemIssuesOnly) itemParams.set('issuesOnly', 'true');
       if (itemQuery.trim()) itemParams.set('q', itemQuery.trim());
       itemParams.set('sortBy', itemSortBy);
       itemParams.set('sortOrder', itemSortOrder);
@@ -310,6 +302,7 @@ export function BatchJobsPanel({
       findingReviewOnly,
       findingSeverityFilter,
       findingTypeFilter,
+      itemIssuesOnly,
       itemPage,
       itemQuery,
       itemSeverityFilter,
@@ -373,7 +366,7 @@ export function BatchJobsPanel({
       }>('/api/v1/batch/jobs', {
         method: 'POST',
         headers: { ...jsonHeaders(), 'Idempotency-Key': idempotencyKey },
-        body: JSON.stringify({}),
+        body: JSON.stringify({ async: true }),
       });
       if (!response.ok || !data?.data?.job) {
         throw new Error(data?.error?.message || '触发批量任务失败');
@@ -412,7 +405,7 @@ export function BatchJobsPanel({
     }
   };
 
-  const resumeBatch = async (jobId: string) => {
+  const resumeBatch = async (jobId: string, includeSkipped = false) => {
     setResumingId(jobId);
     setError(null);
     try {
@@ -422,7 +415,7 @@ export function BatchJobsPanel({
       }>(`/api/v1/batch/jobs/${jobId}/runs`, {
         method: 'POST',
         headers: jsonHeaders(),
-        body: JSON.stringify({}),
+        body: JSON.stringify({ includeSkipped, async: true }),
       });
       if (!response.ok || !data?.data?.job) {
         throw new Error(data?.error?.message || '断点续跑失败');
@@ -447,42 +440,6 @@ export function BatchJobsPanel({
     link.download = `contract-compare-${detailObj.item.policyNo}-${detailObj.item.id}.json`;
     link.click();
     URL.revokeObjectURL(url);
-  };
-
-  const saveSchedule = async () => {
-    setScheduleSaving(true);
-    setScheduleNote('');
-    setError(null);
-    try {
-      const { response, data } = await apiJson<{
-        data?: {
-          settings?: {
-            scheduleEnabled: boolean;
-            scheduleTime: string;
-            scheduleCron: string;
-            scanPrefix: string;
-          };
-        };
-        error?: { message?: string };
-      }>('/api/v1/workbench-settings', {
-        method: 'PUT',
-        headers: jsonHeaders(),
-        body: JSON.stringify({
-          scheduleEnabled,
-          scheduleTime,
-          scanPrefix,
-        }),
-      });
-      if (!response.ok || !data?.data?.settings) {
-        throw new Error(data?.error?.message || '保存定时调度失败');
-      }
-      setScheduleNote('定时调度设置已保存并立即生效');
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '保存定时调度失败');
-    } finally {
-      setScheduleSaving(false);
-    }
   };
 
   const batchReady = health ? (health.batchReady ?? health.s3Configured) : true;
@@ -576,7 +533,7 @@ export function BatchJobsPanel({
         </div>
         <div className="wb-glass-kpi wb-glass-kpi-success flex flex-col justify-between gap-3">
           <div className="flex items-center justify-between gap-2">
-            <span className="wb-meta">本页已完成</span>
+            <span className="wb-meta">当前列表已完成</span>
             <span className="wb-badge wb-badge-success wb-num">{completedJobPct}%</span>
           </div>
           <div className="wb-kpi-value text-success">{batchSummary.completed}</div>
@@ -584,8 +541,8 @@ export function BatchJobsPanel({
         </div>
         <div className="wb-glass-kpi flex flex-col justify-between gap-3">
           <div className="flex items-center justify-between gap-2">
-            <span className="wb-meta">本页涉及合同</span>
-            <span className="wb-badge wb-num">总 {batchSummary.contracts}</span>
+            <span className="wb-meta">当前列表合同数</span>
+            <span className="wb-badge wb-num">筛选命中 {total} 批</span>
           </div>
           <div className="wb-kpi-value">{batchSummary.contracts}</div>
           <StudioSparkline values={batchSummary.contractSeries} tone="neutral" />
@@ -617,12 +574,12 @@ export function BatchJobsPanel({
           emptyText="暂无批量任务记录，触发跑批或配置定时调度后将显示执行趋势。"
         />
         <StudioDistributionBars
-          title="本页批次状态分布"
+          title="当前列表批次状态分布"
           headerBadge={
             live ? (
               <LiveStatusChip label="准实时轮询中" />
             ) : (
-              <span className="wb-badge wb-num">共 {jobs.length} 批</span>
+              <span className="wb-badge wb-num">本页 {jobs.length} / 共 {total} 批</span>
             )
           }
           items={[
@@ -655,60 +612,42 @@ export function BatchJobsPanel({
       </div>
 
       {health && (
-        <div className="space-y-3.5">
-          <section
-            aria-label="定时调度设置"
-            className="wb-glass-well p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3.5"
-          >
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="wb-card-title text-ink-900">定时调度</span>
-              <div className="wb-seg">
-                <button
-                  type="button"
-                  className={scheduleEnabled ? 'wb-chip wb-chip-active' : 'wb-chip'}
-                  onClick={() => setScheduleEnabled((v) => !v)}
-                >
-                  {scheduleEnabled ? '定时已开启' : '定时已关闭'}
-                </button>
-              </div>
-              <label className="wb-meta flex items-center gap-2">
-                <span>每天时刻</span>
-                <input
-                  type="time"
-                  aria-label="定时调度每天时刻"
-                  value={scheduleTime}
-                  onChange={(e) => setScheduleTime(e.target.value)}
-                  className="wb-input wb-num px-2.5"
-                />
-              </label>
-              <input
-                type="text"
-                aria-label="青云扫描前缀"
-                value={scanPrefix}
-                onChange={(e) => setScanPrefix(e.target.value)}
-                placeholder="青云扫描前缀（留空默认按当天日期扫描）"
-                className="wb-input min-w-[260px]"
-              />
-            </div>
-            <div className="flex items-center gap-2">
-              {scheduleNote && <span className="wb-meta text-success font-medium">{scheduleNote}</span>}
-              <button
-                type="button"
-                className="wb-btn-secondary"
-                disabled={scheduleSaving}
-                onClick={() => void saveSchedule()}
-              >
-                {scheduleSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
-                保存定时设置
-              </button>
-            </div>
-          </section>
-        </div>
+        <section
+          aria-label="调度与旧件来源"
+          className="wb-glass-well p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3.5"
+        >
+          <div className="flex flex-wrap items-center gap-3 min-w-0">
+            <span className="wb-card-title text-ink-900">调度与旧件</span>
+            <span className={`wb-badge ${health.scheduleEnabled ? 'wb-badge-success' : ''}`}>
+              {health.scheduleEnabled ? `定时已开启 · ${health.scheduleTime || health.cron || '—'}` : '定时已关闭'}
+            </span>
+            <span className="wb-meta">
+              扫描前缀 {health.scanPrefix?.trim() ? health.scanPrefix : '（按当天）'}
+            </span>
+            <span className="wb-meta">
+              旧件来源{' '}
+              {health.oldSourceMode === 'S3_PREFIX'
+                ? `青云 S3${health.oldScanPrefix ? ` · ${health.oldScanPrefix}` : ''}`
+                : `本地目录${health.oldContractDir ? ` · ${health.oldContractDir}` : ''}`}
+            </span>
+          </div>
+          {onGoToSettings ? (
+            <button type="button" className="wb-btn-secondary" onClick={onGoToSettings}>
+              前往设置修改
+            </button>
+          ) : (
+            <span className="wb-meta">请在「系统设置」中修改定时与旧件来源</span>
+          )}
+        </section>
       )}
 
       {!batchReady && (
         <p className="wb-meta">
-          青云对象存储未配置时，手动跑批保持禁用，点击不会创建空任务。
+          {!health?.s3Configured
+            ? '青云对象存储未配置时，手动跑批保持禁用，点击不会创建空任务。'
+            : health?.oldContractDirReady === false
+              ? `本地旧合同目录不可用（${health.oldContractDir || '未配置'}），请检查目录或改用青云旧件模式。`
+              : '批量任务尚未就绪，手动跑批保持禁用。'}
         </p>
       )}
 
@@ -884,20 +823,33 @@ export function BatchJobsPanel({
                 {(job.status === 'INTERRUPTED' ||
                   job.status === 'FAILED' ||
                   job.status === 'COMPLETED_WITH_ERRORS') && (
-                  <button
-                    type="button"
-                    className="wb-btn-secondary"
-                    disabled={resumingId === job.id || running}
-                    onClick={() => void resumeBatch(job.id)}
-                    title="跳过已成功合同，仅重跑中断或失败合同"
-                  >
-                    {resumingId === job.id ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <RefreshCw className="w-3.5 h-3.5" />
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      className="wb-btn-secondary"
+                      disabled={resumingId === job.id || running}
+                      onClick={() => void resumeBatch(job.id, false)}
+                      title="跳过已成功与跳过项，仅重跑失败/中断合同"
+                    >
+                      {resumingId === job.id ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <RefreshCw className="w-3.5 h-3.5" />
+                      )}
+                      {resumingId === job.id ? '续跑中' : '断点续跑'}
+                    </button>
+                    {(job.skippedItems ?? 0) > 0 && (
+                      <button
+                        type="button"
+                        className="wb-btn-ghost"
+                        disabled={resumingId === job.id || running}
+                        onClick={() => void resumeBatch(job.id, true)}
+                        title="同时重试跳过项（含取消未跑、缺侧待配对等）"
+                      >
+                        含跳过项
+                      </button>
                     )}
-                    {resumingId === job.id ? '续跑中' : '断点续跑'}
-                  </button>
+                  </div>
                 )}
                 {isOpen(job.status) && (
                   <button
@@ -961,19 +913,33 @@ export function BatchJobsPanel({
                 {(detail.status === 'INTERRUPTED' ||
                   detail.status === 'FAILED' ||
                   detail.status === 'COMPLETED_WITH_ERRORS') && (
-                  <button
-                    type="button"
-                    className="wb-btn-primary"
-                    disabled={resumingId === detail.id || running}
-                    onClick={() => void resumeBatch(detail.id)}
-                  >
-                    {resumingId === detail.id ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <RefreshCw className="w-3.5 h-3.5" />
+                  <>
+                    <button
+                      type="button"
+                      className="wb-btn-primary"
+                      disabled={resumingId === detail.id || running}
+                      onClick={() => void resumeBatch(detail.id, false)}
+                      title="仅重试失败与中断合同"
+                    >
+                      {resumingId === detail.id ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <RefreshCw className="w-3.5 h-3.5" />
+                      )}
+                      断点续跑
+                    </button>
+                    {(detail.skippedItems ?? 0) > 0 && (
+                      <button
+                        type="button"
+                        className="wb-btn-secondary"
+                        disabled={resumingId === detail.id || running}
+                        onClick={() => void resumeBatch(detail.id, true)}
+                        title="同时重试跳过项（含取消未跑、缺侧待配对等）"
+                      >
+                        含跳过项续跑
+                      </button>
                     )}
-                    断点续跑 / 重试失败项
-                  </button>
+                  </>
                 )}
                 {isOpen(detail.status) && (
                   <button
@@ -1113,22 +1079,11 @@ export function BatchJobsPanel({
             </div>
 
             {(() => {
-              const displayedItems = itemIssuesOnly
-                ? items.filter(
-                    (it) =>
-                      it.status !== 'SUCCESS' ||
-                      it.outcome === 'FAIL' ||
-                      (it.diffCount ?? 0) > 0 ||
-                      (it.issueCount ?? 0) > 0 ||
-                      it.pairingState === 'WAITING_PAIR'
-                  )
-                : items;
-
-              if (displayedItems.length === 0) {
+              if (items.length === 0) {
                 return (
                   <p className="wb-meta">
                     {itemIssuesOnly
-                      ? '本页合同均无异常或差异（可关闭「仅看异常/差异」查看全部合同）。'
+                      ? '当前筛选下没有异常或差异合同（可关闭「仅看异常/差异」查看全部合同）。'
                       : '本次扫描或筛选条件下没有合同明细。'}
                   </p>
                 );
@@ -1136,7 +1091,7 @@ export function BatchJobsPanel({
 
               return (
                 <div className="space-y-1.5">
-                  {displayedItems.map((item) => {
+                  {items.map((item) => {
                     const activeItem = selectedItemId === item.id;
                     const hasIssue =
                       item.status !== 'SUCCESS' ||
@@ -1403,7 +1358,7 @@ export function BatchJobsPanel({
                             原始 PDF 比对引擎报告：<span className="wb-mono text-ink-800">{itemDetail.compareTask.id}</span> · 结论 <span className="wb-mono text-ink-800">{itemDetail.compareTask.verdict}</span>
                           </span>
                           <a
-                            href={`/api/v1/pdf-compare/tasks/${itemDetail.compareTask.id}/report`}
+                            href={apiUrl(`/api/v1/pdf-compare/tasks/${itemDetail.compareTask.id}/report`)}
                             target="_blank"
                             rel="noreferrer"
                             className="wb-btn-ghost"

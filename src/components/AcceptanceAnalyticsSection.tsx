@@ -128,6 +128,7 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
     totalJobs: 0,
     completedJobs: 0,
     interruptedJobs: 0,
+    cancelledJobs: 0,
     failedJobs: 0,
     runningJobs: 0,
     pairedSuccessItems: 0,
@@ -1003,6 +1004,11 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
                     {batchSummary.interruptedJobs > 0 && (
                       <span className="wb-badge wb-badge-warning wb-num">
                         待续跑 {batchSummary.interruptedJobs} 批
+                      </span>
+                    )}
+                    {(batchSummary.cancelledJobs ?? 0) > 0 && (
+                      <span className="wb-badge wb-num">
+                        已取消 {batchSummary.cancelledJobs} 批
                       </span>
                     )}
                   </div>

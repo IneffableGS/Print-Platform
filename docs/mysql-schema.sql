@@ -59,7 +59,7 @@ CREATE TABLE IF NOT EXISTS verification_records (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   COMMENT='验证台账';
 
--- 登录账号。当前工作台不要求登录，表保留给管理接口。
+-- 登录账号。工作台默认要求登录；会话落在 sessions。
 CREATE TABLE IF NOT EXISTS users (
   id             INT           NOT NULL AUTO_INCREMENT,
   username       VARCHAR(80)   NOT NULL,
@@ -215,7 +215,7 @@ CREATE TABLE IF NOT EXISTS batch_job_findings (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   COMMENT='批量任务差异与问题明细';
 
--- 新旧 PDF 比对任务。原件在 .data/pdf-compare/{id}/，结果在本表。
+-- 打印服务商与打印平台 PDF 比对任务。原件在 .data/pdf-compare/{id}/，结果在本表。
 CREATE TABLE IF NOT EXISTS pdf_compare_tasks (
   id             VARCHAR(32)    NOT NULL,
   created_at     DATETIME(6)    NOT NULL,
@@ -237,9 +237,10 @@ CREATE TABLE IF NOT EXISTS pdf_compare_tasks (
   PRIMARY KEY (id),
   KEY ix_pdf_compare_tasks_status (status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-  COMMENT='新旧 PDF 比对任务';
+  COMMENT='打印服务商与打印平台 PDF 比对任务';
 
 -- 工作台设置：关注字段、是否定时、每天时刻、扫描前缀、旧合同源模式、告警与本地原件保留天数。全表一行。
+-- 前端设置页不再暴露 TTL；file_retention_days 仍由后端清理任务读取。
 CREATE TABLE IF NOT EXISTS workbench_settings (
   id                  VARCHAR(32)   NOT NULL,
   updated_at          DATETIME(6)   NOT NULL,
@@ -294,3 +295,24 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   KEY ix_audit_logs_created_at (created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   COMMENT='操作审计日志';
+
+-- 更新日志 / 路线图条目。对应 /api/v1/roadmap-entries 与 RoadmapEntryRow。
+CREATE TABLE IF NOT EXISTS roadmap_entries (
+  id                     VARCHAR(32)   NOT NULL,
+  entry_date             VARCHAR(10)   NOT NULL COMMENT 'YYYY-MM-DD',
+  title                  VARCHAR(200)  NOT NULL,
+  summary                TEXT          NOT NULL,
+  category               VARCHAR(32)   NOT NULL DEFAULT 'feature' COMMENT 'feature / ui / engine / infra / fix',
+  status                 VARCHAR(32)   NOT NULL DEFAULT 'done' COMMENT 'done / in_progress / planned',
+  module                 VARCHAR(120)  NOT NULL DEFAULT '比对工作台',
+  highlights_json        TEXT          NOT NULL COMMENT 'JSON 字符串数组',
+  affected_paths_json    TEXT          NOT NULL COMMENT 'JSON 字符串数组',
+  author                 VARCHAR(200)  NOT NULL DEFAULT '研发团队',
+  created_at             DATETIME(6)   NOT NULL,
+  updated_at             DATETIME(6)   NOT NULL,
+  PRIMARY KEY (id),
+  KEY ix_roadmap_entries_entry_date (entry_date),
+  KEY ix_roadmap_entries_category (category),
+  KEY ix_roadmap_entries_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='更新日志与路线图条目';
