@@ -3,7 +3,15 @@ from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_session
-from app.services.pdf_compare_store import get_heatmap_file, get_task, list_tasks, run_task, set_review
+from app.services.pdf_compare_store import (
+    cancel_task,
+    enqueue_task,
+    get_heatmap_file,
+    get_task,
+    list_tasks,
+    run_task,
+    set_review,
+)
 from app.services.records import ApiError
 
 router = APIRouter(prefix="/pdf-compare")
@@ -14,15 +22,29 @@ def create_compare_task(
     request: Request,
     old_pdf: UploadFile = File(...),
     new_pdf: UploadFile = File(...),
+    async_mode: bool = Query(default=False, alias="async"),
     session: Session = Depends(get_session),
 ) -> JSONResponse:
+    old_bytes = old_pdf.file.read()
+    new_bytes = new_pdf.file.read()
+    if async_mode:
+        task = enqueue_task(
+            session,
+            request.app.state.engine,
+            request.app.state.settings,
+            old_name=old_pdf.filename or "old.pdf",
+            new_name=new_pdf.filename or "new.pdf",
+            old_bytes=old_bytes,
+            new_bytes=new_bytes,
+        )
+        return JSONResponse(status_code=202, content={"data": {"task": task}})
     task = run_task(
         session,
         request.app.state.settings,
         old_name=old_pdf.filename or "old.pdf",
         new_name=new_pdf.filename or "new.pdf",
-        old_bytes=old_pdf.file.read(),
-        new_bytes=new_pdf.file.read(),
+        old_bytes=old_bytes,
+        new_bytes=new_bytes,
     )
     return JSONResponse(status_code=201, content={"data": {"task": task}})
 
@@ -98,3 +120,8 @@ def review_diff(
         str(body.get("note") or ""),
     )
     return {"data": {"task": task}}
+
+
+@router.post("/tasks/{task_id}/cancel")
+def cancel_compare_task(task_id: str, session: Session = Depends(get_session)) -> dict:
+    return {"data": {"task": cancel_task(session, task_id)}}

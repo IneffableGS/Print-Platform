@@ -335,6 +335,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
   // Precompute per-page summaries across all 1..maxPages
   const allPageComparisons: PageComparisonSummary[] = useMemo(() => {
     const list: PageComparisonSummary[] = [];
+    const useAuthoritativeBackend = enginePhase === 'succeeded' && Boolean(engineTask);
     for (let p = 1; p <= maxPages; p++) {
       const oldEl = oldPdf?.pages.find((pg) => pg.pageNumber === p)?.elements;
       const newEl = newPdf?.pages.find((pg) => pg.pageNumber === p)?.elements;
@@ -342,14 +343,15 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
       const engDiffs = (engineDiffsByPage.get(p) || []).filter((d) => !d.exempted);
       list.push({
         ...baseCmp,
-        diffCount: baseCmp.diffCount + engDiffs.length,
-        blockerCount:
-          baseCmp.blockerCount +
-          engDiffs.filter((d) => d.risk === 'high' || d.risk === 'medium').length,
+        diffCount: useAuthoritativeBackend ? engDiffs.length : baseCmp.diffCount + engDiffs.length,
+        blockerCount: useAuthoritativeBackend
+          ? engDiffs.filter((d) => d.risk === 'high' || d.risk === 'medium').length
+          : baseCmp.blockerCount +
+            engDiffs.filter((d) => d.risk === 'high' || d.risk === 'medium').length,
       });
     }
     return list;
-  }, [maxPages, oldPdf, newPdf, parsedXml, engineDiffsByPage]);
+  }, [maxPages, oldPdf, newPdf, parsedXml, engineDiffsByPage, enginePhase, engineTask]);
 
   const currentComparison =
     allPageComparisons[currentPage - 1] ||

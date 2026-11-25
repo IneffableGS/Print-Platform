@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import difflib
-import hashlib
 import re
 from pathlib import Path
 from typing import Any, Callable
@@ -14,14 +12,10 @@ from app.services.ignore_rules import (
     summarize_unexempted_diff_counts,
 )
 from app.services.pdf_compare.engine import compare_pdf_bytes
-from app.services.pdf_compare.match import match_pages
-from app.services.pdf_compare.normalize import looks_business, normalize_text, tokens_differ
-from app.services.pdf_compare.text_diff import _make, diff_matched_pages
 from app.services.pdf_compare_store import new_task_id
 from app.services.s3_layout import ARCHIVE_NEW_PDF, ARCHIVE_OLD_PDF
 
 RenderPages = Callable[[Path], list[bytes]]
-_FAST_COMPARE_PAGE_THRESHOLD = 16
 
 _CORE_FIELD_PATTERNS: list[tuple[str, str, list[str]]] = [
     (
@@ -185,7 +179,7 @@ def _is_test_stub_pdf(data: bytes) -> bool:
 
 
 def _probe_pdf(data: bytes, label: str) -> tuple[int, str]:
-    if not data or not data.startswith(b"%PDF"):
+    if not data or b"%PDF" not in data[:1024]:
         raise ValueError(f"PDF 解析失败：{label}文件头不是 %PDF")
     try:
         doc = pymupdf.open(stream=data, filetype="pdf")
@@ -200,249 +194,6 @@ def _probe_pdf(data: bytes, label: str) -> tuple[int, str]:
         return doc.page_count, version
     finally:
         doc.close()
-
-
-def _extract_fast_doc(data: bytes) -> dict[str, Any]:
-    doc = pymupdf.open(stream=data, filetype="pdf")
-    try:
-        meta = doc.metadata or {}
-        version = str(meta.get("format") or "")
-        pages: list[dict[str, Any]] = []
-        for idx, page in enumerate(doc):
-            rect = page.rect
-            raw_blocks = page.get_text("blocks") or []
-            blocks: list[dict[str, Any]] = []
-            for rb in raw_blocks:
-                if len(rb) < 5:
-                    continue
-                if len(rb) >= 7 and int(rb[6] or 0) != 0:
-                    continue
-                text = str(rb[4] or "").strip()
-                norm = normalize_text(text)
-                if not norm:
-                    continue
-                bbox = [round(float(rb[0]), 2), round(float(rb[1]), 2), round(float(rb[2]), 2), round(float(rb[3]), 2)]
-                clauses = []
-                for line in text.splitlines():
-                    ln = normalize_text(line)
-                    if ln:
-                        clauses.append({"text": line.strip(), "norm": ln, "bbox": bbox, "font": "", "size": 0})
-                blocks.append({"text": text, "norm": norm, "bbox": bbox, "spans": [], "clauses": clauses})
-            blocks.sort(key=lambda b: (b["bbox"][1], b["bbox"][0]))
-            raw_text = "\n".join(b["text"] for b in blocks)
-            norm_text = normalize_text(raw_text)
-            pages.append(
-                {
-                    "pageNumber": idx + 1,
-                    "width": round(float(rect.width), 2),
-                    "height": round(float(rect.height), 2),
-                    "rotation": int(page.rotation or 0),
-                    "charCount": len(norm_text),
-                    "imageCount": 0,
-                    "drawingCount": 0,
-                    "fonts": [],
-                    "textExtractable": len(norm_text) > 0,
-                    "error": "",
-                    "blocks": blocks,
-                    "tables": [],
-                    "tableError": "",
-                    "rawText": raw_text,
-                    "normText": norm_text,
-                }
-            )
-        sha = hashlib.sha256(data).hexdigest()
-        view = {
-            "ok": True,
-            "error": "",
-            "sha256": sha,
-            "size": len(data),
-            "pageCount": doc.page_count,
-            "pdfVersion": version,
-            "metadata": {
-                "format": version,
-                "title": str(meta.get("title") or ""),
-                "creator": str(meta.get("creator") or ""),
-                "producer": str(meta.get("producer") or ""),
-            },
-            "nativeTextPages": sum(1 for p in pages if p["textExtractable"]),
-            "imageCount": 0,
-            "drawingCount": 0,
-            "fonts": [],
-            "pages": [
-                {
-                    "pageNumber": p["pageNumber"],
-                    "width": p["width"],
-                    "height": p["height"],
-                    "rotation": p["rotation"],
-                    "charCount": p["charCount"],
-                    "imageCount": 0,
-                    "drawingCount": 0,
-                    "tableCount": 0,
-                    "tableError": "",
-                    "fonts": [],
-                    "textExtractable": p["textExtractable"],
-                    "error": "",
-                }
-                for p in pages
-            ],
-        }
-        return {"pages": pages, "view": view}
-    finally:
-        doc.close()
-
-
-def _fast_page_diffs(
-    old_page: dict[str, Any],
-    new_page: dict[str, Any],
-) -> list[dict[str, Any]]:
-    old_lines = [c["text"] for b in old_page["blocks"] for c in (b.get("clauses") or [])]
-    new_lines = [c["text"] for b in new_page["blocks"] for c in (b.get("clauses") or [])]
-    if len(old_lines) * len(new_lines) <= 2500:
-        return diff_matched_pages(
-            [old_page],
-            [new_page],
-            [{"relation": "one_to_one", "oldPage": old_page["pageNumber"], "newPage": new_page["pageNumber"], "confident": True}],
-        )
-    old_norms = [normalize_text(x) for x in old_lines]
-    new_norms = [normalize_text(x) for x in new_lines]
-    sm = difflib.SequenceMatcher(None, old_norms, new_norms, autojunk=False)
-    old_size = (float(old_page["width"]), float(old_page["height"]))
-    new_size = (float(new_page["width"]), float(new_page["height"]))
-    diffs: list[dict[str, Any]] = []
-    for tag, i1, i2, j1, j2 in sm.get_opcodes():
-        if tag == "equal":
-            continue
-        o_txt = "\n".join(old_lines[i1:i2])[:600]
-        n_txt = "\n".join(new_lines[j1:j2])[:600]
-        if tokens_differ(o_txt, n_txt):
-            dtype, risk = "numeric", "high"
-        elif looks_business(o_txt) or looks_business(n_txt):
-            dtype, risk = "business_content", "high"
-        else:
-            dtype, risk = "text", "medium"
-        diffs.append(
-            _make(
-                dtype,
-                risk,
-                0.88,
-                risk == "high",
-                old_page["pageNumber"],
-                new_page["pageNumber"],
-                o_txt,
-                n_txt,
-                None,
-                None,
-                old_size,
-                new_size,
-                "pymupdf-fast-text",
-                {"kind": tag},
-            )
-        )
-    return diffs
-
-
-def _fast_compare_large_pdf_bytes(
-    old_bytes: bytes,
-    new_bytes: bytes,
-    *,
-    task_id: str,
-    old_name: str,
-    new_name: str,
-) -> dict[str, Any]:
-    old_extracted = _extract_fast_doc(old_bytes)
-    new_extracted = _extract_fast_doc(new_bytes)
-    old_pages = old_extracted["pages"]
-    new_pages = new_extracted["pages"]
-    old_view = old_extracted["view"]
-    new_view = new_extracted["view"]
-
-    pairs = match_pages(old_pages, new_pages)
-    old_map = {int(p["pageNumber"]): p for p in old_pages}
-    new_map = {int(p["pageNumber"]): p for p in new_pages}
-
-    diffs: list[dict[str, Any]] = []
-    other_pairs: list[dict[str, Any]] = []
-    for pair in pairs:
-        if pair["relation"] == "one_to_one" and pair.get("confident"):
-            diffs.extend(_fast_page_diffs(old_map[int(pair["oldPage"])], new_map[int(pair["newPage"])]))
-        else:
-            other_pairs.append(pair)
-    if other_pairs:
-        diffs.extend(diff_matched_pages(old_pages, new_pages, other_pairs))
-
-    for index, diff in enumerate(diffs, start=1):
-        diff["id"] = f"DIFF-{index:04d}"
-
-    has_substantive = any(
-        d["diffType"] in {"business_content", "text", "numeric", "table_data", "graphic", "qr"}
-        or (d["diffType"] == "page_structure" and (d.get("evidence") or {}).get("kind") in {"missing", "added", "reordered"})
-        for d in diffs
-    )
-    if has_substantive:
-        verdict = "存在异常"
-        statement = "发现明确的文字/数值或页面结构差异。差异条目保留页码与文本证据。"
-    elif any(pair["relation"] != "one_to_one" or pair.get("needsReview") for pair in pairs):
-        verdict = "需复核"
-        statement = "大页数批量快速比对存在待复核页面配对。"
-    else:
-        verdict = "一致"
-        statement = "在已核对的全文文字与页序范围内，未发现实质内容差异。"
-
-    matched = sum(1 for pair in pairs if pair["relation"] == "one_to_one" and pair.get("confident"))
-    added = sum(1 for pair in pairs if pair["relation"] == "added")
-    missing = sum(1 for pair in pairs if pair["relation"] == "missing")
-    split_merge = sum(1 for pair in pairs if pair["relation"] in {"split_candidate", "merge_candidate"})
-    high_risk = sum(1 for diff in diffs if diff["risk"] == "high")
-    review_count = sum(1 for diff in diffs if diff.get("needsReview"))
-
-    coverage = {
-        "text": "verified" if all(p["textExtractable"] for p in old_pages + new_pages) else "partial",
-        "tables": "not_present",
-        "vectors": "not_present",
-        "images": "not_present",
-        "visual": "not_present",
-        "ocr": "not_needed",
-        "qr": "not_present",
-        "notes": ["大页数合同在批量任务中启用快速全页文本与页序比对模式"],
-    }
-    return {
-        "id": task_id,
-        "status": "succeeded",
-        "verdict": verdict,
-        "statement": statement,
-        "oldFile": {
-            "name": old_name,
-            "size": len(old_bytes),
-            "sha256": old_view["sha256"],
-            "pageCount": old_view["pageCount"],
-            "pdfVersion": old_view["pdfVersion"],
-        },
-        "newFile": {
-            "name": new_name,
-            "size": len(new_bytes),
-            "sha256": new_view["sha256"],
-            "pageCount": new_view["pageCount"],
-            "pdfVersion": new_view["pdfVersion"],
-        },
-        "summary": {
-            "oldPageCount": old_view["pageCount"],
-            "newPageCount": new_view["pageCount"],
-            "matchedPages": matched,
-            "addedPages": added,
-            "missingPages": missing,
-            "splitMergeCandidates": split_merge,
-            "diffCount": len(diffs),
-            "highRiskCount": high_risk,
-            "reviewCount": review_count,
-            "coverage": coverage,
-        },
-        "pageMatches": pairs,
-        "diffs": diffs,
-        "visualPages": [],
-        "preflight": {"old": old_view, "new": new_view},
-        "limitations": ["大页数批量快速模式仅比对全文结构、页序与文本块，不生成逐页热力图。"],
-        "error": "",
-    }
 
 
 def _norm(value: str) -> str:
@@ -705,9 +456,11 @@ def _extract_core_checks(
     policy_no: str,
     old_bytes: bytes,
     new_bytes: bytes,
+    old_pages_override: list[tuple[int, str]] | None = None,
+    new_pages_override: list[tuple[int, str]] | None = None,
 ) -> tuple[list[dict[str, Any]], str, str, str]:
-    old_pages = _extract_pages_text(old_bytes)
-    new_pages = _extract_pages_text(new_bytes)
+    old_pages = old_pages_override if old_pages_override is not None else _extract_pages_text(old_bytes)
+    new_pages = new_pages_override if new_pages_override is not None else _extract_pages_text(new_bytes)
     checks: list[dict[str, Any]] = []
     product_name = ""
     applicant_name = ""
@@ -858,27 +611,19 @@ def build_verification_payload_from_files(
             else "批量：新旧合同已齐套；PDF 页渲染不可用，标记待复测"
         )
     else:
-        old_cnt, _ = _probe_pdf(old_bytes, "旧版")
-        new_cnt, _ = _probe_pdf(new_bytes, "新版")
         task_id = new_task_id()
-        if old_cnt + new_cnt <= _FAST_COMPARE_PAGE_THRESHOLD:
-            heatmap_dir = (heatmap_root / task_id / "heatmaps") if heatmap_root else None
-            compare_result = compare_pdf_bytes(
-                old_bytes,
-                new_bytes,
-                task_id=task_id,
-                old_name=old_pdf_path.name or ARCHIVE_OLD_PDF,
-                new_name=new_pdf_path.name or ARCHIVE_NEW_PDF,
-                heatmap_dir=heatmap_dir,
-            )
-        else:
-            compare_result = _fast_compare_large_pdf_bytes(
-                old_bytes,
-                new_bytes,
-                task_id=task_id,
-                old_name=old_pdf_path.name or ARCHIVE_OLD_PDF,
-                new_name=new_pdf_path.name or ARCHIVE_NEW_PDF,
-            )
+        heatmap_dir = (heatmap_root / task_id / "heatmaps") if heatmap_root else None
+        compare_result = compare_pdf_bytes(
+            old_bytes,
+            new_bytes,
+            task_id=task_id,
+            old_name=old_pdf_path.name or ARCHIVE_OLD_PDF,
+            new_name=new_pdf_path.name or ARCHIVE_NEW_PDF,
+            heatmap_dir=heatmap_dir,
+            save_heatmaps_only_on_diff=True,
+            include_page_texts=True,
+        )
+        page_texts = compare_result.pop("_pageLineTexts", {})
         preflight = compare_result.get("preflight") or {}
         old_pre = preflight.get("old") or {}
         new_pre = preflight.get("new") or {}
@@ -897,6 +642,8 @@ def build_verification_payload_from_files(
             policy_no=policy_no,
             old_bytes=old_bytes,
             new_bytes=new_bytes,
+            old_pages_override=page_texts.get("old"),
+            new_pages_override=page_texts.get("new"),
         )
         compare_diffs = list(compare_result.get("diffs") or [])
         if ignore_rules:
@@ -919,6 +666,15 @@ def build_verification_payload_from_files(
             for d in active_compare_diffs
         )
         active_needs_review = any(bool(d.get("needsReview")) for d in active_compare_diffs)
+        cov = (compare_result.get("summary") or {}).get("coverage") or {}
+        coverage_complete = (
+            cov.get("text") in {"verified", "not_needed"}
+            and cov.get("tables") in {"not_present", "verified"}
+            and cov.get("images") in {"not_present", "verified"}
+            and cov.get("vectors") in {"not_present", "verified"}
+            and cov.get("visual") in {"not_present", "verified"}
+            and cov.get("ocr") in {"not_needed", "verified"}
+        )
         has_core_fail = any(
             not bool(c.get("exempted")) and c["status"] in {"NEW_PLATFORM_ERR", "BOTH_DIFF"}
             for c in checks
@@ -929,7 +685,11 @@ def build_verification_payload_from_files(
         )
         if has_core_fail or (compare_verdict == "存在异常" and active_substantive):
             base_verdict = "FAIL"
-        elif has_core_warn or compare_verdict == "无法判定" or (compare_verdict == "需复核" and active_needs_review):
+        elif (
+            has_core_warn
+            or compare_verdict == "无法判定"
+            or (compare_verdict == "需复核" and (active_needs_review or not coverage_complete))
+        ):
             base_verdict = "PENDING_RETEST"
         else:
             base_verdict = "PASS"

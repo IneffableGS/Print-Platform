@@ -7,6 +7,7 @@ from typing import Any
 from rapidfuzz import fuzz
 
 from app.services.pdf_compare.normalize import normalize_text
+from app.services.pdf_compare.session import norm_iou, transform_bbox
 from app.services.pdf_compare.text_diff import _make
 
 _YEAR = re.compile(
@@ -14,7 +15,10 @@ _YEAR = re.compile(
     re.IGNORECASE,
 )
 _AMOUNT = re.compile(r"^-?\d+(?:\.\d+)?$")
-_HEADER_HINT = re.compile(r"年度|现金|金额|数量|保费|保额|year|cash|amount|value", re.IGNORECASE)
+_HEADER_HINT = re.compile(
+    r"年度|现金|金额|数量|保费|保额|项目|科目|名称|责任|险种|费率|比例|限额|给付|标准|期间|合计|总计|备注|序号|代码|账户|年龄|year|cash|amount|value|item|rate|total|fee",
+    re.IGNORECASE,
+)
 
 
 def year_key(value: str) -> str | None:
@@ -44,40 +48,84 @@ def _cells_equal(left: str, right: str) -> bool:
     return bool(left_amount and right_amount and left_amount == right_amount)
 
 
-def _bbox_of(rect: Any) -> list[float] | None:
+def _bbox_of(rect: Any, rot_mat: Any = None) -> list[float] | None:
     if not rect or len(rect) < 4:
         return None
+    if rot_mat is not None:
+        return transform_bbox(rect, rot_mat)
     return [round(float(rect[0]), 2), round(float(rect[1]), 2), round(float(rect[2]), 2), round(float(rect[3]), 2)]
 
 
 def _iou(left: list[float], right: list[float]) -> float:
-    x0 = max(left[0], right[0])
-    y0 = max(left[1], right[1])
-    x1 = min(left[2], right[2])
-    y1 = min(left[3], right[3])
-    inter = max(0.0, x1 - x0) * max(0.0, y1 - y0)
-    if inter <= 0:
-        return 0.0
-    area_left = max(0.0, left[2] - left[0]) * max(0.0, left[3] - left[1])
-    area_right = max(0.0, right[2] - right[0]) * max(0.0, right[3] - right[1])
-    union = area_left + area_right - inter
-    return inter / union if union else 0.0
+    return norm_iou(left, right)
 
 
 def _filled(rows: list[list[str]]) -> int:
     return sum(1 for row in rows for cell in row if normalize_text(cell))
 
 
-def _as_table(rows: list[list[str]], bbox: list[float], cell_boxes: list[list[list[float] | None]], source: str) -> dict[str, Any] | None:
+def _as_table(rows: list[list[Any]], bbox: list[float], cell_boxes: list[list[list[float] | None]], source: str) -> dict[str, Any] | None:
+    raw_rows = [list(r) for r in rows]
+    merged_cells = False
+    work_boxes = list(cell_boxes)
+
+    # Multi-row composite headers (e.g. merged category header over sub-headers)
+    if len(raw_rows) >= 3:
+        r0 = ["" if c is None else str(c).strip() for c in raw_rows[0]]
+        r1 = ["" if c is None else str(c).strip() for c in raw_rows[1]]
+        width0 = max(len(r0), len(r1))
+        r0 += [""] * (width0 - len(r0))
+        r1 += [""] * (width0 - len(r1))
+        has_span_none = any(c is None or not str(c).strip() for c in raw_rows[0])
+        h0 = sum(1 for c in r0 if _HEADER_HINT.search(c))
+        h1 = sum(1 for c in r1 if _HEADER_HINT.search(c))
+        no_data_tokens = not any(year_key(c) or amount_key(c) for c in r0 + r1 if c)
+        if has_span_none and h0 >= 1 and h1 >= 1 and no_data_tokens:
+            last_h = ""
+            filled_r0: list[str] = []
+            for c in r0:
+                if c:
+                    last_h = c
+                filled_r0.append(last_h)
+            combined = [
+                f"{a}/{b}" if a and b and a != b else (a or b)
+                for a, b in zip(filled_r0, r1)
+            ]
+            raw_rows = [combined] + raw_rows[2:]
+            if len(work_boxes) >= 2:
+                work_boxes = [work_boxes[1]] + work_boxes[2:]
+            merged_cells = True
+
+    # Vertical row-span forward-fill on column 0 when extractor emitted None inside grouped cells
+    if source.startswith(("pymupdf", "pdfplumber")) and len(raw_rows) >= 2:
+        for r_idx in range(1, len(raw_rows)):
+            row = raw_rows[r_idx]
+            if not row:
+                continue
+            first_raw = row[0]
+            first_txt = "" if first_raw is None else str(first_raw).strip()
+            has_other_data = any(
+                c is not None and normalize_text(str(c))
+                for c in row[1:]
+            )
+            if first_raw is None and has_other_data:
+                prev_raw = raw_rows[r_idx - 1][0] if raw_rows[r_idx - 1] else None
+                prev_txt = "" if prev_raw is None else str(prev_raw).strip()
+                if prev_txt and not amount_key(prev_txt):
+                    row[0] = prev_txt
+                    merged_cells = True
+            elif first_txt == "" and first_raw is None:
+                pass
+
     kept_rows: list[list[str]] = []
     kept_boxes: list[list[list[float] | None]] = []
-    for index, row in enumerate(rows):
+    for index, row in enumerate(raw_rows):
         cells = ["" if cell is None else str(cell).strip() for cell in row]
         if not any(normalize_text(cell) for cell in cells):
             continue
         kept_rows.append(cells)
-        if index < len(cell_boxes):
-            kept_boxes.append(cell_boxes[index])
+        if index < len(work_boxes):
+            kept_boxes.append(work_boxes[index])
     if len(kept_rows) < 2:
         return None
     width = max(len(row) for row in kept_rows)
@@ -95,6 +143,7 @@ def _as_table(rows: list[list[str]], bbox: list[float], cell_boxes: list[list[li
         "cellBoxes": body_boxes,
         "source": source,
         "keyColumn": _key_column(header, body),
+        "hasMergedCells": merged_cells,
     }
 
 
@@ -125,7 +174,7 @@ def _key_column(header: list[str], rows: list[list[str]]) -> int | None:
     return best_index
 
 
-def _from_finder(page: Any, strategy: str) -> list[dict[str, Any]]:
+def _from_finder(page: Any, strategy: str, rot_mat: Any = None) -> list[dict[str, Any]]:
     try:
         found = page.find_tables(strategy=strategy)
     except Exception:
@@ -141,9 +190,16 @@ def _from_finder(page: Any, strategy: str) -> list[dict[str, Any]]:
         boxes: list[list[list[float] | None]] = []
         if width and len(raw_cells) >= len(extracted) * width:
             for row_index in range(len(extracted)):
-                boxes.append([_bbox_of(raw_cells[row_index * width + col]) for col in range(width)])
-        item = _as_table(extracted, _bbox_of(getattr(table, "bbox", None)) or [0, 0, 0, 0], boxes, f"pymupdf-{strategy}")
+                boxes.append([_bbox_of(raw_cells[row_index * width + col], rot_mat) for col in range(width)])
+        item = _as_table(
+            extracted,
+            _bbox_of(getattr(table, "bbox", None), rot_mat) or [0, 0, 0, 0],
+            boxes,
+            f"pymupdf-{strategy}",
+        )
         if item and item["bbox"][2] > item["bbox"][0]:
+            if strategy == "text" and not _grid_is_data(item):
+                continue
             tables.append(item)
     return tables
 
@@ -203,18 +259,35 @@ def _aligned_grid(rows: list[list[dict[str, Any]]]) -> bool:
 
 
 def _grid_is_data(table: dict[str, Any]) -> bool:
-    header = " ".join(table.get("header") or [])
+    headers = table.get("header") or []
+    header = " ".join(headers)
+    rows = table.get("rows") or []
     if table.get("keyColumn") is not None and _HEADER_HINT.search(header):
         return True
     years = 0
     amounts = 0
-    for row in table["rows"]:
+    alpha_frags = 0
+    non_empty = 0
+    for row in rows:
         for cell in row:
-            if year_key(cell):
+            norm = normalize_text(cell)
+            if not norm:
+                continue
+            non_empty += 1
+            if norm.isalpha() and len(norm) <= 2:
+                alpha_frags += 1
+            is_yr = bool(year_key(cell))
+            if is_yr:
                 years += 1
-            if amount_key(cell):
+            # Never double-count small integers (e.g. list numbers 1..5) as both year and amount.
+            if amount_key(cell) and (not is_yr or "." in norm or len(norm) >= 4):
                 amounts += 1
-    return years >= 2 and amounts >= 2
+    if non_empty and alpha_frags / non_empty >= 0.25:
+        return False
+    if years >= 2 and amounts >= 2:
+        return True
+    hint_cols = sum(1 for h in headers if _HEADER_HINT.search(h or ""))
+    return hint_cols >= 2 and amounts >= 2
 
 
 def _grid_group(rows: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
@@ -235,10 +308,25 @@ def _grid_group(rows: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
     return [item]
 
 
+def _same_table_region(left: list[float], right: list[float]) -> bool:
+    if _iou(left, right) > 0.5:
+        return True
+    x0 = max(left[0], right[0])
+    y0 = max(left[1], right[1])
+    x1 = min(left[2], right[2])
+    y1 = min(left[3], right[3])
+    inter = max(0.0, x1 - x0) * max(0.0, y1 - y0)
+    if inter <= 0:
+        return False
+    area_left = max(1e-6, (left[2] - left[0]) * (left[3] - left[1]))
+    area_right = max(1e-6, (right[2] - right[0]) * (right[3] - right[1]))
+    return inter / min(area_left, area_right) >= 0.70
+
+
 def _merge(found: list[dict[str, Any]]) -> list[dict[str, Any]]:
     kept: list[dict[str, Any]] = []
-    for table in sorted(found, key=_filled_rows, reverse=True):
-        if any(_iou(table["bbox"], previous["bbox"]) > 0.5 for previous in kept):
+    for table in sorted(found, key=lambda t: (t.get("source") != "text-grid", _filled_rows(t)), reverse=True):
+        if any(_same_table_region(table["bbox"], previous["bbox"]) for previous in kept):
             continue
         kept.append(table)
     kept.sort(key=lambda item: (item["bbox"][1], item["bbox"][0]))
@@ -249,15 +337,15 @@ def _filled_rows(table: dict[str, Any]) -> int:
     return _filled([table.get("header") or []] + list(table.get("rows") or []))
 
 
-def collect_page_tables(page: Any, blocks: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], str]:
+def collect_page_tables(page: Any, blocks: list[dict[str, Any]], rot_mat: Any = None) -> tuple[list[dict[str, Any]], str]:
     try:
-        found = _from_finder(page, "lines")
+        found = _from_finder(page, "lines", rot_mat=rot_mat)
         for grid in _from_blocks(blocks):
-            if not any(_iou(grid["bbox"], item["bbox"]) > 0.5 for item in found):
+            if not any(_same_table_region(grid["bbox"], item["bbox"]) for item in found):
                 found.append(grid)
         text_blocks = [block for block in blocks if block.get("norm")]
         if not found and len(text_blocks) >= 4:
-            found = _from_finder(page, "text")
+            found = _from_finder(page, "text", rot_mat=rot_mat)
         return _merge(found), ""
     except Exception as exc:
         return [], type(exc).__name__
@@ -293,11 +381,30 @@ def supplement_pdfplumber(data: bytes, pages: list[dict[str, Any]]) -> None:
             page["tableError"] = page.get("tableError") or type(exc).__name__
 
 
+def _has_grid_drawings(drawings: list[dict[str, Any]]) -> bool:
+    horiz = sum(
+        1
+        for d in drawings
+        if (d["bbox"][2] - d["bbox"][0]) >= 40.0 and (d["bbox"][3] - d["bbox"][1]) <= 3.0
+    )
+    vert = sum(
+        1
+        for d in drawings
+        if (d["bbox"][3] - d["bbox"][1]) >= 25.0 and (d["bbox"][2] - d["bbox"][0]) <= 3.0
+    )
+    return horiz >= 3 and vert >= 2
+
+
 def _looks_tabular(page: dict[str, Any]) -> bool:
-    spans = _spans(page.get("blocks") or [])
+    blocks = page.get("blocks") or []
+    spans = _spans(blocks)
     years = sum(1 for span in spans if year_key(span["text"]))
     amounts = sum(1 for span in spans if amount_key(span["text"]))
-    return years >= 2 and amounts >= 2
+    if years >= 2 and amounts >= 2:
+        return True
+    if _from_blocks(blocks):
+        return True
+    return _has_grid_drawings(page.get("drawings") or [])
 
 
 def _column_name(table: dict[str, Any], index: int) -> str:
@@ -355,6 +462,27 @@ def _row_label(table: dict[str, Any], row: list[str], row_index: int) -> str:
     return f"第{row_index + 1}行"
 
 
+def _row_similarity(left_row: list[str], right_row: list[str]) -> float:
+    cols = min(len(left_row), len(right_row))
+    if cols <= 0:
+        return 0.0
+    weighted = 0.0
+    total_w = 0.0
+    for c in range(cols):
+        w = 1.5 if c == 0 and cols >= 2 else 1.0
+        a = left_row[c]
+        b = right_row[c]
+        if _cells_equal(a, b):
+            sim = 1.0
+        else:
+            na = normalize_text(a)
+            nb = normalize_text(b)
+            sim = (0.65 * fuzz.ratio(na, nb) / 100.0) if (na or nb) else 0.0
+        weighted += w * sim
+        total_w += w
+    return weighted / total_w if total_w > 0 else 0.0
+
+
 def _match_rows(left: dict[str, Any], right: dict[str, Any]) -> tuple[list[tuple[int, int]], list[int], list[int], bool]:
     left_rows = left["rows"]
     right_rows = right["rows"]
@@ -367,6 +495,7 @@ def _match_rows(left: dict[str, Any], right: dict[str, Any]) -> tuple[list[tuple
         and len(set(right_keys)) == len(right_keys)
     )
     pairs: list[tuple[int, int]] = []
+    used_left: set[int] = set()
     used_right: set[int] = set()
     if keyed:
         right_at = {key: index for index, key in enumerate(right_keys)}
@@ -375,9 +504,10 @@ def _match_rows(left: dict[str, Any], right: dict[str, Any]) -> tuple[list[tuple
             if found is None or found in used_right:
                 continue
             pairs.append((index, found))
+            used_left.add(index)
             used_right.add(found)
     else:
-        signatures = {}
+        signatures: dict[str, list[int]] = {}
         for index, row in enumerate(right_rows):
             signatures.setdefault(_signature(row), []).append(index)
         for index, row in enumerate(left_rows):
@@ -386,7 +516,28 @@ def _match_rows(left: dict[str, Any], right: dict[str, Any]) -> tuple[list[tuple
                 continue
             found = bucket.pop(0)
             pairs.append((index, found))
+            used_left.add(index)
             used_right.add(found)
+        rem_l = [index for index in range(len(left_rows)) if index not in used_left]
+        rem_r = [index for index in range(len(right_rows)) if index not in used_right]
+        if rem_l and rem_r:
+            import numpy as np
+            from scipy.optimize import linear_sum_assignment
+
+            sim_mat = np.zeros((len(rem_l), len(rem_r)), dtype=np.float64)
+            for ri, li in enumerate(rem_l):
+                for ci, rj in enumerate(rem_r):
+                    sim_mat[ri, ci] = _row_similarity(left_rows[li], right_rows[rj])
+            row_ind, col_ind = linear_sum_assignment(1.0 - sim_mat)
+            for ri, ci in zip(row_ind.tolist(), col_ind.tolist()):
+                if sim_mat[ri, ci] >= 0.50:
+                    li = rem_l[ri]
+                    rj = rem_r[ci]
+                    pairs.append((li, rj))
+                    used_left.add(li)
+                    used_right.add(rj)
+            pairs.sort(key=lambda item: item[0])
+
     paired_left = {i for i, _j in pairs}
     missing = [index for index in range(len(left_rows)) if index not in paired_left]
     added = [index for index in range(len(right_rows)) if index not in used_right]
@@ -444,6 +595,89 @@ def _match_table_pair(left: dict[str, Any], right: dict[str, Any]) -> float:
     return max(scores) if scores else 0.0
 
 
+def _tables_continuable(prev_tbl: dict[str, Any], next_tbl: dict[str, Any]) -> bool:
+    if not prev_tbl.get("rows") or not next_tbl.get("rows"):
+        return False
+    if len(prev_tbl["rows"][0]) != len(next_tbl["rows"][0]):
+        return False
+    h1 = normalize_text(" ".join(prev_tbl.get("header") or []))
+    h2 = normalize_text(" ".join(next_tbl.get("header") or []))
+    if h1 and h2:
+        return (fuzz.ratio(h1, h2) / 100.0) >= 0.85
+    if prev_tbl.get("keyColumn") is not None:
+        kc = prev_tbl["keyColumn"]
+        if next_tbl.get("keyColumn") == kc or any(
+            year_key(r[kc]) for r in next_tbl["rows"] if kc < len(r)
+        ):
+            return True
+    return False
+
+
+def _find_continuation_groups(
+    pages_map: dict[int, dict[str, Any]],
+    confident_pages: set[int],
+) -> list[list[tuple[int, int, dict[str, Any]]]]:
+    groups: list[list[tuple[int, int, dict[str, Any]]]] = []
+    chain: list[tuple[int, int, dict[str, Any]]] = []
+    for p_no in sorted(confident_pages):
+        page = pages_map.get(p_no)
+        if not page:
+            continue
+        tbls = list(page.get("tables") or [])
+        if not tbls:
+            if len(chain) >= 2:
+                groups.append(chain)
+            chain = []
+            continue
+        if chain and p_no == chain[-1][0] + 1 and _tables_continuable(chain[-1][2], tbls[0]):
+            chain.append((p_no, 0, tbls[0]))
+            if len(tbls) > 1:
+                if len(chain) >= 2:
+                    groups.append(chain)
+                chain = [(p_no, len(tbls) - 1, tbls[-1])]
+        else:
+            if len(chain) >= 2:
+                groups.append(chain)
+            chain = [(p_no, len(tbls) - 1, tbls[-1])]
+    if len(chain) >= 2:
+        groups.append(chain)
+    return groups
+
+
+def _stitch_group(
+    group: list[tuple[int, int, dict[str, Any]]],
+    pages_map: dict[int, dict[str, Any]],
+) -> dict[str, Any]:
+    first = group[0][2]
+    stitched_rows: list[list[str]] = []
+    stitched_boxes: list[list[list[float] | None]] = []
+    row_pages: list[int] = []
+    row_sizes: list[tuple[float, float]] = []
+    for p_no, _tid, tbl in group:
+        pg = pages_map[p_no]
+        pg_size = _page_size(pg)
+        boxes = tbl.get("cellBoxes") or []
+        for r_idx, row in enumerate(tbl["rows"]):
+            stitched_rows.append(list(row))
+            if r_idx < len(boxes):
+                stitched_boxes.append(list(boxes[r_idx]))
+            else:
+                stitched_boxes.append([tbl.get("bbox")] * len(row))
+            row_pages.append(p_no)
+            row_sizes.append(pg_size)
+    return {
+        "bbox": first["bbox"],
+        "header": list(first.get("header") or []),
+        "rows": stitched_rows,
+        "cellBoxes": stitched_boxes,
+        "source": first.get("source") or "stitched",
+        "keyColumn": _key_column(list(first.get("header") or []), stitched_rows),
+        "hasMergedCells": any(bool(t.get("hasMergedCells")) for _p, _tid, t in group),
+        "rowPages": row_pages,
+        "rowPageSizes": row_sizes,
+    }
+
+
 def diff_tables(
     old_pages: list[dict[str, Any]],
     new_pages: list[dict[str, Any]],
@@ -451,44 +685,145 @@ def diff_tables(
 ) -> list[dict[str, Any]]:
     old_map = {int(page["pageNumber"]): page for page in old_pages}
     new_map = {int(page["pageNumber"]): page for page in new_pages}
+    confident_pairs = [
+        pair for pair in pairs if pair["relation"] == "one_to_one" and pair.get("confident")
+    ]
+    pair_old_to_new = {int(p["oldPage"]): int(p["newPage"]) for p in confident_pairs}
+    pair_new_to_old = {int(p["newPage"]): int(p["oldPage"]) for p in confident_pairs}
+
+    old_groups = _find_continuation_groups(old_map, set(pair_old_to_new.keys()))
+    new_groups = _find_continuation_groups(new_map, set(pair_new_to_old.keys()))
+
+    skip_old: set[tuple[int, int]] = set()
+    skip_new: set[tuple[int, int]] = set()
     diffs: list[dict[str, Any]] = []
-    for pair in pairs:
-        if pair["relation"] != "one_to_one" or not pair.get("confident"):
+
+    def _run_stitched(o_grp, n_grp) -> None:
+        o_stitch = _stitch_group(o_grp, old_map)
+        n_stitch = _stitch_group(n_grp, new_map)
+        for p_no, tid, _t in o_grp:
+            skip_old.add((p_no, tid))
+        for p_no, tid, _t in n_grp:
+            skip_new.add((p_no, tid))
+        o_lead = old_map[o_grp[0][0]]
+        n_lead = new_map[n_grp[0][0]]
+        stitched_diffs = _diff_one_table(o_lead, n_lead, o_stitch, n_stitch)
+        diffs.extend(stitched_diffs)
+        matched_rows, _m, _a, _ro = _match_rows(o_stitch, n_stitch)
+        crossed = any(
+            pair_old_to_new.get(o_stitch["rowPages"][li]) != n_stitch["rowPages"][ri]
+            for li, ri in matched_rows
+        )
+        if crossed and not any(d["diffType"] == "table_data" for d in stitched_diffs):
+            diffs.append(
+                _make(
+                    "layout",
+                    "low",
+                    0.85,
+                    True,
+                    o_grp[0][0],
+                    n_grp[0][0],
+                    f"跨页续表 {len(o_grp)} 页（{[len(t['rows']) for _, _, t in o_grp]} 行）",
+                    f"跨页续表 {len(n_grp)} 页（{[len(t['rows']) for _, _, t in n_grp]} 行）",
+                    o_grp[0][2]["bbox"],
+                    n_grp[0][2]["bbox"],
+                    _page_size(o_lead),
+                    _page_size(n_lead),
+                    f"{o_stitch['source']}-table",
+                    {"kind": "table_pagination_shift"},
+                )
+            )
+
+    matched_new_groups: set[int] = set()
+    for o_grp in old_groups:
+        mapped_new_pages = [pair_old_to_new[p] for p, _, _ in o_grp]
+        target_idx = None
+        for idx, n_grp in enumerate(new_groups):
+            if idx in matched_new_groups:
+                continue
+            n_pages = {p for p, _, _ in n_grp}
+            if set(mapped_new_pages) & n_pages:
+                target_idx = idx
+                break
+        if target_idx is not None:
+            n_grp = new_groups[target_idx]
+            old_counts = [len(t["rows"]) for _, _, t in o_grp]
+            new_counts = [len(t["rows"]) for _, _, t in n_grp]
+            if len(o_grp) != len(n_grp) or old_counts != new_counts:
+                matched_new_groups.add(target_idx)
+                _run_stitched(o_grp, n_grp)
+
+    for idx, n_grp in enumerate(new_groups):
+        if idx in matched_new_groups:
             continue
-        old_page = old_map[pair["oldPage"]]
-        new_page = new_map[pair["newPage"]]
-        diffs.extend(_diff_page_tables(old_page, new_page))
+        if any((pair_new_to_old[p], tid) in skip_old for p, tid, _ in n_grp):
+            continue
+        # Handle new multi-page continuation vs single old table
+        mapped_old_first = pair_new_to_old.get(n_grp[0][0])
+        if mapped_old_first and mapped_old_first in old_map:
+            o_tbls = list(old_map[mapped_old_first].get("tables") or [])
+            if len(o_tbls) == 1 and _tables_continuable(o_tbls[0], n_grp[0][2]) and sum(len(t["rows"]) for _, _, t in n_grp) >= len(o_tbls[0]["rows"]):
+                if (mapped_old_first, 0) not in skip_old:
+                    _run_stitched([(mapped_old_first, 0, o_tbls[0])], n_grp)
+
+    for pair in confident_pairs:
+        old_no = int(pair["oldPage"])
+        new_no = int(pair["newPage"])
+        old_page = old_map[old_no]
+        new_page = new_map[new_no]
+        sl = {tid for p, tid in skip_old if p == old_no}
+        sr = {tid for p, tid in skip_new if p == new_no}
+        diffs.extend(_diff_page_tables(old_page, new_page, skip_left=sl, skip_right=sr))
     return diffs
 
 
-def _diff_page_tables(old_page: dict[str, Any], new_page: dict[str, Any]) -> list[dict[str, Any]]:
-    left_tables = list(old_page.get("tables") or [])
-    right_tables = list(new_page.get("tables") or [])
+def _diff_page_tables(
+    old_page: dict[str, Any],
+    new_page: dict[str, Any],
+    *,
+    skip_left: set[int] | None = None,
+    skip_right: set[int] | None = None,
+) -> list[dict[str, Any]]:
+    left_all = list(old_page.get("tables") or [])
+    right_all = list(new_page.get("tables") or [])
+    sl = skip_left or set()
+    sr = skip_right or set()
+    left_indexed = [(i, t) for i, t in enumerate(left_all) if i not in sl]
+    right_indexed = [(j, t) for j, t in enumerate(right_all) if j not in sr]
     candidates: list[tuple[float, int, int]] = []
-    for i, left in enumerate(left_tables):
-        for j, right in enumerate(right_tables):
+    for li, (_, left) in enumerate(left_indexed):
+        for rj, (_, right) in enumerate(right_indexed):
             score = _match_table_pair(left, right)
             if score >= 0.55:
-                candidates.append((score, i, j))
+                candidates.append((score, li, rj))
     candidates.sort(reverse=True)
     used_left: set[int] = set()
     used_right: set[int] = set()
     diffs: list[dict[str, Any]] = []
-    for _score, i, j in candidates:
-        if i in used_left or j in used_right:
+    for _score, li, rj in candidates:
+        if li in used_left or rj in used_right:
             continue
-        used_left.add(i)
-        used_right.add(j)
-        diffs.extend(_diff_one_table(old_page, new_page, left_tables[i], right_tables[j]))
-    for i, table in enumerate(left_tables):
-        if i in used_left:
+        used_left.add(li)
+        used_right.add(rj)
+        diffs.extend(_diff_one_table(old_page, new_page, left_indexed[li][1], right_indexed[rj][1]))
+    for li, (_, table) in enumerate(left_indexed):
+        if li in used_left:
             continue
         diffs.append(_table_presence(old_page, new_page, table, None, "missing_table"))
-    for j, table in enumerate(right_tables):
-        if j in used_right:
+    for rj, (_, table) in enumerate(right_indexed):
+        if rj in used_right:
             continue
         diffs.append(_table_presence(old_page, new_page, None, table, "added_table"))
     return diffs
+
+
+def _row_ctx(table: dict[str, Any], row_index: int, fallback_page: dict[str, Any]) -> tuple[int, tuple[float, float]]:
+    row_pages = table.get("rowPages")
+    row_sizes = table.get("rowPageSizes")
+    if row_pages and 0 <= row_index < len(row_pages):
+        sz = row_sizes[row_index] if (row_sizes and row_index < len(row_sizes)) else _page_size(fallback_page)
+        return int(row_pages[row_index]), sz
+    return int(fallback_page["pageNumber"]), _page_size(fallback_page)
 
 
 def _page_size(page: dict[str, Any]) -> tuple[float, float]:
@@ -586,19 +921,20 @@ def _diff_one_table(old_page, new_page, left: dict[str, Any], right: dict[str, A
     for index in missing_rows:
         row = left["rows"][index]
         label = _row_label(left, row, index)
+        r_page, r_size = _row_ctx(left, index, old_page)
         diffs.append(
             _make(
                 "table_data",
                 "high",
                 0.9,
                 True,
-                old_page["pageNumber"],
+                r_page,
                 new_page["pageNumber"],
                 f"{label}：" + " | ".join(cell for cell in row if cell),
                 "",
                 _cell_box(left, index, left.get("keyColumn") or 0),
                 None,
-                old_size,
+                r_size,
                 new_size,
                 method,
                 {"kind": "missing_row", "row": label, "year": year_key(row[left["keyColumn"]]) if left.get("keyColumn") is not None else None, "source": left["source"]},
@@ -607,6 +943,7 @@ def _diff_one_table(old_page, new_page, left: dict[str, Any], right: dict[str, A
     for index in added_rows:
         row = right["rows"][index]
         label = _row_label(right, row, index)
+        r_page, r_size = _row_ctx(right, index, new_page)
         diffs.append(
             _make(
                 "table_data",
@@ -614,13 +951,13 @@ def _diff_one_table(old_page, new_page, left: dict[str, Any], right: dict[str, A
                 0.9,
                 True,
                 old_page["pageNumber"],
-                new_page["pageNumber"],
+                r_page,
                 "",
                 f"{label}：" + " | ".join(cell for cell in row if cell),
                 None,
                 _cell_box(right, index, right.get("keyColumn") or 0),
                 old_size,
-                new_size,
+                r_size,
                 method,
                 {"kind": "added_row", "row": label, "year": year_key(row[right["keyColumn"]]) if right.get("keyColumn") is not None else None, "source": right["source"]},
             )
@@ -646,6 +983,8 @@ def _diff_one_table(old_page, new_page, left: dict[str, Any], right: dict[str, A
         )
 
     for left_index, right_index in rows:
+        o_page, o_size = _row_ctx(left, left_index, old_page)
+        n_page, n_size = _row_ctx(right, right_index, new_page)
         for left_col, right_col in columns:
             if left_col in key_columns and right_col in key_columns and left.get("keyColumn") == left_col:
                 continue
@@ -665,14 +1004,14 @@ def _diff_one_table(old_page, new_page, left: dict[str, Any], right: dict[str, A
                     "high" if numeric or year else "medium",
                     0.92,
                     True,
-                    old_page["pageNumber"],
-                    new_page["pageNumber"],
+                    o_page,
+                    n_page,
                     f"{label} / {column}：{old_value}",
                     f"{label} / {column}：{new_value}",
                     _cell_box(left, left_index, left_col),
                     _cell_box(right, right_index, right_col),
-                    old_size,
-                    new_size,
+                    o_size,
+                    n_size,
                     method,
                     {
                         "kind": "cell",

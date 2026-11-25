@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import ExitStack
 import hashlib
 from pathlib import Path
 from typing import Any
@@ -10,33 +11,47 @@ from app.services.pdf_compare.extract import (
     failed_document,
     preflight_view,
 )
+from app.services.pdf_compare.fusion import (
+    collect_explained_boxes,
+    dedupe_and_cluster_structural_diffs,
+)
 from app.services.pdf_compare.graphics import diff_graphics
 from app.services.pdf_compare.match import match_pages
-from app.services.pdf_compare.ocr_qr import apply_ocr_and_qr
+from app.services.pdf_compare.ocr_qr import apply_ocr_and_qr, diff_qr_pages
+from app.services.pdf_compare.semantic import (
+    apply_calibrated_confidence,
+    run_semantic_verification,
+)
+from app.services.pdf_compare.session import DocumentSession
 from app.services.pdf_compare.tables import diff_tables
 from app.services.pdf_compare.text_diff import diff_matched_pages
 from app.services.pdf_compare.visual import compare_visual
 
 LIMITATIONS = [
     "表格按线条、文字坐标或 pdfplumber 重建。带保单年度的表按年度对齐，不按视觉行序硬比。",
-    "矢量按对象或稠密区域比较；嵌入图片按位置和内容摘要比较。",
-    "视觉比较保留配准前与配准后的 SSIM/像素差和热力图。配准不会单独取消版式偏移。",
-    "OCR（PaddleOCR）只补没有原生文字的页，不是唯一判定依据。PaddleOCR 与 RapidOCR 在可选扩展 ocr 中；扩展未装上时扫描页不补文字，服务仍可启动。RapidOCR 当前不调用。",
-    "二维码用 zxing-cpp 解码后比较内容。",
+    "矢量按对象或稠密区域比较；嵌入图片按感知哈希与局部像素相似度比较，避免跨生成器重压缩误报。",
+    "视觉比较保留配准前与配准后的 SSIM/像素差和热力图；并屏蔽已由文本/表格/图元解释的区域以消除重复告警。",
+    "OCR（PaddleOCR，200 DPI + 推理线程锁）用于无原生文字页、ToUnicode 乱码页及图文混排未覆盖图像区域；有可靠原生文字时仍以原生层为准。",
+    "二维码用 zxing-cpp 在 200 DPI 页图上解码后比较内容。",
 ]
 
 _CONTENT_TYPES = {"business_content", "text", "numeric", "table_data", "graphic", "qr"}
 
 
-def _load(data: bytes) -> dict[str, Any]:
+def _load(data: bytes, session: DocumentSession | None = None) -> dict[str, Any]:
     try:
-        return extract_document(data)
+        return extract_document(data, session=session)
     except PdfReadError as exc:
         return failed_document(data, str(exc))
 
 
 def _blank(page: dict[str, Any]) -> bool:
-    return not page.get("textExtractable") and not page.get("imageCount") and not page.get("drawingCount")
+    return (
+        not page.get("textExtractable")
+        and not page.get("garbledNativeText")
+        and not page.get("imageCount")
+        and not page.get("drawingCount")
+    )
 
 
 def _table_coverage(
@@ -111,9 +126,14 @@ def _coverage(
 ) -> dict[str, Any]:
     pages = list(old_doc.get("pages") or []) + list(new_doc.get("pages") or [])
     notes: list[str] = []
+    unrecovered_garbled = any(page.get("garbledNativeText") and not page.get("textExtractable") for page in pages)
+
     if not old_doc.get("ok") or not new_doc.get("ok"):
         notes.append(old_doc.get("error") or new_doc.get("error") or "预检失败")
         text_state = "failed"
+    elif unrecovered_garbled:
+        notes.append("存在字体编码损坏(ToUnicode 异常)且未经 OCR 补全的页面")
+        text_state = "failed" if not any(page.get("textExtractable") for page in pages) else "partial"
     elif any(page.get("error") for page in pages):
         notes.append("至少一页原生解析失败")
         text_state = "partial"
@@ -177,6 +197,8 @@ def _substantive(diff: dict[str, Any]) -> bool:
 
 
 def _page_covered(page: dict[str, Any], coverage: dict[str, Any], ocr_state: str) -> bool:
+    if page.get("garbledNativeText") and not page.get("textExtractable"):
+        return False
     if page.get("textExtractable") or _blank(page):
         return True
     if page.get("imageCount") and coverage["images"] == "verified":
@@ -246,148 +268,181 @@ def compare_pdf_bytes(
     old_name: str,
     new_name: str,
     heatmap_dir: str | Path | None = None,
+    save_heatmaps_only_on_diff: bool = False,
+    render_backend: str = "pymupdf",
+    enable_semantic_verify: bool = False,
+    semantic_verifier: Any = None,
+    include_page_texts: bool = False,
 ) -> dict[str, Any]:
-    old_doc = _load(old_bytes)
-    new_doc = _load(new_bytes)
-    empty_view = {
-        "ok": False,
-        "error": "预检失败",
-        "sha256": "",
-        "size": 0,
-        "pageCount": 0,
-        "pdfVersion": "",
-        "metadata": {},
-        "nativeTextPages": 0,
-        "imageCount": 0,
-        "drawingCount": 0,
-        "fonts": [],
-        "pages": [],
-    }
-    old_view = preflight_view(old_doc) if old_doc.get("ok") else {**empty_view, "error": old_doc.get("error") or "预检失败", "sha256": old_doc.get("sha256") or "", "size": old_doc.get("size") or 0}
-    new_view = preflight_view(new_doc) if new_doc.get("ok") else {**empty_view, "error": new_doc.get("error") or "预检失败", "sha256": new_doc.get("sha256") or "", "size": new_doc.get("size") or 0}
+    with ExitStack() as stack:
+        old_session = stack.enter_context(DocumentSession(old_bytes, render_backend=render_backend))
+        new_session = stack.enter_context(DocumentSession(new_bytes, render_backend=render_backend))
+        old_doc = _load(old_bytes, session=old_session)
+        new_doc = _load(new_bytes, session=new_session)
+        empty_view = {
+            "ok": False,
+            "error": "预检失败",
+            "sha256": "",
+            "size": 0,
+            "pageCount": 0,
+            "pdfVersion": "",
+            "metadata": {},
+            "nativeTextPages": 0,
+            "imageCount": 0,
+            "drawingCount": 0,
+            "fonts": [],
+            "pages": [],
+        }
+        old_view = preflight_view(old_doc) if old_doc.get("ok") else {**empty_view, "error": old_doc.get("error") or "预检失败", "sha256": old_doc.get("sha256") or "", "size": old_doc.get("size") or 0}
+        new_view = preflight_view(new_doc) if new_doc.get("ok") else {**empty_view, "error": new_doc.get("error") or "预检失败", "sha256": new_doc.get("sha256") or "", "size": new_doc.get("size") or 0}
 
-    pairs: list[dict[str, Any]] = []
-    diffs: list[dict[str, Any]] = []
-    visual_pages: list[dict[str, Any]] = []
-    visual_state = "not_present"
-    ocr_state = "not_run"
-    qr_state = "not_implemented"
+        pairs: list[dict[str, Any]] = []
+        diffs: list[dict[str, Any]] = []
+        visual_pages: list[dict[str, Any]] = []
+        visual_state = "not_present"
+        ocr_state = "not_run"
+        qr_state = "not_implemented"
+        qr_diffs: list[dict[str, Any]] = []
 
-    if old_doc.get("ok") and new_doc.get("ok"):
-        identical = hashlib.sha256(old_bytes).digest() == hashlib.sha256(new_bytes).digest()
-        if identical:
-            ocr_state = "not_needed"
-            qr_state = "verified"
-            qr_diffs = []
-            for page in old_doc["pages"] + new_doc["pages"]:
-                page.setdefault("ocrBlocks", [])
-                page.setdefault("qrCodes", [])
-        else:
-            _, ocr_state, qr_state = apply_ocr_and_qr(
-                old_bytes, new_bytes, old_doc["pages"], new_doc["pages"], []
-            )
-        pairs = match_pages(old_doc["pages"], new_doc["pages"])
-        if not identical:
-            from app.services.pdf_compare.ocr_qr import _diff_qr
+        if old_doc.get("ok") and new_doc.get("ok"):
+            identical = hashlib.sha256(old_bytes).digest() == hashlib.sha256(new_bytes).digest()
+            if identical:
+                ocr_state = "not_needed"
+                qr_state = "verified"
+                for page in old_doc["pages"] + new_doc["pages"]:
+                    page.setdefault("ocrBlocks", [])
+                    page.setdefault("qrCodes", [])
+            else:
+                _, ocr_state, qr_state = apply_ocr_and_qr(
+                    old_bytes,
+                    new_bytes,
+                    old_doc["pages"],
+                    new_doc["pages"],
+                    old_session=old_session,
+                    new_session=new_session,
+                )
+            pairs = match_pages(old_doc["pages"], new_doc["pages"])
+            if not identical:
+                qr_diffs = diff_qr_pages(old_doc["pages"], new_doc["pages"], pairs)
+            diffs = diff_matched_pages(old_doc["pages"], new_doc["pages"], pairs)
+            diffs.extend(diff_tables(old_doc["pages"], new_doc["pages"], pairs))
+            if identical:
+                # 同一文件字节级相同：图形和视觉差分为零。
+                visual_diffs, visual_pages, visual_state = [], [], "verified"
+                confident = [
+                    pair for pair in pairs if pair["relation"] == "one_to_one" and pair.get("confident")
+                ]
+                visual_pages = [
+                    {
+                        "oldPage": int(pair["oldPage"]),
+                        "newPage": int(pair["newPage"]),
+                        "ssimBefore": 1.0,
+                        "ssimAfter": 1.0,
+                        "meanAbsDiffBefore": 0.0,
+                        "meanAbsDiffAfter": 0.0,
+                        "shiftDx": 0.0,
+                        "shiftDy": 0.0,
+                        "heatmapBefore": "",
+                        "heatmapAfter": "",
+                        "identicalBytes": True,
+                    }
+                    for pair in confident
+                ]
+            else:
+                diffs.extend(diff_graphics(old_doc["pages"], new_doc["pages"], pairs))
+                diffs.extend(qr_diffs)
+                diffs = dedupe_and_cluster_structural_diffs(
+                    diffs,
+                    old_pages=old_doc["pages"],
+                    new_pages=new_doc["pages"],
+                )
+                explained = collect_explained_boxes(diffs)
+                heat_path = Path(heatmap_dir) if heatmap_dir else None
+                visual_diffs, visual_pages, visual_state = compare_visual(
+                    old_bytes,
+                    new_bytes,
+                    old_doc["pages"],
+                    new_doc["pages"],
+                    pairs,
+                    heat_path,
+                    explained_boxes=explained,
+                    only_on_diff=save_heatmaps_only_on_diff,
+                    old_session=old_session,
+                    new_session=new_session,
+                    structural_diffs=diffs,
+                )
+                diffs.extend(visual_diffs)
 
-            old_map = {int(page["pageNumber"]): page for page in old_doc["pages"]}
-            new_map = {int(page["pageNumber"]): page for page in new_doc["pages"]}
-            qr_diffs = []
-            for pair in pairs:
-                if pair["relation"] == "one_to_one" and pair.get("confident"):
-                    qr_diffs.extend(_diff_qr(old_map[int(pair["oldPage"])], new_map[int(pair["newPage"])]))
-        diffs = diff_matched_pages(old_doc["pages"], new_doc["pages"], pairs)
-        diffs.extend(diff_tables(old_doc["pages"], new_doc["pages"], pairs))
-        if identical:
-            # 同一文件字节级相同：图形和视觉差分为零。
-            visual_diffs, visual_pages, visual_state = [], [], "verified"
-            confident = [
-                pair for pair in pairs if pair["relation"] == "one_to_one" and pair.get("confident")
-            ]
-            visual_pages = [
-                {
-                    "oldPage": int(pair["oldPage"]),
-                    "newPage": int(pair["newPage"]),
-                    "ssimBefore": 1.0,
-                    "ssimAfter": 1.0,
-                    "meanAbsDiffBefore": 0.0,
-                    "meanAbsDiffAfter": 0.0,
-                    "shiftDx": 0.0,
-                    "shiftDy": 0.0,
-                    "heatmapBefore": "",
-                    "heatmapAfter": "",
-                    "identicalBytes": True,
-                }
-                for pair in confident
-            ]
-        else:
-            diffs.extend(diff_graphics(old_doc["pages"], new_doc["pages"], pairs))
-            heat_path = Path(heatmap_dir) if heatmap_dir else None
-            visual_diffs, visual_pages, visual_state = compare_visual(
-                old_bytes,
-                new_bytes,
-                old_doc["pages"],
-                new_doc["pages"],
-                pairs,
-                heat_path,
-            )
-        diffs.extend(visual_diffs)
-        diffs.extend(qr_diffs)
+            apply_calibrated_confidence(diffs, old_doc["pages"], new_doc["pages"], pairs)
+            if enable_semantic_verify or semantic_verifier is not None:
+                run_semantic_verification(diffs, verifier=semantic_verifier)
 
-    for index, diff in enumerate(diffs, start=1):
-        diff["id"] = f"DIFF-{index:04d}"
+        for index, diff in enumerate(diffs, start=1):
+            diff["id"] = f"DIFF-{index:04d}"
 
-    coverage = _coverage(
-        old_doc,
-        new_doc,
-        pairs,
-        visual_state=visual_state,
-        ocr_state=ocr_state,
-        qr_state=qr_state,
-    )
-    verdict = _verdict(diffs, coverage, old_doc, new_doc)
-    matched = sum(1 for pair in pairs if pair["relation"] == "one_to_one" and pair.get("confident"))
-    added = sum(1 for pair in pairs if pair["relation"] == "added")
-    missing = sum(1 for pair in pairs if pair["relation"] == "missing")
-    split_merge = sum(1 for pair in pairs if pair["relation"] in {"split_candidate", "merge_candidate"})
-    high_risk = sum(1 for diff in diffs if diff["risk"] == "high")
-    review_count = sum(1 for diff in diffs if diff.get("needsReview"))
+        coverage = _coverage(
+            old_doc,
+            new_doc,
+            pairs,
+            visual_state=visual_state,
+            ocr_state=ocr_state,
+            qr_state=qr_state,
+        )
+        verdict = _verdict(diffs, coverage, old_doc, new_doc)
+        matched = sum(1 for pair in pairs if pair["relation"] == "one_to_one" and pair.get("confident"))
+        added = sum(1 for pair in pairs if pair["relation"] == "added")
+        missing = sum(1 for pair in pairs if pair["relation"] == "missing")
+        split_merge = sum(1 for pair in pairs if pair["relation"] in {"split_candidate", "merge_candidate"})
+        high_risk = sum(1 for diff in diffs if diff["risk"] == "high")
+        review_count = sum(1 for diff in diffs if diff.get("needsReview"))
 
-    return {
-        "id": task_id,
-        "status": "succeeded",
-        "verdict": verdict,
-        "statement": _statement(verdict, coverage, diffs),
-        "oldFile": {
-            "name": old_name,
-            "size": len(old_bytes),
-            "sha256": old_view["sha256"],
-            "pageCount": old_view["pageCount"],
-            "pdfVersion": old_view["pdfVersion"],
-        },
-        "newFile": {
-            "name": new_name,
-            "size": len(new_bytes),
-            "sha256": new_view["sha256"],
-            "pageCount": new_view["pageCount"],
-            "pdfVersion": new_view["pdfVersion"],
-        },
-        "summary": {
-            "oldPageCount": old_view["pageCount"],
-            "newPageCount": new_view["pageCount"],
-            "matchedPages": matched,
-            "addedPages": added,
-            "missingPages": missing,
-            "splitMergeCandidates": split_merge,
-            "diffCount": len(diffs),
-            "highRiskCount": high_risk,
-            "reviewCount": review_count,
-            "coverage": coverage,
-        },
-        "pageMatches": pairs,
-        "diffs": diffs,
-        "visualPages": visual_pages,
-        "preflight": {"old": old_view, "new": new_view},
-        "limitations": list(LIMITATIONS),
-        "error": "",
-    }
+        result: dict[str, Any] = {
+            "id": task_id,
+            "status": "succeeded",
+            "verdict": verdict,
+            "statement": _statement(verdict, coverage, diffs),
+            "oldFile": {
+                "name": old_name,
+                "size": len(old_bytes),
+                "sha256": old_view["sha256"],
+                "pageCount": old_view["pageCount"],
+                "pdfVersion": old_view["pdfVersion"],
+            },
+            "newFile": {
+                "name": new_name,
+                "size": len(new_bytes),
+                "sha256": new_view["sha256"],
+                "pageCount": new_view["pageCount"],
+                "pdfVersion": new_view["pdfVersion"],
+            },
+            "summary": {
+                "oldPageCount": old_view["pageCount"],
+                "newPageCount": new_view["pageCount"],
+                "matchedPages": matched,
+                "addedPages": added,
+                "missingPages": missing,
+                "splitMergeCandidates": split_merge,
+                "diffCount": len(diffs),
+                "highRiskCount": high_risk,
+                "reviewCount": review_count,
+                "coverage": coverage,
+            },
+            "pageMatches": pairs,
+            "diffs": diffs,
+            "visualPages": visual_pages,
+            "preflight": {"old": old_view, "new": new_view},
+            "limitations": list(LIMITATIONS),
+            "error": "",
+        }
+        if include_page_texts:
+            result["_pageLineTexts"] = {
+                "old": [
+                    (int(p["pageNumber"]), str(p.get("lineText") or p.get("rawText") or ""))
+                    for p in old_doc.get("pages") or []
+                ],
+                "new": [
+                    (int(p["pageNumber"]), str(p.get("lineText") or p.get("rawText") or ""))
+                    for p in new_doc.get("pages") or []
+                ],
+            }
+        return result

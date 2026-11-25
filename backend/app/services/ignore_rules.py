@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import secrets
 from datetime import datetime, timezone
 from typing import Any
@@ -466,6 +467,29 @@ def is_blocking_check(check: dict[str, Any]) -> bool:
     return str(check.get("status") or "") not in _NON_BLOCKING_CHECK_STATUSES
 
 
+def _diff_overlaps_check(diff: dict[str, Any], check: dict[str, Any]) -> bool:
+    c_pages = {
+        int(p)
+        for p in (check.get("oldPage"), check.get("newPage"), check.get("page"))
+        if isinstance(p, (int, float)) and int(p) > 0
+    }
+    d_pages = {
+        int(p)
+        for p in (diff.get("oldPage"), diff.get("newPage"))
+        if isinstance(p, (int, float)) and int(p) > 0
+    }
+    if c_pages and d_pages and not (c_pages & d_pages):
+        return False
+    d_norm = re.sub(r"\s+", "", f"{diff.get('oldText') or ''} {diff.get('newText') or ''}")
+    if not d_norm:
+        return False
+    for raw_val in (check.get("oldPdfValue"), check.get("newPdfValue")):
+        c_norm = re.sub(r"\s+", "", str(raw_val or ""))
+        if len(c_norm) >= 2 and c_norm in d_norm:
+            return True
+    return False
+
+
 def summarize_unexempted_diff_counts(
     checks: list[dict[str, Any]] | None,
     compare_diffs: list[dict[str, Any]] | None = None,
@@ -483,19 +507,24 @@ def summarize_unexempted_diff_counts(
         for d in (compare_diffs or [])
         if isinstance(d, dict) and not bool(d.get("exempted"))
     ]
+    deduped_diffs = [
+        d
+        for d in active_diffs
+        if not any(_diff_overlaps_check(d, c) for c in active_checks)
+    ]
     exempted_diffs = sum(
         1 for d in (compare_diffs or []) if isinstance(d, dict) and bool(d.get("exempted"))
     )
 
     blocker_count = sum(
         1 for c in active_checks if str(c.get("fieldKey") or "") in _CORE_BLOCKERS
-    ) + sum(1 for d in active_diffs if str(d.get("risk") or "") == "high")
+    ) + sum(1 for d in deduped_diffs if str(d.get("risk") or "") == "high")
     major_count = sum(
         1 for c in active_checks if str(c.get("fieldKey") or "") not in _CORE_BLOCKERS
-    ) + sum(1 for d in active_diffs if str(d.get("risk") or "") == "medium")
-    minor_count = sum(1 for d in active_diffs if str(d.get("risk") or "low") == "low")
+    ) + sum(1 for d in deduped_diffs if str(d.get("risk") or "") == "medium")
+    minor_count = sum(1 for d in deduped_diffs if str(d.get("risk") or "low") == "low")
     return {
-        "diffCount": len(active_checks) + len(active_diffs),
+        "diffCount": len(active_checks) + len(deduped_diffs),
         "blockerCount": blocker_count,
         "majorCount": major_count,
         "minorCount": minor_count,

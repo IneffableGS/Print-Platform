@@ -99,7 +99,11 @@ def _rect_from_diff_side(
             except Exception:
                 hits = []
             if hits:
-                return pymupdf.Rect(hits[0]), True
+                rect = pymupdf.Rect(hits[0])
+                if int(page.rotation or 0) % 360 != 0:
+                    rect = rect * page.rotation_matrix
+                    rect.normalize()
+                return rect, True
 
     return pymupdf.Rect(0, 0, pw, min(ph, pw * 0.72)), False
 

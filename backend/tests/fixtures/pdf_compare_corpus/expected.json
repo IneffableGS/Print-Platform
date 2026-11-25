@@ -1,0 +1,11 @@
+{
+  "fixture": "desensitized_policy_sample.pdf",
+  "description": "4-page desensitized synthetic insurance policy PDF covering raster image page, Chinese schedule text, cash value table, and vector clause page.",
+  "cases": [
+    {
+      "id": "self-compare",
+      "mustDetect": [],
+      "mustNotDetect": ["type:numeric", "type:text", "type:business_content", "type:table_data", "type:graphic", "verdict:存在异常"]
+    }
+  ]
+}

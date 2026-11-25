@@ -9,6 +9,7 @@ import {
   pageHasReliableVectorText,
   sanitizePdfText,
 } from './pageElements.ts';
+import { contractRecognizer } from '../config/newContractRecognizer.ts';
 import { PdfPageData } from '../types/contract.ts';
 
 test('sanitizePdfText strips replacement chars and repairs grid-box digits and spaced CJK headings', () => {
@@ -366,4 +367,10 @@ test('a reliable text layer is not replaced by a later whole-page OCR transcript
   assert.equal(merged.fullText.includes('整页底图误读'), false);
   assert.equal(pageHasReliableVectorText(base), true);
 });
+
+test('contractRecognizer defaults to auto so reliable vector pages skip remote VLM', () => {
+  assert.equal(contractRecognizer('old'), 'auto');
+  assert.equal(contractRecognizer('new'), 'auto');
+});
+
 

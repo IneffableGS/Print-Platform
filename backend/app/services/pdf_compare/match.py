@@ -17,9 +17,24 @@ def _page_score(left: str, right: str) -> float | None:
         return None
     if not left or not right:
         return 0.0
+    max_len = max(len(left), len(right))
+    if max_len > 600 and (min(len(left), len(right)) / max_len) < 0.22:
+        return 0.0
     ratio = fuzz.ratio(left, right) / 100.0
     token = fuzz.token_sort_ratio(left, right) / 100.0
     return round(0.7 * ratio + 0.3 * token, 4)
+
+
+def _visual_score(old_page: dict[str, Any], new_page: dict[str, Any]) -> float | None:
+    h1 = str(old_page.get("pageVisualHash") or "")
+    h2 = str(new_page.get("pageVisualHash") or "")
+    if len(h1) != 16 or len(h2) != 16:
+        return None
+    try:
+        dist = (int(h1, 16) ^ int(h2, 16)).bit_count()
+    except ValueError:
+        return None
+    return round(1.0 - (dist / 64.0), 4)
 
 
 def _rank(score: float, old_index: int, new_index: int) -> float:
@@ -233,6 +248,53 @@ def match_pages(old_pages: list[dict[str, Any]], new_pages: list[dict[str, Any]]
             break
 
     take_mutual(confident_only=False)
+
+    # Multimodal visual-hash matching for asset/scanned pages lacking extracted text
+    rem_no_text_old = [i for i in remaining(used_old, len(old_pages)) if not old_norms[i]]
+    rem_no_text_new = [j for j in remaining(used_new, len(new_pages)) if not new_norms[j]]
+    if rem_no_text_old and rem_no_text_new:
+        v_matrix: dict[tuple[int, int], float] = {}
+        for i in rem_no_text_old:
+            for j in rem_no_text_new:
+                v_score = _visual_score(old_pages[i], new_pages[j])
+                if v_score is not None:
+                    v_matrix[(i, j)] = v_score
+        v_cands = sorted(
+            [
+                (_rank(score, i, j), score, i, j)
+                for (i, j), score in v_matrix.items()
+                if score >= 0.85
+            ],
+            reverse=True,
+        )
+        for _rv, score, i, j in v_cands:
+            if i in used_old or j in used_new:
+                continue
+            avail_new = [jj for jj in rem_no_text_new if jj not in used_new and (i, jj) in v_matrix]
+            avail_old = [ii for ii in rem_no_text_old if ii not in used_old and (ii, j) in v_matrix]
+            if not avail_new or not avail_old:
+                continue
+            best_j = max(avail_new, key=lambda jj: _rank(v_matrix[(i, jj)], i, jj))
+            best_i = max(avail_old, key=lambda ii: _rank(v_matrix[(ii, j)], ii, j))
+            if best_j != j or best_i != i:
+                continue
+            rivals = [v_matrix[(i, jj)] for jj in avail_new if jj != j]
+            best_rival = max(rivals) if rivals else 0.0
+            if (rivals and score - best_rival < 0.06) and not (i == j and score >= 0.96):
+                continue
+            used_old.add(i)
+            used_new.add(j)
+            pairs.append(
+                _pair(
+                    "one_to_one",
+                    [old_numbers[i]],
+                    [new_numbers[j]],
+                    score,
+                    True,
+                    False,
+                    "无文字页面视觉特征互相最佳对应",
+                )
+            )
 
     # 同一页序上都没有原生文字时，按页序记为不可读配对，不说成一边缺失、一边新增。
     for i in remaining(used_old, len(old_pages)):

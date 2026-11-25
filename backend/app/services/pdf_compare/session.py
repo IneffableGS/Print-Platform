@@ -1,0 +1,179 @@
+from __future__ import annotations
+
+from collections import OrderedDict
+import hashlib
+from typing import Any
+
+import cv2
+import numpy as np
+import pymupdf
+
+
+class PdfReadError(Exception):
+    """文件打不开或不是可解析的 PDF。调用方必须记成无法判定，不能当成一致。"""
+
+
+def sha256_hex(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def open_document(data: bytes) -> pymupdf.Document:
+    if not data or b"%PDF" not in data[:1024]:
+        raise PdfReadError("文件头不是 %PDF，无法按 PDF 解析")
+    try:
+        doc = pymupdf.open(stream=data, filetype="pdf")
+    except Exception as exc:
+        raise PdfReadError(f"PyMuPDF 无法打开文件：{type(exc).__name__}") from exc
+    if doc.is_encrypted and not doc.authenticate(""):
+        doc.close()
+        raise PdfReadError("PDF 需要打开密码，当前阶段不解密")
+    if doc.page_count < 1:
+        doc.close()
+        raise PdfReadError("PDF 没有页面")
+    return doc
+
+
+def transform_bbox(bbox: Any, rot_mat: pymupdf.Matrix | None = None) -> list[float]:
+    rect = pymupdf.Rect(float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3]))
+    if rot_mat is not None:
+        rect = rect * rot_mat
+    rect.normalize()
+    return [
+        round(float(rect.x0), 2),
+        round(float(rect.y0), 2),
+        round(float(rect.x1), 2),
+        round(float(rect.y1), 2),
+    ]
+
+
+def bbox_norm_01(bbox: list[float] | None, width: float, height: float) -> list[float] | None:
+    if not bbox or len(bbox) < 4 or width <= 0 or height <= 0:
+        return None
+    return [
+        float(bbox[0]) / width,
+        float(bbox[1]) / height,
+        float(bbox[2]) / width,
+        float(bbox[3]) / height,
+    ]
+
+
+def raw_iou(left: list[float], right: list[float]) -> float:
+    x0 = max(left[0], right[0])
+    y0 = max(left[1], right[1])
+    x1 = min(left[2], right[2])
+    y1 = min(left[3], right[3])
+    inter = max(0.0, x1 - x0) * max(0.0, y1 - y0)
+    if inter <= 0:
+        return 0.0
+    area_left = max(0.0, left[2] - left[0]) * max(0.0, left[3] - left[1])
+    area_right = max(0.0, right[2] - right[0]) * max(0.0, right[3] - right[1])
+    union = area_left + area_right - inter
+    return inter / union if union else 0.0
+
+
+def norm_iou(
+    left_bbox: list[float],
+    right_bbox: list[float],
+    left_size: tuple[float, float] | None = None,
+    right_size: tuple[float, float] | None = None,
+) -> float:
+    if (
+        left_size
+        and right_size
+        and (abs(left_size[0] - right_size[0]) > 2.0 or abs(left_size[1] - right_size[1]) > 2.0)
+    ):
+        left_norm = bbox_norm_01(left_bbox, left_size[0], left_size[1])
+        right_norm = bbox_norm_01(right_bbox, right_size[0], right_size[1])
+        if left_norm and right_norm:
+            return raw_iou(left_norm, right_norm)
+    return raw_iou(left_bbox, right_bbox)
+
+
+class DocumentSession:
+    """Single-open PDF session with an LRU page render cache across PyMuPDF / PDFium."""
+
+    def __init__(
+        self,
+        data: bytes,
+        *,
+        render_backend: str = "pymupdf",
+        max_cached_renders: int = 16,
+    ) -> None:
+        self.data = data
+        self.render_backend = render_backend if render_backend in {"pymupdf", "pdfium"} else "pymupdf"
+        self.max_cached_renders = max(1, int(max_cached_renders))
+        self._doc: pymupdf.Document | None = None
+        self._pdfium_doc: Any = None
+        self.open_count = 0
+        self.pdfium_open_count = 0
+        self.render_count = 0
+        self.cache_hits = 0
+        self._render_cache: OrderedDict[tuple[int, int, str], np.ndarray] = OrderedDict()
+
+    @property
+    def doc(self) -> pymupdf.Document:
+        if self._doc is None:
+            self._doc = open_document(self.data)
+            self.open_count += 1
+        return self._doc
+
+    def _pdfium(self) -> Any:
+        if self._pdfium_doc is None:
+            import pypdfium2 as pdfium
+
+            self._pdfium_doc = pdfium.PdfDocument(self.data)
+            self.pdfium_open_count += 1
+        return self._pdfium_doc
+
+    def render_page(self, page_number: int, dpi: int) -> np.ndarray:
+        key = (int(page_number), int(dpi), self.render_backend)
+        cached = self._render_cache.get(key)
+        if cached is not None:
+            self._render_cache.move_to_end(key)
+            self.cache_hits += 1
+            return cached.copy()
+
+        scale = dpi / 72.0
+        if self.render_backend == "pdfium":
+            pdf_doc = self._pdfium()
+            bitmap = pdf_doc[int(page_number) - 1].render(scale=scale, rev_byteorder=False)
+            try:
+                arr = np.ascontiguousarray(bitmap.to_numpy())
+                if arr.ndim == 3 and arr.shape[2] == 4:
+                    arr = np.ascontiguousarray(arr[:, :, :3])
+            finally:
+                if hasattr(bitmap, "close"):
+                    bitmap.close()
+        else:
+            page = self.doc[int(page_number) - 1]
+            pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
+            rgb = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, 3)
+            arr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+
+        self.render_count += 1
+        self._render_cache[key] = arr
+        self._render_cache.move_to_end(key)
+        while len(self._render_cache) > self.max_cached_renders:
+            self._render_cache.popitem(last=False)
+        return arr.copy()
+
+    def close(self) -> None:
+        if self._doc is not None:
+            try:
+                self._doc.close()
+            except Exception:
+                pass
+            self._doc = None
+        if self._pdfium_doc is not None:
+            try:
+                self._pdfium_doc.close()
+            except Exception:
+                pass
+            self._pdfium_doc = None
+        self._render_cache.clear()
+
+    def __enter__(self) -> "DocumentSession":
+        return self
+
+    def __exit__(self, *_args: Any) -> None:
+        self.close()

@@ -71,15 +71,9 @@ def _invalidate_token(failed_token: str) -> None:
             _TOKEN_EXPIRES_AT = None
 
 
-# 内网 AI 基座。机器不访问公网时仍走这里；.env 里的同名变量可以覆盖。
+# 仅保留非敏感默认参数。内网基座地址与凭证必须通过环境变量 / .env 注入，禁止硬编码在源码中。
 _BUILTIN = {
-    "MODEL_BASE_URL": "http://10.0.131.90/api/domain/call/",
-    "MODEL_TOKEN_URL": "http://10.0.131.90/api/getToken",
-    "MODEL_DOMAIN": "dypthtyz161794814353626",
     "MODEL_VERSION": "1.0",
-    "MODEL_APP_ID": "aikb",
-    "MODEL_CLIENT_KEY": "0db58f73",
-    "MODEL_CLIENT_SEC": "fc757f09",
     "MODEL_NAME": "GLM-5.3-Flash",
     "MODEL_IMAGE_PARAM": "pageImage",
 }

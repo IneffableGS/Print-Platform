@@ -791,12 +791,41 @@ export default function App() {
     try {
       const { renderPdfPageToBase64Image } = await import('./utils/pdfBrowser');
 
+      // 确定性优先：对已有可靠矢量文字的页面跳过远程 VLM，直接复用原生结构化提取结果
+      for (let index = queue.length - 1; index >= 0; index -= 1) {
+        const item = queue[index];
+        const pageEl = item.doc.pages.find((p) => p.pageNumber === item.pageNumber)?.elements;
+        if (contractRecognizer(item.side) !== 'model_scene' && pageHasReliableVectorText(pageEl)) {
+          const vectorRes = await recognizePdfPageLocally(item.doc, item.pageNumber);
+          if (item.side === 'old') {
+            setOldPdf((prev) =>
+              prev ? applyVisionResultToDoc(prev, item.pageNumber, vectorRes) : prev
+            );
+          } else {
+            setNewPdf((prev) =>
+              prev ? applyVisionResultToDoc(prev, item.pageNumber, vectorRes) : prev
+            );
+          }
+          completedCount += 1;
+          setOcrInProgress((st) => ({ ...st, current: completedCount }));
+          queue.splice(index, 1);
+        }
+      }
+      if (queue.length === 0) {
+        return;
+      }
+
       const remoteItems = queue.filter(
-        (item) => contractRecognizer(item.side) === 'model_scene'
+        (item) =>
+          contractRecognizer(item.side) === 'model_scene' ||
+          (contractRecognizer(item.side) === 'auto' && modelPlatformConfigured)
       );
       if (remoteItems.length > 0) {
         for (let index = queue.length - 1; index >= 0; index -= 1) {
-          if (contractRecognizer(queue[index].side) === 'model_scene') {
+          if (
+            contractRecognizer(queue[index].side) === 'model_scene' ||
+            (contractRecognizer(queue[index].side) === 'auto' && modelPlatformConfigured)
+          ) {
             queue.splice(index, 1);
           }
         }

@@ -36,6 +36,27 @@ def _shift(left: list[float] | None, right: list[float] | None) -> tuple[float, 
     return (abs(left[0] - right[0]), abs(left[1] - right[1]))
 
 
+def _normalized_shift(
+    left: list[float] | None,
+    right: list[float] | None,
+    old_size: tuple[float, float],
+    new_size: tuple[float, float],
+) -> tuple[float, float]:
+    if not left or not right:
+        return (0.0, 0.0)
+    if (
+        old_size[0] > 0
+        and new_size[0] > 0
+        and old_size[1] > 0
+        and new_size[1] > 0
+        and (abs(old_size[0] - new_size[0]) > 2.0 or abs(old_size[1] - new_size[1]) > 2.0)
+    ):
+        dx = abs(left[0] / old_size[0] - right[0] / new_size[0]) * old_size[0]
+        dy = abs(left[1] / old_size[1] - right[1] / new_size[1]) * old_size[1]
+        return (dx, dy)
+    return _shift(left, right)
+
+
 def _classify(old_text: str, new_text: str) -> tuple[str, str]:
     if tokens_differ(old_text, new_text):
         return "numeric", "high"
@@ -196,7 +217,7 @@ def diff_matched_pages(
                 if op == "match":
                     left = old_units[i]
                     right = new_units[j]
-                    dx, dy = _shift(left.get("bbox"), right.get("bbox"))
+                    dx, dy = _normalized_shift(left.get("bbox"), right.get("bbox"), old_size, new_size)
                     limit = max(8.0, 0.015 * max(old_size[1], new_size[1]))
                     if dx > limit or dy > limit:
                         diffs.append(
@@ -226,13 +247,34 @@ def diff_matched_pages(
                     new_font = font_key(str(right.get("font") or ""))
                     old_size_pt = float(left.get("size") or 0)
                     new_size_pt = float(right.get("size") or 0)
-                    font_changed = bool(old_font and new_font and old_font != new_font)
-                    size_changed = abs(old_size_pt - new_size_pt) >= 0.8 and old_size_pt and new_size_pt
-                    if font_changed or size_changed:
+                    old_font_keys = left.get("fontKeys") or ([old_font] if old_font else [])
+                    new_font_keys = right.get("fontKeys") or ([new_font] if new_font else [])
+                    font_changed = bool(old_font_keys and new_font_keys and old_font_keys != new_font_keys)
+                    old_min = float(left.get("sizeMin") or old_size_pt)
+                    new_min = float(right.get("sizeMin") or new_size_pt)
+                    old_max = float(left.get("sizeMax") or old_size_pt)
+                    new_max = float(right.get("sizeMax") or new_size_pt)
+                    size_changed = bool(
+                        old_size_pt
+                        and new_size_pt
+                        and max(abs(old_min - new_min), abs(old_max - new_max), abs(old_size_pt - new_size_pt)) >= 0.8
+                    )
+                    old_colors = list(left.get("colors") or [])
+                    new_colors = list(right.get("colors") or [])
+                    color_changed = bool(old_colors and new_colors and old_colors != new_colors)
+                    bold_changed = bool(
+                        old_font_keys and new_font_keys and ("bold" in left or "bold" in right) and bool(left.get("bold")) != bool(right.get("bold"))
+                    )
+                    if font_changed or size_changed or color_changed or bold_changed:
+                        style_kind = "color" if (color_changed and not font_changed and not size_changed and not bold_changed) else "font"
+                        is_emphasis_color = color_changed and any(
+                            len(c) == 7 and (int(c[1:3], 16) - max(int(c[3:5], 16), int(c[5:7], 16)) >= 60)
+                            for c in old_colors + new_colors
+                        )
                         diffs.append(
                             _make(
                                 "technical",
-                                "low",
+                                "medium" if is_emphasis_color else "low",
                                 0.8,
                                 True,
                                 old_page["pageNumber"],
@@ -245,11 +287,15 @@ def diff_matched_pages(
                                 new_size,
                                 method,
                                 {
-                                    "kind": "font",
+                                    "kind": style_kind,
                                     "oldFont": left.get("font") or "",
                                     "newFont": right.get("font") or "",
                                     "oldSize": old_size_pt,
                                     "newSize": new_size_pt,
+                                    "oldColors": old_colors,
+                                    "newColors": new_colors,
+                                    "oldBold": bool(left.get("bold")),
+                                    "newBold": bool(right.get("bold")),
                                 },
                             )
                         )
@@ -388,6 +434,94 @@ def diff_matched_pages(
                     },
                 )
             )
+            if relation in {"split_candidate", "merge_candidate"}:
+                old_stream = [
+                    (
+                        int(p_no),
+                        (float(old_map[int(p_no)]["width"]), float(old_map[int(p_no)]["height"])),
+                        unit,
+                    )
+                    for p_no in (pair.get("oldPages") or [])
+                    if int(p_no) in old_map
+                    for unit in _units(old_map[int(p_no)])
+                ]
+                new_stream = [
+                    (
+                        int(p_no),
+                        (float(new_map[int(p_no)]["width"]), float(new_map[int(p_no)]["height"])),
+                        unit,
+                    )
+                    for p_no in (pair.get("newPages") or [])
+                    if int(p_no) in new_map
+                    for unit in _units(new_map[int(p_no)])
+                ]
+                for op, i, j in _align([item[2] for item in old_stream], [item[2] for item in new_stream]):
+                    if op == "replace":
+                        op_no, o_sz, left = old_stream[i]
+                        np_no, n_sz, right = new_stream[j]
+                        if left["norm"] == right["norm"]:
+                            continue
+                        diff_type, risk = _classify(left["text"], right["text"])
+                        diffs.append(
+                            _make(
+                                diff_type,
+                                risk,
+                                0.9,
+                                True,
+                                op_no,
+                                np_no,
+                                left["text"],
+                                right["text"],
+                                left.get("bbox"),
+                                right.get("bbox"),
+                                o_sz,
+                                n_sz,
+                                method,
+                                {"kind": "replace", "oldNorm": left["norm"], "newNorm": right["norm"], "fromSplitMerge": relation},
+                            )
+                        )
+                    elif op == "delete":
+                        op_no, o_sz, left = old_stream[i]
+                        diff_type, risk = _classify(left["text"], "")
+                        diffs.append(
+                            _make(
+                                diff_type,
+                                risk,
+                                0.88,
+                                True,
+                                op_no,
+                                pair.get("newPage"),
+                                left["text"],
+                                "",
+                                left.get("bbox"),
+                                None,
+                                o_sz,
+                                None,
+                                method,
+                                {"kind": "delete", "oldNorm": left["norm"], "fromSplitMerge": relation},
+                            )
+                        )
+                    elif op == "insert":
+                        np_no, n_sz, right = new_stream[j]
+                        diff_type, risk = _classify("", right["text"])
+                        diffs.append(
+                            _make(
+                                diff_type,
+                                risk,
+                                0.88,
+                                True,
+                                pair.get("oldPage"),
+                                np_no,
+                                "",
+                                right["text"],
+                                None,
+                                right.get("bbox"),
+                                None,
+                                n_sz,
+                                method,
+                                {"kind": "insert", "newNorm": right["norm"], "fromSplitMerge": relation},
+                            )
+                        )
 
     confident = [pair for pair in pairs if pair["relation"] == "one_to_one" and pair.get("confident")]
     ordered = sorted(confident, key=lambda pair: pair["oldPage"] or 0)

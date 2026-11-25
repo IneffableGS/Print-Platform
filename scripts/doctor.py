@@ -402,8 +402,6 @@ def run_pre(args: argparse.Namespace) -> int:
             findings.append(Finding("info", "DATABASE_URL：使用本地 SQLite（.data/print_platform.db）"))
         elif key == "STATIC_DIR" and not configured.get(key):
             findings.append(Finding("info", "STATIC_DIR：使用 dist/"))
-        elif key in AI_KEYS and not configured.get(key):
-            findings.append(Finding("info", f"{key}：使用内置 AI 基座（GLM-5.3-Flash）"))
         else:
             state = "已填写" if configured.get(key) else "未填写"
             findings.append(Finding("info", f"{key}：{state}"))
@@ -418,7 +416,13 @@ def run_pre(args: argparse.Namespace) -> int:
     if all(configured.get(key) for key in AI_KEYS):
         findings.append(Finding("info", "AI 基座：已填写，模型 GLM-5.3-Flash"))
     else:
-        findings.append(Finding("info", "AI 基座：使用内置地址，模型 GLM-5.3-Flash，不调用外部大模型"))
+        missing_ai = [key for key in AI_KEYS if not configured.get(key)]
+        findings.append(
+            Finding(
+                "info",
+                "AI 基座未配齐（" + "、".join(missing_ai) + "）。AI 识别/终验将降级为本地规则，不影响启动",
+            )
+        )
 
     session = {
         "startedAt": _now().isoformat(timespec="seconds"),

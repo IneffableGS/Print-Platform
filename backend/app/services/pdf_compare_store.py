@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import re
 import secrets
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -16,6 +19,9 @@ from app.services.records import ApiError
 MAX_BYTES = 40 * 1024 * 1024
 TASK_ID = re.compile(r"^PC-[0-9A-F]{8}$")
 REVIEW_STATUSES = {"unreviewed", "confirmed", "rejected"}
+_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="pdf-compare")
+_CANCEL_LOCK = threading.Lock()
+_CANCELLED: set[str] = set()
 
 
 def new_task_id() -> str:
@@ -224,4 +230,240 @@ def set_review(session: Session, task_id: str, diff_id: str, status: str, note: 
     row.reviews_json = reviews
     row.updated_at = _now()
     session.flush()
+    return _public(row)
+
+
+def _is_cancelled(task_id: str) -> bool:
+    with _CANCEL_LOCK:
+        return task_id in _CANCELLED
+
+
+def _clear_cancelled(task_id: str) -> None:
+    with _CANCEL_LOCK:
+        _CANCELLED.discard(task_id)
+
+
+def _execute_queued_task(engine: Any, settings: Settings, task_id: str) -> None:
+    from sqlalchemy.orm import sessionmaker
+
+    factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    folder = Path(settings.pdf_compare_dir) / task_id
+    with factory() as session:
+        row = session.get(PdfCompareTaskRow, task_id)
+        if row is None or row.status == "cancelled" or _is_cancelled(task_id):
+            _clear_cancelled(task_id)
+            return
+        row.status = "running"
+        row.updated_at = _now()
+        session.commit()
+
+        old_bytes = Path(row.old_path).read_bytes()
+        new_bytes = Path(row.new_path).read_bytes()
+        old_name = row.old_file_name
+        new_name = row.new_file_name
+
+    if _is_cancelled(task_id):
+        with factory() as session:
+            row = session.get(PdfCompareTaskRow, task_id)
+            if row is not None and row.status != "cancelled":
+                row.status = "cancelled"
+                row.verdict = "无法判定"
+                row.finished_at = _now()
+                row.updated_at = _now()
+                session.commit()
+        _clear_cancelled(task_id)
+        return
+
+    try:
+        result = compare_pdf_bytes(
+            old_bytes,
+            new_bytes,
+            task_id=task_id,
+            old_name=old_name,
+            new_name=new_name,
+            heatmap_dir=folder / "heatmaps",
+        )
+        next_status = "succeeded"
+        err_msg = ""
+    except Exception as exc:
+        result = {
+            "id": task_id,
+            "status": "failed",
+            "verdict": "无法判定",
+            "statement": "比对过程失败。不能把失败当成两份 PDF 一致。",
+            "oldFile": {"name": old_name, "size": len(old_bytes), "sha256": "", "pageCount": 0, "pdfVersion": ""},
+            "newFile": {"name": new_name, "size": len(new_bytes), "sha256": "", "pageCount": 0, "pdfVersion": ""},
+            "summary": {
+                "oldPageCount": 0,
+                "newPageCount": 0,
+                "matchedPages": 0,
+                "addedPages": 0,
+                "missingPages": 0,
+                "splitMergeCandidates": 0,
+                "diffCount": 0,
+                "highRiskCount": 0,
+                "reviewCount": 0,
+                "coverage": {
+                    "text": "failed",
+                    "tables": "failed",
+                    "vectors": "failed",
+                    "images": "failed",
+                    "visual": "failed",
+                    "ocr": "failed",
+                    "qr": "failed",
+                    "notes": [f"引擎异常：{type(exc).__name__}"],
+                },
+            },
+            "pageMatches": [],
+            "diffs": [],
+            "preflight": {
+                "old": {"ok": False, "error": "比对未完成"},
+                "new": {"ok": False, "error": "比对未完成"},
+            },
+            "limitations": [],
+            "error": type(exc).__name__,
+        }
+        next_status = "failed"
+        err_msg = type(exc).__name__
+
+    finished = _now()
+    with factory() as session:
+        row = session.get(PdfCompareTaskRow, task_id)
+        if row is None:
+            _clear_cancelled(task_id)
+            return
+        if row.status == "cancelled" or _is_cancelled(task_id):
+            row.status = "cancelled"
+            row.verdict = "无法判定"
+            row.finished_at = finished
+            row.updated_at = finished
+            payload = dict(row.result_json or {})
+            payload["status"] = "cancelled"
+            payload["verdict"] = "无法判定"
+            payload["statement"] = "任务已取消，不能把未完成的比对当成一致。"
+            row.result_json = payload
+            session.commit()
+            _clear_cancelled(task_id)
+            return
+        result["status"] = next_status
+        result["createdAt"] = row.created_at.isoformat()
+        result["finishedAt"] = finished.isoformat()
+        result["reviews"] = row.reviews_json or {}
+        row.status = next_status
+        row.error_message = err_msg
+        row.finished_at = finished
+        row.updated_at = finished
+        row.verdict = str(result.get("verdict") or "无法判定")
+        row.old_sha256 = str((result.get("oldFile") or {}).get("sha256") or "")
+        row.new_sha256 = str((result.get("newFile") or {}).get("sha256") or "")
+        row.result_json = result
+        session.commit()
+    _clear_cancelled(task_id)
+
+
+def enqueue_task(
+    session: Session,
+    engine: Any,
+    settings: Settings,
+    *,
+    old_name: str,
+    new_name: str,
+    old_bytes: bytes,
+    new_bytes: bytes,
+) -> dict:
+    if len(old_bytes) > MAX_BYTES or len(new_bytes) > MAX_BYTES:
+        raise ApiError(413, "payload_too_large", "单个 PDF 不能超过 40MB")
+    if not old_bytes or not new_bytes:
+        raise ApiError(400, "validation_error", "旧平台 PDF 和新平台 PDF 都不能为空")
+
+    task_id = new_task_id()
+    root = Path(settings.pdf_compare_dir)
+    folder = root / task_id
+    folder.mkdir(parents=True, exist_ok=True)
+    old_path = folder / "old.pdf"
+    new_path = folder / "new.pdf"
+    old_path.write_bytes(old_bytes)
+    new_path.write_bytes(new_bytes)
+
+    now = _now()
+    safe_old = _name(old_name)
+    safe_new = _name(new_name)
+    queued_payload = {
+        "id": task_id,
+        "status": "queued",
+        "verdict": "无法判定",
+        "statement": "比对任务排队执行中...",
+        "oldFile": {"name": safe_old, "size": len(old_bytes), "sha256": "", "pageCount": 0, "pdfVersion": ""},
+        "newFile": {"name": safe_new, "size": len(new_bytes), "sha256": "", "pageCount": 0, "pdfVersion": ""},
+        "summary": {
+            "oldPageCount": 0,
+            "newPageCount": 0,
+            "matchedPages": 0,
+            "addedPages": 0,
+            "missingPages": 0,
+            "splitMergeCandidates": 0,
+            "diffCount": 0,
+            "highRiskCount": 0,
+            "reviewCount": 0,
+            "coverage": {
+                "text": "pending",
+                "tables": "pending",
+                "vectors": "pending",
+                "images": "pending",
+                "visual": "pending",
+                "ocr": "pending",
+                "qr": "pending",
+                "notes": [],
+            },
+        },
+        "pageMatches": [],
+        "diffs": [],
+        "limitations": [],
+        "error": "",
+    }
+    row = PdfCompareTaskRow(
+        id=task_id,
+        created_at=now,
+        updated_at=now,
+        finished_at=None,
+        status="queued",
+        verdict="无法判定",
+        old_file_name=safe_old,
+        new_file_name=safe_new,
+        old_size=len(old_bytes),
+        new_size=len(new_bytes),
+        old_sha256="",
+        new_sha256="",
+        old_path=str(old_path),
+        new_path=str(new_path),
+        error_message="",
+        result_json=queued_payload,
+        reviews_json={},
+    )
+    session.add(row)
+    session.commit()
+    _EXECUTOR.submit(_execute_queued_task, engine, settings, task_id)
+    return _public(row)
+
+
+def cancel_task(session: Session, task_id: str) -> dict:
+    if not TASK_ID.match(task_id):
+        raise ApiError(400, "validation_error", "任务编号格式不正确")
+    row = session.get(PdfCompareTaskRow, task_id)
+    if row is None:
+        raise ApiError(404, "not_found", "未找到比对任务")
+    with _CANCEL_LOCK:
+        _CANCELLED.add(task_id)
+    if row.status in {"queued", "running"}:
+        now = _now()
+        row.status = "cancelled"
+        row.verdict = "无法判定"
+        row.finished_at = now
+        row.updated_at = now
+        payload = dict(row.result_json or {})
+        payload["status"] = "cancelled"
+        payload["verdict"] = "无法判定"
+        payload["statement"] = "任务已取消，不能把未完成的比对当成一致。"
+        row.result_json = payload
+        session.flush()
     return _public(row)

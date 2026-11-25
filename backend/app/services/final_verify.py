@@ -24,6 +24,17 @@ DEFAULT_CORE_FIELDS = [
 ]
 
 # 上一版默认关注字段。库里仍是这份清单时，升级到上面的新默认。
+_HARD_CRITICAL_FIELDS = {
+    "ContNo",
+    "PrtNo",
+    "AppntIDNo",
+    "InsuredIDNo",
+    "Amnt",
+    "ShiftPremAndPrem",
+    "CValiDate",
+    "AppntBankAccNo",
+}
+
 LEGACY_DEFAULT_CORE_FIELDS = [
     "ContNo",
     "AppntName",
@@ -159,9 +170,19 @@ def final_verify_with_ai(
             verdict = "PENDING_RETEST"
         else:
             verdict = _rule_final(checks, focus)["verdict"]
+    summary = str(data.get("summary") or "AI 终验完成")
+    if verdict in {"PASS", "PENDING_RETEST"} and any(
+        str(c.get("fieldKey") or "") in _HARD_CRITICAL_FIELDS
+        and str(c.get("status") or "") in {"NEW_PLATFORM_ERR", "BOTH_DIFF"}
+        and (str(c.get("oldPdfValue") or "").strip() or str(c.get("newPdfValue") or "").strip())
+        and str(c.get("oldPdfValue") or "").strip() != str(c.get("newPdfValue") or "").strip()
+        for c in active_focused
+    ):
+        verdict = "FAIL"
+        summary = f"{summary}（确定性护栏：核心数值/编号字段不一致，禁止 AI 静默放行）"
     return {
         "verdict": verdict,
-        "summary": str(data.get("summary") or "AI 终验完成"),
+        "summary": summary,
         "focusFields": focus,
         "engine": "ai-audit",
         "verifyEngine": "ai_final",
