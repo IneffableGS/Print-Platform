@@ -45,6 +45,7 @@ import {
 } from '../utils/coreFields';
 import { QuickExemptControl } from './QuickExemptControl';
 import { GlassIconBadge } from './DirectoryPrimitives';
+import { GlassRadioGroup } from './GlassRadioGroup';
 import {
   AcceptanceAnalyticsSection,
   LedgerInPlaceFilterPatch,
@@ -791,39 +792,28 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
 
         {recordsScope === 'exclude' && (
           <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="wb-seg" role="group" aria-label="统计与列表去重口径切换">
-              <button
-                type="button"
-                onClick={() => setDedupByContract(true)}
-                className={dedupByContract ? 'wb-chip wb-chip-active' : 'wb-chip'}
-              >
-                最新合同口径（去重）
-              </button>
-              <button
-                type="button"
-                onClick={() => setDedupByContract(false)}
-                className={!dedupByContract ? 'wb-chip wb-chip-active' : 'wb-chip'}
-              >
-                全部流水
-              </button>
-            </div>
+            <GlassRadioGroup
+              ariaLabel="统计与列表去重口径切换"
+              value={dedupByContract ? 'dedup' : 'all'}
+              options={[
+                { value: 'dedup', label: '最新合同口径（去重）' },
+                { value: 'all', label: '全部流水' },
+              ]}
+              onChange={(val) => setDedupByContract(val === 'dedup')}
+            />
 
-            <div className="wb-seg" role="group" aria-label="统计与列表时间范围切换">
-              {[
-                { value: 7, label: '近 7 天' },
-                { value: 30, label: '近 30 天' },
-                { value: null, label: '全部' },
-              ].map((opt) => (
-                <button
-                  key={opt.label}
-                  type="button"
-                  onClick={() => setDays(opt.value)}
-                  className={days === opt.value ? 'wb-chip wb-chip-active wb-num' : 'wb-chip wb-num'}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
+            <GlassRadioGroup
+              ariaLabel="统计与列表时间范围切换"
+              value={days === 7 ? '7' : days === 30 ? '30' : 'all'}
+              options={[
+                { value: '7', label: '近 7 天', numeric: true },
+                { value: '30', label: '近 30 天', numeric: true },
+                { value: 'all', label: '全部', numeric: true },
+              ]}
+              onChange={(val) =>
+                setDays(val === '7' ? 7 : val === '30' ? 30 : null)
+              }
+            />
           </div>
         )}
       </div>
@@ -1053,86 +1043,68 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2.5">
           {onChangeRecordsScope && (
-            <div className="wb-seg" role="group" aria-label="台账与回收站切换">
-              <button
-                type="button"
-                onClick={() => onChangeRecordsScope('exclude')}
-                className={recordsScope === 'exclude' ? 'wb-chip wb-chip-active' : 'wb-chip'}
-              >
-                正常台账
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeRecordsScope('only')}
-                className={recordsScope === 'only' ? 'wb-chip wb-chip-active' : 'wb-chip'}
-              >
-                <span>回收站</span>
-                <span className="wb-num text-[12px] text-ink-500">({trashedCount})</span>
-              </button>
-            </div>
+            <GlassRadioGroup
+              ariaLabel="台账与回收站切换"
+              value={recordsScope}
+              options={[
+                { value: 'exclude', label: '正常台账' },
+                {
+                  value: 'only',
+                  label: (
+                    <>
+                      <span>回收站</span>
+                      <span className="wb-num text-[12px] text-ink-500">({trashedCount})</span>
+                    </>
+                  ),
+                },
+              ]}
+              onChange={(scope) => onChangeRecordsScope(scope)}
+            />
           )}
 
-          <div className="wb-seg" role="group" aria-label="来源轨道筛选">
-            {[
-              { id: 'ALL' as const, label: '全部来源' },
-              { id: 'MANUAL' as const, label: '手工' },
-              { id: 'BATCH_S3' as const, label: '批量对象存储' },
-            ].map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setSourceFilter(opt.id)}
-                className={sourceFilter === opt.id ? 'wb-chip wb-chip-active' : 'wb-chip'}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
+          <GlassRadioGroup
+            ariaLabel="来源轨道筛选"
+            value={sourceFilter}
+            options={[
+              { value: 'ALL', label: '全部来源' },
+              { value: 'MANUAL', label: '手工' },
+              { value: 'BATCH_S3', label: '批量对象存储' },
+            ]}
+            onChange={(val) => setSourceFilter(val)}
+          />
 
-          <div className="wb-seg" role="group" aria-label="风险等级筛选">
-            {[
-              { id: 'ALL' as const, label: '全部等级' },
-              { id: 'PASS' as const, label: '通过' },
-              { id: 'BLOCKER' as const, label: '严禁上线' },
-              { id: 'MAJOR' as const, label: '严重' },
-              { id: 'MINOR' as const, label: '轻微' },
-            ].map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => {
-                  setSeverityTierFilter(opt.id);
-                  setVerdictFilter('ALL');
-                }}
-                className={severityTierFilter === opt.id ? 'wb-chip wb-chip-active' : 'wb-chip'}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
+          <GlassRadioGroup
+            ariaLabel="风险等级筛选"
+            value={severityTierFilter}
+            options={[
+              { value: 'ALL', label: '全部等级' },
+              { value: 'PASS', label: '通过' },
+              { value: 'BLOCKER', label: '严禁上线' },
+              { value: 'MAJOR', label: '严重' },
+              { value: 'MINOR', label: '轻微' },
+            ]}
+            onChange={(val) => {
+              setSeverityTierFilter(val);
+              setVerdictFilter('ALL');
+            }}
+          />
 
-          <div className="wb-seg" role="group" aria-label="结论筛选">
-            {[
-              { id: 'ALL', label: '全部结论' },
-              { id: 'PASS', label: '通过' },
-              { id: 'FAIL', label: '差异' },
-              { id: 'PENDING_RETEST', label: '待复测' },
-            ].map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => {
-                  setVerdictFilter(opt.id);
-                  setSeverityTierFilter('ALL');
-                }}
-                className={verdictFilter === opt.id ? 'wb-chip wb-chip-active' : 'wb-chip'}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
+          <GlassRadioGroup
+            ariaLabel="结论筛选"
+            value={verdictFilter}
+            options={[
+              { value: 'ALL', label: '全部结论' },
+              { value: 'PASS', label: '通过' },
+              { value: 'FAIL', label: '差异' },
+              { value: 'PENDING_RETEST', label: '待复测' },
+            ]}
+            onChange={(val) => {
+              setVerdictFilter(val);
+              setSeverityTierFilter('ALL');
+            }}
+          />
         </div>
       </div>
 
@@ -1275,22 +1247,15 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
 
       {/* Main workspace: 核验明细 | 归档文件 */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="wb-seg" role="group" aria-label="验收台账主工作区切换">
-          <button
-            type="button"
-            className={ledgerView === 'records' ? 'wb-chip wb-chip-active' : 'wb-chip'}
-            onClick={() => setLedgerView('records')}
-          >
-            核验明细
-          </button>
-          <button
-            type="button"
-            className={ledgerView === 'files' ? 'wb-chip wb-chip-active' : 'wb-chip'}
-            onClick={() => setLedgerView('files')}
-          >
-            归档文件
-          </button>
-        </div>
+        <GlassRadioGroup
+          ariaLabel="验收台账主工作区切换"
+          value={ledgerView}
+          options={[
+            { value: 'records', label: '核验明细' },
+            { value: 'files', label: '归档文件' },
+          ]}
+          onChange={(view) => setLedgerView(view)}
+        />
         <p className="wb-meta">
           {ledgerView === 'files'
             ? '文件优先溯源；点击行打开同一详情抽屉'
@@ -1546,7 +1511,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                     )}
                   </div>
                   {!showAllRounds && isExpanded && olderRounds.length > 0 && (
-                    <div className="ml-8 mr-2 mb-1.5 rounded-lg border border-border-subtle bg-surface-0/70 divide-y divide-border-subtle">
+                    <div className="ml-8 mr-2 mb-1.5 rounded-lg border border-border-subtle bg-surface-0/36 backdrop-blur-sm divide-y divide-border-subtle">
                       {olderRounds.map((hist) => (
                         <button
                           key={hist.id}
@@ -1785,7 +1750,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                   )}
                 </div>
                 {selectedRecord.notes && (
-                  <div className="sm:col-span-2 rounded-md bg-surface-0 p-2 text-ink-700">
+                  <div className="sm:col-span-2 rounded-md bg-surface-0/36 backdrop-blur-sm border border-border-subtle p-2.5 text-ink-700">
                     <strong className="text-ink-900">备注说明：</strong>
                     {selectedRecord.notes}
                   </div>

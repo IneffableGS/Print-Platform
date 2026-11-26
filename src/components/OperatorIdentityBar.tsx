@@ -2,23 +2,19 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, KeyRound, LogIn, LogOut, User, X } from 'lucide-react';
 import {
   OperatorIdentity,
-  formatOperatorDisplay,
   getStoredAdminToken,
   saveAdminToken,
-  saveOperatorIdentity,
 } from '../utils/api';
 
 interface OperatorIdentityBarProps {
   identity: OperatorIdentity;
-  onChangeIdentity: (next: OperatorIdentity) => void;
+  onChangeIdentity?: (next: OperatorIdentity) => void;
   adminTokenRequired: boolean;
   onLogout?: () => void;
   onOpenLogin?: () => void;
   authUsername?: string | null;
   authRole?: string | null;
 }
-
-const DEFAULT_OPERATOR_NAME = '质检复核员';
 
 function roleLabel(role?: string | null): string {
   if (role === 'admin') return '管理员';
@@ -28,7 +24,6 @@ function roleLabel(role?: string | null): string {
 
 export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
   identity,
-  onChangeIdentity,
   adminTokenRequired,
   onLogout,
   onOpenLogin,
@@ -36,19 +31,12 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
   authRole,
 }) => {
   const [open, setOpen] = useState(false);
-  const [nameDraft, setNameDraft] = useState(identity.name);
-  const [idDraft, setIdDraft] = useState(identity.employeeId);
   const [tokenDraft, setTokenDraft] = useState(() => getStoredAdminToken());
   const [tokenNotice, setTokenNotice] = useState<string | null>(null);
   const [savedToast, setSavedToast] = useState(false);
   const [scrolledAway, setScrolledAway] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const loggedIn = Boolean(authUsername);
-
-  useEffect(() => {
-    setNameDraft(identity.name);
-    setIdDraft(identity.employeeId);
-  }, [identity]);
 
   useEffect(() => {
     const onScroll = () => {
@@ -93,41 +81,34 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
     };
   }, [open]);
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSaveToken = (e: React.FormEvent) => {
     e.preventDefault();
-    const saved = saveOperatorIdentity({
-      name: nameDraft,
-      employeeId: idDraft,
-    });
     saveAdminToken(tokenDraft);
     setTokenNotice(null);
-    onChangeIdentity(saved);
     setSavedToast(true);
     window.setTimeout(() => setSavedToast(false), 1200);
   };
 
   const hasAdminToken = Boolean(getStoredAdminToken());
-  const customName = identity.name.trim();
-  const accountLabel =
-    customName && customName !== DEFAULT_OPERATOR_NAME
-      ? customName
-      : authUsername || formatOperatorDisplay(identity);
+  const accountLabel = authUsername || identity.employeeId || '已登录';
 
   const menu = open ? (
     <div
       role="menu"
       aria-label={loggedIn ? '账号菜单' : '访问口令'}
-      className="wb-glass-modal absolute right-0 top-full z-50 mt-2.5 w-[316px] space-y-4 p-4 sm:w-[336px] sm:p-5"
+      className="wb-glass-modal absolute right-0 top-full z-50 mt-2.5 w-[304px] space-y-4 p-4 sm:w-[324px] sm:p-5"
     >
       {loggedIn && (
         <div className="flex items-center gap-3 px-0.5 py-0.5">
-          <span className="grid size-10 shrink-0 place-items-center rounded-full bg-gradient-to-b from-brand-400 to-brand-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_3px_10px_-2px_rgba(37,99,235,0.38)]">
+          <span className="grid size-10 shrink-0 place-items-center rounded-full bg-gradient-to-b from-brand-400 to-brand-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_3px_10px_-2px_rgba(37,99,235,0.34)]">
             <User className="size-4" strokeWidth={1.8} />
           </span>
           <div className="min-w-0">
-            <div className="truncate text-[15px] font-semibold text-ink-900">{accountLabel}</div>
+            <div className="wb-data truncate text-[15px] font-semibold text-ink-900">
+              {accountLabel}
+            </div>
             <p className="wb-meta truncate text-[13px]">
-              工号 {authUsername} · {roleLabel(authRole)}
+              当前工号 · {roleLabel(authRole)}
             </p>
           </div>
         </div>
@@ -136,41 +117,14 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
       {tokenNotice && (
         <div
           role="alert"
-          className="rounded-xl border border-warning-line bg-warning-soft/90 px-3.5 py-2.5 text-[13px] font-medium leading-relaxed text-warning"
+          className="rounded-xl border border-warning-line bg-warning-soft/65 backdrop-blur-sm px-3.5 py-2.5 text-[13px] font-medium leading-relaxed text-warning"
         >
           {tokenNotice}
         </div>
       )}
 
-      <form onSubmit={handleSave} className="space-y-3.5">
-        {loggedIn && (
-          <>
-            <label className="block space-y-1.5">
-              <span className="wb-meta font-medium text-ink-900">复核人姓名</span>
-              <input
-                type="text"
-                value={nameDraft}
-                onChange={(e) => setNameDraft(e.target.value)}
-                placeholder="例如：王敏"
-                maxLength={60}
-                className="wb-input w-full"
-              />
-            </label>
-            <label className="block space-y-1.5">
-              <span className="wb-meta font-medium text-ink-900">工号（选填）</span>
-              <input
-                type="text"
-                value={idDraft}
-                onChange={(e) => setIdDraft(e.target.value)}
-                placeholder="例如：17018690"
-                maxLength={40}
-                className="wb-input wb-num w-full"
-              />
-            </label>
-          </>
-        )}
-
-        {(adminTokenRequired || tokenNotice || hasAdminToken) && (
+      {(adminTokenRequired || tokenNotice || hasAdminToken) ? (
+        <form onSubmit={handleSaveToken} className="space-y-3">
           <label className="block space-y-1.5">
             <span className="wb-meta flex items-center justify-between font-medium text-ink-900">
               <span>访问口令</span>
@@ -187,34 +141,34 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
               className="wb-input w-full"
             />
           </label>
-        )}
 
-        <div className="flex items-center justify-between gap-2 pt-0.5">
-          {!adminTokenRequired && !tokenNotice && !hasAdminToken ? (
-            <button
-              type="button"
-              onClick={() => setTokenNotice('若后端配置了 ADMIN_ACCESS_TOKEN，可在此输入访问口令。')}
-              className="wb-meta text-left text-[13px] text-ink-500 underline underline-offset-4 hover:text-brand-600"
-            >
-              配置访问口令
-            </button>
-          ) : (
+          <div className="flex items-center justify-between gap-2 pt-0.5">
             <span className="wb-meta text-[13px] text-ink-500">
               {adminTokenRequired ? '口令校验已开启' : '口令为可选项'}
             </span>
-          )}
-          <button type="submit" className="wb-btn-primary h-9 px-4 text-[13.5px]">
-            {savedToast ? (
-              <>
-                <Check className="size-3.5" />
-                <span>已保存</span>
-              </>
-            ) : (
-              <span>保存</span>
-            )}
+            <button type="submit" className="wb-btn-primary h-9 px-4 text-[13.5px]">
+              {savedToast ? (
+                <>
+                  <Check className="size-3.5" />
+                  <span>已保存</span>
+                </>
+              ) : (
+                <span>保存口令</span>
+              )}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setTokenNotice('若后端配置了 ADMIN_ACCESS_TOKEN，可在此输入访问口令。')}
+            className="wb-meta text-left text-[13px] text-ink-500 underline underline-offset-4 hover:text-brand-600"
+          >
+            配置访问口令
           </button>
         </div>
-      </form>
+      )}
 
       {loggedIn && onLogout && (
         <>

@@ -1913,7 +1913,7 @@ export default function App() {
         onLoginSuccess={(session) => {
           setAuthSession(session);
           const synced = saveOperatorIdentity({
-            name: operatorIdentity.name,
+            name: '',
             employeeId: session.username,
           });
           setOperatorIdentity(synced);

@@ -354,10 +354,10 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
                     )
                   }
                   aria-label={`${title} - ${b.label} ${b.count} ${scopeUnit}`}
-                  className={`group text-left rounded-xl border px-3.5 py-3 transition-all duration-150 outline-none focus-visible:shadow-[var(--wb-focus)] ${
+                  className={`group text-left rounded-xl border px-3.5 py-3 transition-all duration-150 outline-none focus-visible:shadow-[var(--wb-focus)] backdrop-blur-sm ${
                     active
-                      ? 'border-brand-600 bg-brand-50/80 ring-1 ring-brand-600/30'
-                      : `border-border-subtle/90 bg-surface-0/72 ${b.toneCls}`
+                      ? 'border-brand-600 bg-brand-50/54 ring-1 ring-brand-600/30'
+                      : `border-border-subtle/85 bg-surface-0/34 ${b.toneCls}`
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1.5">
@@ -561,10 +561,10 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
                     : { severityTier: 'MAJOR', resetOthers: true }
                 )
               }
-              className={`text-left rounded-xl border px-3 py-2 transition-colors outline-none focus-visible:shadow-[var(--wb-focus)] ${
+              className={`text-left rounded-xl border px-3 py-2 transition-colors backdrop-blur-sm outline-none focus-visible:shadow-[var(--wb-focus)] ${
                 isMajorActive
-                  ? 'bg-warning-soft/90 border-warning-line'
-                  : 'bg-surface-0/75 hover:bg-warning-soft/75 border-border-subtle'
+                  ? 'bg-warning-soft/56 border-warning-line'
+                  : 'bg-surface-0/34 hover:bg-warning-soft/52 border-border-subtle'
               }`}
               title="点击筛选严重缺陷合同"
             >
@@ -582,10 +582,10 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
                     : { severityTier: 'MINOR', resetOthers: true }
                 )
               }
-              className={`text-left rounded-xl border px-3 py-2 transition-colors outline-none focus-visible:shadow-[var(--wb-focus)] ${
+              className={`text-left rounded-xl border px-3 py-2 transition-colors backdrop-blur-sm outline-none focus-visible:shadow-[var(--wb-focus)] ${
                 isMinorActive
-                  ? 'bg-brand-50/90 border-brand-200'
-                  : 'bg-surface-0/75 hover:bg-brand-50/75 border-border-subtle'
+                  ? 'bg-brand-50/56 border-brand-200'
+                  : 'bg-surface-0/34 hover:bg-brand-50/52 border-border-subtle'
               }`}
               title="点击筛选轻微缺陷合同"
             >
@@ -617,10 +617,10 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
                   : { source: 'MANUAL', resetOthers: true }
               )
             }
-            className={`text-left rounded-xl px-3.5 py-2.5 transition-colors outline-none focus-visible:shadow-[var(--wb-focus)] ${
+            className={`text-left rounded-xl px-3.5 py-2.5 transition-colors backdrop-blur-sm outline-none focus-visible:shadow-[var(--wb-focus)] ${
               activeFilter.source === 'MANUAL'
-                ? 'bg-brand-50/80 ring-1 ring-brand-600/35'
-                : 'bg-surface-0/65 hover:bg-surface-0/90'
+                ? 'bg-brand-50/52 ring-1 ring-brand-600/35'
+                : 'bg-surface-0/32 hover:bg-surface-0/48'
             }`}
             title="点击仅看手工上传轨道记录"
           >
@@ -678,10 +678,10 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
                   : { source: 'BATCH_S3', resetOthers: true }
               )
             }
-            className={`text-left rounded-xl px-3.5 py-2.5 transition-colors outline-none focus-visible:shadow-[var(--wb-focus)] ${
+            className={`text-left rounded-xl px-3.5 py-2.5 transition-colors backdrop-blur-sm outline-none focus-visible:shadow-[var(--wb-focus)] ${
               activeFilter.source === 'BATCH_S3'
-                ? 'bg-brand-50/80 ring-1 ring-brand-600/35'
-                : 'bg-surface-0/65 hover:bg-surface-0/90'
+                ? 'bg-brand-50/52 ring-1 ring-brand-600/35'
+                : 'bg-surface-0/32 hover:bg-surface-0/48'
             }`}
             title="点击仅看批量对象存储轨道记录"
           >
@@ -827,10 +827,10 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
                     return (
                       <div
                         key={item.fieldLabel}
-                        className={`rounded-xl border px-3.5 py-3 space-y-2 transition-colors ${
+                        className={`rounded-xl border px-3.5 py-3 space-y-2 transition-colors backdrop-blur-sm ${
                           fieldActive
-                            ? 'border-brand-600 bg-brand-50/75'
-                            : 'border-border-subtle/85 bg-surface-0/72'
+                            ? 'border-brand-600 bg-brand-50/50'
+                            : 'border-border-subtle/80 bg-surface-0/32'
                         }`}
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">

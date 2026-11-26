@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ShieldCheck, X } from 'lucide-react';
 import { IgnoreRuleType, QuickExemptDraft } from '../types/contract';
+import { GlassRadioGroup } from './GlassRadioGroup';
 
 interface QuickExemptControlProps {
   draft: QuickExemptDraft;
@@ -91,26 +92,16 @@ export const QuickExemptControl: React.FC<QuickExemptControlProps> = ({
           </div>
 
           {hasCoords && (
-            <div className="wb-seg w-full">
-              <button
-                type="button"
-                onClick={() => setRuleType('region')}
-                className={
-                  ruleType === 'region' ? 'wb-chip wb-chip-active flex-1' : 'wb-chip flex-1'
-                }
-              >
-                坐标忽略区
-              </button>
-              <button
-                type="button"
-                onClick={() => setRuleType('field')}
-                className={
-                  ruleType === 'field' ? 'wb-chip wb-chip-active flex-1' : 'wb-chip flex-1'
-                }
-              >
-                字段/关键字
-              </button>
-            </div>
+            <GlassRadioGroup
+              ariaLabel="快速豁免规则类型"
+              fullWidth
+              value={ruleType}
+              onChange={(val) => setRuleType(val)}
+              options={[
+                { value: 'region', label: '坐标忽略区' },
+                { value: 'field', label: '字段/关键字' },
+              ]}
+            />
           )}
 
           {ruleType === 'region' && hasCoords ? (

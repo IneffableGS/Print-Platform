@@ -17,27 +17,27 @@ export interface OperatorIdentity {
 }
 
 const DEFAULT_OPERATOR: OperatorIdentity = {
-  name: '质检复核员',
+  name: '',
   employeeId: '',
 };
 
 export function getStoredOperatorIdentity(): OperatorIdentity {
   try {
+    const auth = getStoredAuthSession();
     const raw = localStorage.getItem(OPERATOR_IDENTITY_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<OperatorIdentity>;
+      const employeeId = (parsed.employeeId || auth?.username || '').trim();
       const name = (parsed.name || '').trim();
-      const employeeId = (parsed.employeeId || '').trim();
-      if (name || employeeId) {
+      if (employeeId || (name && name !== '质检复核员')) {
         return {
-          name: name || DEFAULT_OPERATOR.name,
+          name: name && name !== '质检复核员' ? name : '',
           employeeId,
         };
       }
     }
-    const auth = getStoredAuthSession();
     if (auth?.username) {
-      return { name: DEFAULT_OPERATOR.name, employeeId: auth.username };
+      return { name: '', employeeId: auth.username };
     }
   } catch {
     // ignore storage errors
@@ -46,8 +46,9 @@ export function getStoredOperatorIdentity(): OperatorIdentity {
 }
 
 export function saveOperatorIdentity(identity: OperatorIdentity): OperatorIdentity {
+  const cleanName = identity.name.trim();
   const clean: OperatorIdentity = {
-    name: identity.name.trim() || DEFAULT_OPERATOR.name,
+    name: cleanName && cleanName !== '质检复核员' ? cleanName : '',
     employeeId: identity.employeeId.trim(),
   };
   try {
@@ -62,8 +63,8 @@ export function formatOperatorDisplay(identity?: OperatorIdentity): string {
   const resolved = identity || getStoredOperatorIdentity();
   const name = resolved.name.trim();
   const employeeId = resolved.employeeId.trim();
-  if (name && employeeId) return `${name} (${employeeId})`;
-  return name || employeeId || DEFAULT_OPERATOR.name;
+  if (name && employeeId && name !== employeeId) return `${name} (${employeeId})`;
+  return employeeId || getStoredAuthSession()?.username || name || '质检复核员';
 }
 
 export function getStoredAdminToken(): string {

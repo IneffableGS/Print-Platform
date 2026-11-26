@@ -137,8 +137,8 @@ export function DirectoryFloatingPillNav<T extends string>({
               onClick={() => onSelect(item.id)}
               className={`relative flex h-10 items-center justify-center gap-2 rounded-[11px] px-4 text-[14px] font-medium max-sm:h-9 max-sm:px-1 max-sm:gap-1 max-sm:rounded-[9px] max-sm:text-[12px] whitespace-nowrap shrink-0 outline-none transition-all duration-200 focus-visible:shadow-[var(--wb-focus)] ${
                 active
-                  ? 'bg-surface-0/95 text-ink-900 shadow-xs'
-                  : 'text-ink-600 hover:bg-surface-0/65 hover:text-ink-900'
+                  ? 'bg-surface-0/44 text-ink-900 shadow-[inset_0_1px_0_rgba(255,255,255,0.75),0_2px_10px_rgba(15,23,42,0.06)] ring-1 ring-white/65'
+                  : 'text-ink-600 hover:bg-surface-0/28 hover:text-ink-900'
               }`}
             >
               {active && (
@@ -250,7 +250,7 @@ export const WorkbenchStepsStrip: React.FC<{
     >
       {steps.map((step) => (
         <li key={step.index} className="wb-step-item">
-          <span className="wb-mono inline-grid place-items-center h-6 min-w-7 px-1.5 rounded-md bg-brand-50/90 text-[12px] font-semibold tracking-wider text-brand-700 shrink-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_0_0_1px_rgba(37,99,235,0.14)]">
+          <span className="wb-mono inline-grid place-items-center h-6 min-w-7 px-1.5 rounded-md bg-brand-50/48 backdrop-blur-sm text-[12px] font-semibold tracking-wider text-brand-700 shrink-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.72),0_0_0_1px_rgba(37,99,235,0.16)]">
             {step.index}
           </span>
           <div className="min-w-0 space-y-1.5">
@@ -347,7 +347,7 @@ export const DirectoryCollage: React.FC<{
             }}
             className="wb-collage-card absolute top-1/2 left-1/2 block w-[228px] p-[6px] text-left outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
           >
-            <div className="aspect-[16/10] w-full rounded-[11px] bg-surface-0/78 backdrop-blur-sm border-none shadow-none p-3 flex flex-col justify-between overflow-hidden">
+            <div className="aspect-[16/10] w-full rounded-[11px] bg-surface-0/36 backdrop-blur-md border border-white/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.55)] p-3 flex flex-col justify-between overflow-hidden">
               <div className="flex items-center justify-between gap-2">
                 <span className="wb-card-title text-[14px] text-ink-900 truncate">
                   {card.subtitle}

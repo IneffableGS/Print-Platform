@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { History, Loader2, Plus, ShieldCheck } from 'lucide-react';
+import { Bell, ChevronDown, History, Loader2, Plus, ShieldCheck } from 'lucide-react';
 import { IgnoreRule, IgnoreRuleType } from '../types/contract';
 import { apiJson } from '../utils/api';
 import { CORE_FIELD_OPTIONS, defaultCoreFieldKeys } from '../utils/coreFields';
 import { AuditLogsModal } from './AuditLogsModal';
 import { GlassIconBadge } from './DirectoryPrimitives';
+import { GlassRadioGroup } from './GlassRadioGroup';
 
 export interface AlertEvents {
   batchJobErrors: boolean;
@@ -110,6 +111,7 @@ export function WorkbenchSettingsPanel({
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [localAuditOpen, setLocalAuditOpen] = useState(false);
+  const [alertsExpanded, setAlertsExpanded] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [savedNote, setSavedNote] = useState('');
 
@@ -400,15 +402,15 @@ export function WorkbenchSettingsPanel({
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-3.5">
-          <div className="wb-seg">
-            <button
-              type="button"
-              className={scheduleEnabled ? 'wb-chip wb-chip-active' : 'wb-chip'}
-              onClick={() => setScheduleEnabled((value) => !value)}
-            >
-              {scheduleEnabled ? '定时已开启' : '定时已关闭'}
-            </button>
-          </div>
+          <GlassRadioGroup
+            ariaLabel="定时调度开关"
+            value={scheduleEnabled ? 'ON' : 'OFF'}
+            onChange={(val) => setScheduleEnabled(val === 'ON')}
+            options={[
+              { value: 'ON', label: '定时已开启' },
+              { value: 'OFF', label: '定时已关闭' },
+            ]}
+          />
           <label className="wb-meta flex items-center gap-2.5">
             每天
             <input
@@ -433,22 +435,15 @@ export function WorkbenchSettingsPanel({
         <div className="space-y-3 pt-2 border-t border-border-subtle/70">
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <span className="wb-meta text-ink-900 font-medium">旧合同来源模式</span>
-            <div className="wb-seg" role="group" aria-label="旧合同来源模式">
-              <button
-                type="button"
-                onClick={() => setOldSourceMode('LOCAL_DIR')}
-                className={oldSourceMode === 'LOCAL_DIR' ? 'wb-chip wb-chip-active' : 'wb-chip'}
-              >
-                本地目录 (/tmp/pdf)
-              </button>
-              <button
-                type="button"
-                onClick={() => setOldSourceMode('S3_PREFIX')}
-                className={oldSourceMode === 'S3_PREFIX' ? 'wb-chip wb-chip-active' : 'wb-chip'}
-              >
-                青云对象存储前缀（双端）
-              </button>
-            </div>
+            <GlassRadioGroup
+              ariaLabel="旧合同来源模式"
+              value={oldSourceMode}
+              onChange={(val) => setOldSourceMode(val)}
+              options={[
+                { value: 'LOCAL_DIR', label: '本地目录 (/tmp/pdf)' },
+                { value: 'S3_PREFIX', label: '青云对象存储前缀（双端）' },
+              ]}
+            />
           </div>
 
           {oldSourceMode === 'S3_PREFIX' && (
@@ -486,23 +481,16 @@ export function WorkbenchSettingsPanel({
         </div>
 
         <form onSubmit={handleAddIgnoreRule} className="wb-glass-card p-4 sm:p-5 space-y-4 text-[14px]">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="wb-seg">
-              <button
-                type="button"
-                onClick={() => setRuleType('field')}
-                className={ruleType === 'field' ? 'wb-chip wb-chip-active' : 'wb-chip'}
-              >
-                字段级忽略
-              </button>
-              <button
-                type="button"
-                onClick={() => setRuleType('region')}
-                className={ruleType === 'region' ? 'wb-chip wb-chip-active' : 'wb-chip'}
-              >
-                坐标区域容差
-              </button>
-            </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <GlassRadioGroup
+              ariaLabel="忽略规则类型"
+              value={ruleType}
+              onChange={(val) => setRuleType(val)}
+              options={[
+                { value: 'field', label: '字段级忽略' },
+                { value: 'region', label: '坐标区域容差' },
+              ]}
+            />
             <input
               type="text"
               value={ruleName}
@@ -634,7 +622,7 @@ export function WorkbenchSettingsPanel({
             {ignoreRules.map((rule) => (
               <div
                 key={rule.id}
-                className="wb-row flex flex-wrap items-center justify-between gap-2 bg-surface-0/75"
+                className="wb-row flex flex-wrap items-center justify-between gap-2 bg-surface-0/32 backdrop-blur-sm"
               >
                 <div className="min-w-0 flex-1 space-y-0.5">
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -676,38 +664,73 @@ export function WorkbenchSettingsPanel({
         )}
       </section>
 
-      <section className="wb-glass-well p-5 sm:p-6 space-y-5" aria-label="告警与推送">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="space-y-1.5">
-            <h3 className="wb-subtitle">告警与推送</h3>
-            <p className="wb-meta leading-[1.68]">
-              开启后，系统按 P1/P2/P3 级别自动推送值班邮件。发件人使用 SMTP 账号，无需单独填写。投递记录写入操作审计。
-            </p>
+      <section className="wb-glass-well p-5 sm:p-6" aria-label="告警与推送">
+        <button
+          type="button"
+          onClick={() => setAlertsExpanded((prev) => !prev)}
+          aria-expanded={alertsExpanded}
+          aria-controls="settings-alerts-panel"
+          className="w-full flex flex-wrap items-start justify-between gap-3 text-left rounded-xl p-1 -m-1 transition-colors hover:bg-surface-0/24 outline-none focus-visible:shadow-[var(--wb-focus)]"
+        >
+          <div className="flex items-start gap-3 min-w-0 flex-1">
+            <GlassIconBadge tone={alerts.enabled ? 'brand' : 'neutral'} size="sm">
+              <Bell className="w-4 h-4" />
+            </GlassIconBadge>
+            <div className="space-y-1 min-w-0">
+              <h3 className="wb-subtitle">告警与推送</h3>
+              <p className="wb-meta leading-[1.68]">
+                开启后，系统按 P1/P2/P3 级别自动推送值班邮件。发件人使用 SMTP 账号，无需单独填写。投递记录写入操作审计。
+              </p>
+            </div>
           </div>
-          <span className={`wb-badge ${alerts.enabled ? 'wb-badge-brand' : ''}`}>
-            {alerts.enabled ? '自动告警已开启' : '自动告警已关闭'}
-          </span>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="wb-seg">
-            <button
-              type="button"
-              className={alerts.enabled ? 'wb-chip wb-chip-active' : 'wb-chip'}
-              onClick={() => setAlerts((prev) => ({ ...prev, enabled: !prev.enabled }))}
-            >
+          <div className="flex flex-wrap items-center gap-2 shrink-0 pt-0.5">
+            <span className={`wb-badge ${alerts.enabled ? 'wb-badge-brand' : ''}`}>
               {alerts.enabled ? '自动告警已开启' : '自动告警已关闭'}
-            </button>
-            <button
-              type="button"
-              className={alerts.smtpUseTls ? 'wb-chip wb-chip-active' : 'wb-chip'}
-              onClick={() => setAlerts((prev) => ({ ...prev, smtpUseTls: !prev.smtpUseTls }))}
-            >
-              {alerts.smtpUseTls ? 'STARTTLS 开' : 'STARTTLS 关'}
-            </button>
+            </span>
+            <span className="wb-badge wb-num">
+              收件人 {alerts.recipients.length} 人
+            </span>
+            {alerts.lastResult && (
+              <span className={`wb-badge ${alerts.lastResult.ok ? 'wb-badge-success' : 'wb-badge-danger'}`}>
+                最近发送：{alerts.lastResult.ok ? '成功' : '失败'}
+              </span>
+            )}
+            <span className="wb-btn-secondary h-8 px-2.5 text-[12px] inline-flex items-center gap-1 pointer-events-none">
+              <span>{alertsExpanded ? '收起' : '展开配置'}</span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 transition-transform duration-200 ${alertsExpanded ? 'rotate-180' : ''}`}
+              />
+            </span>
           </div>
-          <span className="wb-meta">端口 <span className="wb-num">465</span> 时走 SSL，不依赖 STARTTLS。</span>
-        </div>
+        </button>
+
+        <div
+          id="settings-alerts-panel"
+          className={`wb-collapse-panel ${alertsExpanded ? 'is-open' : ''}`}
+          aria-hidden={!alertsExpanded}
+        >
+          <div className="wb-collapse-inner space-y-5 pt-5">
+            <div className="flex flex-wrap items-center gap-3">
+              <GlassRadioGroup
+                ariaLabel="自动邮件告警开关"
+                value={alerts.enabled ? 'ON' : 'OFF'}
+                onChange={(val) => setAlerts((prev) => ({ ...prev, enabled: val === 'ON' }))}
+                options={[
+                  { value: 'ON', label: '自动告警：开启' },
+                  { value: 'OFF', label: '自动告警：关闭' },
+                ]}
+              />
+              <GlassRadioGroup
+                ariaLabel="SMTP STARTTLS 开关"
+                value={alerts.smtpUseTls ? 'ON' : 'OFF'}
+                onChange={(val) => setAlerts((prev) => ({ ...prev, smtpUseTls: val === 'ON' }))}
+                options={[
+                  { value: 'ON', label: 'STARTTLS 开' },
+                  { value: 'OFF', label: 'STARTTLS 关' },
+                ]}
+              />
+              <span className="wb-meta">端口 <span className="wb-num">465</span> 时走 SSL，不依赖 STARTTLS。</span>
+            </div>
 
         <div className="grid gap-4 md:grid-cols-2">
           <label className="block space-y-2">
@@ -845,6 +868,8 @@ export function WorkbenchSettingsPanel({
           >
             {testing ? '发送中…' : '发送测试邮件'}
           </button>
+        </div>
+          </div>
         </div>
       </section>
 

@@ -8,6 +8,7 @@ import {
   RoadmapDeliveredItem,
   RoadmapFileTree,
 } from './RoadmapFileTree';
+import { GlassRadioGroup } from './GlassRadioGroup';
 
 const LOCAL_STORAGE_KEY = 'wb.roadmap.entries.v1';
 
@@ -243,26 +244,16 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = () => {
   return (
     <section aria-label="项目已交付变更目录树" className="py-1 sm:py-2 space-y-7">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="wb-seg" role="tablist" aria-label="更新日志与待办提醒切换">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={viewMode === 'delivered'}
-            className={viewMode === 'delivered' ? 'wb-chip wb-chip-active' : 'wb-chip'}
-            onClick={() => setViewMode('delivered')}
-          >
-            已交付变更 · {deliveredEntries.length}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={viewMode === 'reminders'}
-            className={viewMode === 'reminders' ? 'wb-chip wb-chip-active' : 'wb-chip'}
-            onClick={() => setViewMode('reminders')}
-          >
-            后续待办提醒 · {reminderEntries.length}
-          </button>
-        </div>
+        <GlassRadioGroup
+          ariaLabel="更新日志与待办提醒切换"
+          value={viewMode}
+          onChange={(val) => setViewMode(val)}
+          numeric
+          options={[
+            { value: 'delivered', label: `已交付变更 · ${deliveredEntries.length}` },
+            { value: 'reminders', label: `后续待办提醒 · ${reminderEntries.length}` },
+          ]}
+        />
         {viewMode === 'reminders' && (
           <span className="wb-meta">
             汇总已记录的潜在风险、性能优化与演进事项，便于后续迭代逐项核销

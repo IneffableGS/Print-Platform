@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { apiJson, apiUrl } from '../utils/api';
 import { LiveStatusChip } from './DirectoryPrimitives';
+import { GlassRadioGroup } from './GlassRadioGroup';
 import {
   StudioDistributionBars,
   StudioDualTrendChart,
@@ -669,21 +670,18 @@ export function BatchJobsPanel({
 
       {/* 列表筛选、搜索与排序 */}
       <div className="wb-glass-well p-5 space-y-4">
-        <div className="wb-seg flex-wrap">
-          {JOB_FILTERS.map((value) => (
-            <button
-              key={value || 'all'}
-              type="button"
-              className={statusFilter === value ? 'wb-chip wb-chip-active' : 'wb-chip'}
-              onClick={() => {
-                setStatusFilter(value);
-                setPage(0);
-              }}
-            >
-              {value ? JOB_FILTER_LABEL[value] || STATUS_LABEL[value] : '全部'}
-            </button>
-          ))}
-        </div>
+        <GlassRadioGroup
+          ariaLabel="批量任务状态筛选"
+          value={statusFilter}
+          onChange={(value) => {
+            setStatusFilter(value);
+            setPage(0);
+          }}
+          options={JOB_FILTERS.map((value) => ({
+            value,
+            label: value ? JOB_FILTER_LABEL[value] || STATUS_LABEL[value] : '全部',
+          }))}
+        />
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
           <div className="lg:col-span-2">
@@ -796,7 +794,7 @@ export function BatchJobsPanel({
             return (
               <div
                 key={job.id}
-                className={`wb-row wb-glass-card flex flex-wrap items-center gap-3 ${active ? 'ring-2 ring-brand-600/35 bg-surface-0/90' : ''}`}
+                className={`wb-row wb-glass-card flex flex-wrap items-center gap-3 ${active ? 'ring-2 ring-brand-600/40 bg-surface-0/44' : ''}`}
               >
                 <button
                   type="button"
@@ -1338,7 +1336,7 @@ export function BatchJobsPanel({
                             return (
                               <div
                                 key={f.id}
-                                className={`wb-row space-y-1 bg-surface-0 ${focused ? 'bg-brand-50' : ''}`}
+                                className={`wb-row space-y-1 bg-surface-0/32 backdrop-blur-sm ${focused ? 'bg-brand-50/55 ring-1 ring-brand-600/25' : ''}`}
                               >
                                 <div className="flex flex-wrap items-center gap-2">
                                   <span className={`wb-data ${focused ? 'text-brand-700' : 'text-ink-900'}`}>
@@ -1368,7 +1366,7 @@ export function BatchJobsPanel({
 
                     {/* 原始 PDF 比对引擎报告摘要 */}
                     {itemDetail.compareTask && (
-                      <div className="rounded-md bg-surface-0 p-3 space-y-1.5">
+                      <div className="wb-glass-card p-3.5 space-y-1.5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="wb-meta text-ink-900">
                             原始 PDF 比对引擎报告：<span className="wb-mono text-ink-800">{itemDetail.compareTask.id}</span> · 结论 <span className="wb-mono text-ink-800">{itemDetail.compareTask.verdict}</span>
@@ -1395,7 +1393,7 @@ export function BatchJobsPanel({
                       <div className="space-y-1.5">
                         <h4 className="wb-meta text-ink-900">该合同执行事件 ({itemDetail.events.length})</h4>
                         {itemDetail.events.map((ev) => (
-                          <div key={ev.id} className="wb-row bg-surface-0 flex flex-wrap items-center gap-2">
+                          <div key={ev.id} className="wb-row bg-surface-0/30 backdrop-blur-sm flex flex-wrap items-center gap-2">
                             <span className="wb-meta">{formatTime(ev.at)}</span>
                             <span className="wb-badge">{STAGE_LABEL[ev.stage] || ev.stage}</span>
                             <span className="wb-data flex-1 min-w-0">{ev.message}</span>

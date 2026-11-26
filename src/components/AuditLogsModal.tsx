@@ -4,6 +4,7 @@ import { History, Loader2, RefreshCw, X } from 'lucide-react';
 import { AuditLogEntry } from '../types/contract';
 import { apiJson } from '../utils/api';
 import { GlassIconBadge } from './DirectoryPrimitives';
+import { GlassRadioGroup } from './GlassRadioGroup';
 
 const ACTION_OPTIONS = [
   { id: 'ALL', label: '全部操作' },
@@ -196,18 +197,15 @@ export const AuditLogsModal: React.FC<{
               aria-label="搜索审计日志"
               className="wb-input min-w-[220px] flex-1"
             />
-            <div className="wb-seg flex-wrap">
-              {ACTION_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setActionFilter(opt.id)}
-                  className={actionFilter === opt.id ? 'wb-chip wb-chip-active' : 'wb-chip'}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
+            <GlassRadioGroup
+              ariaLabel="审计操作类型筛选"
+              value={actionFilter}
+              onChange={(val) => setActionFilter(val)}
+              options={ACTION_OPTIONS.map((opt) => ({
+                value: opt.id,
+                label: opt.label,
+              }))}
+            />
           </div>
         </div>
 

@@ -155,7 +155,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               onClick={() => setSupportOpen((prev) => !prev)}
               disabled={isBusy}
               aria-expanded={supportOpen}
-              className="wb-btn-ghost h-9 px-3 text-[14px] font-medium text-ink-800 hover:text-brand-700"
+              className="wb-btn-secondary h-9 px-3.5 text-[13.5px] font-medium"
             >
               <span>Contact support</span>
             </button>
@@ -207,7 +207,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             {ssoNotice && (
               <div
                 role="status"
-                className="flex items-start gap-2.5 rounded-xl border border-warning-line bg-warning-soft/90 px-3.5 py-3 text-warning wb-meta text-[13.5px] leading-relaxed"
+                className="flex items-start gap-2.5 rounded-xl border border-warning-line/70 bg-warning-soft/65 backdrop-blur-sm px-3.5 py-3 text-warning wb-meta text-[13.5px] leading-relaxed"
               >
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{ssoNotice}</span>
@@ -221,18 +221,18 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             role="separator"
             aria-orientation="horizontal"
           >
-            <div className="h-px flex-1 bg-border-strong/80" />
-            <span className="wb-serif-en not-italic text-[15px] text-ink-500 select-none">
+            <div className="h-px flex-1 bg-ink-900/12" />
+            <span className="wb-serif-en not-italic text-[15px] text-ink-600 select-none">
               or
             </span>
-            <div className="h-px flex-1 bg-border-strong/80" />
+            <div className="h-px flex-1 bg-ink-900/12" />
           </div>
 
           <form onSubmit={handleFormSubmit} noValidate className="space-y-5">
             {submitError && (
               <div
                 role="alert"
-                className="flex items-start gap-2.5 rounded-xl border border-danger-line bg-danger-soft/92 px-4 py-3 text-danger wb-meta text-[13.5px] leading-relaxed"
+                className="flex items-start gap-2.5 rounded-xl border border-danger-line/75 bg-danger-soft/68 backdrop-blur-sm px-4 py-3 text-danger wb-meta text-[13.5px] leading-relaxed"
               >
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{submitError}</span>
@@ -313,7 +313,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   disabled={isBusy}
                   aria-label={showPassword ? '隐藏密码' : '显示密码'}
                   title={showPassword ? '隐藏密码' : '显示密码'}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 grid size-8 place-items-center rounded-lg text-ink-600 transition-colors duration-150 hover:bg-surface-3 hover:text-ink-900 focus-visible:shadow-[var(--wb-focus)] outline-none disabled:opacity-50"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 grid size-8 place-items-center rounded-lg text-ink-600 transition-colors duration-150 hover:bg-surface-0/45 hover:text-ink-900 focus-visible:shadow-[var(--wb-focus)] outline-none disabled:opacity-50"
                 >
                   {showPassword ? (
                     <EyeOff className="w-4 h-4" />

@@ -26,6 +26,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { GlassIconBadge } from './DirectoryPrimitives';
+import { GlassRadioGroup } from './GlassRadioGroup';
 
 export interface AiPageAuditState {
   loading: boolean;
@@ -424,7 +425,7 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
               ))}
             </ul>
           )}
-          <div className="text-[13px] text-brand-900 bg-surface-0/75 rounded-lg p-3 border border-brand-100">
+          <div className="text-[13px] text-brand-900 bg-surface-0/38 backdrop-blur-sm rounded-lg p-3 border border-brand-100/80">
             <strong>模板建议：</strong>
             {aiAudit.result.templateFixSuggestion}
           </div>
@@ -433,42 +434,28 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
 
       {/* Sub-navigation for element categories on the current page */}
       <div className="wb-glass-card overflow-hidden">
-        <div className="px-4 py-2.5 bg-surface-0/70 border-b border-border-subtle flex flex-wrap items-center justify-between gap-2.5">
-          <div className="wb-seg">
-            <button
-              type="button"
-              onClick={() => setActiveGroup('overview')}
-              className={`wb-chip wb-num ${activeGroup === 'overview' ? 'wb-chip-active' : ''}`}
-            >
-              本页差异与概览 ({comparison.diffCount})
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveGroup('kv')}
-              className={`wb-chip wb-num ${activeGroup === 'kv' ? 'wb-chip-active' : ''}`}
-            >
-              键值对要素 ({kvLabels.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveGroup('tables')}
-              className={`wb-chip wb-num ${activeGroup === 'tables' ? 'wb-chip-active' : ''}`}
-            >
-              表格数据 ({Math.max(oldElements?.tables.length ?? 0, newElements?.tables.length ?? 0)})
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveGroup('visuals')}
-              className={`wb-chip wb-num ${activeGroup === 'visuals' ? 'wb-chip-active' : ''}`}
-            >
-              印章/二维码/勾选框 (
-              {Math.max(
-                oldElements?.visualElements.length ?? 0,
-                newElements?.visualElements.length ?? 0
-              )}
-              )
-            </button>
-          </div>
+        <div className="px-4 py-2.5 bg-surface-0/32 border-b border-border-subtle flex flex-wrap items-center justify-between gap-2.5">
+          <GlassRadioGroup
+            ariaLabel="逐页要素类别"
+            numeric
+            value={activeGroup}
+            onChange={(val) => setActiveGroup(val)}
+            options={[
+              { value: 'overview', label: `本页差异与概览 (${comparison.diffCount})` },
+              { value: 'kv', label: `键值对要素 (${kvLabels.length})` },
+              {
+                value: 'tables',
+                label: `表格数据 (${Math.max(oldElements?.tables.length ?? 0, newElements?.tables.length ?? 0)})`,
+              },
+              {
+                value: 'visuals',
+                label: `印章/二维码/勾选框 (${Math.max(
+                  oldElements?.visualElements.length ?? 0,
+                  newElements?.visualElements.length ?? 0
+                )})`,
+              },
+            ]}
+          />
 
           <div className="flex items-center gap-2 flex-wrap">
             {oldElements && (
@@ -602,13 +589,13 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
             {/* Diffs list */}
             {comparison.diffs.length > 0 ? (
               <div className="wb-glass-card border-danger-line overflow-hidden">
-                <div className="px-4 py-3 bg-danger-soft/90 border-b border-danger-line text-[14px] font-semibold text-danger flex items-center gap-2">
+                <div className="px-4 py-3 bg-danger-soft/56 border-b border-danger-line text-[14px] font-semibold text-danger flex items-center gap-2">
                   <XCircle className="w-4 h-4 text-danger" />
                   第 <span className="wb-num">{currentPage}</span> 页检出 <span className="wb-num">{comparison.diffCount === comparison.diffs.length ? comparison.diffs.length : comparison.diffs.length}</span> 项元素级差异
                 </div>
                 <div className="divide-y divide-danger-soft text-[14px]">
                   {comparison.diffs.map((d) => (
-                    <div key={d.id} className="p-4 space-y-2.5 bg-surface-0/80">
+                    <div key={d.id} className="p-4 space-y-2.5 bg-surface-0/32">
                       <div className="flex items-center justify-between gap-2">
                         <span className="wb-card-title text-ink-900">
                           {d.elementLabel}
@@ -618,10 +605,10 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
                         </span>
                       </div>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 wb-data">
-                        <div className="p-3 rounded-xl bg-surface-2/80 border border-border-subtle text-ink-900 break-all">
+                        <div className="p-3 rounded-xl bg-surface-2/36 backdrop-blur-sm border border-border-subtle text-ink-900 break-all">
                           旧版: {d.oldValue}
                         </div>
-                        <div className="p-3 rounded-xl bg-danger-soft/90 border border-danger-line text-danger break-all">
+                        <div className="p-3 rounded-xl bg-danger-soft/54 backdrop-blur-sm border border-danger-line text-danger break-all">
                           新版: {d.newValue}
                         </div>
                       </div>
@@ -754,7 +741,7 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
                     key={tIdx}
                     className="wb-glass-card overflow-hidden"
                   >
-                    <div className="px-4 py-3 bg-surface-0/78 border-b border-border-subtle flex items-center justify-between text-[14px] font-semibold text-ink-900">
+                    <div className="px-4 py-3 bg-surface-0/32 border-b border-border-subtle flex items-center justify-between text-[14px] font-semibold text-ink-900">
                       <span className="flex items-center gap-2">
                         <Table2 className="w-4 h-4 text-brand-600" />
                         {title}
