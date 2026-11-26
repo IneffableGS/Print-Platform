@@ -174,46 +174,72 @@ def _residual_bboxes(
     explained_old: list[list[float]],
     explained_new: list[list[float]],
     dpi: int,
-) -> tuple[list[list[float]], float]:
-    """构建残差二值掩码（剔除抗锯齿微噪与已被结构化比较器解释的区域），输出局部连通域框列表。"""
+    *,
+    old_size: tuple[float, float] | None = None,
+    new_size: tuple[float, float] | None = None,
+    shift_dx: float = 0.0,
+    shift_dy: float = 0.0,
+    min_area_px: int = 25,
+    pixel_threshold: int = 22,
+) -> tuple[list[list[float]], float, float]:
+    """构建残差二值掩码（剔除抗锯齿微噪与已被结构化比较器解释的区域），输出局部连通域框列表、残差占比和峰值灰度差。"""
     mask_gray = cv2.cvtColor(cv2.absdiff(left, aligned), cv2.COLOR_BGR2GRAY)
-    _, binary = cv2.threshold(mask_gray, 22, 255, cv2.THRESH_BINARY)
+    _, binary = cv2.threshold(mask_gray, pixel_threshold, 255, cv2.THRESH_BINARY)
     opened = cv2.morphologyEx(binary, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
 
     h, w = opened.shape
     px_per_pt = dpi / 72.0
     pad_px = 8
-    for box in explained_old + explained_new:
-        x0 = max(0, int(box[0] * px_per_pt) - pad_px)
-        y0 = max(0, int(box[1] * px_per_pt) - pad_px)
-        x1 = min(w, int(np.ceil(box[2] * px_per_pt)) + pad_px)
-        y1 = min(h, int(np.ceil(box[3] * px_per_pt)) + pad_px)
+    sx_old = (w / old_size[0]) if (old_size and old_size[0] > 0) else px_per_pt
+    sy_old = (h / old_size[1]) if (old_size and old_size[1] > 0) else px_per_pt
+    sx_new = (w / new_size[0]) if (new_size and new_size[0] > 0) else sx_old
+    sy_new = (h / new_size[1]) if (new_size and new_size[1] > 0) else sy_old
+
+    for box in explained_old:
+        x0 = max(0, int(box[0] * sx_old) - pad_px)
+        y0 = max(0, int(box[1] * sy_old) - pad_px)
+        x1 = min(w, int(np.ceil(box[2] * sx_old)) + pad_px)
+        y1 = min(h, int(np.ceil(box[3] * sy_old)) + pad_px)
         if x1 > x0 and y1 > y0:
             opened[y0:y1, x0:x1] = 0
+            mask_gray[y0:y1, x0:x1] = 0
+
+    for box in explained_new:
+        x0 = max(0, int(box[0] * sx_new + shift_dx) - pad_px)
+        y0 = max(0, int(box[1] * sy_new + shift_dy) - pad_px)
+        x1 = min(w, int(np.ceil(box[2] * sx_new + shift_dx)) + pad_px)
+        y1 = min(h, int(np.ceil(box[3] * sy_new + shift_dy)) + pad_px)
+        if x1 > x0 and y1 > y0:
+            opened[y0:y1, x0:x1] = 0
+            mask_gray[y0:y1, x0:x1] = 0
 
     residual_ratio = float(np.count_nonzero(opened)) / float(max(1, opened.size))
+    # 9x9 Gaussian blur suppresses 1px font anti-aliasing halos from cross-dimension scaling
+    # while preserving real 2D localized diffs (stamps, digits, patches).
+    blurred_peak = float(np.max(cv2.GaussianBlur(mask_gray.astype(np.float32), (9, 9), 2.0))) if mask_gray.size else 0.0
     grouped = cv2.morphologyEx(opened, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
     num_labels, _labels, stats, _centroids = cv2.connectedComponentsWithStats(grouped, connectivity=8)
 
-    pt_per_px = 72.0 / dpi
+    pt_per_px_x = (old_size[0] / w) if (old_size and old_size[0] > 0 and w > 0) else (72.0 / dpi)
+    pt_per_px_y = (old_size[1] / h) if (old_size and old_size[1] > 0 and h > 0) else (72.0 / dpi)
     regions: list[tuple[int, list[float]]] = []
     for label in range(1, num_labels):
         x, y, cw, ch, area = [int(v) for v in stats[label]]
-        if area < 25:
+        if area < min_area_px:
             continue
         regions.append(
             (
                 area,
                 [
-                    round(x * pt_per_px, 2),
-                    round(y * pt_per_px, 2),
-                    round((x + cw) * pt_per_px, 2),
-                    round((y + ch) * pt_per_px, 2),
+                    round(x * pt_per_px_x, 2),
+                    round(y * pt_per_px_y, 2),
+                    round((x + cw) * pt_per_px_x, 2),
+                    round((y + ch) * pt_per_px_y, 2),
                 ],
             )
         )
     regions.sort(key=lambda item: item[0], reverse=True)
-    return [box for _area, box in regions[:8]], residual_ratio
+    return [box for _area, box in regions[:8]], residual_ratio, blurred_peak
 
 
 def _annotate_box_corroboration(
@@ -319,21 +345,71 @@ def compare_visual(
                 )
                 continue
 
-            ssim_before = _ssim(left, right)
-            mad_before = _mean_abs(left, right)
-            aligned, dx, dy, rotation_deg, scale_ratio = _register(left, right)
-            ssim_after = _ssim(left, aligned)
-            mad_after = _mean_abs(left, aligned)
-
-            _annotate_box_corroboration(left, aligned, diffs_by_pair.get((old_no, new_no), []), RENDER_DPI)
-
+            old_size = (float(old_page["width"]), float(old_page["height"]))
+            new_size = (float(new_page["width"]), float(new_page["height"]))
             explained_old, explained_new = (explained_boxes or {}).get((old_no, new_no), ([], []))
-            residual_boxes, residual_ratio = _residual_bboxes(
-                left, aligned, explained_old, explained_new, RENDER_DPI
-            )
+
+            # Fast short-circuit for pixel-identical or near-identical pages: avoids expensive ORB+ECC registration.
+            fast_identical = False
+            if left.shape == right.shape:
+                if np.array_equal(left, right):
+                    fast_identical = True
+                    mad_before = 0.0
+                else:
+                    abs_quick = cv2.absdiff(left, right)
+                    mad_before = float(np.mean(abs_quick))
+                    if mad_before < 0.35 and int(np.max(abs_quick)) < 12:
+                        fast_identical = True
+
+            if fast_identical:
+                ssim_before = 1.0
+                aligned = right
+                dx = dy = rotation_deg = 0.0
+                scale_ratio = 1.0
+                ssim_after = 1.0
+                mad_after = mad_before
+                _annotate_box_corroboration(left, aligned, diffs_by_pair.get((old_no, new_no), []), RENDER_DPI)
+                residual_boxes, residual_ratio, peak_residual = [], 0.0, 0.0
+            else:
+                ssim_before = _ssim(left, right)
+                mad_before = _mean_abs(left, right)
+                aligned, dx, dy, rotation_deg, scale_ratio = _register(left, right)
+                ssim_after = _ssim(left, aligned)
+                mad_after = _mean_abs(left, aligned)
+                _annotate_box_corroboration(left, aligned, diffs_by_pair.get((old_no, new_no), []), RENDER_DPI)
+                residual_boxes, residual_ratio, peak_residual = _residual_bboxes(
+                    left,
+                    aligned,
+                    explained_old,
+                    explained_new,
+                    RENDER_DPI,
+                    old_size=old_size,
+                    new_size=new_size,
+                    shift_dx=dx,
+                    shift_dy=dy,
+                )
 
             metric_triggered = ssim_after < SSIM_CONTENT or mad_after > MEAN_ABS_CONTENT
-            has_unexplained_visual = metric_triggered and bool(residual_boxes) and residual_ratio >= 0.0002
+            page_has_layout_shift = any(
+                d.get("diffType") == "layout"
+                for d in diffs_by_pair.get((old_no, new_no), [])
+            )
+            # Also catch localized high-contrast unexplained changes (e.g. modified digit/stamp inside large page)
+            # that get diluted in full-page SSIM/MAD averages, on unshifted same-dimension pages only.
+            localized_high_contrast = (
+                left.shape == right.shape
+                and not page_has_layout_shift
+                and abs(dx) <= 1.5
+                and abs(dy) <= 1.5
+                and abs(rotation_deg) < 0.35
+                and bool(residual_boxes)
+                and residual_ratio >= 0.00012
+                and peak_residual >= 28.0
+            )
+            has_unexplained_visual = (
+                (metric_triggered and bool(residual_boxes) and residual_ratio >= 0.0002)
+                or localized_high_contrast
+            )
             layout_shifted = (
                 abs(dx) > 1.5
                 or abs(dy) > 1.5
@@ -371,7 +447,15 @@ def compare_visual(
             summaries.append(summary)
 
             if has_unexplained_visual:
+                rx_scale = (new_size[0] / old_size[0]) if old_size[0] > 0 else 1.0
+                ry_scale = (new_size[1] / old_size[1]) if old_size[1] > 0 else 1.0
                 for bbox in residual_boxes:
+                    new_bbox = [
+                        round(max(0.0, min(new_size[0], bbox[0] * rx_scale)), 2),
+                        round(max(0.0, min(new_size[1], bbox[1] * ry_scale)), 2),
+                        round(max(0.0, min(new_size[0], bbox[2] * rx_scale)), 2),
+                        round(max(0.0, min(new_size[1], bbox[3] * ry_scale)), 2),
+                    ]
                     diffs.append(
                         _make(
                             "graphic",
@@ -383,9 +467,9 @@ def compare_visual(
                             f"SSIM前 {ssim_before:.3f} / 后 {ssim_after:.3f}",
                             f"平均差前 {mad_before:.1f} / 后 {mad_after:.1f}",
                             bbox,
-                            bbox,
-                            (float(old_page["width"]), float(old_page["height"])),
-                            (float(new_page["width"]), float(new_page["height"])),
+                            new_bbox,
+                            old_size,
+                            new_size,
                             "opencv-visual",
                             {
                                 "kind": "visual_content",

@@ -7,6 +7,7 @@ export interface RoadmapDeliveredItem {
   summary: string;
   module: string;
   author: string;
+  statusLabel?: string;
   highlights: string[];
 }
 
@@ -100,8 +101,11 @@ export const RoadmapFileTree: React.FC<RoadmapFileTreeProps> = ({
                   {catBranch.entries.map((entry) => (
                     <li key={entry.id} className="wb-filetree-node">
                       <div className="wb-filetree-node-body">
-                        <div className="wb-filetree-item-title break-words">
-                          {entry.title}
+                        <div className="wb-filetree-item-title break-words flex flex-wrap items-center gap-2">
+                          <span>{entry.title}</span>
+                          {entry.statusLabel && (
+                            <span className="wb-badge wb-badge-brand">{entry.statusLabel}</span>
+                          )}
                         </div>
                         {entry.summary && (
                           <p className="wb-filetree-item-summary break-words">

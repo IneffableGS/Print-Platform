@@ -140,6 +140,9 @@ def batch_health(
     old_dir = Path(settings.old_contract_dir)
     old_dir_ok = old_mode != "LOCAL_DIR" or (old_dir.exists() and old_dir.is_dir())
     batch_ready = s3_ok and old_dir_ok
+    db_dialect = getattr(getattr(request.app.state, "engine", None), "dialect", None)
+    dialect_name = getattr(db_dialect, "name", "mysql")
+    exec_mode = str(getattr(settings, "batch_executor_mode", "process") or "process").lower()
     return {
         "data": {
             "s3Configured": s3_ok,
@@ -149,6 +152,11 @@ def batch_health(
             "s3NewPdfRoot": settings.s3_new_pdf_root,
             "batchReady": batch_ready,
             "oldContractDirReady": old_dir_ok,
+            "databaseDialect": dialect_name,
+            "workerMode": "process_pool" if exec_mode == "process" else "thread_pool",
+            "concurrency": int(settings.batch_concurrency),
+            "itemTimeoutSeconds": int(settings.batch_item_timeout_seconds),
+            "maxTasksPerChild": int(getattr(settings, "batch_worker_max_tasks_per_child", 8)),
             "scheduleEnabled": stored["scheduleEnabled"],
             "scheduleTime": stored["scheduleTime"],
             "cron": stored["scheduleCron"],

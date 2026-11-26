@@ -1,30 +1,39 @@
 name: print-platform
 
 services:
-  postgres:
-    image: postgres:16
+  mysql:
+    image: mysql:8.0
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
     environment:
-      POSTGRES_USER: print
-      POSTGRES_PASSWORD: print
-      POSTGRES_DB: print_platform
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
+      MYSQL_USER: ${MYSQL_USER:-print}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-print}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-print_platform}
     ports:
-      - "5432:5432"
+      - "3306:3306"
     volumes:
-      - print_pg:/var/lib/postgresql/data
+      - print_mysql:/var/lib/mysql
+      - ../docs/mysql-schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U print -d print_platform"]
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u$$MYSQL_USER -p$$MYSQL_PASSWORD --silent"]
       interval: 5s
       timeout: 5s
-      retries: 12
+      retries: 15
 
   api:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.backend
     environment:
-      DATABASE_URL: postgresql+psycopg://print:print@postgres:5432/print_platform
-      BOOTSTRAP_ADMIN_USERNAME: reviewer
-      BOOTSTRAP_ADMIN_PASSWORD: reviewer-local
+      DATABASE_URL: ${DATABASE_URL:-mysql+pymysql://print:print@mysql:3306/print_platform?charset=utf8mb4}
+      BOOTSTRAP_ADMIN_USERNAME: ${BOOTSTRAP_ADMIN_USERNAME:-reviewer}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-reviewer-local}
+      BATCH_CONCURRENCY: ${BATCH_CONCURRENCY:-2}
+      BATCH_EXECUTOR_MODE: ${BATCH_EXECUTOR_MODE:-process}
+      BATCH_WORKER_MAX_TASKS_PER_CHILD: ${BATCH_WORKER_MAX_TASKS_PER_CHILD:-8}
+      BATCH_ITEM_TIMEOUT_SECONDS: ${BATCH_ITEM_TIMEOUT_SECONDS:-300}
       MODEL_BASE_URL: ${MODEL_BASE_URL:-}
       MODEL_TOKEN_URL: ${MODEL_TOKEN_URL:-}
       MODEL_DOMAIN: ${MODEL_DOMAIN:-}
@@ -42,7 +51,7 @@ services:
     volumes:
       - print_diag:/app/.data
     depends_on:
-      postgres:
+      mysql:
         condition: service_healthy
     healthcheck:
       test:
@@ -68,5 +77,5 @@ services:
         condition: service_healthy
 
 volumes:
-  print_pg:
+  print_mysql:
   print_diag:

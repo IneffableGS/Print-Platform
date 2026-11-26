@@ -109,6 +109,7 @@ class DocumentSession:
         self.render_count = 0
         self.cache_hits = 0
         self._render_cache: OrderedDict[tuple[int, int, str], np.ndarray] = OrderedDict()
+        self.image_cache: dict[int, dict[str, Any]] = {}
 
     @property
     def doc(self) -> pymupdf.Document:
@@ -126,14 +127,35 @@ class DocumentSession:
         return self._pdfium_doc
 
     def render_page(self, page_number: int, dpi: int) -> np.ndarray:
-        key = (int(page_number), int(dpi), self.render_backend)
+        pno = int(page_number)
+        target_dpi = int(dpi)
+        key = (pno, target_dpi, self.render_backend)
         cached = self._render_cache.get(key)
         if cached is not None:
             self._render_cache.move_to_end(key)
             self.cache_hits += 1
             return cached.copy()
 
-        scale = dpi / 72.0
+        # Reuse an already-cached higher-DPI render of the same page by downsampling instead of re-rasterizing.
+        higher_key: tuple[int, int, str] | None = None
+        for k in self._render_cache:
+            if k[0] == pno and k[2] == self.render_backend and k[1] > target_dpi:
+                if higher_key is None or k[1] < higher_key[1]:
+                    higher_key = k
+        if higher_key is not None:
+            src = self._render_cache[higher_key]
+            ratio = target_dpi / float(higher_key[1])
+            tw = max(1, int(round(src.shape[1] * ratio)))
+            th = max(1, int(round(src.shape[0] * ratio)))
+            arr = cv2.resize(src, (tw, th), interpolation=cv2.INTER_AREA)
+            self.cache_hits += 1
+            self._render_cache[key] = arr
+            self._render_cache.move_to_end(key)
+            while len(self._render_cache) > self.max_cached_renders:
+                self._render_cache.popitem(last=False)
+            return arr.copy()
+
+        scale = target_dpi / 72.0
         if self.render_backend == "pdfium":
             pdf_doc = self._pdfium()
             bitmap = pdf_doc[int(page_number) - 1].render(scale=scale, rev_byteorder=False)
@@ -171,6 +193,7 @@ class DocumentSession:
                 pass
             self._pdfium_doc = None
         self._render_cache.clear()
+        self.image_cache.clear()
 
     def __enter__(self) -> "DocumentSession":
         return self

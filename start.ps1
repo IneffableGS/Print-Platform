@@ -210,7 +210,7 @@ if (-not (Test-Path $venvPython)) {
 }
 
 function Test-BackendReady([string]$PythonExe) {
-  & $PythonExe -c "import fastapi, uvicorn, sqlalchemy, pydantic_settings, pymupdf, cv2, numpy, rapidfuzz" 2>$null
+  & $PythonExe -c "import fastapi, uvicorn, sqlalchemy, pymysql, pydantic_settings, pymupdf, cv2, numpy, rapidfuzz" 2>$null
   return ($LASTEXITCODE -eq 0)
 }
 
@@ -321,8 +321,7 @@ if ($actions["NEED_NODE"] -eq "1") {
 }
 
 if (-not $env:DATABASE_URL) {
-  $dbPath = (Join-Path $Root ".data\print_platform.db").Replace("\", "/")
-  $env:DATABASE_URL = "sqlite+pysqlite:///$dbPath"
+  $env:DATABASE_URL = "mysql+pymysql://root:root@127.0.0.1:3306/print_platform?charset=utf8mb4"
 }
 if (-not $env:STATIC_DIR) {
   $env:STATIC_DIR = Join-Path $Root "dist"

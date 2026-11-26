@@ -1,6 +1,20 @@
 # 瑞智核芯•电子保单核验 — 每日开发文档（Development Log）
 
-本文档按日期沉淀系统每日的开发内容、功能迭代、界面与交互演进、比对引擎升级、架构调整及缺陷修复记录，与 `PRODUCT.md`（产品事实）、`DESIGN.md`（前端视觉规范）及工作台「路线图」（`/roadmap`）保持同步。
+本文档按日期沉淀系统每日的开发内容、功能迭代、界面与交互演进、比对引擎升级、架构调整及缺陷修复记录，与 `PRODUCT.md`（产品事实）、`DESIGN.md`（前端视觉规范）及工作台「更新日志」（`/roadmap`）保持同步。
+
+---
+
+## 后续待跟进风险与改进提醒（Follow-up Reminders）
+
+> 以下事项为本轮 PDF 对比架构与批量可靠性深度审计后保留的非阻断潜在风险与演进建议，已同步录入工作台「更新日志 → 后续待办提醒」视图，供后续阶段按优先级核销：
+
+| 编号 | 类别 | 待跟进事项与风险背景 | 建议触发时机 | 建议落地路径 |
+|---|---|---|---|---|
+| **REM-01** | 数据库迁移 | **内网连通后执行本地 SQLite 历史数据迁入 MySQL 核验**：当前配置已切至内网 MySQL（`10.10.40.207:3306/ppf`），本地 `.data/print_platform.db` 中的历史台账、白名单、设置与审计记录需在内网可达时同步。 | 接入内网环境首次启动前 | 运行 `backend\.venv\Scripts\python.exe scripts/migrate_sqlite_to_mysql.py`（支持 `--dry-run` 预览，幂等 `merge` 十二张业务表），并在跑批负载下观察连接池指标。 |
+| **REM-02** | 性能演进 | **60–128 页非同源大保单只读提取并行化与二维码候选区裁剪加速**：同字节多页保单已降至 `0.49s`，但两侧存在真实差异的 60–128 页复杂保单仍需逐页全量提取与整页 `200 DPI` 条码扫描（约 `30–65s`）。 | 批量日常百页差异件占比升高时 | ① 在 `ocr_qr.py` 先检测方形定位图案，仅对候选局部 ROI 执行 `zxing-cpp` 解码；② 将 `extract.py` 无状态只读页特征提取按页分片并行化。 |
+| **REM-03** | 比对精度 | **单边表格结构退化时的行级细粒度差异对齐回退**：当一侧 PDF 有完整网格线而另一侧退化为无框纯文本行时，当前输出整表缺失/新增（`high` 风险，不漏报），但尚未下钻到具体变更单元格。 | 遇到跨平台无框线退化表格需精确定位单行金额时 | 在 `tables.py` 单边表格未配对分支中，按保单年度或行首锚点提取对侧文本行做行级序列对齐与数值细粒度高亮。 |
+| **REM-04** | 集群扩容 | **多实例横向扩容场景下演进外部任务队列（Celery / RQ）**：当前单机已落地 `ProcessPoolExecutor` 子进程隔离 + 超时硬强杀 + `max_tasks_per_child=8` 内存回收 + MySQL `GET_LOCK` 跨实例触发锁；若日均规模扩至万份级多机集群，需跨机器分发单合同任务。 | 部署节点 ≥ 2 台且日均跑批达万份级时 | 直接复用已解耦的 `backend/app/services/batch_worker.py:run_policy_bundle_in_subprocess` 顶层入口挂载至 Celery / RQ + Redis Worker 集群，无需重写核验逻辑。 |
+| **REM-05** | 治理与协议 | **多险种回归基线库及 PyMuPDF 协议边界跟踪**：沉淀按险种模板维度的回归趋势；同时若未来产品由内部自用转为对外商业分发，需评估 `PyMuPDF`（AGPL-3.0）替换为 `pypdfium2` 原生流提取方案。 | 多险种扩面或对外商业化前 | 见 `/analytics`、`backend/app/services/analytics.py` 与 `PDF_COMPARISON_ARCHITECTURE_REASSESSMENT.md`。 |
 
 ---
 
@@ -16,7 +30,50 @@
 
 ---
 
+## 2026-11-27（周五）
+
+### 架构调整
+- **切换默认主数据库至 MySQL 并落地独立子进程池（ProcessPoolExecutor）批量隔离架构**（`已完成` · 模块：数据库底座 / 批量任务 · 登记人：研发团队）
+  - 概述：按架构升级决策将系统默认主库全面切换至 MySQL 8.0+（`utf8mb4`），并将批量单合同核验由进程内线程池迁移至 `ProcessPoolExecutor` 独立子进程池，补齐单合同卡死硬终止、子进程内存定额回收与历史数据迁移工具。
+  - 具体改动：
+    - `backend/app/core/config.py`、`.env.example`、`deploy/env.example`、`deploy/docker-compose.yml`（由 PostgreSQL 替换为 `mysql:8.0` 并挂载 `docs/mysql-schema.sql`）、`deploy/Dockerfile.backend`、`start.ps1`、`start.sh`、`scripts/doctor.py` 统一将 `mysql+pymysql` 设为默认主库，并将 `pymysql` 与 `cryptography` 纳入核心依赖
+    - `backend/app/main.py` 新增 `_ensure_mysql_database_exists()` 启动自动建库（`utf8mb4_unicode_ci`）及 MySQL 连接池参数（`pool_pre_ping=True`、`pool_size=10`、`max_overflow=20`、`pool_recycle=1800`）
+    - 新增 `scripts/migrate_sqlite_to_mysql.py`：支持 `--dry-run` 预览与十二张核心业务表外键安全顺序幂等 `merge` 迁入 MySQL
+    - 新增 `backend/app/services/batch_worker.py` 与 `DiskS3Storage`，重构 `batch_runner.py`：默认采用 `ProcessPoolExecutor`（`spawn` 上下文，`max_tasks_per_child=8` 自动回收 PyMuPDF/OpenCV/OCR 内存池，子进程紧凑连接池防连接风暴）；单合同超过 `BATCH_ITEM_TIMEOUT_SECONDS` 时直接 `proc.kill()` 强杀卡死子进程、将 `work/` 归档至 `failed/`、无损重排同池未超时合同并重建进程池继续完成剩余批次；MySQL 下叠加 `GET_LOCK` 跨实例分布式触发互斥锁
+  - 涉及路径：`backend/app/core/config.py`, `backend/app/main.py`, `backend/app/services/batch_worker.py`, `backend/app/services/batch_runner.py`, `backend/app/services/s3_client.py`, `scripts/migrate_sqlite_to_mysql.py`, `deploy/docker-compose.yml`, `.env.example`, `start.ps1`, `start.sh`, `scripts/doctor.py`
+
+### 比对引擎
+- **PDF 对比引擎与多合同并发跑批深度审计及全链路修复**（`已完成` · 模块：PDF 引擎 / 批量任务 · 登记人：研发团队）
+  - 概述：基于 `oldContracts/` 真实 60–128 页保险合同完成端到端实测与代码级审计，针对已证实的误报、漏报、性能退化与并发锁缺陷逐一修复并通过 120+ 项自动化回归验证。
+  - 具体改动：
+    - **零宽细线误报清零**：修复 `graphics.py` 对 0 宽/0 高水平垂直矢量细线（hairline）IoU 计算恒为 0 的缺陷，12 页真实保单重存误报由 `174` 条降至 `0` 条
+    - **图文混排三层漏报修复**：修复 `extract.py` 原生字数 `>=120` 即跳过大面积未覆盖图片页混合 OCR 的门控缺陷；升级 `graphics.py` 嵌入图为 `128×128` 缩略图 + `8×8` 分块峰值差校验；在 `visual.py` 增加同尺寸未位移页 `9×9` 高斯局部高对比度残差检测，精准检出大白页嵌入扫描图内的局部金额篡改（`100,000 -> 500,000`）
+    - **表格对齐与跨页续表屏蔽加固**：修复 `tables.py` 单列改名即退化为整列位置硬比的问题，并在跨页续表中完整收集所有续表页坐标框供视觉残差屏蔽
+    - **大幅性能优化**：`engine.py` 新增多页同字节快检路径（60 页合同耗时 `57.87s -> 0.49s`）；`session.py` 新增同 `xref` 嵌入图像解码缓存（消除 128 页合同 2,224 次重复解码）与 `200 DPI -> 96 DPI` 渲染缓存降采样复用；`visual.py` 像素一致页跳过 ORB+ECC 配准（12 页视觉耗时 `17.25s -> 0.14s`）
+    - **批量全链路可靠性修复**：`batch_pipeline.py` 在耗时计算前立即提交事务并补齐锁重试；`batch_verify.py` 修复双侧未载明可选核心字段（如 `PrtNo`）误判 `BOTH_DIFF` 导致真实合同自身比对 60% 误败的问题；`s3_client.py` 自动排除嵌套在新件前缀下的旧件子前缀（`pdf/old/`）；补齐运行中取消实时查库与 `work/` 文件回滚、同前缀 `409` 防重入、明细与台账差异计数去重对齐，以及服务重启 `pdf_compare_tasks` 孤儿任务回收
+  - 涉及路径：`backend/app/services/pdf_compare/session.py`, `backend/app/services/pdf_compare/extract.py`, `backend/app/services/pdf_compare/graphics.py`, `backend/app/services/pdf_compare/tables.py`, `backend/app/services/pdf_compare/visual.py`, `backend/app/services/pdf_compare/fusion.py`, `backend/app/services/pdf_compare/engine.py`, `backend/app/services/batch_pipeline.py`, `backend/app/services/batch_verify.py`, `backend/app/services/batch_audit.py`, `backend/app/services/pdf_compare_store.py`, `backend/tests/test_pdf_compare_and_batch_reliability.py`, `PDF_COMPARISON_ARCHITECTURE_REASSESSMENT.md`, `docs/architecture.md`
+
+### 界面与交互
+- **批量任务执行底座状态透出与更新日志「后续待办提醒」切换**（`已完成` · 模块：批量任务 / 更新日志 · 登记人：研发团队）
+  - 概述：同步更新前后端健康检查与页面展示，让运维与质检人员直观查看当前主数据库类型、子进程隔离并发配置，并在工作台随时查阅后续待办风险提醒。
+  - 具体改动：
+    - `/api/v1/health` 与 `/api/v1/batch/health` 暴露 `databaseDialect`、`workerMode`、`concurrency`、`itemTimeoutSeconds`、`maxTasksPerChild`
+    - `BatchJobsPanel.tsx` 在调度与执行底座栏新增 `主库 · MySQL` 与 `独立子进程池 · N 并发 · Ts 超时隔离` 状态徽章
+    - `RoadmapPanel.tsx`、`RoadmapFileTree.tsx`、`roadmap.py` 与 `roadmapSeed.ts` 修复增量种子幂等补齐逻辑，并新增 `已交付变更 | 后续待办提醒` 分段切换，同步更新 `DESIGN.md`
+  - 涉及路径：`src/components/BatchJobsPanel.tsx`, `src/types/batch.ts`, `src/components/RoadmapPanel.tsx`, `src/components/RoadmapFileTree.tsx`, `src/data/roadmapSeed.ts`, `backend/app/services/roadmap.py`, `backend/app/api/v1/batch.py`, `backend/app/api/v1/health.py`, `DESIGN.md`
+
+---
+
 ## 2026-11-26（周四）
+
+### 界面与交互
+- **参考 Kobra Systems 与 Nucleo Glass 完成全站审美升级与 UI/UX 优化**（`已完成` · 模块：全局设计系统 / 全部前端页面 · 登记人：研发团队）
+  - 概述：在不改变既有业务逻辑、API 契约及冷白纯蓝六字体体系的前提下，重构全局四级光学玻璃层次、磨砂玻璃图标原语、字号行高与空间留白，覆盖全站所有页面、弹窗与移动端响应式断点。
+  - 具体改动：
+    - 升级 `src/index.css` 四级校准磨砂表面、发丝外环、顶部 `1px` 镜面内高光与多段漫反射阴影；新增 `GlassIconBadge`（`.wb-glass-icon`）四层光学图标容器
+    - 清零全站活跃组件 `< 12px` 极小字号，正文放大至 `15.5px / 1.72`，元信息 `13.5px / 1.62`，主内容柱扩至 `1220px`，下拉框统一自定义垂直居中箭头，修复 SPA 切页回顶与 `ScrollReveal` 超高面板显隐
+    - 完成登录页、上传面板、双屏预览与逐页要素检查器、核心字段矩阵、快捷白名单浮层、批量任务、验收台账与深度分析、系统设置、操作审计弹窗、实施指南及更新日志全量视觉对齐并完整记录至 `DESIGN.md`
+  - 涉及路径：`DESIGN.md`, `src/index.css`, `src/App.tsx`, `src/components/DirectoryPrimitives.tsx`, `src/components/OperatorIdentityBar.tsx`, `src/components/LoginPage.tsx`, `src/components/ThreeWayUploadPanel.tsx`, `src/components/RealPdfDualViewer.tsx`, `src/components/PageElementsInspector.tsx`, `src/components/QuickExemptControl.tsx`, `src/components/VerificationRecordsPanel.tsx`, `src/components/AcceptanceAnalyticsSection.tsx`, `src/components/BatchJobsPanel.tsx`, `src/components/WorkbenchSettingsPanel.tsx`, `src/components/AuditLogsModal.tsx`, `src/components/MethodologyGuide.tsx`, `src/components/RoadmapPanel.tsx`
 
 ### 功能迭代
 - **合同文件并入验收台账并收敛主导航**（`已完成` · 模块：验收台账 / 工作台壳层 · 登记人：研发团队）

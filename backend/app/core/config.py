@@ -1,20 +1,29 @@
 from pathlib import Path
+import sys
 
 from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
-_DEFAULT_DB = (_REPO_ROOT / ".data" / "print_platform.db").as_posix()
+_DEFAULT_MYSQL_URL = "mysql+pymysql://root:root@127.0.0.1:3306/print_platform?charset=utf8mb4"
+_ENV_FILE = None if "pytest" in sys.modules else str(_REPO_ROOT / ".env")
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=_ENV_FILE,
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
 
-    # 默认嵌入式 SQLite，无需安装或启动独立数据库。
-    database_url: str = f"sqlite+pysqlite:///{_DEFAULT_DB}"
+    # 默认使用 MySQL（可通过 DATABASE_URL 覆盖；单测在 conftest.py 中注入内存 SQLite）。
+    database_url: str = _DEFAULT_MYSQL_URL
     service_name: str = "policy-print-diff-workbench"
     service_version: str = "1.0.0"
-    database_connect_timeout_seconds: int = 3
+    database_connect_timeout_seconds: int = 5
+    database_pool_size: int = 10
+    database_max_overflow: int = 20
+    database_pool_recycle_seconds: int = 1800
     # 构建后的前端目录。存在时由 API 进程直接托管页面。
     static_dir: str = str(_REPO_ROOT / "dist")
     # 双版本 PDF 比对的本地文件目录。任务与结果仍写入主库。
@@ -54,8 +63,11 @@ class Settings(BaseSettings):
     batch_cron: str = "0 8 * * *"
     batch_timezone: str = "Asia/Shanghai"
     batch_concurrency: int = 2
+    batch_executor_mode: str = "process"
+    batch_worker_max_tasks_per_child: int = 8
     batch_tmp_dir: str = ""
     batch_item_stale_minutes: int = 120
+    batch_item_timeout_seconds: int = 300
     # 批量终验默认关注字段（逗号分隔 fieldKey）；空则用内置核心清单
     batch_core_fields: str = ""
     # 可选管理员写操作口令（留空时不启用拦截）

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Linux 服务器启动：检测环境、安装固定依赖、用 SQLite 拉起 API。
+# Linux 服务器启动：检测环境、安装固定依赖、连接 MySQL 主库拉起 API。
 # 失败详情在 .data/diagnostics/latest.txt，不包含密钥内容。
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
@@ -154,7 +154,7 @@ if [ ! -x "$VENV_PY" ]; then
 fi
 
 WHEEL_DIR="$ROOT/backend/vendor/wheels"
-if "$VENV_PY" -c "import fastapi, uvicorn, sqlalchemy, pydantic_settings, pymupdf, cv2, numpy, rapidfuzz, paddleocr, paddle" >/dev/null 2>&1; then
+if "$VENV_PY" -c "import fastapi, uvicorn, sqlalchemy, pymysql, pydantic_settings, pymupdf, cv2, numpy, rapidfuzz, paddleocr, paddle" >/dev/null 2>&1; then
   echo "后端依赖和 PaddleOCR 已在虚拟环境里，跳过安装。"
 elif compgen -G "$WHEEL_DIR/*.whl" > /dev/null; then
   echo "从本地安装包安装后端依赖和 PaddleOCR..."
@@ -194,7 +194,7 @@ if [ "${NEED_NODE:-1}" = "1" ]; then
 fi
 
 if [ -z "${DATABASE_URL:-}" ]; then
-  export DATABASE_URL="sqlite+pysqlite:///${ROOT}/.data/print_platform.db"
+  export DATABASE_URL="mysql+pymysql://root:root@127.0.0.1:3306/print_platform?charset=utf8mb4"
 fi
 if [ -z "${STATIC_DIR:-}" ]; then
   export STATIC_DIR="${ROOT}/dist"

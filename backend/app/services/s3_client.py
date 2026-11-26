@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import threading
 from typing import Protocol
 from urllib.parse import urlparse
 
@@ -72,24 +73,31 @@ class S3Storage(Protocol):
 
 
 class FakeS3Storage:
+    subprocess_capable: bool = False
+
     def __init__(self, prefix: str = "print-verify/", *, configured: bool = True) -> None:
         self.prefix = prefix if prefix.endswith("/") else f"{prefix}/"
         self._configured = configured
         self.objects: dict[str, bytes] = {}
+        self._lock = threading.RLock()
 
     def configured(self) -> bool:
         return self._configured
 
     def put(self, key: str, data: bytes) -> None:
-        self.objects[key.lstrip("/")] = data
+        with self._lock:
+            self.objects[key.lstrip("/")] = data
 
     def exists(self, key: str) -> bool:
-        return key.lstrip("/") in self.objects
+        with self._lock:
+            return key.lstrip("/") in self.objects
 
     def list_objects(self, dir_key: str) -> list[str]:
         base = dir_key if dir_key.endswith("/") else f"{dir_key}/"
         names: list[str] = []
-        for key in self.objects:
+        with self._lock:
+            keys = list(self.objects.keys())
+        for key in keys:
             if key.startswith(base):
                 rest = key[len(base) :]
                 if rest and "/" not in rest:
@@ -98,7 +106,9 @@ class FakeS3Storage:
 
     def list_prefix_keys(self, prefix: str) -> list[str]:
         base = _normalize_prefix(prefix)
-        return sorted(key for key in self.objects if not base or key.startswith(base))
+        with self._lock:
+            keys = list(self.objects.keys())
+        return sorted(key for key in keys if not base or key.startswith(base))
 
     def list_hourly_artifacts(
         self,
@@ -110,7 +120,9 @@ class FakeS3Storage:
         root_n = _normalize_prefix(root)
         date_prefix = date_prefix.strip("/") if date_prefix else None
         found: list[HourlyArtifact] = []
-        for key in self.objects:
+        with self._lock:
+            keys = list(self.objects.keys())
+        for key in keys:
             if root_n and not key.startswith(root_n):
                 continue
             art = parse_hourly_artifact(key, channel=channel, root=root_n)
@@ -127,7 +139,9 @@ class FakeS3Storage:
             date_prefix = date_prefix.strip("/")
             needle = f"{self.prefix}{stage}/{date_prefix}/"
         found: dict[str, PolicyDir] = {}
-        for key in self.objects:
+        with self._lock:
+            keys = list(self.objects.keys())
+        for key in keys:
             if not key.startswith(needle):
                 continue
             parsed = parse_policy_dir_key(key, self.prefix)
@@ -137,7 +151,8 @@ class FakeS3Storage:
         return sorted(found.values(), key=lambda item: item.dir_key)
 
     def download(self, key: str, dest: Path) -> None:
-        data = self.objects.get(key.lstrip("/"))
+        with self._lock:
+            data = self.objects.get(key.lstrip("/"))
         if data is None:
             raise FileNotFoundError(key)
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -150,27 +165,160 @@ class FakeS3Storage:
     def move_object(self, src_key: str, dst_key: str) -> None:
         src = src_key.lstrip("/")
         dst = dst_key.lstrip("/")
-        if src not in self.objects:
-            raise FileNotFoundError(src)
-        self.objects[dst] = self.objects.pop(src)
+        with self._lock:
+            if src not in self.objects:
+                raise FileNotFoundError(src)
+            self.objects[dst] = self.objects.pop(src)
 
     def move_dir(self, src_dir_key: str, dst_dir_key: str) -> None:
         src = src_dir_key if src_dir_key.endswith("/") else f"{src_dir_key}/"
         dst = dst_dir_key if dst_dir_key.endswith("/") else f"{dst_dir_key}/"
-        moving = {key: value for key, value in self.objects.items() if key.startswith(src)}
-        if not moving:
+        with self._lock:
+            moving = {key: value for key, value in self.objects.items() if key.startswith(src)}
+            if not moving:
+                raise FileNotFoundError(src)
+            for key, value in moving.items():
+                suffix = key[len(src) :]
+                self.objects[f"{dst}{suffix}"] = value
+                del self.objects[key]
+
+
+class DiskS3Storage:
+    """File-backed local S3 storage safe for multi-process ProcessPoolExecutor workers."""
+
+    subprocess_capable: bool = True
+
+    def __init__(
+        self,
+        root_dir: Path,
+        prefix: str = "print-verify/",
+        *,
+        configured: bool = True,
+    ) -> None:
+        self.root_dir = Path(root_dir).resolve()
+        self.root_dir.mkdir(parents=True, exist_ok=True)
+        self.prefix = prefix if prefix.endswith("/") else f"{prefix}/"
+        self._configured = configured
+
+    def configured(self) -> bool:
+        return self._configured
+
+    def _file_for_key(self, key: str) -> Path:
+        clean = "/".join(part for part in key.lstrip("/").split("/") if part and part != "..")
+        return self.root_dir / clean
+
+    def _all_keys(self) -> list[str]:
+        if not self.root_dir.is_dir():
+            return []
+        keys: list[str] = []
+        for path in self.root_dir.rglob("*"):
+            if path.is_file() and not path.name.endswith(".part"):
+                keys.append(path.relative_to(self.root_dir).as_posix())
+        return sorted(keys)
+
+    def put(self, key: str, data: bytes) -> None:
+        dest = self._file_for_key(key)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+
+    def exists(self, key: str) -> bool:
+        return self._file_for_key(key).is_file()
+
+    def list_objects(self, dir_key: str) -> list[str]:
+        base = dir_key.lstrip("/")
+        if base and not base.endswith("/"):
+            base = f"{base}/"
+        names: list[str] = []
+        for key in self._all_keys():
+            if key.startswith(base):
+                rest = key[len(base) :]
+                if rest and "/" not in rest:
+                    names.append(rest)
+        return sorted(names)
+
+    def list_prefix_keys(self, prefix: str) -> list[str]:
+        base = _normalize_prefix(prefix)
+        return [key for key in self._all_keys() if not base or key.startswith(base)]
+
+    def list_hourly_artifacts(
+        self,
+        *,
+        channel: str,
+        root: str,
+        date_prefix: str | None = None,
+    ) -> list[HourlyArtifact]:
+        root_n = _normalize_prefix(root)
+        date_prefix = date_prefix.strip("/") if date_prefix else None
+        found: list[HourlyArtifact] = []
+        for key in self._all_keys():
+            if root_n and not key.startswith(root_n):
+                continue
+            art = parse_hourly_artifact(key, channel=channel, root=root_n)
+            if art is None:
+                continue
+            if date_prefix and "/".join(art.date_parts) != date_prefix:
+                continue
+            found.append(art)
+        return sorted(found, key=lambda item: item.key)
+
+    def list_policy_dirs(self, stage: str, date_prefix: str | None = None) -> list[PolicyDir]:
+        needle = f"{self.prefix}{stage}/"
+        if date_prefix:
+            needle = f"{self.prefix}{stage}/{date_prefix.strip('/')}/"
+        found: dict[str, PolicyDir] = {}
+        for key in self._all_keys():
+            if not key.startswith(needle):
+                continue
+            parsed = parse_policy_dir_key(key, self.prefix)
+            if parsed is not None and parsed.stage == stage:
+                found[parsed.dir_key] = parsed
+        return sorted(found.values(), key=lambda item: item.dir_key)
+
+    def download(self, key: str, dest: Path) -> None:
+        src = self._file_for_key(key)
+        if not src.is_file():
+            raise FileNotFoundError(key)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(src.read_bytes())
+
+    def upload_bytes(
+        self, key: str, data: bytes, content_type: str = "application/octet-stream"
+    ) -> None:
+        del content_type
+        self.put(key, data)
+
+    def move_object(self, src_key: str, dst_key: str) -> None:
+        src = self._file_for_key(src_key)
+        if not src.is_file():
+            raise FileNotFoundError(src_key)
+        dst = self._file_for_key(dst_key)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(src.read_bytes())
+        src.unlink(missing_ok=True)
+
+    def move_dir(self, src_dir_key: str, dst_dir_key: str) -> None:
+        src = src_dir_key.lstrip("/")
+        if not src.endswith("/"):
+            src = f"{src}/"
+        dst = dst_dir_key.lstrip("/")
+        if not dst.endswith("/"):
+            dst = f"{dst}/"
+        keys = [k for k in self._all_keys() if k.startswith(src)]
+        if not keys:
             raise FileNotFoundError(src)
-        for key, value in moving.items():
+        for key in keys:
             suffix = key[len(src) :]
-            self.objects[f"{dst}{suffix}"] = value
-            del self.objects[key]
+            self.move_object(key, f"{dst}{suffix}")
 
 
 class BotoS3Storage:
+    subprocess_capable: bool = True
+
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.prefix = settings.s3_prefix if settings.s3_prefix.endswith("/") else f"{settings.s3_prefix}/"
         self._client = None
+        self._client_lock = threading.Lock()
 
     def configured(self) -> bool:
         # 青云/私有化对象存储必须有 endpoint + bucket + 密钥，缺一不可。
@@ -179,22 +327,25 @@ class BotoS3Storage:
     def _get_client(self):
         if self._client is not None:
             return self._client
-        import boto3
-        from botocore.config import Config
+        with self._client_lock:
+            if self._client is not None:
+                return self._client
+            import boto3
+            from botocore.config import Config
 
-        endpoint = normalize_s3_endpoint_url(self.settings.s3_endpoint_url)
-        kwargs: dict = {
-            "service_name": "s3",
-            "region_name": self.settings.s3_region or None,
-            "aws_access_key_id": self.settings.s3_access_key_id,
-            "aws_secret_access_key": self.settings.s3_secret_access_key,
-        }
-        if endpoint:
-            kwargs["endpoint_url"] = endpoint
-        if self.settings.s3_force_path_style:
-            kwargs["config"] = Config(s3={"addressing_style": "path"})
-        self._client = boto3.client(**kwargs)
-        return self._client
+            endpoint = normalize_s3_endpoint_url(self.settings.s3_endpoint_url)
+            kwargs: dict = {
+                "service_name": "s3",
+                "region_name": self.settings.s3_region or None,
+                "aws_access_key_id": self.settings.s3_access_key_id,
+                "aws_secret_access_key": self.settings.s3_secret_access_key,
+            }
+            if endpoint:
+                kwargs["endpoint_url"] = endpoint
+            if self.settings.s3_force_path_style:
+                kwargs["config"] = Config(s3={"addressing_style": "path"})
+            self._client = boto3.client(**kwargs)
+            return self._client
 
     def exists(self, key: str) -> bool:
         client = self._get_client()
@@ -341,16 +492,34 @@ def build_s3_storage(settings: Settings) -> S3Storage:
     return BotoS3Storage(settings)
 
 
-def collect_day_artifacts(storage: S3Storage, settings: Settings, date_prefix: str) -> list[HourlyArtifact]:
+def collect_day_artifacts(
+    storage: S3Storage,
+    settings: Settings,
+    date_prefix: str,
+    *,
+    exclude_prefixes: list[str] | None = None,
+) -> list[HourlyArtifact]:
     """List new-contract PDFs on QingCloud (hourly, dated, or flat under s3_new_pdf_root)."""
     root_n = _normalize_prefix(settings.s3_new_pdf_root)
+    blocked: list[str] = []
+    for raw_ex in [settings.resolved_old_s3_root, *(exclude_prefixes or [])]:
+        ex_n = _normalize_prefix(raw_ex)
+        # Only exclude sub-prefixes nested strictly inside root_n (e.g. pdf/old/ under pdf/).
+        if ex_n and ex_n != root_n and (not root_n or ex_n.startswith(root_n)):
+            if ex_n not in blocked:
+                blocked.append(ex_n)
+
+    def _is_excluded(k: str) -> bool:
+        norm_k = k.lstrip("/")
+        return any(norm_k.startswith(b) for b in blocked)
+
     hourly = storage.list_hourly_artifacts(
         channel="new-pdf", root=root_n, date_prefix=date_prefix
     )
-    by_key = {art.key: art for art in hourly}
+    by_key = {art.key: art for art in hourly if not _is_excluded(art.key)}
     # Also accept flat / dated keys under pdf/ (or other configured root), not only …/HH/…
     for key in storage.list_prefix_keys(root_n):
-        if key in by_key:
+        if key in by_key or _is_excluded(key):
             continue
         parsed = parse_flexible_pdf_key(key, root=root_n, channel="new-pdf")
         if parsed is None:

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { History, Loader2, RefreshCw, X } from 'lucide-react';
 import { AuditLogEntry } from '../types/contract';
 import { apiJson } from '../utils/api';
+import { GlassIconBadge } from './DirectoryPrimitives';
 
 const ACTION_OPTIONS = [
   { id: 'ALL', label: '全部操作' },
@@ -146,19 +147,21 @@ export const AuditLogsModal: React.FC<{
         className="wb-glass-modal text-ink-800 w-full max-w-5xl max-h-[86vh] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-5 sm:px-6 py-4 border-b border-border-strong/75 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <History className="w-4 h-4 text-brand-600" strokeWidth={1.6} />
-            <div>
+        <div className="px-6 sm:px-7 py-5 border-b border-border-strong/75 flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
+            <GlassIconBadge tone="brand" size="md">
+              <History className="w-4 h-4" strokeWidth={1.65} />
+            </GlassIconBadge>
+            <div className="min-w-0 space-y-0.5">
               <h3 className="wb-subtitle text-ink-900">操作审计日志 (audit_logs)</h3>
-              <p className="wb-meta text-[12px]">
+              <p className="wb-meta text-[13px]">
                 记录归档、软删除、恢复、导出清单、批量跑批、配置变更及本地保单文件清理轨迹 · 共{' '}
                 <span className="wb-num font-semibold text-ink-900">{total}</span> 条
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => void fetchLogs()}
@@ -166,9 +169,9 @@ export const AuditLogsModal: React.FC<{
               className="wb-btn-secondary"
             >
               {loading ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
-                <RefreshCw className="w-3.5 h-3.5" />
+                <RefreshCw className="w-4 h-4" />
               )}
               <span>刷新</span>
             </button>
@@ -183,8 +186,8 @@ export const AuditLogsModal: React.FC<{
           </div>
         </div>
 
-        <div className="p-4 sm:p-5 border-b border-border-subtle space-y-3">
-          <div className="flex flex-wrap items-center gap-2.5">
+        <div className="p-5 sm:p-6 border-b border-border-subtle space-y-3.5">
+          <div className="flex flex-wrap items-center gap-3">
             <input
               type="text"
               value={query}
@@ -208,7 +211,7 @@ export const AuditLogsModal: React.FC<{
           </div>
         </div>
 
-        <div className="flex-1 overflow-auto p-4 sm:p-5">
+        <div className="flex-1 overflow-auto p-5 sm:p-6">
           {error && (
             <div
               role="alert"

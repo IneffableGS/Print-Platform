@@ -1,4 +1,22 @@
+from pathlib import Path
+
+import pytest
 from fastapi.testclient import TestClient
+
+from app.core.config import Settings
+from app.main import create_app
+
+
+@pytest.fixture()
+def client(tmp_path: Path):
+    settings = Settings(
+        database_url=f"sqlite+pysqlite:///{(tmp_path / 'roadmap.db').as_posix()}",
+        static_dir=str(tmp_path / "no-dist"),
+        batch_schedule_enabled=False,
+    )
+    app = create_app(settings)
+    with TestClient(app) as test_client:
+        yield test_client
 
 
 def test_roadmap_seed_and_crud(client: TestClient) -> None:

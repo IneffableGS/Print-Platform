@@ -116,6 +116,7 @@ interface RoadmapPanelProps {
 export const RoadmapPanel: React.FC<RoadmapPanelProps> = () => {
   const [entries, setEntries] = useState<RoadmapEntry[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const [viewMode, setViewMode] = useState<'delivered' | 'reminders'>('delivered');
 
   useEffect(() => {
     let active = true;
@@ -124,7 +125,7 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = () => {
       try {
         const { response, data } = await apiJson<{
           data?: { items?: RoadmapEntry[] };
-        }>('/api/v1/roadmap-entries?status=done');
+        }>('/api/v1/roadmap-entries');
         if (!response.ok || !Array.isArray(data?.data?.items)) {
           throw new Error('fallback');
         }
@@ -147,7 +148,6 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = () => {
     };
   }, []);
 
-  // Only show completed and actually delivered development items
   const deliveredEntries = useMemo(() => {
     return entries
       .filter((item) => item.status === 'done')
@@ -158,9 +158,21 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = () => {
       });
   }, [entries]);
 
+  const reminderEntries = useMemo(() => {
+    return entries
+      .filter((item) => item.status === 'planned' || item.status === 'in_progress')
+      .sort((a, b) => {
+        const dateCmp = b.entryDate.localeCompare(a.entryDate);
+        if (dateCmp !== 0) return dateCmp;
+        return (b.createdAt || b.id).localeCompare(a.createdAt || a.id);
+      });
+  }, [entries]);
+
+  const activeEntries = viewMode === 'delivered' ? deliveredEntries : reminderEntries;
+
   const dateTreeNodes = useMemo<RoadmapDateTreeNode[]>(() => {
     const dateMap = new Map<string, RoadmapEntry[]>();
-    for (const item of deliveredEntries) {
+    for (const item of activeEntries) {
       const list = dateMap.get(item.entryDate) || [];
       list.push(item);
       dateMap.set(item.entryDate, list);
@@ -176,6 +188,12 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = () => {
           summary: formatReadableText(entry.summary),
           module: entry.module,
           author: entry.author,
+          statusLabel:
+            viewMode === 'reminders'
+              ? entry.status === 'in_progress'
+                ? '推进中'
+                : '待跟进提醒'
+              : undefined,
           highlights: entry.highlights
             .map((hl) => formatReadableText(hl))
             .filter(Boolean),
@@ -202,7 +220,7 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = () => {
         categories,
       };
     });
-  }, [deliveredEntries]);
+  }, [activeEntries, viewMode]);
 
   const today = todayIsoDate();
 
@@ -222,18 +240,46 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = () => {
     );
   }
 
-  if (dateTreeNodes.length === 0) {
-    return (
-      <section aria-label="系统已交付变更目录" className="py-6 space-y-1.5">
-        <h2 className="wb-mono text-[16px] font-medium text-ink-900">roadmap/</h2>
-        <p className="wb-body text-ink-600">暂无已交付的系统变更记录。</p>
-      </section>
-    );
-  }
-
   return (
-    <section aria-label="项目已交付变更目录树" className="py-1 sm:py-2">
-      <RoadmapFileTree groups={dateTreeNodes} today={today} />
+    <section aria-label="项目已交付变更目录树" className="py-1 sm:py-2 space-y-7">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="wb-seg" role="tablist" aria-label="更新日志与待办提醒切换">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'delivered'}
+            className={viewMode === 'delivered' ? 'wb-chip wb-chip-active' : 'wb-chip'}
+            onClick={() => setViewMode('delivered')}
+          >
+            已交付变更 · {deliveredEntries.length}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'reminders'}
+            className={viewMode === 'reminders' ? 'wb-chip wb-chip-active' : 'wb-chip'}
+            onClick={() => setViewMode('reminders')}
+          >
+            后续待办提醒 · {reminderEntries.length}
+          </button>
+        </div>
+        {viewMode === 'reminders' && (
+          <span className="wb-meta">
+            汇总已记录的潜在风险、性能优化与演进事项，便于后续迭代逐项核销
+          </span>
+        )}
+      </div>
+
+      {dateTreeNodes.length === 0 ? (
+        <div className="py-6 space-y-1.5">
+          <h2 className="wb-mono text-[16px] font-medium text-ink-900">roadmap/</h2>
+          <p className="wb-body text-ink-600">
+            {viewMode === 'delivered' ? '暂无已交付的系统变更记录。' : '暂无后续待跟进提醒事项。'}
+          </p>
+        </div>
+      ) : (
+        <RoadmapFileTree groups={dateTreeNodes} today={today} />
+      )}
     </section>
   );
 };

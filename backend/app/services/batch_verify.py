@@ -420,6 +420,20 @@ def _extract_field_from_pages(
                                     r_name += next_m.group(1)
                             return r_name, page_no
 
+    if field_key == "AppntBankAccNo":
+        for page_no, text in pages:
+            lines = text.splitlines()
+            for i, line in enumerate(lines):
+                if "银行账号" in line:
+                    inline_m = re.search(r"银行账号[：:\s]+([0-9*]{8,30})", line)
+                    if inline_m:
+                        return inline_m.group(1).strip(), page_no
+                    for j in range(i + 1, min(i + 3, len(lines))):
+                        cand = lines[j].strip()
+                        acc_m = re.search(r"(?<![0-9])([0-9*]{10,30})(?![0-9])", cand)
+                        if acc_m:
+                            return acc_m.group(1).strip(), page_no
+
     for page_no, text in pages:
         for line in text.splitlines():
             norm_l = _norm(line)
@@ -458,6 +472,7 @@ def _extract_core_checks(
     new_bytes: bytes,
     old_pages_override: list[tuple[int, str]] | None = None,
     new_pages_override: list[tuple[int, str]] | None = None,
+    allow_both_absent_match: bool = False,
 ) -> tuple[list[dict[str, Any]], str, str, str]:
     old_pages = old_pages_override if old_pages_override is not None else _extract_pages_text(old_bytes)
     new_pages = new_pages_override if new_pages_override is not None else _extract_pages_text(new_bytes)
@@ -510,19 +525,34 @@ def _extract_core_checks(
             prt_no = new_val or old_val
 
         if not old_val and not new_val:
-            checks.append(
-                {
-                    "fieldKey": field_key,
-                    "fieldLabel": field_label,
-                    "xmlValue": "",
-                    "oldPdfValue": "",
-                    "newPdfValue": "",
-                    "oldPage": 1,
-                    "newPage": 1,
-                    "status": "BOTH_DIFF",
-                    "note": "打印服务商与打印平台 PDF 均未检出该字段，无法判定一致",
-                }
-            )
+            if allow_both_absent_match:
+                checks.append(
+                    {
+                        "fieldKey": field_key,
+                        "fieldLabel": field_label,
+                        "xmlValue": "",
+                        "oldPdfValue": "",
+                        "newPdfValue": "",
+                        "oldPage": 1,
+                        "newPage": 1,
+                        "status": "MATCH",
+                        "note": "打印服务商与打印平台 PDF 均未载明该字段（全文已覆盖验证）",
+                    }
+                )
+            else:
+                checks.append(
+                    {
+                        "fieldKey": field_key,
+                        "fieldLabel": field_label,
+                        "xmlValue": "",
+                        "oldPdfValue": "",
+                        "newPdfValue": "",
+                        "oldPage": 1,
+                        "newPage": 1,
+                        "status": "BOTH_DIFF",
+                        "note": "打印服务商与打印平台 PDF 均未检出该字段，无法判定一致",
+                    }
+                )
             continue
 
         old_norm = _canonicalize_field_value(field_key, old_val)
@@ -638,13 +668,28 @@ def build_verification_payload_from_files(
         new_ver = str((compare_result.get("newFile") or {}).get("pdfVersion") or "-")
         contract_version = f"old:{old_ver} / new:{new_ver}"
 
+        compare_verdict = str(compare_result.get("verdict") or "无法判定")
+        cov = (compare_result.get("summary") or {}).get("coverage") or {}
+        coverage_complete = (
+            cov.get("text") in {"verified", "not_needed"}
+            and cov.get("tables") in {"not_present", "verified"}
+            and cov.get("images") in {"not_present", "verified"}
+            and cov.get("vectors") in {"not_present", "verified"}
+            and cov.get("visual") in {"not_present", "verified"}
+            and cov.get("ocr") in {"not_needed", "verified"}
+        )
+
         checks, product_name, applicant_name, prt_no = _extract_core_checks(
             policy_no=policy_no,
             old_bytes=old_bytes,
             new_bytes=new_bytes,
             old_pages_override=page_texts.get("old"),
             new_pages_override=page_texts.get("new"),
+            allow_both_absent_match=coverage_complete and compare_verdict != "无法判定",
         )
+        # Release raw PDF buffers promptly to keep peak batch memory bounded.
+        old_bytes = b""
+        new_bytes = b""
         compare_diffs = list(compare_result.get("diffs") or [])
         if ignore_rules:
             checks, compare_diffs, _ = apply_ignore_rules(
@@ -658,7 +703,6 @@ def build_verification_payload_from_files(
             )
             compare_result = dict(compare_result)
             compare_result["diffs"] = compare_diffs
-        compare_verdict = str(compare_result.get("verdict") or "无法判定")
         active_compare_diffs = [d for d in compare_diffs if not bool(d.get("exempted"))]
         active_substantive = any(
             d.get("diffType")
@@ -666,15 +710,6 @@ def build_verification_payload_from_files(
             for d in active_compare_diffs
         )
         active_needs_review = any(bool(d.get("needsReview")) for d in active_compare_diffs)
-        cov = (compare_result.get("summary") or {}).get("coverage") or {}
-        coverage_complete = (
-            cov.get("text") in {"verified", "not_needed"}
-            and cov.get("tables") in {"not_present", "verified"}
-            and cov.get("images") in {"not_present", "verified"}
-            and cov.get("vectors") in {"not_present", "verified"}
-            and cov.get("visual") in {"not_present", "verified"}
-            and cov.get("ocr") in {"not_needed", "verified"}
-        )
         has_core_fail = any(
             not bool(c.get("exempted")) and c["status"] in {"NEW_PLATFORM_ERR", "BOTH_DIFF"}
             for c in checks

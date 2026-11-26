@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { UploadedPdfDoc } from '../types/contract';
+import { GlassIconBadge } from './DirectoryPrimitives';
 import {
   Upload,
   AlertCircle,
@@ -57,7 +58,7 @@ function UploadProgress({
         <span className="wb-num text-[12px] font-medium text-ink-900">{percent}%</span>
       </div>
       <div
-        className="wb-upload-track h-1.5 overflow-hidden rounded-full bg-white/20 backdrop-blur-md border-none shadow-none"
+        className="wb-upload-track h-2 overflow-hidden rounded-full"
         role="progressbar"
         aria-valuemin={0}
         aria-valuemax={100}
@@ -65,7 +66,7 @@ function UploadProgress({
         aria-label={label}
       >
         <span
-          className="wb-upload-fill block h-full rounded-full bg-brand-600 transition-[width] duration-200"
+          className="wb-upload-fill block h-full rounded-full transition-[width] duration-200"
           style={{ width: `${percent}%` }}
         />
       </div>
@@ -125,12 +126,12 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
   };
 
   return (
-    <section aria-label="数据源上传" className="space-y-4">
+    <section aria-label="数据源上传" className="space-y-5">
       <h2 className="wb-title">数据源上传</h2>
 
-      <div className="glass-panel wb-sheet-pad space-y-6">
+      <div className="glass-panel wb-sheet-pad space-y-7">
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="min-w-0 space-y-2">
+          <div className="min-w-0 space-y-2.5">
             <p className="wb-body text-ink-600">
               {isDualReady
                 ? '打印服务商与打印平台 PDF 都已就绪，可以做双版本比对。'
@@ -139,13 +140,13 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
                   : '请上传打印服务商 PDF 与打印平台 PDF，上传后才会出现双屏对比。'}
             </p>
             {engineNote && (
-              <div className="wb-glass-well inline-flex items-center gap-2 rounded-lg px-3 py-1.5 wb-meta font-medium text-ink-900">
+              <div className="wb-glass-well inline-flex items-center gap-2 rounded-xl px-4 py-2 wb-meta font-medium text-ink-900">
                 {engineNote}
               </div>
             )}
             {isParsing && (
-              <p className="inline-flex items-center gap-1.5 text-[13px] font-medium text-brand-700 wb-num">
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <p className="inline-flex items-center gap-2 text-[14px] font-medium text-brand-700 wb-num">
+                <Loader2 className="w-4 h-4 animate-spin" />
                 {parseProgress
                   ? `正在解析 PDF 第 ${parseProgress.current} / ${parseProgress.total} 页`
                   : '正在解析 PDF 页面、图像指令与文本坐标'}
@@ -153,7 +154,7 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
             )}
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-2.5 flex-wrap">
             {hasAnyCustomPdf && (
               <button
                 type="button"
@@ -188,7 +189,7 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
         {parseError && (
           <div
             role="alert"
-            className="px-3.5 py-2.5 rounded-lg border border-danger-line bg-danger-soft/70 text-[13px] font-medium text-danger flex items-center gap-2"
+            className="px-4 py-3 rounded-xl border border-danger-line bg-danger-soft/85 text-[14px] font-medium text-danger flex items-center gap-2.5"
           >
             <AlertCircle className="w-4 h-4 text-danger shrink-0" />
             <span>{parseError}</span>
@@ -196,17 +197,19 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
         )}
 
         {!collapsed && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
-            <div className={`glass-subcard wb-glass-kpi flex flex-col justify-between gap-5 min-h-[164px] ${dragTarget === 'old' ? 'is-hot' : ''}`}>
-              <div className="space-y-2.5">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5 sm:gap-6">
+            <div className={`glass-subcard wb-glass-kpi flex flex-col justify-between gap-6 min-h-[188px] ${dragTarget === 'old' ? 'is-hot' : ''}`}>
+              <div className="space-y-3">
                 <div className="inline-flex items-baseline gap-1.5 text-ink-500">
-                  <span className="wb-mono text-[12px] font-medium text-brand-600">01</span>
+                  <span className="wb-mono text-[12.5px] font-medium text-brand-600">01</span>
                   <span aria-hidden="true">·</span>
-                  <span className="wb-serif-en text-[13.5px] text-ink-600">Baseline PDF</span>
+                  <span className="wb-serif-en text-[14.5px] text-ink-600">Baseline PDF</span>
                 </div>
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0 wb-card-title text-ink-900">
-                    <FileText className="w-4 h-4 text-ink-500 shrink-0" strokeWidth={1.4} />
+                <div className="flex items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0 wb-card-title text-ink-900">
+                    <GlassIconBadge tone={oldPdf ? 'brand' : 'neutral'} size="sm">
+                      <FileText className="w-4 h-4" strokeWidth={1.6} />
+                    </GlassIconBadge>
                     <span className="truncate">打印服务商 PDF</span>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
@@ -216,11 +219,11 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
                         <button
                           type="button"
                           onClick={onClearOldPdf}
-                          className="p-1.5 text-ink-400 hover:text-danger rounded-md hover:bg-danger-soft transition-colors"
+                          className="p-1.5 text-ink-400 hover:text-danger rounded-lg hover:bg-danger-soft transition-colors"
                           aria-label="移除打印服务商PDF"
                           title="移除打印服务商PDF"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Trash2 className="w-4 h-4" />
                         </button>
                       </>
                     ) : (
@@ -230,13 +233,13 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
                 </div>
                 {oldPdf ? (
                   <p
-                    className="wb-data text-[12px] text-ink-700 truncate"
+                    className="wb-data text-[13.5px] text-ink-700 truncate"
                     title={oldPdf.fileName}
                   >
                     {oldPdf.fileName} · {oldPdf.pageCount} 页 · {formatFileSize(oldPdf.fileSize)}
                   </p>
                 ) : (
-                  <p className="wb-meta">尚未上传</p>
+                  <p className="wb-meta">尚未上传，支持点击选择或直接拖拽 PDF 文件至此</p>
                 )}
               </div>
               {oldProgress && <UploadProgress progress={oldProgress} onRetry={onRetryOldPdf} />}
@@ -249,7 +252,7 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
                 onDrop={(e) => handleDrop(e, 'old')}
                 className={`glass-button wb-drop ${dragTarget === 'old' ? 'is-hot' : ''}`}
               >
-                <Upload className="w-3.5 h-3.5" />
+                <Upload className="w-4 h-4 text-brand-600" />
                 <span>{oldPdf ? '替换打印服务商 PDF' : '上传打印服务商合同 PDF (.pdf)'}</span>
                 <input
                   type="file"
@@ -265,16 +268,18 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
               </label>
             </div>
 
-            <div className={`glass-subcard wb-glass-kpi flex flex-col justify-between gap-5 min-h-[164px] ${dragTarget === 'new' ? 'is-hot' : ''}`}>
-              <div className="space-y-2.5">
+            <div className={`glass-subcard wb-glass-kpi flex flex-col justify-between gap-6 min-h-[188px] ${dragTarget === 'new' ? 'is-hot' : ''}`}>
+              <div className="space-y-3">
                 <div className="inline-flex items-baseline gap-1.5 text-ink-500">
-                  <span className="wb-mono text-[12px] font-medium text-brand-600">02</span>
+                  <span className="wb-mono text-[12.5px] font-medium text-brand-600">02</span>
                   <span aria-hidden="true">·</span>
-                  <span className="wb-serif-en text-[13.5px] text-ink-600">Candidate PDF</span>
+                  <span className="wb-serif-en text-[14.5px] text-ink-600">Candidate PDF</span>
                 </div>
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0 wb-card-title text-ink-900">
-                    <FileText className="w-4 h-4 text-ink-500 shrink-0" strokeWidth={1.4} />
+                <div className="flex items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0 wb-card-title text-ink-900">
+                    <GlassIconBadge tone={newPdf ? 'brand' : 'neutral'} size="sm">
+                      <FileText className="w-4 h-4" strokeWidth={1.6} />
+                    </GlassIconBadge>
                     <span className="truncate">打印平台 PDF</span>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
@@ -284,11 +289,11 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
                         <button
                           type="button"
                           onClick={onClearNewPdf}
-                          className="p-1.5 text-ink-400 hover:text-danger rounded-md hover:bg-danger-soft transition-colors"
+                          className="p-1.5 text-ink-400 hover:text-danger rounded-lg hover:bg-danger-soft transition-colors"
                           aria-label="移除打印平台PDF"
                           title="移除打印平台PDF"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Trash2 className="w-4 h-4" />
                         </button>
                       </>
                     ) : (
@@ -298,13 +303,13 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
                 </div>
                 {newPdf ? (
                   <p
-                    className="wb-data text-[12px] text-ink-700 truncate"
+                    className="wb-data text-[13.5px] text-ink-700 truncate"
                     title={newPdf.fileName}
                   >
                     {newPdf.fileName} · {newPdf.pageCount} 页 · {formatFileSize(newPdf.fileSize)}
                   </p>
                 ) : (
-                  <p className="wb-meta">尚未上传</p>
+                  <p className="wb-meta">尚未上传，支持点击选择或直接拖拽 PDF 文件至此</p>
                 )}
               </div>
               {newProgress && <UploadProgress progress={newProgress} onRetry={onRetryNewPdf} />}
@@ -317,7 +322,7 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
                 onDrop={(e) => handleDrop(e, 'new')}
                 className={`glass-button wb-drop ${dragTarget === 'new' ? 'is-hot' : ''}`}
               >
-                <Upload className="w-3.5 h-3.5" />
+                <Upload className="w-4 h-4 text-brand-600" />
                 <span>{newPdf ? '替换打印平台 PDF' : '上传打印平台合同 PDF (.pdf)'}</span>
                 <input
                   type="file"

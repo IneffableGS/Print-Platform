@@ -446,6 +446,32 @@ def enqueue_task(
     return _public(row)
 
 
+def recover_interrupted_compare_tasks(session: Session) -> int:
+    """Mark pdf_compare_tasks left in queued/running across process restarts as failed."""
+    rows = list(
+        session.scalars(
+            select(PdfCompareTaskRow).where(PdfCompareTaskRow.status.in_(("queued", "running")))
+        ).all()
+    )
+    if not rows:
+        return 0
+    now = _now()
+    for row in rows:
+        row.status = "failed"
+        row.verdict = "无法判定"
+        row.error_message = row.error_message or "服务重启时任务尚未完成，已标为中断失败"
+        row.finished_at = row.finished_at or now
+        row.updated_at = now
+        payload = dict(row.result_json or {})
+        payload["status"] = "failed"
+        payload["verdict"] = "无法判定"
+        payload["statement"] = "服务重启导致比对任务中断，不能把未完成的比对当成一致。"
+        payload["error"] = row.error_message
+        row.result_json = payload
+    session.commit()
+    return len(rows)
+
+
 def cancel_task(session: Session, task_id: str) -> dict:
     if not TASK_ID.match(task_id):
         raise ApiError(400, "validation_error", "任务编号格式不正确")

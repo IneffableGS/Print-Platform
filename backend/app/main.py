@@ -7,8 +7,8 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import create_engine, event
-from sqlalchemy.engine import Engine
+from sqlalchemy import create_engine, event, text
+from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.orm import Session as OrmSession
 from sqlalchemy.pool import StaticPool
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -27,6 +27,34 @@ from app.services.records import ApiError
 from app.services.schema_migrate import ensure_schema
 
 logger = logging.getLogger(__name__)
+
+
+def _ensure_mysql_database_exists(url: str, timeout: int = 5) -> None:
+    """Best-effort auto-create target MySQL database with utf8mb4 if missing."""
+    if not url.startswith("mysql"):
+        return
+    try:
+        parsed = make_url(url)
+        db_name = (parsed.database or "").strip()
+        if not db_name or not db_name.replace("_", "").replace("-", "").isalnum():
+            return
+        server_url = parsed.set(database="information_schema")
+        probe_engine = create_engine(
+            server_url,
+            connect_args={"connect_timeout": timeout, "charset": "utf8mb4"},
+        )
+        try:
+            with probe_engine.begin() as conn:
+                conn.execute(
+                    text(
+                        f"CREATE DATABASE IF NOT EXISTS `{db_name}` "
+                        "DEFAULT CHARACTER SET utf8mb4 DEFAULT COLLATE utf8mb4_unicode_ci"
+                    )
+                )
+        finally:
+            probe_engine.dispose()
+    except Exception:
+        logger.debug("mysql database auto-create skipped", exc_info=True)
 
 
 def create_engine_from_settings(settings: Settings) -> Engine:
@@ -54,6 +82,18 @@ def create_engine_from_settings(settings: Settings) -> Engine:
             cursor.close()
 
         return engine
+    if url.startswith("mysql"):
+        return create_engine(
+            url,
+            pool_pre_ping=True,
+            pool_size=max(2, int(settings.database_pool_size)),
+            max_overflow=max(2, int(settings.database_max_overflow)),
+            pool_recycle=max(60, int(settings.database_pool_recycle_seconds)),
+            connect_args={
+                "connect_timeout": settings.database_connect_timeout_seconds,
+                "charset": "utf8mb4",
+            },
+        )
     return create_engine(
         url,
         pool_pre_ping=True,
@@ -93,12 +133,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        _ensure_mysql_database_exists(
+            resolved.database_url, resolved.database_connect_timeout_seconds
+        )
         ensure_schema(engine)
         with OrmSession(engine) as session:
             try:
                 from app.services.batch_audit import recover_interrupted_jobs
+                from app.services.pdf_compare_store import recover_interrupted_compare_tasks
 
                 recover_interrupted_jobs(session)
+                recover_interrupted_compare_tasks(session)
             except Exception:
                 session.rollback()
                 logger.warning("batch recovery skipped", exc_info=True)

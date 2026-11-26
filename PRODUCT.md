@@ -22,7 +22,7 @@ web
 
 ## Operating Context
 
-本地默认 SQLite（`.data/print_platform.db`）；生产推荐 MySQL（`DATABASE_URL=mysql+pymysql://...`）。开发时 Vite 在 `127.0.0.1:3000`，API 在 `127.0.0.1:8001`。单机启动由 API 进程托管构建后的页面。
+默认主库为 MySQL（`DATABASE_URL=mysql+pymysql://...`，utf8mb4，应用启动自动幂等建库建表）；无 MySQL 的离线调试环境仍可显式配置本地 SQLite（`.data/print_platform.db`，并提供 `scripts/migrate_sqlite_to_mysql.py` 幂等迁入 MySQL）。批量单合同比对默认运行于独立子进程池（`ProcessPoolExecutor`，支持单合同超时硬终止与子进程内存定额回收）。开发时 Vite 在 `127.0.0.1:3000`，API 在 `127.0.0.1:8001`。单机启动由 API 进程托管构建后的页面。
 
 两种手工工作状态必须保持可区分：
 

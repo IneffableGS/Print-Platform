@@ -1,7 +1,25 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { UploadedPdfDoc } from '../types/contract';
 
-/* 0. Restrained Scroll-Reveal Primitive (respects prefers-reduced-motion) */
+/* 0. Nucleo-Inspired Multi-Layer Frosted Glass Icon Container */
+export type GlassIconTone = 'brand' | 'success' | 'warning' | 'danger' | 'neutral';
+export type GlassIconSize = 'sm' | 'md' | 'lg';
+
+export const GlassIconBadge: React.FC<{
+  children: React.ReactNode;
+  tone?: GlassIconTone;
+  size?: GlassIconSize;
+  className?: string;
+}> = ({ children, tone = 'brand', size = 'md', className = '' }) => (
+  <span
+    aria-hidden="true"
+    className={`wb-glass-icon wb-glass-icon-${size} wb-glass-icon-${tone} ${className}`}
+  >
+    {children}
+  </span>
+);
+
+/* 0b. Restrained Scroll-Reveal Primitive (respects prefers-reduced-motion, never traps tall route views invisible) */
 export const ScrollReveal: React.FC<{
   children: React.ReactNode;
   className?: string;
@@ -22,6 +40,11 @@ export const ScrollReveal: React.FC<{
       return;
     }
     const el = ref.current;
+    const rect = el.getBoundingClientRect();
+    if (rect.top < window.innerHeight + 120) {
+      setVisible(true);
+      return;
+    }
     const obs = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) {
@@ -29,10 +52,17 @@ export const ScrollReveal: React.FC<{
           obs.disconnect();
         }
       },
-      { rootMargin: '0px 0px -24px 0px', threshold: 0.12 }
+      { rootMargin: '120px 0px 120px 0px', threshold: 0 }
     );
     obs.observe(el);
-    return () => obs.disconnect();
+    const failsafe = window.setTimeout(() => {
+      setVisible(true);
+      obs.disconnect();
+    }, 360);
+    return () => {
+      window.clearTimeout(failsafe);
+      obs.disconnect();
+    };
   }, [visible]);
 
   return (
@@ -46,50 +76,18 @@ export const ScrollReveal: React.FC<{
   );
 };
 
-/* 1. Progressive Edge Blur Scrims */
+/* 1. Subtle Top Atmospheric Cushion (keeps lower cards razor-sharp without bottom fog) */
 export const DirectoryEdgeScrims: React.FC = () => (
-  <>
-    <div
-      aria-hidden="true"
-      className="pointer-events-none fixed inset-x-0 z-30 top-0 h-10 max-sm:h-6 backdrop-blur-[2px] max-sm:backdrop-filter-none"
-      style={{
-        backgroundImage:
-          'linear-gradient(to bottom, color-mix(in srgb, var(--bg) 85%, transparent), color-mix(in srgb, var(--bg) 35%, transparent), transparent)',
-        maskImage:
-          'linear-gradient(to bottom, black 0%, black 40%, transparent 100%)',
-      }}
-    />
-    <div
-      aria-hidden="true"
-      className="pointer-events-none fixed inset-x-0 z-30 top-0 h-20 max-sm:h-12 backdrop-blur-[3px]"
-      style={{
-        backgroundImage:
-          'linear-gradient(to bottom, color-mix(in srgb, var(--bg) 85%, transparent), color-mix(in srgb, var(--bg) 35%, transparent), transparent)',
-        maskImage:
-          'linear-gradient(to bottom, black 0%, black 40%, transparent 100%)',
-      }}
-    />
-    <div
-      aria-hidden="true"
-      className="pointer-events-none fixed inset-x-0 z-30 bottom-0 h-20 max-sm:h-12 backdrop-blur-[2px] max-sm:backdrop-filter-none"
-      style={{
-        backgroundImage:
-          'linear-gradient(to top, color-mix(in srgb, var(--bg) 85%, transparent), color-mix(in srgb, var(--bg) 35%, transparent), transparent)',
-        maskImage:
-          'linear-gradient(to top, black 0%, black 40%, transparent 100%)',
-      }}
-    />
-    <div
-      aria-hidden="true"
-      className="pointer-events-none fixed inset-x-0 z-30 bottom-0 h-32 max-sm:h-20 backdrop-blur-[3px]"
-      style={{
-        backgroundImage:
-          'linear-gradient(to top, color-mix(in srgb, var(--bg) 85%, transparent), color-mix(in srgb, var(--bg) 35%, transparent), transparent)',
-        maskImage:
-          'linear-gradient(to top, black 0%, black 40%, transparent 100%)',
-      }}
-    />
-  </>
+  <div
+    aria-hidden="true"
+    className="pointer-events-none fixed inset-x-0 z-30 top-0 h-14 max-sm:h-8 backdrop-blur-[1.5px] max-sm:backdrop-filter-none"
+    style={{
+      backgroundImage:
+        'linear-gradient(to bottom, color-mix(in srgb, var(--bg) 62%, transparent), color-mix(in srgb, var(--bg) 22%, transparent), transparent)',
+      maskImage:
+        'linear-gradient(to bottom, black 0%, black 35%, transparent 100%)',
+    }}
+  />
 );
 
 /* 2. Centered Top Floating Capsule Switcher (scroll-aware glass elevation) */
@@ -126,7 +124,7 @@ export function DirectoryFloatingPillNav<T extends string>({
     >
       <div
         role="tablist"
-        className={`wb-glass-nav wb-enter-nav ${scrolled ? 'is-scrolled' : ''} flex items-center gap-1 rounded-xl p-1.5 max-sm:p-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden`}
+        className={`wb-glass-nav wb-enter-nav ${scrolled ? 'is-scrolled' : ''} flex items-center gap-1 rounded-2xl p-1.5 max-sm:grid max-sm:grid-cols-5 max-sm:gap-0.5 max-sm:p-1 max-sm:rounded-xl`}
       >
         {items.map((item) => {
           const active = item.id === activeId;
@@ -137,22 +135,22 @@ export function DirectoryFloatingPillNav<T extends string>({
               role="tab"
               aria-selected={active}
               onClick={() => onSelect(item.id)}
-              className={`relative flex h-9 items-center gap-1.5 rounded-[8px] px-3.5 text-[14px] font-medium max-sm:h-8 max-sm:px-2.5 max-sm:text-[13px] whitespace-nowrap shrink-0 outline-none transition-all duration-200 focus-visible:shadow-[var(--wb-focus)] ${
+              className={`relative flex h-10 items-center justify-center gap-2 rounded-[11px] px-4 text-[14px] font-medium max-sm:h-9 max-sm:px-1 max-sm:gap-1 max-sm:rounded-[9px] max-sm:text-[12px] whitespace-nowrap shrink-0 outline-none transition-all duration-200 focus-visible:shadow-[var(--wb-focus)] ${
                 active
                   ? 'bg-surface-0/95 text-ink-900 shadow-xs'
-                  : 'text-ink-600 hover:bg-surface-0/55 hover:text-ink-900'
+                  : 'text-ink-600 hover:bg-surface-0/65 hover:text-ink-900'
               }`}
             >
               {active && (
                 <span
                   aria-hidden="true"
-                  className="size-1.5 rounded-full bg-brand-600 shrink-0 shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-brand-600)_18%,transparent)]"
+                  className="size-1.5 max-sm:size-1 rounded-full bg-brand-600 shrink-0 shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-brand-600)_20%,transparent)]"
                 />
               )}
               <span>{item.label}</span>
               {typeof item.count === 'number' && (
                 <span
-                  className={`wb-num text-[12px] max-sm:text-[11px] font-medium ${
+                  className={`wb-num text-[12px] font-medium ${
                     active ? 'text-brand-600' : 'text-ink-400'
                   }`}
                 >
@@ -252,12 +250,12 @@ export const WorkbenchStepsStrip: React.FC<{
     >
       {steps.map((step) => (
         <li key={step.index} className="wb-step-item">
-          <span className="wb-mono text-[12px] font-semibold tracking-wider text-brand-600 shrink-0 pt-0.5">
+          <span className="wb-mono inline-grid place-items-center h-6 min-w-7 px-1.5 rounded-md bg-brand-50/90 text-[12px] font-semibold tracking-wider text-brand-700 shrink-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_0_0_1px_rgba(37,99,235,0.14)]">
             {step.index}
           </span>
-          <div className="min-w-0 space-y-1">
+          <div className="min-w-0 space-y-1.5">
             <div className="wb-card-title text-ink-900">{step.title}</div>
-            <p className="wb-meta text-ink-600 leading-relaxed">{step.description}</p>
+            <p className="wb-meta text-ink-600 leading-[1.68]">{step.description}</p>
           </div>
         </li>
       ))}
@@ -281,11 +279,11 @@ interface CollageCardItem {
 }
 
 const FAN_LAYOUT = [
-  { x: -150, r: -9 },
-  { x: -75, r: -4.5 },
+  { x: -162, r: -8.5 },
+  { x: -81, r: -4.2 },
   { x: 0, r: 0 },
-  { x: 75, r: 4.5 },
-  { x: 150, r: 9 },
+  { x: 81, r: 4.2 },
+  { x: 162, r: 8.5 },
 ];
 
 export const DirectoryCollage: React.FC<{
@@ -300,15 +298,15 @@ export const DirectoryCollage: React.FC<{
     if (active === centerIdx) return base * 1.18;
     const dir = Math.sign(centerIdx - active);
     const rel = (idx - active) * dir;
-    if (rel < 0) return base - 20 * dir;
+    if (rel < 0) return base - 22 * dir;
     if (rel === 0) return base;
-    return FAN_LAYOUT[active].x + dir * (212 + (rel - 1) * 22);
+    return FAN_LAYOUT[active].x + dir * (228 + (rel - 1) * 24);
   };
 
   return (
     <div
-      className="wb-enter-card relative mx-auto h-[196px] w-full max-sm:h-[154px] max-sm:[--scale:0.7] [--scale:1] select-none"
-      onPointerLeave={() => setHoveredIdx(null)}
+      className="wb-enter-card relative mx-auto h-[214px] w-full max-sm:h-[154px] max-sm:[--scale:0.56] [--scale:1] select-none"
+      onMouseLeave={() => setHoveredIdx(null)}
     >
       {cards.slice(0, FAN_LAYOUT.length).map((card, idx) => {
         const isHovered = hoveredIdx === idx;
@@ -338,9 +336,7 @@ export const DirectoryCollage: React.FC<{
             type="button"
             aria-label={card.title}
             onClick={card.onClick}
-            onPointerEnter={(e) => {
-              if (e.pointerType === 'mouse') setHoveredIdx(idx);
-            }}
+            onMouseEnter={() => setHoveredIdx(idx)}
             onFocus={() => setHoveredIdx(idx)}
             onBlur={() => setHoveredIdx(null)}
             style={{
@@ -349,25 +345,25 @@ export const DirectoryCollage: React.FC<{
               transition:
                 'transform 480ms cubic-bezier(0.22, 1, 0.36, 1)',
             }}
-            className="wb-collage-card absolute top-1/2 left-1/2 block w-[212px] rounded-xl p-[5px] text-left outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
+            className="wb-collage-card absolute top-1/2 left-1/2 block w-[228px] p-[6px] text-left outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
           >
-            <div className="aspect-[16/10] w-full rounded-[8px] bg-surface-0/72 backdrop-blur-sm border-none shadow-none p-2.5 flex flex-col justify-between overflow-hidden">
-              <div className="flex items-center justify-between gap-1.5">
-                <span className="wb-card-title text-[13px] text-ink-900 truncate">
+            <div className="aspect-[16/10] w-full rounded-[11px] bg-surface-0/78 backdrop-blur-sm border-none shadow-none p-3 flex flex-col justify-between overflow-hidden">
+              <div className="flex items-center justify-between gap-2">
+                <span className="wb-card-title text-[14px] text-ink-900 truncate">
                   {card.subtitle}
                 </span>
                 <span
-                  className={`rounded-[5px] px-1.5 py-0.5 text-[12px] leading-none font-medium shrink-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.65)] ${accentColor}`}
+                  className={`rounded-[6px] px-2 py-0.5 text-[12px] leading-tight font-medium shrink-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.65)] ${accentColor}`}
                 >
                   {card.tag}
                 </span>
               </div>
-              <div className="space-y-1 min-h-[34px]">
+              <div className="space-y-1 min-h-[38px]">
                 {card.lines.slice(0, 2).map((line, li) => (
                   <div
                     key={li}
-                    className={`truncate text-[12px] leading-[16px] ${
-                      li === 0 ? 'wb-data text-ink-700' : 'wb-meta'
+                    className={`truncate text-[12.5px] leading-[18px] ${
+                      li === 0 ? 'wb-data text-ink-800' : 'wb-meta text-[12px]'
                     }`}
                   >
                     {line}
@@ -375,7 +371,7 @@ export const DirectoryCollage: React.FC<{
                 ))}
               </div>
               <div
-                className="h-[2px] w-full overflow-hidden rounded-full bg-brand-100/80"
+                className="h-[3px] w-full overflow-hidden rounded-full bg-brand-100/85"
                 aria-hidden="true"
               >
                 <div
@@ -400,10 +396,10 @@ export const DirectoryCollage: React.FC<{
 
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 -bottom-2 flex h-6 justify-center max-sm:-bottom-4"
+        className="pointer-events-none absolute inset-x-0 -bottom-2 flex h-7 justify-center max-sm:-bottom-4"
       >
         {hoveredIdx !== null && cards[hoveredIdx] && (
-          <p className="wb-collage-caption px-3 py-0.5 wb-card-title text-[13px] whitespace-nowrap text-ink-900">
+          <p className="wb-collage-caption px-3.5 py-1 wb-card-title text-[13px] whitespace-nowrap text-ink-900">
             {cards[hoveredIdx].title}
           </p>
         )}
@@ -436,18 +432,18 @@ export const DirectoryFooter: React.FC<{
   };
 
   return (
-    <footer className="mt-16 sm:mt-20 border-t border-border-strong/75 pt-8 pb-4">
-      <div className="grid grid-cols-2 lg:grid-cols-[1.6fr_1fr_1fr_1fr] gap-8">
-        <div className="col-span-2 lg:col-span-1 space-y-3">
-          <div className="wb-display text-[19px] leading-snug text-ink-900">瑞智核芯•电子保单核验</div>
-          <p className="wb-meta text-ink-600 max-w-[300px] leading-relaxed">
+    <footer className="mt-20 sm:mt-24 border-t border-border-strong/75 pt-10 pb-6">
+      <div className="grid grid-cols-2 lg:grid-cols-[1.6fr_1fr_1fr_1fr] gap-10">
+        <div className="col-span-2 lg:col-span-1 space-y-3.5">
+          <div className="wb-display text-[21px] leading-snug text-ink-900">瑞智核芯•电子保单核验</div>
+          <p className="wb-meta text-ink-600 max-w-[320px] leading-[1.72]">
             瑞众保险电子保单打印服务商与打印平台双版本差异核验、坐标溯源与批量自动化回归工作台。
           </p>
         </div>
 
-        <div className="space-y-2.5">
+        <div className="space-y-3">
           <div className="wb-eyebrow">工作台模块</div>
-          <ul className="space-y-2 text-[14px]">
+          <ul className="space-y-2.5 text-[14.5px]">
             <li>
               <button
                 type="button"
@@ -478,9 +474,9 @@ export const DirectoryFooter: React.FC<{
           </ul>
         </div>
 
-        <div className="space-y-2.5">
+        <div className="space-y-3">
           <div className="wb-eyebrow">配置与文档</div>
-          <ul className="space-y-2 text-[14px]">
+          <ul className="space-y-2.5 text-[14.5px]">
             <li>
               <button
                 type="button"
@@ -511,9 +507,9 @@ export const DirectoryFooter: React.FC<{
           </ul>
         </div>
 
-        <div className="space-y-2.5">
+        <div className="space-y-3">
           <div className="wb-eyebrow">核验体系</div>
-          <ul className="space-y-2 text-[14px] text-ink-600">
+          <ul className="space-y-2.5 text-[14.5px] text-ink-600">
             <li>双版文本与表格坐标比对</li>
             <li>核心字段重点终验</li>
             <li>SMTP 值班异常推送</li>

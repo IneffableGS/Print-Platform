@@ -1,4 +1,31 @@
 from app.core.config import Settings
+from app.main import create_engine_from_settings
+
+
+def test_mysql_is_default_database_and_process_pool_is_default_executor(monkeypatch):
+    for key in (
+        "DATABASE_URL",
+        "DATABASE_POOL_SIZE",
+        "DATABASE_MAX_OVERFLOW",
+        "DATABASE_POOL_RECYCLE_SECONDS",
+        "BATCH_EXECUTOR_MODE",
+        "BATCH_WORKER_MAX_TASKS_PER_CHILD",
+        "BATCH_ITEM_TIMEOUT_SECONDS",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    s = Settings()
+    assert s.database_url.startswith("mysql+pymysql://")
+    assert "charset=utf8mb4" in s.database_url
+    assert s.batch_executor_mode == "process"
+    assert s.batch_worker_max_tasks_per_child == 8
+    assert s.batch_item_timeout_seconds == 300
+
+    mysql_engine = create_engine_from_settings(s)
+    try:
+        assert mysql_engine.dialect.name == "mysql"
+        assert mysql_engine.pool.size() == 10
+    finally:
+        mysql_engine.dispose()
 
 
 def test_batch_and_s3_settings_defaults(monkeypatch):

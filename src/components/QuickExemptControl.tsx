@@ -57,14 +57,14 @@ export const QuickExemptControl: React.FC<QuickExemptControlProps> = ({
   };
 
   return (
-    <div className="inline-flex flex-col items-end gap-1.5">
+    <div className="inline-flex flex-col items-end gap-2">
       <button
         type="button"
         onClick={handleOpen}
         className={
           compact
-            ? 'wb-btn-secondary h-7 px-2 text-[12px]'
-            : 'wb-btn-secondary h-7 px-2.5 text-[12px]'
+            ? 'wb-btn-secondary h-8 px-3 text-[13px]'
+            : 'wb-btn-secondary h-8 px-3.5 text-[13px]'
         }
         title="将此差异规则加入忽略白名单（后续不再作为阻断异常）"
       >
@@ -76,14 +76,14 @@ export const QuickExemptControl: React.FC<QuickExemptControlProps> = ({
         <form
           onSubmit={handleConfirm}
           onClick={(e) => e.stopPropagation()}
-          className="wb-glass-panel p-3 w-[320px] max-w-[90vw] text-left space-y-2.5 z-20"
+          className="wb-glass-modal p-4 sm:p-5 w-[340px] max-w-[90vw] text-left space-y-3.5 z-20"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="wb-card-title text-[13px] text-ink-900">加入豁免白名单</span>
+            <span className="wb-card-title text-[14.5px] text-ink-900">加入豁免白名单</span>
             <button
               type="button"
               onClick={() => setOpen(false)}
-              className="wb-btn-ghost h-6 w-6 p-0"
+              className="wb-btn-ghost h-7 w-7 p-0"
               aria-label="取消豁免"
             >
               <X className="w-3.5 h-3.5" />
@@ -114,61 +114,61 @@ export const QuickExemptControl: React.FC<QuickExemptControlProps> = ({
           )}
 
           {ruleType === 'region' && hasCoords ? (
-            <div className="wb-glass-well px-2.5 py-1.5 text-[12px] text-ink-700 wb-num">
+            <div className="wb-glass-well px-3 py-2 text-[13px] text-ink-700 wb-num">
               页码 P.{draft.page || 1} · 区域 ({Number(draft.x1).toFixed(2)},{' '}
               {Number(draft.y1).toFixed(2)}) ~ ({Number(draft.x2).toFixed(2)},{' '}
               {Number(draft.y2).toFixed(2)})
             </div>
           ) : (
-            <label className="block space-y-1">
-              <span className="wb-meta">匹配字段 Key / 关键字</span>
+            <label className="block space-y-1.5">
+              <span className="wb-meta font-medium text-ink-800">匹配字段 Key / 关键字</span>
               <input
                 type="text"
                 required
                 value={fieldKey}
                 onChange={(e) => setFieldKey(e.target.value)}
                 placeholder="如 PrintTime 或打印时间戳文本"
-                className="wb-input w-full h-8 text-[12px] px-2.5"
+                className="wb-input w-full h-9 text-[13.5px] px-3"
               />
             </label>
           )}
 
-          <label className="block space-y-1">
-            <span className="wb-meta">模板/保单前缀（留空 = 全局生效）</span>
+          <label className="block space-y-1.5">
+            <span className="wb-meta font-medium text-ink-800">模板/保单前缀（留空 = 全局生效）</span>
             <input
               type="text"
               value={templatePrefix}
               onChange={(e) => setTemplatePrefix(e.target.value)}
               placeholder="例如 险种名 / 保单前缀（可选）"
-              className="wb-input w-full h-8 text-[12px] px-2.5"
+              className="wb-input w-full h-9 text-[13.5px] px-3"
             />
           </label>
 
-          <label className="block space-y-1">
-            <span className="wb-meta">豁免依据说明</span>
+          <label className="block space-y-1.5">
+            <span className="wb-meta font-medium text-ink-800">豁免依据说明</span>
             <input
               type="text"
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               placeholder="说明为何属于预期合理变更"
-              className="wb-input w-full h-8 text-[12px] px-2.5"
+              className="wb-input w-full h-9 text-[13.5px] px-3"
             />
           </label>
 
-          {error && <p className="text-[12px] text-danger font-medium">{error}</p>}
+          {error && <p className="text-[13px] text-danger font-medium">{error}</p>}
 
-          <div className="flex justify-end gap-2 pt-0.5">
+          <div className="flex justify-end gap-2 pt-1">
             <button
               type="button"
               onClick={() => setOpen(false)}
-              className="wb-btn-ghost h-7 px-2.5 text-[12px]"
+              className="wb-btn-ghost h-8 px-3 text-[13px]"
             >
               取消
             </button>
             <button
               type="submit"
               disabled={saving || (ruleType === 'field' && !fieldKey.trim())}
-              className="wb-btn-primary h-7 px-3 text-[12px]"
+              className="wb-btn-primary h-8 px-3.5 text-[13px]"
             >
               {saving ? '提交中…' : '确认豁免'}
             </button>

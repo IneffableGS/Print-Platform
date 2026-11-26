@@ -11,7 +11,7 @@ import {
   Workflow,
   FileSearch2,
 } from 'lucide-react';
-import { WorkbenchStepsStrip } from './DirectoryPrimitives';
+import { GlassIconBadge, WorkbenchStepsStrip } from './DirectoryPrimitives';
 
 export const MethodologyGuide: React.FC = () => {
   const [copiedScript, setCopiedScript] = useState<boolean>(false);
@@ -130,9 +130,9 @@ if __name__ == "__main__":
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       {/* Overview Top Card */}
-      <div className="max-w-3xl space-y-2.5">
+      <div className="max-w-3xl space-y-3">
         <h2 className="wb-title">
           打印服务商与打印平台电子保单合同快速比对与排障上线方法论
         </h2>
@@ -141,67 +141,75 @@ if __name__ == "__main__":
         </p>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="wb-glass-card wb-feature-card p-5 flex flex-col justify-between gap-5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
+        <div className="wb-glass-card wb-feature-card p-6 flex flex-col justify-between gap-6">
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-baseline gap-1.5 text-ink-500">
-              <span className="wb-mono text-[12px] font-medium text-brand-600">01</span>
+              <span className="wb-mono text-[12.5px] font-medium text-brand-600">01</span>
               <span aria-hidden="true">·</span>
-              <span className="wb-serif-en text-[14px] text-ink-600">Stack</span>
+              <span className="wb-serif-en text-[15px] text-ink-600">Stack</span>
             </span>
-            <Layers className="w-4 h-4 text-ink-500" strokeWidth={1.4} aria-hidden="true" />
+            <GlassIconBadge tone="brand" size="sm">
+              <Layers className="w-4 h-4" strokeWidth={1.6} />
+            </GlassIconBadge>
           </div>
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             <div className="wb-card-title text-ink-900">四层融合比对</div>
-            <p className="wb-meta text-ink-600 leading-relaxed">
+            <p className="wb-meta text-ink-600 leading-[1.68]">
               以文本几何坐标和结构化键值对账为主，避免像素比对的抗锯齿噪音。
             </p>
           </div>
         </div>
-        <div className="wb-glass-card wb-feature-card p-5 flex flex-col justify-between gap-5">
+        <div className="wb-glass-card wb-feature-card p-6 flex flex-col justify-between gap-6">
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-baseline gap-1.5 text-ink-500">
-              <span className="wb-mono text-[12px] font-medium text-brand-600">02</span>
+              <span className="wb-mono text-[12.5px] font-medium text-brand-600">02</span>
               <span aria-hidden="true">·</span>
-              <span className="wb-serif-en text-[14px] text-ink-600">Locate</span>
+              <span className="wb-serif-en text-[15px] text-ink-600">Locate</span>
             </span>
-            <Crosshair className="w-4 h-4 text-ink-500" strokeWidth={1.4} aria-hidden="true" />
+            <GlassIconBadge tone="brand" size="sm">
+              <Crosshair className="w-4 h-4" strokeWidth={1.6} />
+            </GlassIconBadge>
           </div>
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             <div className="wb-card-title text-ink-900">双版定位溯源</div>
-            <p className="wb-meta text-ink-600 leading-relaxed">
+            <p className="wb-meta text-ink-600 leading-[1.68]">
               将打印服务商 PDF 基准与打印平台 PDF 逐页对齐，直接标出差异页码与框选坐标。
             </p>
           </div>
         </div>
-        <div className="wb-glass-card wb-feature-card p-5 flex flex-col justify-between gap-5">
+        <div className="wb-glass-card wb-feature-card p-6 flex flex-col justify-between gap-6">
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-baseline gap-1.5 text-ink-500">
-              <span className="wb-mono text-[12px] font-medium text-brand-600">03</span>
+              <span className="wb-mono text-[12.5px] font-medium text-brand-600">03</span>
               <span aria-hidden="true">·</span>
-              <span className="wb-serif-en text-[14px] text-ink-600">Pipeline</span>
+              <span className="wb-serif-en text-[15px] text-ink-600">Pipeline</span>
             </span>
-            <Workflow className="w-4 h-4 text-ink-500" strokeWidth={1.4} aria-hidden="true" />
+            <GlassIconBadge tone="brand" size="sm">
+              <Workflow className="w-4 h-4" strokeWidth={1.6} />
+            </GlassIconBadge>
           </div>
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             <div className="wb-card-title text-ink-900">批处理流水线</div>
-            <p className="wb-meta text-ink-600 leading-relaxed">
+            <p className="wb-meta text-ink-600 leading-[1.68]">
               支持定时与手动批量任务，在服务端自动压测归档大量保单并输出异常台账。
             </p>
           </div>
         </div>
-        <div className="wb-glass-card wb-feature-card p-5 flex flex-col justify-between gap-5">
+        <div className="wb-glass-card wb-feature-card p-6 flex flex-col justify-between gap-6">
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-baseline gap-1.5 text-ink-500">
-              <span className="wb-mono text-[12px] font-medium text-brand-600">04</span>
+              <span className="wb-mono text-[12.5px] font-medium text-brand-600">04</span>
               <span aria-hidden="true">·</span>
-              <span className="wb-serif-en text-[14px] text-ink-600">Signoff</span>
+              <span className="wb-serif-en text-[15px] text-ink-600">Signoff</span>
             </span>
-            <FileSearch2 className="w-4 h-4 text-ink-500" strokeWidth={1.4} aria-hidden="true" />
+            <GlassIconBadge tone="brand" size="sm">
+              <FileSearch2 className="w-4 h-4" strokeWidth={1.6} />
+            </GlassIconBadge>
           </div>
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             <div className="wb-card-title text-ink-900">供应商定责</div>
-            <p className="wb-meta text-ink-600 leading-relaxed">
+            <p className="wb-meta text-ink-600 leading-[1.68]">
               向外采厂商交付带页面坐标框选和差异报告的缺陷清单，要求限时签收修复。
             </p>
           </div>
@@ -209,21 +217,23 @@ if __name__ == "__main__":
       </div>
 
       {/* Technical Detail Section 1: Comparison Stack Breakdown */}
-      <div className="wb-glass-card p-5 sm:p-6 space-y-4">
-        <div className="flex items-center gap-2 border-b border-border-subtle pb-3">
-          <Layers className="w-5 h-5 text-brand-600" />
+      <div className="wb-glass-card p-6 sm:p-7 space-y-5">
+        <div className="flex items-center gap-3 border-b border-border-subtle pb-4">
+          <GlassIconBadge tone="brand" size="sm">
+            <Layers className="w-4 h-4" />
+          </GlassIconBadge>
           <h3 className="wb-subtitle">
             一、为什么单纯的“PDF转图片像素对比”会失败？技术选型深入剖析
           </h3>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-[14px] leading-[1.65]">
-          <div className="bg-danger-soft/90 border border-danger-line p-4 rounded-xl space-y-2">
-            <div className="wb-card-title text-danger flex items-center gap-1.5">
-              <AlertOctagon className="w-4 h-4 text-danger" />
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5 text-[14.5px] leading-[1.72]">
+          <div className="bg-danger-soft/90 border border-danger-line p-5 rounded-2xl space-y-3">
+            <div className="wb-card-title text-danger flex items-center gap-2">
+              <AlertOctagon className="w-4 h-4 text-danger shrink-0" />
               <span>常见误区：使用 ImageMagick / Pixelmatch 直接比对两份PDF图片</span>
             </div>
-            <ul className="list-disc pl-4 space-y-1.5 text-danger">
+            <ul className="list-disc pl-5 space-y-2 text-danger">
               <li>
                 <strong>字体排版与抗锯齿噪音：</strong>
                 打印服务商与打印平台即使内容完全一致，使用的渲染引擎底层（如打印服务商是 C++ Windows GDI，打印平台是 Java OpenJDK Freetype）生成的文字边缘有微小像素偏移，导致整页 100% 飘红。
@@ -239,12 +249,12 @@ if __name__ == "__main__":
             </ul>
           </div>
 
-          <div className="bg-success-soft/90 border border-success-line p-4 rounded-xl space-y-2">
-            <div className="wb-card-title text-success flex items-center gap-1.5">
-              <ShieldCheck className="w-4 h-4 text-success" />
+          <div className="bg-success-soft/90 border border-success-line p-5 rounded-2xl space-y-3">
+            <div className="wb-card-title text-success flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-success shrink-0" />
               <span>正确实践：多层次比对引擎 (推荐企业级路线)</span>
             </div>
-            <ul className="list-disc pl-4 space-y-1.5 text-success">
+            <ul className="list-disc pl-5 space-y-2 text-success">
               <li>
                 <strong>第 1 层 (核心)：结构化键值对账 (Key-Value Diff)</strong>
                 ：用 PDF 文本提取与坐标匹配库提取保单号、投保人、险种、保费等核心字段，执行纯逻辑比对。
@@ -265,7 +275,7 @@ if __name__ == "__main__":
       {/* Technical Detail Section 2: Automated Python Script */}
       <div className="wb-code">
         <div className="wb-code-bar">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
             <Terminal className="w-4 h-4 text-brand-600" />
             <span>批量对比参考 Python 脚本</span>
           </div>
@@ -276,18 +286,18 @@ if __name__ == "__main__":
           >
             {copiedScript ? (
               <>
-                <Check className="w-3.5 h-3.5 text-success" />
+                <Check className="w-4 h-4 text-success" />
                 <span className="text-success">已复制完整代码</span>
               </>
             ) : (
               <>
-                <Copy className="w-3.5 h-3.5" />
+                <Copy className="w-4 h-4" />
                 <span>复制完整 Python 脚本</span>
               </>
             )}
           </button>
         </div>
-        <div className="p-4 overflow-x-auto text-[13px] font-mono leading-relaxed text-ink-900">
+        <div className="p-5 overflow-x-auto text-[13.5px] font-mono leading-[1.68] text-ink-900">
           <pre>
             <code>{pythonScript}</code>
           </pre>
@@ -295,9 +305,11 @@ if __name__ == "__main__":
       </div>
 
       {/* Technical Detail Section 3: Vendor Negotiation & Cutover Standard */}
-      <div className="wb-glass-card p-5 sm:p-6 space-y-5">
-        <div className="flex items-center gap-2 border-b border-border-subtle pb-3">
-          <Target className="w-5 h-5 text-brand-600" strokeWidth={1.5} />
+      <div className="wb-glass-card p-6 sm:p-7 space-y-6">
+        <div className="flex items-center gap-3 border-b border-border-subtle pb-4">
+          <GlassIconBadge tone="brand" size="sm">
+            <Target className="w-4 h-4" strokeWidth={1.6} />
+          </GlassIconBadge>
           <h3 className="wb-subtitle">
             三、外采软件供应商攻坚与上线验收流程 (作战路线图)
           </h3>
@@ -318,45 +330,45 @@ if __name__ == "__main__":
             {
               index: '03',
               title: '影子双轨灰度割接（第 3–7 天）',
-              description: '每日定时批量校验配合物班邮件告警，差异归零后正式割接。',
+              description: '每日定时批量校验配合值班邮件告警，差异归零后正式割接。',
             },
           ]}
         />
 
-        <div className="space-y-3 text-[14px] leading-[1.65] text-ink-700">
-          <div className="wb-glass-well p-4 space-y-1.5">
+        <div className="space-y-4 text-[14.5px] leading-[1.72] text-ink-700">
+          <div className="wb-glass-well p-5 space-y-2">
             <h4 className="wb-card-title text-ink-900 flex items-center gap-2.5">
-              <span className="wb-num w-5 h-5 rounded-full bg-brand-600 text-white flex items-center justify-center text-[12px] font-semibold">
+              <span className="wb-num w-6 h-6 rounded-full bg-brand-600 text-white flex items-center justify-center text-[12.5px] font-semibold shrink-0">
                 1
               </span>
               阶段一：拿准证据，召开紧急技术对齐会（第 1 天）
             </h4>
-            <p className="wb-body text-[14px] text-ink-700">
+            <p className="wb-body text-[14.5px] text-ink-700">
               使用本工作台导出的《打印服务商与打印平台差异核对清单》与带坐标框选的页面截图，直接指出打印平台的致命缺陷（保单号漏印、交费年限提取错误、现金价值表跨页折行异常）。要求供应商工程师限时完成模板修订。
             </p>
           </div>
 
-          <div className="wb-glass-well p-4 space-y-1.5">
+          <div className="wb-glass-well p-5 space-y-2">
             <h4 className="wb-card-title text-ink-900 flex items-center gap-2.5">
-              <span className="wb-num w-5 h-5 rounded-full bg-brand-700 text-white flex items-center justify-center text-[12px] font-semibold">
+              <span className="wb-num w-6 h-6 rounded-full bg-brand-700 text-white flex items-center justify-center text-[12.5px] font-semibold shrink-0">
                 2
               </span>
               阶段二：全量多险种批跑回归验证（第 2 天）
             </h4>
-            <p className="wb-body text-[14px] text-ink-700">
+            <p className="wb-body text-[14.5px] text-ink-700">
               收集近 <span className="wb-num font-medium">1</span> 个月内生产不同险种（年金险、终身寿险、重疾险、医疗附加险）与不同交费方式的样本合同，通过批量任务对打印服务商与打印平台执行回归比对，追踪问题清零。
             </p>
           </div>
 
-          <div className="wb-glass-well p-4 space-y-1.5">
+          <div className="wb-glass-well p-5 space-y-2">
             <h4 className="wb-card-title text-ink-900 flex items-center gap-2.5">
-              <span className="wb-num w-5 h-5 rounded-full bg-success text-white flex items-center justify-center text-[12px] font-semibold">
+              <span className="wb-num w-6 h-6 rounded-full bg-success text-white flex items-center justify-center text-[12.5px] font-semibold shrink-0">
                 3
               </span>
               阶段三：双轨并行 (Shadow Run) 灰度上线（第 3–7 天）
             </h4>
-            <p className="wb-body text-[14px] text-ink-700">
-              采用影子双轨比对机制：旧第三方打印平台与打印平台同步出单，通过每日定时批量校验与值班邮件告警监控差异率，差异归零且平稳运行后签署割接报告。
+            <p className="wb-body text-[14.5px] text-ink-700">
+              采用影子双轨比对机制：打印服务商与打印平台同步出单，通过每日定时批量校验与值班邮件告警监控差异率，差异归零且平稳运行后签署割接报告。
             </p>
           </div>
         </div>

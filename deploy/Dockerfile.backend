@@ -16,7 +16,7 @@ COPY backend/alembic ./alembic
 COPY scripts/doctor.py /app/doctor.py
 COPY deploy/docker-entrypoint.sh /entrypoint.sh
 
-RUN pip install --no-cache-dir ".[s3,batch,pdf]" \
+RUN pip install --no-cache-dir ".[mysql,s3,batch,pdf]" \
     && (pip install --no-cache-dir ".[ocr]" || echo "OCR extra skipped") \
     && chmod +x /entrypoint.sh
 

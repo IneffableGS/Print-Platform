@@ -6,7 +6,7 @@
 - 打印服务商与打印平台 PDF 的预检、页面匹配、文本/表格/矢量/图片/视觉/OCR/二维码差异在 API 进程里计算，结果写入数据库表 `pdf_compare_tasks`，原件和热力图写在 `.data/pdf-compare/{任务号}/`。
 - 本平台聚焦打印服务商与打印平台双版本 PDF 核对（单边预核对 `SINGLE_PDF` / 双版本比对 `DUAL_PDF`）、验证台账与对象存储批量任务，**不涉及 XML 三方对比**。浏览器不再把写死坐标的页面要素差异当成 PDF 结论。
 - 后端是 `backend/` 里的一个 FastAPI 进程，前缀 `/api/v1`。
-- 默认本地主库是嵌入式 **SQLite**（`.data/print_platform.db`）。生产推荐 **MySQL**（`mysql+pymysql://...`）；仍可通过 `DATABASE_URL` 切到 PostgreSQL。应用启动在 `lifespan` 中自动执行幂等建表与字段补齐（兼容 SQLite 与 MySQL 方言，`schema_migrate.py`），生产完整 DDL 见 `docs/mysql-schema.sql`。
+- 默认主数据库为 **MySQL 8.0+**（`mysql+pymysql://...`，`utf8mb4`，配置 `pool_pre_ping`、`pool_size`、`max_overflow` 与 `pool_recycle`）；离线单测或无数据库环境仍可通过 `DATABASE_URL=sqlite+pysqlite:///...` 切换至嵌入式 SQLite，本地历史 SQLite 数据可通过 `scripts/migrate_sqlite_to_mysql.py` 一键幂等迁入 MySQL。应用启动在 `lifespan` 中自动执行幂等建库、建表与字段补齐（兼容 MySQL 与 SQLite 方言，`schema_migrate.py`），生产完整 DDL 见 `docs/mysql-schema.sql`。
 - 手工：服务端归档复核人确认过的快照（经 `/api/v1/pdf-compare` 或本地字段快照归档），同时自动按 BBox 裁剪旧/新 PDF 局部对比图固化至独立证据目录 `.data/evidence/{record_id}/`（WebP/PNG，与原件 TTL 清理隔离），并持久化 `verify_engine`（`ai_final` / `rule_fallback` / `local_ocr_preview`）、`round_no` 与 `previous_record_id`（同合同保留全部历史轮次并提供 `GET /api/v1/verification-records/{id}/round-diff` 与 `POST /api/v1/records/export` 图文 ZIP/HTML 导出）；当仅走本地 OCR 预览时前端与明细明确提示「仅本地 OCR 预览，不作为双版本一致结论」。
 - 批量：API 扫描青云新合同 `ppf/new/{yyyy}/{MM}/{dd}/{HH}/`，旧合同支持双模来源（`LOCAL_DIR` 本地 `oldContracts/` 或 `S3_PREFIX` 青云 `OLD_S3_PREFIX`）。**新旧合同都必须有，不读取 XML**。缺单跳过项标为 `pairing_state=WAITING_PAIR`，下一轮定时/手动 `POST /api/v1/batch/jobs` 自动跨日补齐重配并标记 `REPAIRED`；针对中断/失败任务支持 `POST /api/v1/batch/jobs/{id}/runs`（跳过已成功合同）。新合同与对象存储旧合同归档至对象存储 `print-verify/work|done|failed/`；本地旧合同移入 `oldContracts/done|failed/`。规则核对 + 白名单过滤 + **核心字段 AI 终验**后写台账与批量截图固化。
 - 误报治理（差异白名单）：`ignore_rules` 表（`GET/POST/PATCH/DELETE /api/v1/ignore-rules`）在不改动 `/api/v1/pdf-compare` 核心算法的前提下，支持全局/模板前缀绑定的字段级豁免与页码+归一化区域容差豁免，命中后标为 `exempted`（前端折叠留存审计，不计入 `FAIL`/阻断指标）。
@@ -24,12 +24,14 @@
 已落地的边界：
 
 - 一致只表示已核对范围内没有实质差异（文本/表格/矢量/图片/视觉/OCR/二维码覆盖为 verified 或 not_present/not_needed）。
-- 解析失败或覆盖不足时结论是无法判定，不会当成一致。
-- 视觉比较同时保留配准前和配准后指标；配准不会单独取消版式偏移。热力图在 `GET /api/v1/pdf-compare/tasks/{id}/heatmaps/{name}`。
-- 表格按保单年度对齐；仅行序/列序变化记为版式差异。
+- 字节完全相同的多页 PDF（>8 页）在进入全量提取前即走 `extract_identical_fast()` 轻量预检路径（实测 60 页合同耗时由 `57.87s` 降至 `0.49s`）；`DocumentSession` 对同一 `xref` 嵌入图像做文档级解码/哈希缓存（避免 128 页合同 2,224 次重复解码仅 51 个唯一图像对象）并支持从高 DPI（200 DPI）缓存降采样复用于 96 DPI 视觉比对。
+- 解析失败或覆盖不足时结论是无法判定，不会当成一致。服务重启时 `lifespan` 自动回收遗留的 `queued`/`running` 异步比对任务（`recover_interrupted_compare_tasks`），不静默留滞。
+- 视觉比较同时保留配准前和配准后指标；像素相同页直接跳过 ORB+ECC 配准（12 页视觉阶段由 `17.25s` 降至 `0.14s`）；未偏移的同尺寸页引入 9×9 高斯模糊局部残差检测，防止大白页上的红章/局部数字改动被整页 SSIM 稀释；对 0 宽/0 高细矢量线（hairline）按最小厚度补齐 IoU 匹配，消除重存 PDF 时的 174 条细线误报；跨页续表在视觉残差屏蔽中覆盖全部续表页坐标框。
+- 表格按保单年度对齐，列头模糊匹配命中多数列时保留列名对齐（不再因单列改名退化为位置硬比）；仅行序/列序或分页变化记为版式差异。
+- 图文混排页即使包含 >120 字符原生页眉/条款，只要存在大面积未覆盖嵌入图像（未覆盖占比 ≥28% 且单图 ≥18%）仍自动触发混合 PaddleOCR，同时嵌入图相似度升级为 128×128 缩略图 + 局部块峰值差校验，避免大嵌入图内局部数字篡改漏报。
 - OCR 不是唯一依据；有原生文字时仍以原生层为准。
 - 人工确认或驳回只写回复核标记，不改写机器结论。
-- 验收样本与 Precision/Recall：`backend/tests/test_pdf_compare_metrics.py`。
+- 验收样本与 Precision/Recall：`backend/tests/test_pdf_compare_metrics.py`、`backend/tests/test_pdf_compare_and_batch_reliability.py`。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -93,7 +95,14 @@ start.bat
 | GET | `/api/v1/batch/jobs/{id}/items` | 合同明细分页/筛选（支持 `issuesOnly`） |
 | GET | `/api/v1/batch/health` | 青云是否配置、本地旧合同目录、调度开关、最近调度时间 |
 
-环境变量：`S3_*`、`OLD_CONTRACT_DIR`（默认仓库 `old-contracts/`）、`BATCH_SCHEDULE_ENABLED`、`BATCH_CRON`（默认 `0 8 * * *`）、`BATCH_TIMEZONE=Asia/Shanghai`、`BATCH_CONCURRENCY`。本地默认关闭调度。
+环境变量：`S3_*`、`OLD_CONTRACT_DIR`（默认仓库 `old-contracts/`）、`BATCH_SCHEDULE_ENABLED`、`BATCH_CRON`（默认 `0 8 * * *`）、`BATCH_TIMEZONE=Asia/Shanghai`、`BATCH_CONCURRENCY`（默认 `2`）、`BATCH_ITEM_STALE_MINUTES`（默认 `120`）、`BATCH_ITEM_TIMEOUT_SECONDS`（默认 `300`）。本地默认关闭调度。
+
+批量执行可靠性保障（已落地并经真实多合同并发 E2E 验证）：
+
+- **独立子进程池隔离与锁治理**：默认 `BATCH_EXECUTOR_MODE=process`，每份合同在 `ProcessPoolExecutor`（`spawn` 上下文，`BATCH_WORKER_MAX_TASKS_PER_CHILD=8` 自动重建工作进程回收 PyMuPDF/OpenCV/OCR 内存池，每个子进程使用紧凑连接池避免连接风暴）中独立运行；单合同超过 `BATCH_ITEM_TIMEOUT_SECONDS` 时主控直接 `kill()` 终止卡死子进程、将 `work/` 归档至 `failed/`、无损重排同池未超时合同并拉起新子进程池继续执行后续队列。触发跑批时在 MySQL 上叠加 `GET_LOCK` 跨实例分布式互斥锁，`batch_pipeline.py` 在耗时计算前立即提交释放事务。
+- **防重入与双端前缀隔离**：`run_batch` / `resume_batch_job` 在幂等键检查后校验同前缀活动任务（`PENDING`/`RUNNING`/`CANCELLING`），冲突时返回 `409 batch_already_running`；`collect_day_artifacts` 自动排除嵌套在新合同根前缀下的旧合同前缀（如 `pdf/` 下排除 `pdf/old/`），避免旧合同被误扫为新合同。
+- **核心字段抽检与台账口径一致**：当全量 PDF 比对完整覆盖且非 `无法判定` 时，两侧均未载明的可选核心字段（如电子投保单无 `PrtNo`）记为 `MATCH`（透明标注「两侧均未载明该字段」），消除真实样本合同 60% 的自身比对误报；`batch_audit.findings_from_checks` 复用 `_diff_overlaps_check` 对齐 `VerificationRecordRow.stats.diffCount` 统计口径，消除同一差异在明细与台账中的双计。
+- **运行中取消、心跳超时与后台异常兜底**：取消检测绕过 SQLAlchemy 身份映射缓存实时查库，允许 `RUNNING -> SKIPPED` 并在取消中止时将 `work/` 对象最佳努力回滚回原始入站键；并发执行器每 5 秒刷新 `updated_at` 心跳并按 `BATCH_ITEM_TIMEOUT_SECONDS` 拦截单合同超时；后台线程未捕获异常兜底将开放批次标为 `FAILED`，避免任务永久滞留 `RUNNING`。
 
 可选依赖：`pip install -e ".[dev,mysql,s3,batch,pdf,ocr]"`。Linux 启动脚本默认安装 `dev,s3,batch,pdf`，再单独尝试 `ocr`。
 

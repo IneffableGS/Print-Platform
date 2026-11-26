@@ -52,13 +52,18 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
 
   useEffect(() => {
     const onScroll = () => {
-      const away = window.scrollY > 44;
+      const threshold = window.innerWidth < 640 ? 20 : 44;
+      const away = window.scrollY > threshold;
       setScrolledAway(away);
       if (away) setOpen(false);
     };
     onScroll();
     window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
+    window.addEventListener('resize', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+    };
   }, []);
 
   useEffect(() => {
@@ -112,16 +117,16 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
     <div
       role="menu"
       aria-label={loggedIn ? '账号菜单' : '访问口令'}
-      className="wb-glass-panel absolute right-0 top-full z-50 mt-2 w-[300px] space-y-3 p-3 sm:w-[320px]"
+      className="wb-glass-modal absolute right-0 top-full z-50 mt-2.5 w-[316px] space-y-4 p-4 sm:w-[336px] sm:p-5"
     >
       {loggedIn && (
-        <div className="flex items-center gap-3 px-1 py-1">
-          <span className="grid size-9 shrink-0 place-items-center rounded-full bg-brand-600 text-white">
+        <div className="flex items-center gap-3 px-0.5 py-0.5">
+          <span className="grid size-10 shrink-0 place-items-center rounded-full bg-gradient-to-b from-brand-400 to-brand-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_3px_10px_-2px_rgba(37,99,235,0.38)]">
             <User className="size-4" strokeWidth={1.8} />
           </span>
           <div className="min-w-0">
-            <div className="truncate text-[14px] font-medium text-ink-900">{accountLabel}</div>
-            <p className="wb-meta truncate text-[12px]">
+            <div className="truncate text-[15px] font-semibold text-ink-900">{accountLabel}</div>
+            <p className="wb-meta truncate text-[13px]">
               工号 {authUsername} · {roleLabel(authRole)}
             </p>
           </div>
@@ -131,16 +136,16 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
       {tokenNotice && (
         <div
           role="alert"
-          className="rounded-lg border border-warning-line bg-warning-soft px-3 py-2 text-[12px] font-medium text-warning"
+          className="rounded-xl border border-warning-line bg-warning-soft/90 px-3.5 py-2.5 text-[13px] font-medium leading-relaxed text-warning"
         >
           {tokenNotice}
         </div>
       )}
 
-      <form onSubmit={handleSave} className="space-y-3">
+      <form onSubmit={handleSave} className="space-y-3.5">
         {loggedIn && (
           <>
-            <label className="block space-y-1">
+            <label className="block space-y-1.5">
               <span className="wb-meta font-medium text-ink-900">复核人姓名</span>
               <input
                 type="text"
@@ -151,7 +156,7 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
                 className="wb-input w-full"
               />
             </label>
-            <label className="block space-y-1">
+            <label className="block space-y-1.5">
               <span className="wb-meta font-medium text-ink-900">工号（选填）</span>
               <input
                 type="text"
@@ -166,11 +171,11 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
         )}
 
         {(adminTokenRequired || tokenNotice || hasAdminToken) && (
-          <label className="block space-y-1">
+          <label className="block space-y-1.5">
             <span className="wb-meta flex items-center justify-between font-medium text-ink-900">
               <span>访问口令</span>
               {hasAdminToken && (
-                <span className="text-[11px] font-medium text-brand-700">已填写</span>
+                <span className="text-[12px] font-medium text-brand-700">已填写</span>
               )}
             </span>
             <input
@@ -184,21 +189,21 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
           </label>
         )}
 
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2 pt-0.5">
           {!adminTokenRequired && !tokenNotice && !hasAdminToken ? (
             <button
               type="button"
               onClick={() => setTokenNotice('若后端配置了 ADMIN_ACCESS_TOKEN，可在此输入访问口令。')}
-              className="wb-meta text-left text-[12px] text-ink-500 underline underline-offset-2 hover:text-brand-600"
+              className="wb-meta text-left text-[13px] text-ink-500 underline underline-offset-4 hover:text-brand-600"
             >
               配置访问口令
             </button>
           ) : (
-            <span className="wb-meta text-[12px] text-ink-500">
+            <span className="wb-meta text-[13px] text-ink-500">
               {adminTokenRequired ? '口令校验已开启' : '口令为可选项'}
             </span>
           )}
-          <button type="submit" className="wb-btn-primary h-8 px-3.5 text-[13px]">
+          <button type="submit" className="wb-btn-primary h-9 px-4 text-[13.5px]">
             {savedToast ? (
               <>
                 <Check className="size-3.5" />
@@ -213,7 +218,7 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
 
       {loggedIn && onLogout && (
         <>
-          <div className="h-px bg-border-strong/70" />
+          <div className="wb-divider" />
           <button
             type="button"
             role="menuitem"
@@ -221,7 +226,7 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
               setOpen(false);
               onLogout();
             }}
-            className="wb-btn-danger-ghost h-9 w-full justify-start rounded-lg px-3 text-[13px]"
+            className="wb-btn-danger-ghost h-9 w-full justify-start rounded-xl px-3.5 text-[13.5px]"
           >
             <LogOut className="size-3.5" />
             <span>退出登录</span>
@@ -233,7 +238,7 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
         <button
           type="button"
           onClick={() => setOpen(false)}
-          className="wb-btn-ghost h-8 w-full text-[13px]"
+          className="wb-btn-ghost h-9 w-full text-[13.5px]"
         >
           <X className="size-3.5" />
           <span>关闭</span>
@@ -242,7 +247,7 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
     </div>
   ) : null;
 
-  const wrapClass = `wb-account-chip-host relative ${scrolledAway ? 'is-away' : ''}`;
+  const wrapClass = `wb-account-chip-host relative ${scrolledAway && !open ? 'is-away' : ''}`;
 
   if (!loggedIn) {
     return (
@@ -276,12 +281,12 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
         aria-label={`账号 ${accountLabel}`}
         title="账号菜单"
         tabIndex={scrolledAway ? -1 : undefined}
-        className="wb-glass-well wb-account-chip inline-flex h-10 items-center gap-2 py-1 pl-1 pr-2.5 text-[13px] font-medium text-ink-900 outline-none transition-colors hover:bg-white/75 focus-visible:shadow-[var(--wb-focus)]"
+        className="wb-account-chip inline-flex h-11 items-center gap-2.5 py-1.5 pl-1.5 pr-3.5 text-[14px] font-medium text-ink-900 outline-none transition-all focus-visible:shadow-[var(--wb-focus)]"
       >
-        <span className="grid size-8 shrink-0 place-items-center rounded-full bg-brand-600 text-white">
+        <span className="grid size-8 shrink-0 place-items-center rounded-full bg-gradient-to-b from-brand-400 to-brand-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.42),0_2px_6px_-1px_rgba(37,99,235,0.38)]">
           <User className="size-4" strokeWidth={1.8} />
         </span>
-        <span className="max-w-[4.5rem] truncate">{accountLabel}</span>
+        <span className="max-w-[5.5rem] truncate">{accountLabel}</span>
         {(adminTokenRequired || hasAdminToken) && (
           <KeyRound
             className={`size-3 shrink-0 ${hasAdminToken ? 'text-brand-600' : 'text-warning'}`}

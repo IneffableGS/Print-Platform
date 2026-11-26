@@ -68,6 +68,7 @@ import {
   DirectoryEdgeScrims,
   DirectoryFloatingPillNav,
   DirectoryFooter,
+  GlassIconBadge,
   ScrollReveal,
   WorkbenchStepsStrip,
   buildCollageCards,
@@ -115,9 +116,11 @@ export default function App() {
   );
   const go = useCallback((path: string, mode: 'push' | 'replace' = 'push') => {
     const next = normalizePath(path);
-    if (normalizePath(window.location.pathname) !== next) {
+    const changed = normalizePath(window.location.pathname) !== next;
+    if (changed) {
       const method = mode === 'replace' ? 'replaceState' : 'pushState';
       window.history[method]({ path: next }, '', next);
+      window.scrollTo({ top: 0, behavior: 'auto' });
     }
     setRoutePath((prev) => (normalizePath(prev) === next ? prev : next));
   }, []);
@@ -1923,8 +1926,8 @@ export default function App() {
   return (
     <div className="min-h-screen bg-transparent relative text-ink-700 font-sans antialiased overflow-x-clip">
       <DirectoryEdgeScrims />
-      <div className="pointer-events-none fixed inset-x-0 top-16 z-40 max-sm:top-10">
-        <div className="relative mx-auto flex h-11 w-full max-w-[var(--layout-max-w)] items-center justify-center px-4 sm:px-8 lg:px-10 max-sm:h-auto max-sm:flex-col max-sm:items-stretch max-sm:gap-2">
+      <div className="pointer-events-none fixed inset-x-0 top-14 z-40 max-sm:top-4">
+        <div className="relative mx-auto flex h-12 w-full max-w-[var(--layout-max-w)] items-center justify-center px-4 sm:px-8 lg:px-10 max-sm:h-auto max-sm:flex-col max-sm:items-stretch max-sm:gap-2">
           <DirectoryFloatingPillNav
             items={navItems}
             activeId={activeTab}
@@ -1946,8 +1949,8 @@ export default function App() {
         </div>
       </div>
 
-      <main className="relative mx-auto w-full max-w-[var(--layout-max-w)] px-4 sm:px-8 lg:px-10 pt-40 sm:pt-36 pb-24 space-y-9 sm:space-y-12">
-        <header className="space-y-6">
+      <main className="relative mx-auto w-full max-w-[var(--layout-max-w)] px-4 sm:px-8 lg:px-10 pt-36 sm:pt-36 max-sm:pt-32 pb-28 space-y-11 sm:space-y-14">
+        <header className="space-y-7">
           <div className="wb-brand-lockup">
             <img
               src="/assets/rui-insurance-logo.jpg"
@@ -1972,7 +1975,7 @@ export default function App() {
         </header>
 
         {activeTab === 'visual' && (
-          <div className="space-y-9 sm:space-y-12">
+          <div className="space-y-11 sm:space-y-14">
             <ScrollReveal>
               <ThreeWayUploadPanel
                 oldPdf={oldPdf}
@@ -2052,19 +2055,17 @@ export default function App() {
               </ScrollReveal>
             ) : (
               <ScrollReveal delayMs={60}>
-                <section className="space-y-4" aria-label="验证对比展示">
+                <section className="space-y-5" aria-label="验证对比展示">
                   <h2 className="wb-title">验证对比展示</h2>
                   <div className="dir-tray">
-                    <div className="dir-sheet wb-studio-frame px-6 sm:px-8 py-12 sm:py-14 space-y-10">
+                    <div className="dir-sheet wb-studio-frame px-6 sm:px-10 py-14 sm:py-16 space-y-12">
                       <div className="text-center space-y-4">
-                        <Layers
-                          className="w-6 h-6 mx-auto text-brand-600 opacity-85"
-                          strokeWidth={1.4}
-                          aria-hidden="true"
-                        />
-                        <div className="space-y-1.5">
+                        <GlassIconBadge tone="brand" size="lg" className="mx-auto">
+                          <Layers className="w-5 h-5" strokeWidth={1.65} />
+                        </GlassIconBadge>
+                        <div className="space-y-2 max-w-2xl mx-auto">
                           <p className="wb-subtitle">尚未上传合同 PDF</p>
-                          <p className="wb-body text-ink-600 whitespace-nowrap max-sm:whitespace-normal">
+                          <p className="wb-body text-ink-600">
                             请先在上方载入打印服务商与打印平台 PDF，工作台将自动渲染双屏画布与核心字段核对矩阵。
                           </p>
                         </div>

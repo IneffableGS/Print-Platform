@@ -37,6 +37,7 @@ def health(request: Request) -> JSONResponse:
                 "service": settings.service_name,
                 "version": settings.service_version,
                 "database": "up",
+                "databaseDialect": engine.dialect.name,
             }
         },
     )

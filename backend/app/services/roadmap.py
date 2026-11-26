@@ -19,6 +19,66 @@ _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 SEED_ROADMAP_ENTRIES: list[dict[str, Any]] = [
     {
+        "id": "RM-20261205-04",
+        "entryDate": "2026-12-05",
+        "title": "内网连通后执行本地历史数据迁入 MySQL 生产库核验",
+        "summary": "在内网数据库地址可达后，运行内置一键迁移工具将本地历史验证台账、差异白名单、工作台设置与操作审计幂等同步至 MySQL 主库。",
+        "category": "infra",
+        "status": "planned",
+        "module": "运维与数据库",
+        "highlights": [
+            "运行迁移工具比对十二张核心业务表迁入前后记录数一致性并验证重复执行幂等性",
+            "在真实多合同跑批负载下复核连接池回收、跨节点触发锁与索引慢查询表现",
+        ],
+        "affectedPaths": ["scripts/migrate_sqlite_to_mysql.py", "docs/mysql-schema.sql"],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261205-03",
+        "entryDate": "2026-12-05",
+        "title": "多节点横向扩容场景下演进外部分布式任务队列",
+        "summary": "当前单机独立子进程池已具备超时硬终止与内存定额回收能力；后续若日均吞吐扩展至万份级多实例集群，可平滑挂载外部分布式消息队列。",
+        "category": "infra",
+        "status": "planned",
+        "module": "批量任务",
+        "highlights": [
+            "直接复用现有独立子进程任务入口函数对接分布式工作节点，无需重写核验流水线",
+            "支持多台计算节点弹性消费青云对象存储待核验批次并统一回写 MySQL 主库",
+        ],
+        "affectedPaths": ["backend/app/services/batch_worker.py", "backend/app/services/batch_runner.py"],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261205-02",
+        "entryDate": "2026-12-05",
+        "title": "单边表格结构退化时的行级细粒度差异对齐回退",
+        "summary": "当一侧电子保单表格有完整网格线而另一侧退化为无框纯文本行时，在现有整表结构告警基础上进一步定位具体变更行与数值。",
+        "category": "engine",
+        "status": "planned",
+        "module": "PDF 引擎",
+        "highlights": [
+            "在单侧表格缺失网格结构时自动回退至按保单年度或行首锚点的行级文本序列比对",
+            "精准高亮退化表格内部发生的个别金额或费率差异，降低人工整表核对成本",
+        ],
+        "affectedPaths": ["backend/app/services/pdf_compare/tables.py", "backend/app/services/pdf_compare/fusion.py"],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261205-01",
+        "entryDate": "2026-12-05",
+        "title": "超大非同源保单只读解析并行化与二维码候选区域裁剪加速",
+        "summary": "针对 60 至 128 页存在实质版本差异的超大保单，进一步压缩全文文本提取与条码解码耗时，降低高并发跑批单页计算开销。",
+        "category": "engine",
+        "status": "planned",
+        "module": "PDF 引擎",
+        "highlights": [
+            "仅对检测到方形定位特征的二维码候选局部区域执行高分辨率解码，避免无码页整页扫描",
+            "将无状态只读页面文本与矢量特征提取按页分片并行化，缩短百页级非同源合同总耗时",
+        ],
+        "affectedPaths": ["backend/app/services/pdf_compare/extract.py", "backend/app/services/pdf_compare/ocr_qr.py"],
+        "author": "研发团队",
+    },
+    {
         "id": "RM-20261128-01",
         "entryDate": "2026-11-28",
         "title": "多险种回归基线库与模板版本对比",
@@ -31,6 +91,63 @@ SEED_ROADMAP_ENTRIES: list[dict[str, Any]] = [
             "支持导出版本发布前签核报告并关联历史复测轮次",
         ],
         "affectedPaths": ["/analytics", "backend/app/services/analytics.py"],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261127-02",
+        "entryDate": "2026-11-27",
+        "title": "切换主数据库至 MySQL 并落地独立子进程池批量隔离架构",
+        "summary": "将系统默认持久化主库切换至 MySQL（自动建库、连接池预检回收与跨实例触发锁），并将单合同跑批执行器迁移至独立子进程池，实现单合同超时硬终止与内存定额回收。",
+        "category": "infra",
+        "status": "done",
+        "module": "批量任务",
+        "highlights": [
+            "默认配置、启动脚本与容器编排全面切换至 MySQL，配套本地历史数据一键幂等迁移工具",
+            "单合同核验运行于独立子进程池，单进程每满定额任务自动重建回收内存，超时直接强杀问题子进程且不波及同批正常合同",
+            "批量任务页新增数据库方言与子进程隔离执行器状态指示，更新日志页新增「后续待办提醒」视图",
+        ],
+        "affectedPaths": [
+            "backend/app/core/config.py",
+            "backend/app/services/batch_worker.py",
+            "backend/app/services/batch_runner.py",
+            "scripts/migrate_sqlite_to_mysql.py",
+        ],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261127-01",
+        "entryDate": "2026-11-27",
+        "title": "PDF 对比引擎与多合同并发跑批深度审计及全链路修复",
+        "summary": "基于真实百页电子保单完成对比引擎与批量任务端到端实测治理，清零重存细线误报、补齐图文混排扫描图局部篡改检出，并解决并发跑批锁冲突与统计双计问题。",
+        "category": "engine",
+        "status": "done",
+        "module": "PDF 引擎",
+        "highlights": [
+            "修复零宽细矢量线重存误报（12 页真实保单误报由 174 条清零）与表格单列改名失配问题",
+            "打通图文混排页混合识别、嵌入大图分块峰值校验与局部高对比度残差检测，60 页同源快检由 57.87 秒降至 0.49 秒",
+            "修复并发跑批事务锁冲突、双侧未载明可选字段误判、运行中取消回滚、同前缀防重入及明细与台账差异计数口径对齐",
+        ],
+        "affectedPaths": [
+            "backend/app/services/pdf_compare/engine.py",
+            "backend/app/services/pdf_compare/visual.py",
+            "backend/app/services/batch_pipeline.py",
+            "backend/app/services/batch_verify.py",
+        ],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261126-08",
+        "entryDate": "2026-11-26",
+        "title": "全站光学玻璃质感与字阶留白系统升级",
+        "summary": "参考现代光学玻璃界面与微浮雕层次语言，统一升级全站四级磨砂表面、磨砂玻璃图标容器、字号行高阶梯与响应式留白。",
+        "category": "ui",
+        "status": "done",
+        "module": "设计系统",
+        "highlights": [
+            "建立主面板、嵌套子卡片、凹陷工具井与高清晰弹窗四级光学磨砂层次及发丝镜面高光",
+            "全站清零小于 12px 的微字，正文升级至 15.5px / 1.72 行高，适配桌面宽屏与移动端五列顶栏零裁切",
+        ],
+        "affectedPaths": ["src/index.css", "DESIGN.md", "src/components/DirectoryPrimitives.tsx"],
         "author": "研发团队",
     },
     {
@@ -468,14 +585,16 @@ def to_api(row: RoadmapEntryRow) -> dict[str, Any]:
 
 
 def ensure_seed_roadmap_entries(session: Session) -> int:
-    existing_count = session.scalar(select(func.count()).select_from(RoadmapEntryRow)) or 0
-    if existing_count > 0:
-        return 0
+    existing_ids = set(session.scalars(select(RoadmapEntryRow.id)).all())
     now = _now()
+    inserted = 0
     for idx, item in enumerate(SEED_ROADMAP_ENTRIES):
+        entry_id = str(item["id"])
+        if entry_id in existing_ids:
+            continue
         ts = now.replace(microsecond=max(0, 999999 - idx * 1000))
         row = RoadmapEntryRow(
-            id=str(item["id"]),
+            id=entry_id,
             entry_date=str(item["entryDate"]),
             title=str(item["title"]),
             summary=str(item.get("summary") or ""),
@@ -489,8 +608,10 @@ def ensure_seed_roadmap_entries(session: Session) -> int:
             updated_at=ts,
         )
         session.add(row)
-    session.flush()
-    return len(SEED_ROADMAP_ENTRIES)
+        inserted += 1
+    if inserted > 0:
+        session.flush()
+    return inserted
 
 
 def list_roadmap_entries(

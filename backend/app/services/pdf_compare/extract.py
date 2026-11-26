@@ -115,14 +115,15 @@ def _box_covered_by_blocks(image_bbox: list[float], blocks: list[dict[str, Any]]
     return False
 
 
-def _uncovered_image_ratio(
+def _uncovered_image_stats(
     images: list[dict[str, Any]],
     blocks: list[dict[str, Any]],
     page_width: float,
     page_height: float,
-) -> float:
+) -> tuple[float, float]:
     page_area = max(1.0, page_width * page_height)
     uncovered_area = 0.0
+    largest_single = 0.0
     for item in images:
         bbox = item.get("bbox")
         if not bbox or len(bbox) < 4:
@@ -132,8 +133,20 @@ def _uncovered_image_ratio(
         if w < 12.0 or h < 12.0:
             continue
         if not _box_covered_by_blocks(bbox, blocks):
-            uncovered_area += w * h
-    return min(1.0, uncovered_area / page_area)
+            area = w * h
+            uncovered_area += area
+            if w >= 100.0 and h >= 80.0 and area > largest_single:
+                largest_single = area
+    return min(1.0, uncovered_area / page_area), min(1.0, largest_single / page_area)
+
+
+def _uncovered_image_ratio(
+    images: list[dict[str, Any]],
+    blocks: list[dict[str, Any]],
+    page_width: float,
+    page_height: float,
+) -> float:
+    return _uncovered_image_stats(images, blocks, page_width, page_height)[0]
 
 
 def _build_line_text(blocks: list[dict[str, Any]]) -> str:
@@ -270,7 +283,8 @@ def extract_page(
         error = error or f"第 {page_number} 页矢量枚举失败"
     try:
         if doc is not None:
-            images = extract_images(page, doc, rot_mat=rot_mat)
+            img_cache = session.image_cache if session is not None else None
+            images = extract_images(page, doc, rot_mat=rot_mat, image_cache=img_cache)
             image_count = len(images)
         else:
             image_count = len(page.get_images(full=True) or [])
@@ -331,8 +345,16 @@ def extract_page(
         text_extractable = char_count > 0
         tables, table_error = collect_page_tables(page, blocks, rot_mat=rot_mat)
 
-    uncovered_ratio = _uncovered_image_ratio(images, blocks, float(rect.width), float(rect.height))
-    needs_hybrid_ocr = bool(text_extractable and uncovered_ratio >= 0.30 and char_count < 120)
+    uncovered_ratio, largest_uncovered = _uncovered_image_stats(
+        images, blocks, float(rect.width), float(rect.height)
+    )
+    needs_hybrid_ocr = bool(
+        text_extractable
+        and (
+            (uncovered_ratio >= 0.30 and char_count < 120)
+            or (uncovered_ratio >= 0.28 and largest_uncovered >= 0.18)
+        )
+    )
     visual_hash = ""
     if not text_extractable and (image_count > 0 or drawing_count > 0):
         visual_hash = _page_visual_hash(page_number, images, float(rect.width), float(rect.height), session)
@@ -363,6 +385,118 @@ def extract_page(
         "lineText": line_text,
         "normText": norm_text,
     }
+
+
+def _fast_line_text(page: pymupdf.Page) -> str:
+    words = page.get_text("words") or []
+    if not words:
+        return page.get_text("text") or ""
+    rot_mat = page.rotation_matrix
+    transformed: list[tuple[float, float, str]] = []
+    for w in words:
+        txt = str(w[4] or "").strip()
+        if not txt:
+            continue
+        pt = pymupdf.Point(float(w[0]), float(w[1])) * rot_mat
+        transformed.append((pt.x, pt.y, txt))
+    transformed.sort(key=lambda item: (item[1], item[0]))
+    lines: list[list[tuple[float, float, str]]] = []
+    for x, y, txt in transformed:
+        if lines and abs(lines[-1][0][1] - y) <= 4.5:
+            lines[-1].append((x, y, txt))
+        else:
+            lines.append([(x, y, txt)])
+    out: list[str] = []
+    for grp in lines:
+        grp.sort(key=lambda item: item[0])
+        deduped: list[tuple[float, float, str]] = []
+        for x, y, txt in grp:
+            if any(
+                prev_txt == txt and abs(prev_x - x) <= 6.0 and abs(prev_y - y) <= 3.0
+                for prev_x, prev_y, prev_txt in deduped
+            ):
+                continue
+            deduped.append((x, y, txt))
+        out.append(" ".join(item[2] for item in deduped))
+    return "\n".join(out)
+
+
+def extract_identical_fast(
+    data: bytes,
+    *,
+    session: DocumentSession | None = None,
+    include_page_texts: bool = False,
+) -> dict[str, Any]:
+    """Lightweight preflight+text extraction for byte-identical multi-page PDFs (skips table/pixmap work)."""
+    own_session = session is None
+    active_session = session or DocumentSession(data)
+    try:
+        doc = active_session.doc
+        pages: list[dict[str, Any]] = []
+        for idx, page in enumerate(doc):
+            page_no = idx + 1
+            rect = page.rect
+            line_text = _fast_line_text(page) if include_page_texts else (page.get_text("text") or "")
+            raw_text = line_text
+            norm_text = normalize_text(raw_text)
+            char_count = len(norm_text)
+            compact_len = len(re.sub(r"\s+", "", raw_text))
+            readable_ratio = readable_character_ratio(raw_text)
+            garbled_native = compact_len >= 20 and readable_ratio < 0.65
+            try:
+                image_count = len(page.get_images(full=True) or [])
+            except Exception:
+                image_count = 0
+            pages.append(
+                {
+                    "pageNumber": page_no,
+                    "width": round(float(rect.width), 2),
+                    "height": round(float(rect.height), 2),
+                    "rotation": int(page.rotation or 0),
+                    "charCount": 0 if garbled_native else char_count,
+                    "imageCount": image_count,
+                    "drawingCount": 0,
+                    "drawings": [],
+                    "images": [],
+                    "fonts": [],
+                    "columnCount": 1,
+                    "textExtractable": (not garbled_native) and char_count > 0,
+                    "garbledNativeText": garbled_native,
+                    "readableRatio": round(readable_ratio, 4),
+                    "uncoveredImageRatio": 0.0,
+                    "needsHybridOcr": False,
+                    "pageVisualHash": "",
+                    "error": "",
+                    "blocks": [],
+                    "tables": [],
+                    "tableError": "",
+                    "rawText": "" if garbled_native else raw_text,
+                    "lineText": "" if garbled_native else line_text,
+                    "normText": "" if garbled_native else norm_text,
+                    "ocrBlocks": [],
+                    "qrCodes": [],
+                }
+            )
+        meta = doc.metadata or {}
+        version = str(meta.get("format") or "")
+        return {
+            "ok": True,
+            "error": "",
+            "sha256": sha256_hex(data),
+            "size": len(data),
+            "pageCount": doc.page_count,
+            "pdfVersion": version,
+            "metadata": {
+                "format": version,
+                "title": str(meta.get("title") or ""),
+                "creator": str(meta.get("creator") or ""),
+                "producer": str(meta.get("producer") or ""),
+            },
+            "pages": pages,
+        }
+    finally:
+        if own_session:
+            active_session.close()
 
 
 def extract_document(data: bytes, *, session: DocumentSession | None = None) -> dict[str, Any]:

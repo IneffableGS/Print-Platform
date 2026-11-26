@@ -54,7 +54,7 @@ JOB_TRANSITIONS: dict[str, set[str]] = {
 }
 ITEM_TRANSITIONS: dict[str, set[str]] = {
     "PENDING": {"PENDING", "RUNNING", "SKIPPED", "FAILED", "INTERRUPTED"},
-    "RUNNING": {"RUNNING", "SUCCESS", "FAILED", "INTERRUPTED"},
+    "RUNNING": {"RUNNING", "SUCCESS", "FAILED", "INTERRUPTED", "SKIPPED"},
     "SUCCESS": {"SUCCESS"},
     "FAILED": {"FAILED", "PENDING", "SKIPPED"},
     "SKIPPED": {"SKIPPED", "PENDING"},
@@ -282,19 +282,26 @@ def findings_from_checks(
         )
 
     if compare_diffs:
+        from app.services.ignore_rules import _diff_overlaps_check, is_blocking_check
+
+        active_checks = [
+            c for c in (checks or []) if isinstance(c, dict) and is_blocking_check(c)
+        ]
         rank = {"high": 0, "medium": 1, "low": 2}
         ordered = sorted(
             (d for d in compare_diffs if isinstance(d, dict)),
             key=lambda d: (rank.get(str(d.get("risk") or "low"), 3), str(d.get("id") or "")),
         )
         for diff in ordered[:_MAX_COMPARE_FINDINGS_PER_ITEM]:
+            exempted = bool(diff.get("exempted"))
+            if not exempted and active_checks and any(_diff_overlaps_check(diff, c) for c in active_checks):
+                continue
             raw_type = str(diff.get("diffType") or "text")
             risk = str(diff.get("risk") or "low")
             evidence = diff.get("evidence") if isinstance(diff.get("evidence"), dict) else {}
             kind = str(evidence.get("kind") or "")
             old_text = str(diff.get("oldText") or "")
             new_text = str(diff.get("newText") or "")
-            exempted = bool(diff.get("exempted"))
             section = _SECTION_MAP.get(raw_type, "合同正文")
             diff_type = _map_compare_diff_type(raw_type, kind, old_text, new_text)
             severity = _map_compare_severity(raw_type, risk)
@@ -437,8 +444,12 @@ def refresh_job_counts(session: Session, job_id: str) -> BatchJobRow | None:
 def summarize_job(job: BatchJobRow, items: list[BatchJobItemRow]) -> None:
     summarize_counts_only(job, items)
     now = _now()
-    if public_status(job.status) in {"CANCELLING", "CANCELLED"}:
+    current_pub = public_status(job.status)
+    if current_pub in {"CANCELLING", "CANCELLED"}:
         transition_job_status(job, "CANCELLED")
+    elif current_pub == "INTERRUPTED":
+        # Preserve INTERRUPTED if stale-job recovery raced with a finishing worker.
+        pass
     elif job.failed_items or job.interrupted_items:
         transition_job_status(job, "COMPLETED_WITH_ERRORS")
     else:

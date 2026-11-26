@@ -8,6 +8,7 @@ from typing import Any
 from app.services.pdf_compare.extract import (
     PdfReadError,
     extract_document,
+    extract_identical_fast,
     failed_document,
     preflight_view,
 )
@@ -38,8 +39,23 @@ LIMITATIONS = [
 _CONTENT_TYPES = {"business_content", "text", "numeric", "table_data", "graphic", "qr"}
 
 
-def _load(data: bytes, session: DocumentSession | None = None) -> dict[str, Any]:
+def _load(
+    data: bytes,
+    session: DocumentSession | None = None,
+    *,
+    fast_identical: bool = False,
+    include_page_texts: bool = False,
+) -> dict[str, Any]:
     try:
+        if fast_identical:
+            active = session or DocumentSession(data)
+            page_count = active.doc.page_count
+            if page_count > 8:
+                return extract_identical_fast(
+                    data,
+                    session=active,
+                    include_page_texts=include_page_texts,
+                )
         return extract_document(data, session=session)
     except PdfReadError as exc:
         return failed_document(data, str(exc))
@@ -275,10 +291,25 @@ def compare_pdf_bytes(
     include_page_texts: bool = False,
 ) -> dict[str, Any]:
     with ExitStack() as stack:
+        identical_bytes = (
+            bool(old_bytes)
+            and len(old_bytes) == len(new_bytes)
+            and hashlib.sha256(old_bytes).digest() == hashlib.sha256(new_bytes).digest()
+        )
         old_session = stack.enter_context(DocumentSession(old_bytes, render_backend=render_backend))
-        new_session = stack.enter_context(DocumentSession(new_bytes, render_backend=render_backend))
-        old_doc = _load(old_bytes, session=old_session)
-        new_doc = _load(new_bytes, session=new_session)
+        if identical_bytes:
+            new_session = old_session
+            old_doc = _load(
+                old_bytes,
+                session=old_session,
+                fast_identical=True,
+                include_page_texts=include_page_texts,
+            )
+            new_doc = old_doc
+        else:
+            new_session = stack.enter_context(DocumentSession(new_bytes, render_backend=render_backend))
+            old_doc = _load(old_bytes, session=old_session)
+            new_doc = _load(new_bytes, session=new_session)
         empty_view = {
             "ok": False,
             "error": "预检失败",
@@ -305,13 +336,28 @@ def compare_pdf_bytes(
         qr_diffs: list[dict[str, Any]] = []
 
         if old_doc.get("ok") and new_doc.get("ok"):
-            identical = hashlib.sha256(old_bytes).digest() == hashlib.sha256(new_bytes).digest()
+            identical = identical_bytes
             if identical:
                 ocr_state = "not_needed"
                 qr_state = "verified"
-                for page in old_doc["pages"] + new_doc["pages"]:
+                for page in old_doc["pages"]:
                     page.setdefault("ocrBlocks", [])
                     page.setdefault("qrCodes", [])
+                pairs = [
+                    {
+                        "relation": "one_to_one",
+                        "oldPages": [int(p["pageNumber"])],
+                        "newPages": [int(p["pageNumber"])],
+                        "oldPage": int(p["pageNumber"]),
+                        "newPage": int(p["pageNumber"]),
+                        "score": 1.0,
+                        "confident": True,
+                        "needsReview": False,
+                        "reason": "两份 PDF 字节完全一致，按页序一对一对应",
+                    }
+                    for p in old_doc["pages"]
+                ]
+                diffs = []
             else:
                 _, ocr_state, qr_state = apply_ocr_and_qr(
                     old_bytes,
@@ -321,11 +367,10 @@ def compare_pdf_bytes(
                     old_session=old_session,
                     new_session=new_session,
                 )
-            pairs = match_pages(old_doc["pages"], new_doc["pages"])
-            if not identical:
+                pairs = match_pages(old_doc["pages"], new_doc["pages"])
                 qr_diffs = diff_qr_pages(old_doc["pages"], new_doc["pages"], pairs)
-            diffs = diff_matched_pages(old_doc["pages"], new_doc["pages"], pairs)
-            diffs.extend(diff_tables(old_doc["pages"], new_doc["pages"], pairs))
+                diffs = diff_matched_pages(old_doc["pages"], new_doc["pages"], pairs)
+                diffs.extend(diff_tables(old_doc["pages"], new_doc["pages"], pairs))
             if identical:
                 # 同一文件字节级相同：图形和视觉差分为零。
                 visual_diffs, visual_pages, visual_state = [], [], "verified"

@@ -25,6 +25,7 @@ CORE_IMPORTS = (
     "fastapi",
     "uvicorn",
     "sqlalchemy",
+    "pymysql",
     "pydantic_settings",
     "pymupdf",
     "cv2",
@@ -405,7 +406,7 @@ def run_pre(args: argparse.Namespace) -> int:
     configured = _configured_map(root)
     for key in TRACKED_KEYS:
         if key == "DATABASE_URL" and not configured.get(key):
-            findings.append(Finding("info", "DATABASE_URL：使用本地 SQLite（.data/print_platform.db）"))
+            findings.append(Finding("info", "DATABASE_URL：未显式配置，将使用默认 MySQL（127.0.0.1:3306/print_platform）"))
         elif key == "STATIC_DIR" and not configured.get(key):
             findings.append(Finding("info", "STATIC_DIR：使用 dist/"))
         else:

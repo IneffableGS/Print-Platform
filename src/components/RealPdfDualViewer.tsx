@@ -12,6 +12,7 @@ import {
 import { PdfBBoxPct, PdfCompareDiff, PdfCompareTask } from '../types/pdfCompare';
 import { AnnotatedPdfCompareDiff } from '../utils/ignoreRules';
 import { QuickExemptControl } from './QuickExemptControl';
+import { GlassIconBadge } from './DirectoryPrimitives';
 import { apiUrl } from '../utils/api';
 import { ContractPageCanvas } from './ContractPageCanvas';
 import {
@@ -406,14 +407,14 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
   }, [oldPdf, newPdf, lineDiffs, currentPage, currentOldLines, currentNewLines]);
 
   return (
-    <div className="space-y-4">
-      {/* Toolbar — page controls share the same 36px control height as verify buttons */}
-      <div className="wb-glass-well p-3 sm:p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 flex-wrap">
+    <div className="space-y-6">
+      {/* Toolbar — unified 40px frosted control rhythm */}
+      <div className="wb-glass-well p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3.5">
+        <div className="flex items-center gap-3 flex-wrap">
           <span className="wb-meta wb-num whitespace-nowrap">
             PDF页码 (共 {maxPages} 页):
           </span>
-          <div className="wb-seg h-9 items-stretch">
+          <div className="wb-seg h-10 items-stretch">
             <button
               type="button"
               onClick={() => goToPage(Math.max(1, currentPage - 1))}
@@ -454,13 +455,13 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
             onClick={() => setShowPageMap((s) => !s)}
             className="wb-btn-secondary"
           >
-            <LayoutGrid className="w-3.5 h-3.5 text-brand-600" />
+            <LayoutGrid className="w-4 h-4 text-brand-600" />
             <span>{showPageMap ? '收起全部页码索引' : '展开全部页码索引'}</span>
           </button>
         </div>
 
         {/* Sub view switcher */}
-        <div className="wb-seg h-9 items-stretch">
+        <div className="wb-seg h-10 items-stretch">
           <button
             type="button"
             onClick={() => setSubView('elements')}
@@ -488,29 +489,29 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
         </div>
 
         {/* Zoom */}
-        <div className="wb-seg h-9 items-center gap-1 px-1">
+        <div className="wb-seg h-10 items-center gap-1 px-1">
           <button
             type="button"
             onClick={() => setZoom((z) => Math.max(70, z - 15))}
-            className="wb-chip h-7 w-7 p-0"
+            className="wb-chip h-8 w-8 p-0"
             aria-label="缩小"
           >
             <ZoomOut className="w-3.5 h-3.5" />
           </button>
-          <span className="w-12 text-center wb-num text-[13px] font-medium text-ink-800">
+          <span className="w-12 text-center wb-num text-[13.5px] font-medium text-ink-800">
             {zoom}%
           </span>
           <button
             type="button"
             onClick={() => setZoom((z) => Math.min(145, z + 15))}
-            className="wb-chip h-7 w-7 p-0"
+            className="wb-chip h-8 w-8 p-0"
             aria-label="放大"
           >
             <ZoomIn className="w-3.5 h-3.5" />
           </button>
         </div>
 
-        <div className="wb-seg h-9 items-stretch">
+        <div className="wb-seg h-10 items-stretch">
           <button
             type="button"
             onClick={() => setOverlayMode('raw')}
@@ -666,7 +667,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
               ) : null}
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2 max-h-56 overflow-y-auto pr-1">
+            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2.5 max-h-60 overflow-y-auto pr-1">
               {visibleEntries.map(({ cmp, statusGroup }) => {
                 const isActive = cmp.pageNumber === currentPage;
                 const dotColor =
@@ -679,7 +680,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                     : 'bg-success';
 
                 const tileStyle = isActive
-                  ? 'bg-surface-0 text-ink-900 ring-2 ring-brand-600 shadow-xs'
+                  ? 'bg-surface-0 text-ink-900 ring-2 ring-brand-600 shadow-xs border-brand-200'
                   : cmp.diffCount > 0
                   ? 'bg-danger-soft/90 border-danger-line text-danger hover:bg-danger-soft'
                   : statusGroup === 'PENDING_OCR'
@@ -688,28 +689,28 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                   ? 'bg-warning-soft/90 border-warning-line text-ink-900 hover:bg-warning-soft'
                   : statusGroup === 'OCR_DONE'
                   ? 'bg-brand-50/85 border-brand-200/80 text-ink-900 hover:bg-brand-100/75'
-                  : 'bg-surface-0/85 border-border-subtle text-ink-900 hover:bg-brand-50';
+                  : 'bg-surface-0/85 border-border-subtle text-ink-900 hover:bg-brand-50/75';
 
                 return (
                   <button
                     key={cmp.pageNumber}
                     type="button"
                     onClick={() => goToPage(cmp.pageNumber)}
-                    className={`p-2 rounded-lg border text-left transition-all text-[12px] ${tileStyle}`}
+                    className={`p-2.5 rounded-xl border text-left transition-all text-[12.5px] ${tileStyle}`}
                   >
                     <div className="flex items-center justify-between gap-1 wb-num font-semibold">
-                      <span className="inline-flex items-center gap-1">
+                      <span className="inline-flex items-center gap-1.5">
                         <span className={`w-2 h-2 rounded-full shrink-0 ${dotColor}`} />
                         <span>P.{cmp.pageNumber}</span>
                       </span>
                       {cmp.diffCount > 0 && (
-                        <span className="px-1.5 py-0.2 rounded text-[11px] font-semibold bg-danger text-white">
+                        <span className="px-1.5 py-0.5 rounded-md text-[12px] leading-none font-semibold bg-danger text-white">
                           {cmp.diffCount}差
                         </span>
                       )}
                     </div>
                     <div
-                      className={`truncate mt-0.5 text-[11px] ${
+                      className={`truncate mt-1 text-[12px] leading-snug ${
                         isActive ? 'text-brand-700 font-medium' : 'text-ink-600'
                       }`}
                       title={cmp.sectionName}
@@ -1183,10 +1184,12 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
       )}
 
       {/* Dual-Version Core Field Matrix Summary right below the viewer */}
-      <section className="mt-8 space-y-4" aria-label="双版本核心字段自动核对矩阵">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 flex-wrap min-w-0">
-              <FileText className="w-4 h-4 text-brand-600 shrink-0" />
+      <section className="mt-10 space-y-5" aria-label="双版本核心字段自动核对矩阵">
+          <div className="flex flex-wrap items-center justify-between gap-3.5">
+            <div className="flex items-center gap-3 flex-wrap min-w-0">
+              <GlassIconBadge tone="brand" size="sm">
+                <FileText className="w-4 h-4" strokeWidth={1.6} />
+              </GlassIconBadge>
               <h3 className="wb-subtitle">
                 打印服务商PDF × 打印平台PDF 核心字段自动核对矩阵
               </h3>

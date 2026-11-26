@@ -4,6 +4,7 @@ import { IgnoreRule, IgnoreRuleType } from '../types/contract';
 import { apiJson } from '../utils/api';
 import { CORE_FIELD_OPTIONS, defaultCoreFieldKeys } from '../utils/coreFields';
 import { AuditLogsModal } from './AuditLogsModal';
+import { GlassIconBadge } from './DirectoryPrimitives';
 
 export interface AlertEvents {
   batchJobErrors: boolean;
@@ -347,8 +348,8 @@ export function WorkbenchSettingsPanel({
   }
 
   return (
-    <div className="space-y-6 sm:space-y-7">
-      <header className="flex flex-wrap items-start justify-between gap-3">
+    <div className="space-y-7 sm:space-y-8">
+      <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-2">
           <h2 className="wb-title">系统设置</h2>
           <p className="wb-body text-ink-600">
@@ -360,12 +361,12 @@ export function WorkbenchSettingsPanel({
           onClick={() => (onOpenAuditLogs ? onOpenAuditLogs() : setLocalAuditOpen(true))}
           className="wb-btn-secondary"
         >
-          <History className="w-3.5 h-3.5" />
+          <History className="w-4 h-4" />
           <span>查看操作审计日志</span>
         </button>
       </header>
 
-      <section className="wb-glass-well p-4 sm:p-5 space-y-3.5" aria-label="默认关注字段">
+      <section className="wb-glass-well p-5 sm:p-6 space-y-4" aria-label="默认关注字段">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="wb-subtitle">默认关注字段</h3>
           <span className="wb-badge wb-badge-brand wb-num">
@@ -391,14 +392,14 @@ export function WorkbenchSettingsPanel({
         <p className="wb-meta">单次归档仍可临时改勾选。</p>
       </section>
 
-      <section className="wb-glass-well p-4 sm:p-5 space-y-4" aria-label="批量任务">
+      <section className="wb-glass-well p-5 sm:p-6 space-y-5" aria-label="批量任务">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="wb-subtitle">批量任务</h3>
           <span className={`wb-badge ${scheduleEnabled ? 'wb-badge-brand' : ''}`}>
             {scheduleEnabled ? '定时已开启' : '定时已关闭'}
           </span>
         </div>
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3.5">
           <div className="wb-seg">
             <button
               type="button"
@@ -408,13 +409,13 @@ export function WorkbenchSettingsPanel({
               {scheduleEnabled ? '定时已开启' : '定时已关闭'}
             </button>
           </div>
-          <label className="wb-meta flex items-center gap-2">
+          <label className="wb-meta flex items-center gap-2.5">
             每天
             <input
               type="time"
               value={scheduleTime}
               onChange={(event) => setScheduleTime(event.target.value)}
-              className="wb-input wb-num px-2.5 py-1"
+              className="wb-input wb-num px-3"
             />
           </label>
         </div>
@@ -425,12 +426,12 @@ export function WorkbenchSettingsPanel({
             value={scanPrefix}
             onChange={(event) => setScanPrefix(event.target.value)}
             placeholder="留空则按当天日期扫描青云新合同，并与旧合同配对"
-            className="wb-input w-full px-3 py-1.5"
+            className="wb-input w-full"
           />
         </label>
 
-        <div className="space-y-2.5 pt-1 border-t border-border-subtle/70">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="space-y-3 pt-2 border-t border-border-subtle/70">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
             <span className="wb-meta text-ink-900 font-medium">旧合同来源模式</span>
             <div className="wb-seg" role="group" aria-label="旧合同来源模式">
               <button
@@ -458,7 +459,7 @@ export function WorkbenchSettingsPanel({
                 value={oldScanPrefix}
                 onChange={(event) => setOldScanPrefix(event.target.value)}
                 placeholder="如 ppf/old/（留空则读取环境变量 OLD_S3_PREFIX）"
-                className="wb-input w-full px-3 py-1.5"
+                className="wb-input w-full"
               />
             </label>
           )}
@@ -466,11 +467,13 @@ export function WorkbenchSettingsPanel({
         <p className="wb-meta">对象存储访问密钥仍只从 API 环境变量读取，绝不在设置页存储或暴露。</p>
       </section>
 
-      <section className="wb-glass-well p-4 sm:p-5 space-y-4" aria-label="容差与忽略白名单">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="space-y-1">
-            <h3 className="wb-subtitle flex items-center gap-1.5">
-              <ShieldCheck className="w-4 h-4 text-brand-600" />
+      <section className="wb-glass-well p-5 sm:p-6 space-y-5" aria-label="容差与忽略白名单">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1.5">
+            <h3 className="wb-subtitle flex items-center gap-2.5">
+              <GlassIconBadge tone="brand" size="sm">
+                <ShieldCheck className="w-4 h-4" />
+              </GlassIconBadge>
               <span>容差与忽略白名单</span>
             </h3>
             <p className="wb-meta">
@@ -482,7 +485,7 @@ export function WorkbenchSettingsPanel({
           </span>
         </div>
 
-        <form onSubmit={handleAddIgnoreRule} className="wb-glass-card p-3.5 space-y-3 text-[13px]">
+        <form onSubmit={handleAddIgnoreRule} className="wb-glass-card p-4 sm:p-5 space-y-4 text-[14px]">
           <div className="flex flex-wrap items-center gap-2">
             <div className="wb-seg">
               <button
@@ -673,11 +676,11 @@ export function WorkbenchSettingsPanel({
         )}
       </section>
 
-      <section className="wb-glass-well p-4 sm:p-5 space-y-4" aria-label="告警与推送">
-        <div className="flex flex-wrap items-start justify-between gap-2">
+      <section className="wb-glass-well p-5 sm:p-6 space-y-5" aria-label="告警与推送">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1.5">
             <h3 className="wb-subtitle">告警与推送</h3>
-            <p className="wb-meta leading-relaxed">
+            <p className="wb-meta leading-[1.68]">
               开启后，系统按 P1/P2/P3 级别自动推送值班邮件。发件人使用 SMTP 账号，无需单独填写。投递记录写入操作审计。
             </p>
           </div>

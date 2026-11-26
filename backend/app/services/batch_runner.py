@@ -1,17 +1,29 @@
 from __future__ import annotations
 
+from collections import deque
+from concurrent.futures import (
+    FIRST_COMPLETED,
+    Future,
+    ProcessPoolExecutor,
+    ThreadPoolExecutor,
+    wait,
+)
+from concurrent.futures.process import BrokenProcessPool
+from contextlib import contextmanager
+from dataclasses import asdict
+from datetime import datetime, timezone
 import hashlib
 import logging
+import multiprocessing
+from pathlib import Path
 import re
 import secrets
 import threading
+import time
 import traceback
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -20,15 +32,18 @@ from app.models.batch import EXEC_VERSION, RULES_VERSION, BatchJobItemRow, Batch
 from app.services.batch_audit import (
     add_event,
     public_status,
+    recover_stale_running_jobs,
     refresh_job_counts,
     summarize_counts_only,
     summarize_job,
     transition_item_status,
     transition_job_status,
 )
-from app.services.batch_pipeline import process_policy_bundle
+from app.services.batch_pipeline import _commit_with_retry, _sqlite_write_guard, process_policy_bundle
 from app.services.records import ApiError
 from app.services.s3_client import (
+    BotoS3Storage,
+    DiskS3Storage,
     S3Storage,
     collect_day_artifacts,
     collect_day_old_artifacts,
@@ -45,6 +60,132 @@ from app.services.workbench_settings import ensure_settings
 
 logger = logging.getLogger(__name__)
 _S3_URI_DATE_RE = re.compile(r"^inbound://(?P<yyyy>\d{4})/(?P<mm>\d{2})/(?P<dd>\d{2})/")
+_BATCH_TRIGGER_LOCK = threading.Lock()
+
+
+@contextmanager
+def _batch_trigger_guard(session: Session, prefix_key: str):
+    """Serialize batch job creation across both threads and multi-node MySQL instances."""
+    with _BATCH_TRIGGER_LOCK:
+        bind = session.get_bind()
+        is_mysql = getattr(getattr(bind, "dialect", None), "name", "") == "mysql"
+        lock_name = f"ppf_batch_{hashlib.sha1((prefix_key or 'default').encode('utf-8')).hexdigest()[:24]}"
+        acquired_mysql = False
+        if is_mysql:
+            got = session.execute(
+                text("SELECT GET_LOCK(:name, 3)"),
+                {"name": lock_name},
+            ).scalar()
+            if got != 1:
+                raise ApiError(
+                    409,
+                    "batch_already_running",
+                    "另一实例正在创建同前缀批量任务，请稍后重试",
+                )
+            acquired_mysql = True
+        try:
+            yield
+        finally:
+            if acquired_mysql:
+                try:
+                    session.execute(
+                        text("SELECT RELEASE_LOCK(:name)"),
+                        {"name": lock_name},
+                    )
+                except Exception:  # noqa: BLE001
+                    logger.debug("mysql RELEASE_LOCK failed name=%s", lock_name, exc_info=True)
+
+
+def _build_subprocess_storage_spec(storage: S3Storage) -> dict[str, Any] | None:
+    if isinstance(storage, BotoS3Storage):
+        return {"kind": "boto"}
+    if isinstance(storage, DiskS3Storage):
+        return {
+            "kind": "disk",
+            "root_dir": str(storage.root_dir),
+            "prefix": storage.prefix,
+            "configured": storage.configured(),
+        }
+    return None
+
+
+def _can_use_process_pool(
+    settings: Settings,
+    storage: S3Storage,
+    factory: sessionmaker | None,
+) -> bool:
+    if factory is None:
+        return False
+    mode = str(getattr(settings, "batch_executor_mode", "process") or "process").strip().lower()
+    if mode != "process":
+        return False
+    if _build_subprocess_storage_spec(storage) is None:
+        return False
+    db_url = str(settings.database_url or "")
+    if db_url.endswith(":memory:") or "mode=memory" in db_url:
+        return False
+    # Respect unit tests that monkeypatch process_policy_bundle in-process.
+    if getattr(process_policy_bundle, "__module__", "") != "app.services.batch_pipeline":
+        return False
+    return True
+
+
+def _check_no_overlapping_active_job(
+    session: Session,
+    settings: Settings,
+    *,
+    s3_prefix: str,
+    exclude_job_id: str | None = None,
+) -> None:
+    """Prevent two concurrent batch jobs from colliding on the same inbound files."""
+    recover_stale_running_jobs(session, settings.batch_item_stale_minutes)
+    stmt = select(BatchJobRow).where(BatchJobRow.status.in_(("PENDING", "RUNNING", "CANCELLING")))
+    if exclude_job_id:
+        stmt = stmt.where(BatchJobRow.id != exclude_job_id)
+    for active in session.scalars(stmt).all():
+        if (active.s3_prefix or "") == (s3_prefix or ""):
+            raise ApiError(
+                409,
+                "batch_already_running",
+                f"已有进行中的同前缀批量任务（{active.id}），请等待完成或取消后再触发",
+            )
+
+
+def _fail_bg_job_if_open(session_factory: sessionmaker, job_id: str, exc: Exception) -> None:
+    """Ensure a background thread exception never leaves a batch job stuck in RUNNING forever."""
+    try:
+        with session_factory() as err_session:
+            with _sqlite_write_guard(err_session):
+                job = err_session.get(BatchJobRow, job_id)
+                if job is not None and public_status(job.status) in {"PENDING", "RUNNING", "CANCELLING"}:
+                    items = list(
+                        err_session.scalars(
+                            select(BatchJobItemRow).where(BatchJobItemRow.job_id == job_id)
+                        ).all()
+                    )
+                    now = _now()
+                    for item in items:
+                        if item.status in {"PENDING", "RUNNING"}:
+                            transition_item_status(item, "FAILED")
+                            item.error_message = item.error_message or f"后台执行器异常：{str(exc)[:300]}"
+                            item.finished_at = now
+                            item.updated_at = now
+                    transition_job_status(job, "FAILED")
+                    job.error_summary = f"后台执行器异常：{str(exc)[:1800]}"
+                    job.finished_at = now
+                    job.updated_at = now
+                    summarize_counts_only(job, items)
+                    add_event(
+                        err_session,
+                        job_id,
+                        "finish",
+                        f"后台执行异常终止：{str(exc)[:200]}",
+                        level="error",
+                        detail=traceback.format_exc(),
+                    )
+                    _commit_with_retry(err_session)
+    except Exception:  # noqa: BLE001
+        logger.exception("failed to mark crashed background batch job=%s", job_id)
 
 
 def _now() -> datetime:
@@ -315,7 +456,25 @@ def _execute_ready_bundles(
             refresh_job_counts(session, job_id)
             session.commit()
 
+    started_ts_map: dict[str, float] = {}
+    started_lock = threading.Lock()
+
+    def _touch_heartbeat() -> None:
+        if factory is None:
+            return
+        try:
+            with factory() as hb_session:
+                with _sqlite_write_guard(hb_session):
+                    j = hb_session.get(BatchJobRow, job_id)
+                    if j is not None and public_status(j.status) in {"RUNNING", "CANCELLING"}:
+                        j.updated_at = _now()
+                        _commit_with_retry(hb_session)
+        except Exception:  # noqa: BLE001
+            logger.debug("batch heartbeat touch skipped job=%s", job_id, exc_info=True)
+
     def _run_one(item_id: str, bundle: PolicyBundle) -> str:
+        with started_lock:
+            started_ts_map[item_id] = time.monotonic()
         if _job_is_cancelling():
             _skip_cancelled(item_id)
             return "SKIPPED"
@@ -337,7 +496,7 @@ def _execute_ready_bundles(
                 item_id=item_id,
                 bundle=bundle,
             )
-            worker_session.commit()
+            _commit_with_retry(worker_session)
             return status
 
     def _mark_unhandled_failure(
@@ -347,70 +506,272 @@ def _execute_ready_bundles(
         exc: Exception,
         tb: str,
     ) -> None:
-        row = target_session.get(BatchJobItemRow, item_id)
-        if row is not None and row.status in {"PENDING", "RUNNING"}:
-            transition_item_status(row, "FAILED")
-            row.error_message = str(exc)[:2000]
-            row.finished_at = _now()
-            row.updated_at = row.finished_at
-            if row.started_at is not None:
-                row.duration_ms = max(
-                    0, int((row.finished_at - _as_utc(row.started_at)).total_seconds() * 1000)
+        with _sqlite_write_guard(target_session):
+            row = target_session.get(BatchJobItemRow, item_id)
+            if row is not None and row.status in {"PENDING", "RUNNING"}:
+                transition_item_status(row, "FAILED")
+                row.error_message = str(exc)[:2000]
+                row.finished_at = _now()
+                row.updated_at = row.finished_at
+                if row.started_at is not None:
+                    row.duration_ms = max(
+                        0, int((row.finished_at - _as_utc(row.started_at)).total_seconds() * 1000)
+                    )
+                add_event(
+                    target_session,
+                    job_id,
+                    "item",
+                    f"{bundle.policy_no} 执行异常：{str(exc)[:180]}",
+                    item_id=item_id,
+                    level="error",
+                    detail=tb,
                 )
-            add_event(
-                target_session,
-                job_id,
-                "item",
-                f"{bundle.policy_no} 执行异常：{str(exc)[:180]}",
-                item_id=item_id,
-                level="error",
-                detail=tb,
-            )
-            refresh_job_counts(target_session, job_id)
-            target_session.commit()
+                refresh_job_counts(target_session, job_id)
+                _commit_with_retry(target_session)
 
-    if factory is None or settings.batch_concurrency <= 1 or len(ready) <= 1:
+    item_timeout = int(getattr(settings, "batch_item_timeout_seconds", 300) or 0)
+    if ready and _can_use_process_pool(settings, storage, factory):
+        from app.services.batch_worker import run_policy_bundle_in_subprocess
+
+        assert factory is not None
+        storage_spec = _build_subprocess_storage_spec(storage)
+        assert storage_spec is not None
+        settings_payload = settings.model_dump()
+        max_workers = max(1, int(settings.batch_concurrency))
+        max_tasks = max(1, int(getattr(settings, "batch_worker_max_tasks_per_child", 8) or 8))
+        mp_ctx = multiprocessing.get_context("spawn")
+        s3_pfx = settings.s3_prefix if settings.s3_prefix.endswith("/") else f"{settings.s3_prefix}/"
+
+        def _make_process_pool() -> ProcessPoolExecutor:
+            return ProcessPoolExecutor(
+                max_workers=max_workers,
+                mp_context=mp_ctx,
+                max_tasks_per_child=max_tasks,
+            )
+
+        def _kill_process_pool(target_pool: ProcessPoolExecutor) -> None:
+            procs = list((getattr(target_pool, "_processes", None) or {}).values())
+            for proc in procs:
+                try:
+                    if proc is not None and proc.is_alive():
+                        proc.kill()
+                except Exception:  # noqa: BLE001
+                    pass
+            for proc in procs:
+                try:
+                    if proc is not None:
+                        proc.join(timeout=1.0)
+                except Exception:  # noqa: BLE001
+                    pass
+            try:
+                target_pool.shutdown(wait=False, cancel_futures=True)
+            except Exception:  # noqa: BLE001
+                pass
+
+        def _cleanup_or_restore_work_files(bnd: PolicyBundle, *, restore_to_inbound: bool) -> None:
+            work_base = f"{s3_pfx}work/{job_id}/{bnd.policy_no}/"
+            failed_base = f"{s3_pfx}failed/{bnd.yyyy}/{bnd.mm}/{bnd.dd}/{bnd.policy_no}/"
+            work_new = f"{work_base}new-platform.pdf"
+            work_old = f"{work_base}old-platform.pdf"
+            try:
+                if storage.exists(work_new):
+                    if restore_to_inbound and bnd.new_pdf_key and not storage.exists(bnd.new_pdf_key):
+                        storage.move_object(work_new, bnd.new_pdf_key)
+                    elif not restore_to_inbound:
+                        storage.move_object(work_new, f"{failed_base}new-platform.pdf")
+                if bnd.old_source_kind == "S3" and storage.exists(work_old):
+                    if restore_to_inbound and bnd.old_pdf_key and not storage.exists(bnd.old_pdf_key):
+                        storage.move_object(work_old, bnd.old_pdf_key)
+                    elif not restore_to_inbound:
+                        storage.move_object(work_old, f"{failed_base}old-platform.pdf")
+            except Exception:  # noqa: BLE001
+                logger.debug("work file cleanup skipped policy=%s", bnd.policy_no, exc_info=True)
+
+        queue: deque[tuple[str, PolicyBundle]] = deque(ready)
+        in_flight: dict[Future[str], tuple[str, PolicyBundle, float]] = {}
+        poll_interval = (
+            min(2.0, max(0.25, float(item_timeout) / 2.0)) if item_timeout > 0 else 2.0
+        )
+        pool: ProcessPoolExecutor | None = _make_process_pool()
+        try:
+            while queue or in_flight:
+                while queue and len(in_flight) < max_workers:
+                    if _job_is_cancelling():
+                        while queue:
+                            cancel_id, _ = queue.popleft()
+                            _skip_cancelled(cancel_id)
+                        break
+                    if pool is None:
+                        pool = _make_process_pool()
+                    next_id, next_bundle = queue.popleft()
+                    fut = pool.submit(
+                        run_policy_bundle_in_subprocess,
+                        settings_payload,
+                        storage_spec,
+                        job_id,
+                        next_id,
+                        asdict(next_bundle),
+                    )
+                    in_flight[fut] = (next_id, next_bundle, time.monotonic())
+
+                if not in_flight:
+                    break
+
+                done, _ = wait(
+                    list(in_flight.keys()),
+                    timeout=poll_interval,
+                    return_when=FIRST_COMPLETED,
+                )
+                pool_broken = False
+                for fut in done:
+                    item_id, bundle, _submit_ts = in_flight.pop(fut)
+                    try:
+                        fut.result()
+                    except BrokenProcessPool as exc:
+                        pool_broken = True
+                        with factory() as err_session:
+                            row = err_session.get(BatchJobItemRow, item_id)
+                            if row is not None and row.status in {"PENDING", "RUNNING"}:
+                                _cleanup_or_restore_work_files(bundle, restore_to_inbound=False)
+                                _mark_unhandled_failure(
+                                    err_session,
+                                    item_id,
+                                    bundle,
+                                    RuntimeError(f"隔离工作子进程异常退出：{exc}"),
+                                    traceback.format_exc(),
+                                )
+                    except Exception as exc:  # noqa: BLE001
+                        with factory() as err_session:
+                            _mark_unhandled_failure(
+                                err_session, item_id, bundle, exc, traceback.format_exc()
+                            )
+
+                if in_flight:
+                    _touch_heartbeat()
+
+                expired_futs: set[Future[str]] = set()
+                if item_timeout > 0 and in_flight:
+                    now_mono = time.monotonic()
+                    for fut, (_iid, _bnd, submit_ts) in in_flight.items():
+                        if (now_mono - submit_ts) > item_timeout:
+                            expired_futs.add(fut)
+
+                if expired_futs or (pool_broken and in_flight):
+                    if pool is not None:
+                        _kill_process_pool(pool)
+                        pool = None
+                    survivors: list[tuple[str, PolicyBundle]] = []
+                    for fut, (iid, bnd, _submit_ts) in list(in_flight.items()):
+                        in_flight.pop(fut, None)
+                        with factory() as rec_session:
+                            row = rec_session.get(BatchJobItemRow, iid)
+                            if row is None or row.status in {"SUCCESS", "SKIPPED", "FAILED"}:
+                                continue
+                            if fut in expired_futs:
+                                _cleanup_or_restore_work_files(bnd, restore_to_inbound=False)
+                                _mark_unhandled_failure(
+                                    rec_session,
+                                    iid,
+                                    bnd,
+                                    TimeoutError(
+                                        f"单份合同比对子进程超时（超过 {item_timeout} 秒），已强制终止隔离工作进程"
+                                    ),
+                                    "",
+                                )
+                            else:
+                                # Non-expired sibling interrupted by pool reset: restore & re-queue.
+                                _cleanup_or_restore_work_files(bnd, restore_to_inbound=True)
+                                with _sqlite_write_guard(rec_session):
+                                    row.status = "PENDING"
+                                    row.started_at = None
+                                    row.updated_at = _now()
+                                    _commit_with_retry(rec_session)
+                                survivors.append((iid, bnd))
+                    for item_pair in reversed(survivors):
+                        queue.appendleft(item_pair)
+                    if queue:
+                        pool = _make_process_pool()
+                elif pool_broken and queue:
+                    if pool is not None:
+                        _kill_process_pool(pool)
+                    pool = _make_process_pool()
+        finally:
+            if pool is not None:
+                pool.shutdown(wait=True, cancel_futures=False)
+    elif factory is None or settings.batch_concurrency <= 1 or len(ready) <= 1:
         for item_id, bundle in ready:
             try:
                 _run_one(item_id, bundle)
             except Exception as exc:  # noqa: BLE001
                 _mark_unhandled_failure(session, item_id, bundle, exc, traceback.format_exc())
     else:
-        with ThreadPoolExecutor(max_workers=settings.batch_concurrency) as pool:
+        pool = ThreadPoolExecutor(max_workers=settings.batch_concurrency)
+        timed_out_any = False
+        try:
             future_map = {
                 pool.submit(_run_one, item_id, bundle): (item_id, bundle)
                 for item_id, bundle in ready
             }
-            for future in as_completed(future_map):
-                item_id, bundle = future_map[future]
-                try:
-                    future.result()
-                except Exception as exc:  # noqa: BLE001
-                    with factory() as err_session:
-                        _mark_unhandled_failure(
-                            err_session, item_id, bundle, exc, traceback.format_exc()
-                        )
+            pending = set(future_map.keys())
+            poll_interval = min(5.0, float(item_timeout)) if item_timeout > 0 else 5.0
+            while pending:
+                done, pending = wait(pending, timeout=poll_interval, return_when=FIRST_COMPLETED)
+                for future in done:
+                    item_id, bundle = future_map[future]
+                    try:
+                        future.result()
+                    except Exception as exc:  # noqa: BLE001
+                        with factory() as err_session:
+                            _mark_unhandled_failure(
+                                err_session, item_id, bundle, exc, traceback.format_exc()
+                            )
+                if pending:
+                    _touch_heartbeat()
+                    if item_timeout > 0:
+                        now_mono = time.monotonic()
+                        expired = []
+                        for future in list(pending):
+                            item_id, bundle = future_map[future]
+                            with started_lock:
+                                start_t = started_ts_map.get(item_id)
+                            if start_t is not None and (now_mono - start_t) > item_timeout:
+                                expired.append(future)
+                        for future in expired:
+                            pending.discard(future)
+                            timed_out_any = True
+                            item_id, bundle = future_map[future]
+                            with factory() as err_session:
+                                _mark_unhandled_failure(
+                                    err_session,
+                                    item_id,
+                                    bundle,
+                                    TimeoutError(f"单份合同比对超时（超过 {item_timeout} 秒）"),
+                                    "",
+                                )
+        finally:
+            pool.shutdown(wait=not timed_out_any, cancel_futures=False)
 
-    session.expire_all()
-    job = session.get(BatchJobRow, job_id)
-    assert job is not None
-    refreshed = list(
-        session.scalars(select(BatchJobItemRow).where(BatchJobItemRow.job_id == job.id)).all()
-    )
-    summarize_job(job, refreshed)
-    add_event(
-        session,
-        job.id,
-        "finish",
-        f"任务结束：{job.status}，成功 {job.success_items}，失败 {job.failed_items}，跳过 {job.skipped_items}",
-    )
-    try:
-        from app.services.alert_notify import notify_batch_job_finished
+    with _sqlite_write_guard(session):
+        session.expire_all()
+        job = session.get(BatchJobRow, job_id)
+        assert job is not None
+        refreshed = list(
+            session.scalars(select(BatchJobItemRow).where(BatchJobItemRow.job_id == job.id)).all()
+        )
+        summarize_job(job, refreshed)
+        add_event(
+            session,
+            job.id,
+            "finish",
+            f"任务结束：{job.status}，成功 {job.success_items}，失败 {job.failed_items}，跳过 {job.skipped_items}",
+        )
+        try:
+            from app.services.alert_notify import notify_batch_job_finished
 
-        notify_batch_job_finished(session, settings, job, refreshed)
-    except Exception:  # noqa: BLE001
-        logger.warning("batch alert notify skipped", exc_info=True)
-    session.commit()
+            notify_batch_job_finished(session, settings, job, refreshed)
+        except Exception:  # noqa: BLE001
+            logger.warning("batch alert notify skipped", exc_info=True)
+        _commit_with_retry(session)
     return job
 
 
@@ -434,61 +795,73 @@ def run_batch(
     if existing is not None:
         return existing
 
-    now = _now()
-    source = "QINGCLOUD"
-    who = actor or ("scheduler" if trigger == "SCHEDULE" else "manual")
-    date_prefix = _resolve_scan_date_prefix(prefix)
-    if date_prefix is None:
-        date_prefix = now.astimezone().strftime("%Y/%m/%d")
-    old_source_kind, old_s3_root = _resolve_old_source_config(session, settings)
-    job = BatchJobRow(
-        id=_new_id("BJ"),
-        created_at=now,
-        updated_at=now,
-        started_at=None,
-        trigger=trigger,
-        status="PENDING",
-        s3_prefix=prefix or settings.s3_new_pdf_root,
-        total_items=0,
-        success_items=0,
-        failed_items=0,
-        error_summary="",
-        name=f"合同比对 {source} {now.astimezone().strftime('%m-%d %H:%M')}",
-        job_type="CONTRACT_COMPARE",
-        actor=who,
-        source=source,
-        rules_version=RULES_VERSION,
-        exec_version=EXEC_VERSION,
-        config_json={
-            "datePrefix": date_prefix,
-            "oldContractDir": settings.old_contract_dir,
-            "oldSourceKind": old_source_kind,
-            "oldS3Root": old_s3_root if old_source_kind == "S3" else "",
-            "newRoot": settings.s3_new_pdf_root,
-        },
-        idempotency_key=clean_idem,
-    )
-    try:
-        session.add(job)
-        session.flush()
-        add_event(session, job.id, "create", "任务已创建，尚未扫描合同")
-        session.commit()
-    except IntegrityError:
-        session.rollback()
-        if clean_idem:
-            winner = _find_by_idempotency(session, clean_idem)
-            if winner is not None:
-                return winner
-        raise
+    target_s3_prefix = prefix or settings.s3_new_pdf_root
+    with _batch_trigger_guard(session, target_s3_prefix):
+        existing = _find_by_idempotency(session, clean_idem)
+        if existing is not None:
+            return existing
+        _check_no_overlapping_active_job(session, settings, s3_prefix=target_s3_prefix)
 
-    transition_job_status(job, "RUNNING")
-    job.started_at = _now()
-    job.updated_at = job.started_at
-    session.commit()
+        now = _now()
+        source = "QINGCLOUD"
+        who = actor or ("scheduler" if trigger == "SCHEDULE" else "manual")
+        date_prefix = _resolve_scan_date_prefix(prefix)
+        if date_prefix is None:
+            date_prefix = now.astimezone().strftime("%Y/%m/%d")
+        old_source_kind, old_s3_root = _resolve_old_source_config(session, settings)
+        job = BatchJobRow(
+            id=_new_id("BJ"),
+            created_at=now,
+            updated_at=now,
+            started_at=None,
+            trigger=trigger,
+            status="PENDING",
+            s3_prefix=target_s3_prefix,
+            total_items=0,
+            success_items=0,
+            failed_items=0,
+            error_summary="",
+            name=f"合同比对 {source} {now.astimezone().strftime('%m-%d %H:%M')}",
+            job_type="CONTRACT_COMPARE",
+            actor=who,
+            source=source,
+            rules_version=RULES_VERSION,
+            exec_version=EXEC_VERSION,
+            config_json={
+                "datePrefix": date_prefix,
+                "oldContractDir": settings.old_contract_dir,
+                "oldSourceKind": old_source_kind,
+                "oldS3Root": old_s3_root if old_source_kind == "S3" else "",
+                "newRoot": settings.s3_new_pdf_root,
+            },
+            idempotency_key=clean_idem,
+        )
+        try:
+            session.add(job)
+            session.flush()
+            add_event(session, job.id, "create", "任务已创建，尚未扫描合同")
+            _commit_with_retry(session)
+        except IntegrityError:
+            session.rollback()
+            if clean_idem:
+                winner = _find_by_idempotency(session, clean_idem)
+                if winner is not None:
+                    return winner
+            raise
+
+        transition_job_status(job, "RUNNING")
+        job.started_at = _now()
+        job.updated_at = job.started_at
+        _commit_with_retry(session)
 
     job_id = job.id
     try:
-        new_artifacts = collect_day_artifacts(storage, settings, date_prefix)
+        new_artifacts = collect_day_artifacts(
+            storage,
+            settings,
+            date_prefix,
+            exclude_prefixes=[old_s3_root] if old_s3_root else None,
+        )
         if old_source_kind == "S3":
             s3_olds = collect_day_old_artifacts(storage, old_s3_root, date_prefix)
             local_olds: list[LocalOldPdf] = []
@@ -635,8 +1008,9 @@ def run_batch(
                         ready=ready_snapshot,
                         session_factory=session_factory,
                     )
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
                 logger.exception("background batch execute failed job=%s", job_id)
+                _fail_bg_job_if_open(session_factory, job_id, exc)
 
         threading.Thread(
             target=_bg_execute,
@@ -744,6 +1118,10 @@ def resume_batch_job(
             409,
             "invalid_state",
             f"当前任务状态为 {cur_status}，仅已中断、失败或包含异常的批次可断点续跑",
+        )
+    with _batch_trigger_guard(session, job.s3_prefix or ""):
+        _check_no_overlapping_active_job(
+            session, settings, s3_prefix=job.s3_prefix, exclude_job_id=job.id
         )
 
     items = list(
@@ -858,8 +1236,9 @@ def resume_batch_job(
                         ready=ready_snapshot,
                         session_factory=session_factory,
                     )
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
                 logger.exception("background batch resume failed job=%s", resume_job_id)
+                _fail_bg_job_if_open(session_factory, resume_job_id, exc)
 
         threading.Thread(
             target=_bg_resume,

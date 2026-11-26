@@ -17,6 +17,7 @@ def test_health_reports_live_database():
         "service": "policy-print-diff-workbench",
         "version": "1.0.0",
         "database": "up",
+        "databaseDialect": "sqlite",
     }
 
 

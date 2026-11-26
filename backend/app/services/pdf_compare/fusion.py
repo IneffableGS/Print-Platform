@@ -310,4 +310,20 @@ def collect_explained_boxes(
             old_list.append(old_box)
         if new_box:
             new_list.append(new_box)
+        ev = diff.get("evidence")
+        if isinstance(ev, dict):
+            for entry in ev.get("explainedContinuationBoxes") or []:
+                if not isinstance(entry, dict):
+                    continue
+                ep_o = entry.get("oldPage")
+                ep_n = entry.get("newPage")
+                if not ep_o or not ep_n:
+                    continue
+                eo_list, en_list = explained.setdefault((int(ep_o), int(ep_n)), ([], []))
+                eo_box = _box_tuple(entry.get("oldBBoxPdf"))
+                en_box = _box_tuple(entry.get("newBBoxPdf"))
+                if eo_box:
+                    eo_list.append(eo_box)
+                if en_box:
+                    en_list.append(en_box)
     return explained

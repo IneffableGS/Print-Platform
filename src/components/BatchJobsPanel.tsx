@@ -492,15 +492,15 @@ export function BatchJobsPanel({
     jobs.length > 0 ? Math.round((batchSummary.completed / jobsDenominator) * 100) : 0;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-7">
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="space-y-1.5 min-w-0">
+        <div className="space-y-2 min-w-0">
           <h2 className="wb-title">批量任务管理</h2>
           <p className="wb-body text-ink-600">
             每次启动均先创建持久化任务记录并逐份落库执行明细，无论成功、失败、部分成功、取消或中断均可完整追溯。
           </p>
         </div>
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-2.5 flex-wrap">
           <button
             type="button"
             className="wb-btn-secondary"
@@ -510,7 +510,7 @@ export function BatchJobsPanel({
             }}
             disabled={loading || running}
           >
-            {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
             刷新
           </button>
           <button
@@ -520,41 +520,41 @@ export function BatchJobsPanel({
             disabled={running || !batchReady}
             title={!batchReady ? '青云对象存储未配置，点击不会产生任务' : '手动触发一批'}
           >
-            {running ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
+            {running ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
             手动跑批
           </button>
         </div>
       </div>
 
       {/* Studio Batch KPI Tiles with Sparklines */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-3.5">
-        <div className="wb-glass-kpi wb-glass-kpi-brand flex flex-col justify-between gap-3">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
+        <div className="wb-glass-kpi wb-glass-kpi-brand flex flex-col justify-between gap-3.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="wb-meta">任务总数</span>
+            <span className="wb-meta font-medium text-ink-700">任务总数</span>
             <span className="wb-badge wb-badge-brand wb-num">分页 {jobs.length}</span>
           </div>
           <div className="wb-kpi-value">{total}</div>
           <StudioSparkline values={batchSummary.contractSeries} tone="brand" />
         </div>
-        <div className="wb-glass-kpi wb-glass-kpi-success flex flex-col justify-between gap-3">
+        <div className="wb-glass-kpi wb-glass-kpi-success flex flex-col justify-between gap-3.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="wb-meta">当前列表已完成</span>
+            <span className="wb-meta font-medium text-ink-700">当前列表已完成</span>
             <span className="wb-badge wb-badge-success wb-num">{completedJobPct}%</span>
           </div>
           <div className="wb-kpi-value text-success">{batchSummary.completed}</div>
           <StudioSparkline values={batchSummary.successSeries} tone="success" />
         </div>
-        <div className="wb-glass-kpi flex flex-col justify-between gap-3">
+        <div className="wb-glass-kpi flex flex-col justify-between gap-3.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="wb-meta">当前列表合同数</span>
+            <span className="wb-meta font-medium text-ink-700">当前列表合同数</span>
             <span className="wb-badge wb-num">筛选命中 {total} 批</span>
           </div>
           <div className="wb-kpi-value">{batchSummary.contracts}</div>
           <StudioSparkline values={batchSummary.contractSeries} tone="neutral" />
         </div>
-        <div className="wb-glass-kpi wb-glass-kpi-warning flex flex-col justify-between gap-3">
+        <div className="wb-glass-kpi wb-glass-kpi-warning flex flex-col justify-between gap-3.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="wb-meta">累计差异项</span>
+            <span className="wb-meta font-medium text-ink-700">累计差异项</span>
             <span className="wb-badge wb-badge-warning wb-num">
               失败 {batchSummary.failedItemsCount}
             </span>
@@ -565,7 +565,7 @@ export function BatchJobsPanel({
       </div>
 
       {/* 1.75fr / 1fr Studio Batch Chart Row */}
-      <div className="grid grid-cols-1 lg:grid-cols-[1.75fr_1fr] gap-3.5 items-stretch">
+      <div className="grid grid-cols-1 lg:grid-cols-[1.75fr_1fr] gap-4 sm:gap-5 items-stretch">
         <StudioDualTrendChart
           title="批次合同处理与差异趋势"
           subtitle="按近期批次创建顺序展示扫描合同数与检出差异数量"
@@ -619,13 +619,30 @@ export function BatchJobsPanel({
       {health && (
         <section
           aria-label="调度"
-          className="wb-glass-well p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3.5"
+          className="wb-glass-well p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4"
         >
           <div className="flex flex-wrap items-center gap-3 min-w-0">
-            <span className="wb-card-title text-ink-900">调度</span>
+            <span className="wb-card-title text-ink-900">定时调度与执行底座</span>
             <span className={`wb-badge ${health.scheduleEnabled ? 'wb-badge-success' : ''}`}>
               {health.scheduleEnabled ? `定时已开启 · ${health.scheduleTime || health.cron || '—'}` : '定时已关闭'}
             </span>
+            {health.databaseDialect && (
+              <span className="wb-badge wb-badge-brand">
+                主库 ·{' '}
+                {health.databaseDialect === 'mysql'
+                  ? 'MySQL'
+                  : health.databaseDialect === 'sqlite'
+                    ? 'SQLite'
+                    : health.databaseDialect.toUpperCase()}
+              </span>
+            )}
+            {health.workerMode && (
+              <span className="wb-badge">
+                {health.workerMode === 'process_pool'
+                  ? `独立子进程池 · ${health.concurrency ?? 2} 并发 · ${health.itemTimeoutSeconds ?? 300}s 超时隔离`
+                  : `线程池执行器 · ${health.concurrency ?? 2} 并发`}
+              </span>
+            )}
             <span className="wb-meta">
               扫描前缀 {health.scanPrefix?.trim() ? health.scanPrefix : '（按当天）'}
             </span>
@@ -651,7 +668,7 @@ export function BatchJobsPanel({
       )}
 
       {/* 列表筛选、搜索与排序 */}
-      <div className="wb-glass-well p-4 space-y-3">
+      <div className="wb-glass-well p-5 space-y-4">
         <div className="wb-seg flex-wrap">
           {JOB_FILTERS.map((value) => (
             <button
@@ -766,9 +783,9 @@ export function BatchJobsPanel({
       )}
 
       {/* 任务列表 */}
-      <div className="space-y-2">
+      <div className="space-y-3">
         {jobs.length === 0 && !loading ? (
-          <div className="wb-glass-well px-6 py-12 text-center space-y-2">
+          <div className="wb-glass-well px-6 py-14 text-center space-y-2.5">
             <p className="wb-subtitle">还没有启动过批量任务</p>
             <p className="wb-body text-ink-600">任务一旦启动就会持久化留在这里，包括失败、部分成功、取消和中断。</p>
           </div>
@@ -895,9 +912,9 @@ export function BatchJobsPanel({
 
       {/* 批量任务详情（页内四大区域） */}
       {detail && selectedId === detail.id && (
-        <div className="space-y-6 border-t border-border-strong pt-6" aria-label="批量任务详情">
+        <div className="space-y-7 border-t border-border-strong pt-7" aria-label="批量任务详情">
           {/* 1. 任务概览 */}
-          <section className="space-y-3" aria-label="任务概览">
+          <section className="space-y-4" aria-label="任务概览">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="wb-subtitle">任务概览</h3>
@@ -954,7 +971,7 @@ export function BatchJobsPanel({
               </div>
             </div>
 
-            <dl className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+            <dl className="grid grid-cols-2 sm:grid-cols-5 gap-3">
               {[
                 ['合同总数', detail.totalItems],
                 ['成功', detail.successItems],
@@ -967,9 +984,9 @@ export function BatchJobsPanel({
                 ['问题总数', detail.issueCount ?? 0],
                 ['总体进度', `${detail.progress ?? 0}%`],
               ].map(([label, val]) => (
-                <div key={String(label)} className="wb-glass-well px-3 py-2.5">
+                <div key={String(label)} className="wb-glass-well px-4 py-3">
                   <dt className="wb-meta">{label}</dt>
-                  <dd className="wb-data font-semibold text-ink-900 mt-0.5">{val}</dd>
+                  <dd className="wb-data text-[16px] font-semibold text-ink-900 mt-1">{val}</dd>
                 </div>
               ))}
             </dl>

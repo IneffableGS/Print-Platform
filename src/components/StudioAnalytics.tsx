@@ -261,23 +261,23 @@ export const StudioDualTrendChart: React.FC<DualTrendChartProps> = ({
   const lastLabel = labels.length > 1 ? labels[labels.length - 1] : '';
 
   return (
-    <div className="wb-glass-card p-4 sm:p-5 flex flex-col justify-between gap-3">
-      <div className="flex flex-wrap items-start justify-between gap-2">
+    <div className="wb-glass-card p-5 sm:p-6 flex flex-col justify-between gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-2.5">
         <div className="min-w-0">
           <div className="wb-card-title text-ink-900">{title}</div>
-          {subtitle && <p className="wb-meta mt-0.5">{subtitle}</p>}
+          {subtitle && <p className="wb-meta mt-1">{subtitle}</p>}
         </div>
-        <div className="flex items-center gap-3.5 text-[12px] text-ink-600 shrink-0">
+        <div className="flex items-center gap-3.5 text-[13px] text-ink-600 shrink-0">
           <span className="inline-flex items-center gap-1.5">
             <span
-              className="size-2 rounded-[2px] shrink-0"
+              className="size-2.5 rounded-[3px] shrink-0"
               style={{ backgroundColor: primaryStroke }}
             />
             <span>{primaryLabel}</span>
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span
-              className="size-2 rounded-[2px] shrink-0"
+              className="size-2.5 rounded-[3px] shrink-0"
               style={{ backgroundColor: secondaryStroke }}
             />
             <span>{secondaryLabel}</span>
@@ -425,26 +425,26 @@ export const StudioDistributionBars: React.FC<{
   );
 
   return (
-    <div className="wb-glass-card p-4 sm:p-5 flex flex-col justify-between gap-4">
+    <div className="wb-glass-card p-5 sm:p-6 flex flex-col justify-between gap-5">
       <div className="flex items-center justify-between gap-2">
         <div className="wb-card-title text-ink-900">{title}</div>
         {headerBadge}
       </div>
 
-      <div className="space-y-3.5">
+      <div className="space-y-4">
         {items.map((item) => {
           const stroke = TONE_VAR[item.tone];
           const relativeWidth = item.count > 0 ? Math.max(4, Math.round((item.pct / maxPct) * 100)) : 0;
           return (
-            <div key={item.label} className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2 text-[13px]">
+            <div key={item.label} className="space-y-2">
+              <div className="flex items-center justify-between gap-2 text-[13.5px]">
                 <span className="text-ink-700 font-medium truncate">{item.label}</span>
                 <span className="wb-data text-ink-900 shrink-0">
                   {item.count}
                   <span className="text-ink-500 font-normal ml-1.5">({item.pct}%)</span>
                 </span>
               </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-3/90">
+              <div className="h-2 w-full overflow-hidden rounded-full bg-surface-3/90">
                 <div
                   className="wb-bar-fill h-full rounded-full"
                   style={{

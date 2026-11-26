@@ -436,11 +436,23 @@ def _match_columns(left: dict[str, Any], right: dict[str, Any]) -> tuple[list[tu
                 continue
             pairs.append((i, j))
             used_right.add(j)
-    if len(pairs) < min(left_count, right_count):
-        pairs = [(index, index) for index in range(min(left_count, right_count))]
+    min_cols = min(left_count, right_count)
+    min_header_matches = max(1, (min_cols + 1) // 2) if usable else min_cols
+    if len(pairs) < min_header_matches:
+        pairs = [(index, index) for index in range(min_cols)]
         order_changed = False
     else:
-        order_changed = [pair[1] for pair in sorted(pairs)] != [pair[0] for pair in sorted(pairs)]
+        paired_l = {pair[0] for pair in pairs}
+        paired_r = {pair[1] for pair in pairs}
+        rem_l = [idx for idx in range(left_count) if idx not in paired_l]
+        rem_r = [idx for idx in range(right_count) if idx not in paired_r]
+        # Only positionally pair leftover columns if headers were unnamed on at least one side.
+        if rem_l and rem_r and len(rem_l) == len(rem_r):
+            for li, rj in zip(rem_l, rem_r):
+                if not left_headers[li] or not right_headers[rj]:
+                    pairs.append((li, rj))
+        ordered_pairs = sorted(pairs, key=lambda item: item[0])
+        order_changed = [pair[1] for pair in ordered_pairs] != sorted(pair[1] for pair in ordered_pairs)
     paired_left = {i for i, _j in pairs}
     paired_right = {j for _i, j in pairs}
     return (
@@ -715,6 +727,26 @@ def diff_tables(
             for li, ri in matched_rows
         )
         if crossed and not any(d["diffType"] == "table_data" for d in stitched_diffs):
+            cont_boxes: list[dict[str, Any]] = []
+            old_by_p = {p_no: tbl["bbox"] for p_no, _tid, tbl in o_grp if tbl.get("bbox")}
+            new_by_p = {p_no: tbl["bbox"] for p_no, _tid, tbl in n_grp if tbl.get("bbox")}
+            for o_p, o_box in old_by_p.items():
+                n_p = pair_old_to_new.get(o_p)
+                if n_p is None:
+                    continue
+                n_box = new_by_p.get(n_p)
+                cont_boxes.append(
+                    {
+                        "oldPage": o_p,
+                        "newPage": n_p,
+                        "oldBBoxPdf": {"x0": o_box[0], "y0": o_box[1], "x1": o_box[2], "y1": o_box[3]},
+                        "newBBoxPdf": (
+                            {"x0": n_box[0], "y0": n_box[1], "x1": n_box[2], "y1": n_box[3]}
+                            if n_box
+                            else None
+                        ),
+                    }
+                )
             diffs.append(
                 _make(
                     "layout",
@@ -730,7 +762,10 @@ def diff_tables(
                     _page_size(o_lead),
                     _page_size(n_lead),
                     f"{o_stitch['source']}-table",
-                    {"kind": "table_pagination_shift"},
+                    {
+                        "kind": "table_pagination_shift",
+                        "explainedContinuationBoxes": cont_boxes,
+                    },
                 )
             )
 

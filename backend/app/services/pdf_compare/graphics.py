@@ -49,10 +49,16 @@ def _thumb_ssim(left_thumb: np.ndarray, right_thumb: np.ndarray) -> float:
     return float(np.mean(num / (den + 1e-12)))
 
 
+_THUMB_SIZE = 128
+
+
 def _images_perceptually_similar(left_item: dict[str, Any], right_item: dict[str, Any]) -> bool:
     l_sha = left_item.get("sha256") or ""
     r_sha = right_item.get("sha256") or ""
-    if l_sha == r_sha:
+    if l_sha and l_sha == r_sha:
+        return True
+    if not l_sha and not r_sha:
+        # Both sides are undecodable/mask-only xrefs (no RGB samples); defer visual verification to compare_visual.
         return True
     l_dhash = left_item.get("dhash")
     r_dhash = right_item.get("dhash")
@@ -60,13 +66,25 @@ def _images_perceptually_similar(left_item: dict[str, Any], right_item: dict[str
     r_thumb = right_item.get("thumb")
     if not (l_dhash and r_dhash and isinstance(l_thumb, np.ndarray) and isinstance(r_thumb, np.ndarray)):
         return False
+    if l_thumb.shape != r_thumb.shape:
+        r_thumb = cv2.resize(r_thumb, (l_thumb.shape[1], l_thumb.shape[0]), interpolation=cv2.INTER_AREA)
     hamming = (int(l_dhash, 16) ^ int(r_dhash, 16)).bit_count()
     if hamming > 6:
         return False
-    mad = float(np.mean(cv2.absdiff(l_thumb, r_thumb)))
+    abs_diff = cv2.absdiff(l_thumb, r_thumb)
+    mad = float(np.mean(abs_diff))
     if mad > 6.0:
         return False
-    return _thumb_ssim(l_thumb, r_thumb) >= 0.95
+    # Guard against localized text/number/stamp changes inside large embedded images
+    # that get diluted in global mean/SSIM: inspect blurred local-patch peak delta.
+    gray_diff = cv2.cvtColor(abs_diff, cv2.COLOR_RGB2GRAY)
+    local_peak = float(np.max(cv2.GaussianBlur(gray_diff.astype(np.float32), (5, 5), 1.0)))
+    if local_peak >= 16.0:
+        return False
+    strong_ratio = float(np.count_nonzero(gray_diff >= 24)) / float(max(1, gray_diff.size))
+    if strong_ratio >= 0.0015:
+        return False
+    return _thumb_ssim(l_thumb, r_thumb) >= 0.96
 
 
 def extract_drawings(
@@ -102,6 +120,8 @@ def extract_images(
     page: pymupdf.Page,
     doc: pymupdf.Document,
     rot_mat: pymupdf.Matrix | None = None,
+    *,
+    image_cache: dict[int, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     try:
@@ -116,23 +136,48 @@ def extract_images(
             rects = []
         if not rects:
             continue
-        try:
-            pix = pymupdf.Pixmap(doc, xref)
-            if pix.colorspace is not None and pix.n != 3:
-                pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
-            elif pix.colorspace is None or pix.alpha:
-                pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
-            digest = hashlib.sha256(pix.tobytes("png")).hexdigest()
-            width, height = pix.width, pix.height
-            rgb = np.frombuffer(pix.samples, dtype=np.uint8).reshape(height, width, 3)
-            thumb = cv2.resize(rgb, (32, 32), interpolation=cv2.INTER_AREA)
-            dhash = _dhash_hex(rgb)
-            pix = None
-        except Exception:
-            digest = ""
-            dhash = ""
-            thumb = None
-            width = height = 0
+        cached = image_cache.get(xref) if image_cache is not None else None
+        if cached is not None:
+            digest = cached["sha256"]
+            dhash = cached["dhash"]
+            thumb = cached["thumb"]
+            width = cached["width"]
+            height = cached["height"]
+        else:
+            try:
+                pix = pymupdf.Pixmap(doc, xref)
+                if pix.colorspace is None:
+                    # Image mask without colorspace: skip raw colorspace conversion; visual layer verifies rendered output.
+                    pix = None
+                    digest = ""
+                    dhash = ""
+                    thumb = None
+                    width = height = 0
+                else:
+                    if pix.alpha:
+                        pix = pymupdf.Pixmap(pix, 0)
+                    if pix.colorspace is not None and pix.n != 3:
+                        pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
+                    width, height = pix.width, pix.height
+                    samples = pix.samples
+                    digest = hashlib.sha256(f"{width}x{height}:".encode("ascii") + samples).hexdigest()
+                    rgb = np.frombuffer(samples, dtype=np.uint8).reshape(height, width, 3)
+                    thumb = cv2.resize(rgb, (_THUMB_SIZE, _THUMB_SIZE), interpolation=cv2.INTER_AREA).copy()
+                    dhash = _dhash_hex(rgb)
+                    pix = None
+            except Exception:
+                digest = ""
+                dhash = ""
+                thumb = None
+                width = height = 0
+            if image_cache is not None:
+                image_cache[xref] = {
+                    "sha256": digest,
+                    "dhash": dhash,
+                    "thumb": thumb,
+                    "width": width,
+                    "height": height,
+                }
         for rect in rects:
             bbox = transform_bbox((rect.x0, rect.y0, rect.x1, rect.y1), rot_mat)
             items.append(
@@ -155,12 +200,13 @@ def enrich_document_graphics(data: bytes, pages: list[dict[str, Any]]) -> None:
     if not pending:
         return
     doc = pymupdf.open(stream=data, filetype="pdf")
+    cache: dict[int, dict[str, Any]] = {}
     try:
         for page_data in pending:
             page = doc[int(page_data["pageNumber"]) - 1]
             rot_mat = page.rotation_matrix if (int(page.rotation or 0) % 360 != 0) else None
             drawings = extract_drawings(page, rot_mat=rot_mat)
-            images = extract_images(page, doc, rot_mat=rot_mat)
+            images = extract_images(page, doc, rot_mat=rot_mat, image_cache=cache)
             page_data["drawings"] = drawings
             page_data["images"] = images
             page_data["drawingCount"] = len(drawings)
@@ -171,6 +217,52 @@ def enrich_document_graphics(data: bytes, pages: list[dict[str, Any]]) -> None:
 
 def _page_size(page: dict[str, Any]) -> tuple[float, float]:
     return (float(page["width"]), float(page["height"]))
+
+
+def _pad_degenerate_box(bbox: list[float], min_span: float = 3.0) -> list[float]:
+    """Ensure 1D hairline horizontal/vertical rules have non-zero area for IoU matching."""
+    x0, y0, x1, y1 = float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3])
+    if x1 - x0 < min_span:
+        cx = (x0 + x1) / 2.0
+        x0, x1 = cx - min_span / 2.0, cx + min_span / 2.0
+    if y1 - y0 < min_span:
+        cy = (y0 + y1) / 2.0
+        y0, y1 = cy - min_span / 2.0, cy + min_span / 2.0
+    return [x0, y0, x1, y1]
+
+
+def _box_match_score(
+    left_box: list[float],
+    right_box: list[float],
+    old_size: tuple[float, float] | None,
+    new_size: tuple[float, float] | None,
+) -> float:
+    score = norm_iou(left_box, right_box, old_size, new_size)
+    if score >= 0.45:
+        return score
+    # Degenerate 1D lines (0-height/0-width hairlines) have 0 area in raw IoU.
+    if (
+        (left_box[2] - left_box[0]) < 2.5
+        or (left_box[3] - left_box[1]) < 2.5
+        or (right_box[2] - right_box[0]) < 2.5
+        or (right_box[3] - right_box[1]) < 2.5
+    ):
+        padded_score = norm_iou(
+            _pad_degenerate_box(left_box),
+            _pad_degenerate_box(right_box),
+            old_size,
+            new_size,
+        )
+        score = max(score, padded_score)
+        max_delta = max(
+            abs(left_box[0] - right_box[0]),
+            abs(left_box[1] - right_box[1]),
+            abs(left_box[2] - right_box[2]),
+            abs(left_box[3] - right_box[3]),
+        )
+        if max_delta <= 2.0:
+            score = max(score, 0.98 - max_delta * 0.02)
+    return score
 
 
 def _match_by_iou(
@@ -195,9 +287,9 @@ def _match_by_iou(
             if abs(dx) >= 6.0 or abs(dy) >= 6.0:
                 shifted_box = [l_box[0] + dx, l_box[1] + dy, l_box[2] + dx, l_box[3] + dy]
         for j, other in enumerate(right):
-            score = norm_iou(l_box, other["bbox"], old_size, new_size)
+            score = _box_match_score(l_box, other["bbox"], old_size, new_size)
             if shifted_box is not None:
-                score = max(score, norm_iou(shifted_box, other["bbox"], old_size, new_size))
+                score = max(score, _box_match_score(shifted_box, other["bbox"], old_size, new_size))
             if score >= threshold:
                 candidates.append((score, i, j))
     candidates.sort(reverse=True)

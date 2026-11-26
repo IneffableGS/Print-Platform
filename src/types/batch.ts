@@ -140,6 +140,11 @@ export interface BatchHealth {
   s3Configured: boolean;
   batchReady?: boolean;
   oldContractDirReady?: boolean;
+  databaseDialect?: string;
+  workerMode?: 'process_pool' | 'thread_pool' | string;
+  concurrency?: number;
+  itemTimeoutSeconds?: number;
+  maxTasksPerChild?: number;
   scheduleEnabled: boolean;
   scheduleTime?: string;
   cron: string;

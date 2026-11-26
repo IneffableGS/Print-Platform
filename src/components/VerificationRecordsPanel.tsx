@@ -44,6 +44,7 @@ import {
   defaultCoreFieldKeys,
 } from '../utils/coreFields';
 import { QuickExemptControl } from './QuickExemptControl';
+import { GlassIconBadge } from './DirectoryPrimitives';
 import {
   AcceptanceAnalyticsSection,
   LedgerInPlaceFilterPatch,
@@ -737,13 +738,15 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
   const armedVisionCount = visionProviders.filter((p) => p.configured).length;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       {/* Unified Header & Scope Controls */}
-      <div className="space-y-3.5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="space-y-1.5">
-            <h2 className="wb-title flex items-center gap-2">
-              <BookmarkCheck className="w-4 h-4 text-brand-600" strokeWidth={1.6} />
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="space-y-2">
+            <h2 className="wb-title flex items-center gap-3">
+              <GlassIconBadge tone="brand" size="md">
+                <BookmarkCheck className="w-4 h-4" strokeWidth={1.65} />
+              </GlassIconBadge>
               <span>验收台账</span>
             </h2>
             <p className="wb-body text-ink-600">
@@ -751,14 +754,14 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
             </p>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-2.5 flex-wrap">
             {onOpenAuditLogs && (
               <button
                 type="button"
                 onClick={onOpenAuditLogs}
                 className="wb-btn-secondary"
               >
-                <History className="w-3.5 h-3.5" />
+                <History className="w-4 h-4" />
                 <span>操作审计</span>
               </button>
             )}
@@ -769,9 +772,9 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
               className="wb-btn-secondary"
             >
               {loading || analyticsLoading ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
-                <RefreshCw className="w-3.5 h-3.5" />
+                <RefreshCw className="w-4 h-4" />
               )}
               <span>刷新</span>
             </button>
@@ -829,11 +832,13 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
       {saveFormOpen && (
         <form
           onSubmit={handleSubmitCreate}
-          className="wb-glass-panel p-5 space-y-4 text-[13px]"
+          className="wb-glass-panel p-6 space-y-5 text-[14px]"
         >
           <div className="flex items-center justify-between gap-2">
-            <div className="wb-subtitle flex items-center gap-2 text-ink-900">
-              <FileCheck2 className="w-4 h-4 text-brand-600" />
+            <div className="wb-subtitle flex items-center gap-2.5 text-ink-900">
+              <GlassIconBadge tone="brand" size="sm">
+                <FileCheck2 className="w-4 h-4" />
+              </GlassIconBadge>
               <span>归档当前合同对比快照</span>
             </div>
             <span
@@ -848,7 +853,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
           {currentSnapshotPreview.hasLocalOcrPreview && (
             <div
               role="status"
-              className="flex items-start gap-2 rounded-lg border border-warning-line bg-warning-soft px-3.5 py-2.5 text-[12px] font-medium text-warning"
+              className="flex items-start gap-2.5 rounded-xl border border-warning-line bg-warning-soft/90 px-4 py-3 text-[13.5px] font-medium leading-relaxed text-warning"
             >
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>
@@ -857,8 +862,8 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
             </div>
           )}
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 wb-glass-well p-3.5">
-            <div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 wb-glass-well p-4">
+            <div className="space-y-1">
               <span className="wb-meta block">保单合同号 / 投保人</span>
               <span className="wb-data font-semibold text-ink-900">
                 {currentSnapshotPreview.policyNo}
@@ -867,7 +872,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                 ({currentSnapshotPreview.applicantName || '-'})
               </span>
             </div>
-            <div>
+            <div className="space-y-1">
               <span className="wb-meta block">输入样本覆盖情况</span>
               <span className="wb-num text-ink-800">
                 旧PDF:{' '}
@@ -880,7 +885,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                   : '未上传'}
               </span>
             </div>
-            <div>
+            <div className="space-y-1">
               <span className="wb-meta block">核心字段核对统计</span>
               <span className="wb-num">
                 共 {currentSnapshotPreview.stats.totalChecks} 项 · 一致{' '}
@@ -895,9 +900,9 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label className="block font-bold text-ink-700 mb-1">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="space-y-1.5">
+              <label className="wb-meta block font-medium text-ink-900">
                 验收结论判定
               </label>
               <select
@@ -905,7 +910,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                 onChange={(e) =>
                   setNewVerdict(e.target.value as VerificationVerdict)
                 }
-                className="wb-input w-full px-2.5 py-1.5 font-medium"
+                className="wb-input w-full"
               >
                 <option value="PASS">校验通过 (PASS)</option>
                 <option value="FAIL">存在差异 / 退回模板组修复 (FAIL)</option>
@@ -915,8 +920,8 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
               </select>
             </div>
 
-            <div>
-              <label className="block font-bold text-ink-700 mb-1">
+            <div className="space-y-1.5">
+              <label className="wb-meta block font-medium text-ink-900">
                 审核 / 验证工程师
               </label>
               <input
@@ -924,15 +929,15 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                 value={newReviewer}
                 onChange={(e) => setNewReviewer(e.target.value)}
                 placeholder="输入姓名或工号"
-                className="wb-input w-full px-2.5 py-1.5"
+                className="wb-input w-full"
               />
             </div>
 
-            <div>
-              <label className="block font-bold text-ink-700 mb-1">
+            <div className="space-y-1.5">
+              <label className="wb-meta block font-medium text-ink-900">
                 国产视觉模型参与情况
               </label>
-              <div className="wb-glass-well wb-data px-3 py-2 text-ink-700 truncate">
+              <div className="wb-glass-well wb-data px-3.5 py-2.5 text-ink-700 truncate">
                 {currentSnapshotPreview.visionModelsUsed.length > 0
                   ? currentSnapshotPreview.visionModelsUsed.join(', ')
                   : `矢量解析 (${armedVisionCount} 级国产视觉模型待命)`}
@@ -940,11 +945,11 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
             </div>
           </div>
 
-          <div>
-            <label className="block font-bold text-ink-700 mb-1">
+          <div className="space-y-2">
+            <label className="wb-meta block font-medium text-ink-900">
               重点关注核心字段（将传给 AI 终验）
             </label>
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap gap-2">
               {CORE_FIELD_OPTIONS.map((opt) => {
                 const on = focusFields.includes(opt.fieldKey);
                 return (
@@ -960,13 +965,13 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                 );
               })}
             </div>
-            <p className="wb-meta mt-1.5">
+            <p className="wb-meta">
               已选 {focusFields.length} 项。保存前会先做 AI 终验（未配置基座时降级为规则终验）。
             </p>
           </div>
 
-          <div>
-            <label className="block font-bold text-ink-700 mb-1">
+          <div className="space-y-1.5">
+            <label className="wb-meta block font-medium text-ink-900">
               排障记录 / 备注说明
             </label>
             <textarea
@@ -974,27 +979,27 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
               value={newNotes}
               onChange={(e) => setNewNotes(e.target.value)}
               placeholder="例如：首轮回归验证，已核实打印服务商 46 页合同 13 个核心字段与 XML 一致，待打印平台修复 XPath 后上传新 PDF 复测..."
-              className="wb-input w-full px-2.5 py-1.5"
+              className="wb-input w-full"
             />
           </div>
 
-          <div className="flex items-center justify-end gap-2">
+          <div className="flex items-center justify-end gap-2.5">
             <button
               type="button"
               onClick={() => onToggleSaveForm(false)}
-              className="wb-btn-secondary px-3 py-1.5 font-medium"
+              className="wb-btn-secondary"
             >
               取消
             </button>
             <button
               type="submit"
               disabled={saving || focusFields.length === 0}
-              className="wb-btn-primary inline-flex items-center gap-1.5 px-4 py-1.5 disabled:opacity-50 font-bold"
+              className="wb-btn-primary"
             >
               {saving ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
-                <BookmarkCheck className="w-3.5 h-3.5" />
+                <BookmarkCheck className="w-4 h-4" />
               )}
               <span>确认保存到后端台账</span>
             </button>
@@ -1064,7 +1069,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                 className={recordsScope === 'only' ? 'wb-chip wb-chip-active' : 'wb-chip'}
               >
                 <span>回收站</span>
-                <span className="wb-num text-[11px] text-ink-500">({trashedCount})</span>
+                <span className="wb-num text-[12px] text-ink-500">({trashedCount})</span>
               </button>
             </div>
           )}
@@ -1311,11 +1316,11 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
         </div>
       ) : ledgerView === 'files' ? (
         <section className="glass-panel overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-border-strong/75 flex flex-wrap items-center justify-between gap-2">
+          <div className="px-6 py-4 border-b border-border-strong/75 flex flex-wrap items-center justify-between gap-2">
             <h3 className="wb-subtitle">归档文件</h3>
             <span className="wb-badge wb-num">{filteredRecords.length}</span>
           </div>
-          <div className="overflow-x-auto max-h-[520px] overflow-y-auto">
+          <div className="overflow-x-auto max-h-[540px] overflow-y-auto">
             <table className="wb-table">
               <thead>
                 <tr>
@@ -1336,12 +1341,12 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                     <td className="wb-data font-medium text-ink-900 whitespace-nowrap">
                       {rec.policyNo || '—'}
                     </td>
-                    <td className="break-all wb-data text-[12px] text-ink-700">
+                    <td className="break-all wb-data text-[13.5px] text-ink-700">
                       {rec.oldPdfFileName
                         ? `${rec.oldPdfFileName}（${rec.oldPdfPageCount} 页）`
                         : '—'}
                     </td>
-                    <td className="break-all wb-data text-[12px] text-ink-700">
+                    <td className="break-all wb-data text-[13.5px] text-ink-700">
                       {rec.newPdfFileName
                         ? `${rec.newPdfFileName}（${rec.newPdfPageCount} 页）`
                         : '—'}
@@ -1357,13 +1362,13 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
           </div>
         </section>
       ) : (
-        <div className="wb-glass-well p-1.5 overflow-hidden">
-          <div className="px-3 py-2 wb-meta flex items-center justify-between gap-2 text-ink-900">
+        <div className="wb-glass-well p-2 overflow-hidden">
+          <div className="px-3.5 py-2.5 wb-meta flex flex-wrap items-center justify-between gap-2 text-ink-900">
             <span className="wb-num font-medium">保单合同号 ({filteredRecords.length})</span>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <button
                 type="button"
-                className="wb-btn-ghost h-8 px-2 text-[13px]"
+                className="wb-btn-ghost h-8 px-2.5 text-[13px]"
                 onClick={() =>
                   onChangeSelectedExportIds(filteredRecords.map((r) => r.id))
                 }
@@ -1372,7 +1377,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
               </button>
               <button
                 type="button"
-                className="wb-btn-ghost h-8 px-2 text-[13px]"
+                className="wb-btn-ghost h-8 px-2.5 text-[13px]"
                 onClick={() => onChangeSelectedExportIds([])}
               >
                 清空
@@ -1388,14 +1393,14 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                         setExportingFormat(null)
                       );
                     }}
-                    className="wb-btn-secondary h-7 px-2.5 text-[12px]"
+                    className="wb-btn-secondary h-8 px-3 text-[13px]"
                     title={
                       selectedExportIds.length === 0
                         ? '请先勾选保单合同号'
                         : `导出含截图 ZIP 证据包 (${selectedExportIds.length} 份)`
                     }
                   >
-                    <Download className="w-3 h-3" />
+                    <Download className="w-3.5 h-3.5" />
                     <span>
                       {exportingFormat === 'zip'
                         ? '打包中…'
@@ -1411,17 +1416,17 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                         setExportingFormat(null)
                       );
                     }}
-                    className="wb-btn-ghost h-7 px-2 text-[12px]"
+                    className="wb-btn-ghost h-8 px-2.5 text-[13px]"
                     title="导出可离线浏览的带图 HTML 报告"
                   >
                     {exportingFormat === 'html' ? '生成中…' : 'HTML 报告'}
                   </button>
                 </div>
               )}
-              <span className="wb-num">点行开详情</span>
+              <span className="wb-num text-[13px] text-ink-500">点行开详情</span>
             </div>
           </div>
-          <div className="dir-list max-h-[520px] overflow-y-auto">
+          <div className="dir-list max-h-[540px] overflow-y-auto">
             {filteredRecords.map((rec) => {
               const checked = selectedExportIds.includes(rec.id);
               const policyRounds = roundsByPolicy.get((rec.policyNo || rec.id).trim()) || [rec];
@@ -1430,7 +1435,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
               const olderRounds = policyRounds.filter((item) => item.id !== rec.id);
               return (
                 <React.Fragment key={rec.id}>
-                  <div className="dir-list-row w-full items-center gap-3">
+                  <div className="dir-list-row w-full items-center gap-3.5">
                     <input
                       type="checkbox"
                       checked={checked}
@@ -1452,12 +1457,12 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                     <button
                       type="button"
                       onClick={() => setSelectedId(rec.id)}
-                      className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
                     >
                       <span className="min-w-0 flex-1 truncate">
                         <span className="dir-list-title wb-data">{rec.policyNo}</span>
                         <span
-                          className="mt-0.5 block truncate wb-meta text-[11px] leading-tight"
+                          className="mt-1 block truncate wb-meta text-[12.5px] leading-snug"
                           title={`${rec.oldPdfFileName || '—'} / ${rec.newPdfFileName || '—'}`}
                         >
                           {briefPdfName(rec.oldPdfFileName, rec.oldPdfPageCount)}
@@ -1583,10 +1588,10 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
             className="wb-glass-modal text-ink-800 w-full max-w-4xl max-h-[85vh] flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-5 sm:px-6 py-4 border-b border-border-strong/75 flex flex-wrap items-center justify-between gap-2">
+            <div className="px-6 sm:px-7 py-5 border-b border-border-strong/75 flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="wb-data text-[16px] font-semibold text-ink-900">
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <span className="wb-data text-[17px] font-semibold text-ink-900">
                     {selectedRecord.policyNo}
                   </span>
                   <span className="wb-badge wb-badge-brand wb-num">
@@ -1689,7 +1694,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
               </div>
             )}
 
-            <div className="p-5 sm:p-6 space-y-5 overflow-y-auto">
+            <div className="p-6 sm:p-7 space-y-6 overflow-y-auto">
               {editingId === selectedRecord.id && (
                 <div className="wb-glass-well p-4 space-y-3">
                   <div className="wb-subtitle">编辑审核结论与备注</div>
@@ -2052,13 +2057,13 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                                   )}
                                 </div>
                                 {(ed.oldText || ed.newText) && (
-                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[12px]">
-                                    <div className="wb-glass-well px-3 py-2 break-all">
-                                      <span className="wb-meta block">旧版内容</span>
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[13px]">
+                                    <div className="wb-glass-well px-3.5 py-2.5 break-all">
+                                      <span className="wb-meta text-[12.5px] block mb-0.5">旧版内容</span>
                                       <span className="wb-data">{ed.oldText || '—'}</span>
                                     </div>
-                                    <div className="rounded-lg border border-danger-line bg-danger-soft/75 px-3 py-2 break-all text-danger">
-                                      <span className="text-[11px] block">新版内容</span>
+                                    <div className="rounded-xl border border-danger-line bg-danger-soft/80 px-3.5 py-2.5 break-all text-danger">
+                                      <span className="text-[12.5px] block mb-0.5">新版内容</span>
                                       <span className="wb-data">{ed.newText || '—'}</span>
                                     </div>
                                   </div>
