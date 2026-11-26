@@ -1,19 +1,19 @@
 export const LOGIN_PATH = '/login';
 export const ANALYTICS_ALIAS_PATH = '/analytics';
+/** Legacy「合同文件」入口；重定向到验收台账归档文件视图。 */
+export const CONTRACTS_ALIAS_PATH = '/contracts';
 
 export type WorkbenchTab =
   | 'visual'
-  | 'uploads'
   | 'reconciliation'
   | 'batch'
   | 'settings'
   | 'methodology'
   | 'roadmap';
 
-/** Resource paths for the seven workbench views. `/` is the comparison workspace. */
+/** Resource paths for workbench views. `/` is the comparison workspace. */
 export const TAB_PATH: Record<WorkbenchTab, string> = {
   visual: '/',
-  uploads: '/contracts',
   reconciliation: '/verification-records',
   batch: '/batch-jobs',
   settings: '/settings',
@@ -26,6 +26,7 @@ const PATH_TAB = new Map<string, WorkbenchTab>([
     ([tab, path]): [string, WorkbenchTab] => [path, tab]
   ),
   [ANALYTICS_ALIAS_PATH, 'reconciliation'],
+  [CONTRACTS_ALIAS_PATH, 'reconciliation'],
 ]);
 
 export function normalizePath(pathname: string): string {
@@ -40,6 +41,10 @@ export function tabFromPath(pathname: string): WorkbenchTab | null {
 
 export function isAnalyticsAliasPath(pathname: string): boolean {
   return normalizePath(pathname) === ANALYTICS_ALIAS_PATH;
+}
+
+export function isContractsAliasPath(pathname: string): boolean {
+  return normalizePath(pathname) === CONTRACTS_ALIAS_PATH;
 }
 
 /** Unauthenticated entry is always `/login`. Unknown paths fall back to `/` after login. */

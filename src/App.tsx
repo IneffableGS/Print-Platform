@@ -40,11 +40,13 @@ import {
 } from './types/contract';
 import { PdfSlotProgress, ThreeWayUploadPanel } from './components/ThreeWayUploadPanel';
 import {
+  CONTRACTS_ALIAS_PATH,
   LOGIN_PATH,
   TAB_PATH,
   WorkbenchTab,
   initialWorkbenchPath,
   isAnalyticsAliasPath,
+  isContractsAliasPath,
   normalizePath,
   tabFromPath,
 } from './workbenchRoutes';
@@ -57,7 +59,6 @@ import { VerificationRecordsPanel } from './components/VerificationRecordsPanel'
 import { BatchJobsPanel } from './components/BatchJobsPanel';
 import { WorkbenchSettings, WorkbenchSettingsPanel } from './components/WorkbenchSettingsPanel';
 import { defaultCoreFieldKeys } from './utils/coreFields';
-import { UploadedContractsPanel } from './components/UploadedContractsPanel';
 import { LoginPage } from './components/LoginPage';
 import { OperatorIdentityBar } from './components/OperatorIdentityBar';
 import { AuditLogsModal } from './components/AuditLogsModal';
@@ -127,6 +128,10 @@ export default function App() {
   const [auditModalOpen, setAuditModalOpen] = useState<boolean>(false);
   const activeTab: WorkbenchTab = tabFromPath(routePath) ?? 'visual';
   const setActiveTab = (tab: WorkbenchTab) => go(TAB_PATH[tab]);
+  const openLedger = (view: 'records' | 'files' = 'records') => {
+    setLedgerView(view);
+    setActiveTab('reconciliation');
+  };
 
   useEffect(() => {
     const onPop = () => setRoutePath(normalizePath(window.location.pathname));
@@ -149,9 +154,21 @@ export default function App() {
       if (path !== LOGIN_PATH) go(LOGIN_PATH, 'replace');
       return;
     }
+    if (path === CONTRACTS_ALIAS_PATH) {
+      setLedgerView('files');
+      go(TAB_PATH.reconciliation, 'replace');
+      return;
+    }
     if (path === LOGIN_PATH || tabFromPath(path) === null) go('/', 'replace');
   }, [authSession, routePath, go]);
   const [recordFocusId, setRecordFocusId] = useState<string | null>(null);
+  const [ledgerView, setLedgerView] = useState<'records' | 'files'>(() =>
+    isContractsAliasPath(
+      typeof window !== 'undefined' ? window.location.pathname : '/'
+    )
+      ? 'files'
+      : 'records'
+  );
   const [analyticsRefreshTrigger, setAnalyticsRefreshTrigger] = useState<number>(0);
   const [defaultFocusKeys, setDefaultFocusKeys] = useState<string[]>(() => defaultCoreFieldKeys());
   const [ignoreRules, setIgnoreRules] = useState<IgnoreRule[]>([]);
@@ -1846,13 +1863,12 @@ export default function App() {
   };
 
   const handleQuickSaveRecordClick = () => {
-    setActiveTab('reconciliation');
+    openLedger('records');
     setSaveRecordFormOpen(true);
   };
 
   const navItems = [
     { id: 'visual' as const, label: '对比验证' },
-    { id: 'uploads' as const, label: '合同文件' },
     { id: 'batch' as const, label: '批量任务' },
     { id: 'reconciliation' as const, label: '验收台账' },
     { id: 'settings' as const, label: '系统设置' },
@@ -1876,8 +1892,8 @@ export default function App() {
     diffCount: headlineDiffCount,
     recordsCount: activeSummary.total,
     onGoVisual: () => setActiveTab('visual'),
-    onGoUploads: () => setActiveTab('uploads'),
-    onGoRecords: () => setActiveTab('reconciliation'),
+    onGoRecords: () => openLedger('records'),
+    onGoArchivedFiles: () => openLedger('files'),
     onGoBatch: () => setActiveTab('batch'),
   });
 
@@ -1912,7 +1928,10 @@ export default function App() {
           <DirectoryFloatingPillNav
             items={navItems}
             activeId={activeTab}
-            onSelect={setActiveTab}
+            onSelect={(tab) => {
+              if (tab === 'reconciliation') openLedger('records');
+              else setActiveTab(tab);
+            }}
           />
           <div className="pointer-events-auto absolute right-4 top-1/2 -translate-y-1/2 sm:right-8 lg:right-10 max-sm:static max-sm:flex max-sm:translate-y-0 max-sm:justify-end">
             <OperatorIdentityBar
@@ -2078,19 +2097,6 @@ export default function App() {
           </div>
         )}
 
-        {activeTab === 'uploads' && (
-          <ScrollReveal key="uploads">
-            <UploadedContractsPanel
-              oldPdf={oldPdf}
-              newPdf={newPdf}
-              records={verificationRecords}
-              loading={recordsLoading}
-              error={recordsError}
-              onRefresh={fetchVerificationRecords}
-            />
-          </ScrollReveal>
-        )}
-
         {activeTab === 'reconciliation' && (
           <ScrollReveal key="reconciliation">
             <div className="dir-tray">
@@ -2124,6 +2130,8 @@ export default function App() {
                   onRefresh={() => void fetchVerificationRecords(recordsScope)}
                   analyticsRefreshTrigger={analyticsRefreshTrigger}
                   defaultAnalyticsExpanded={isAnalyticsAliasPath(routePath)}
+                  ledgerView={ledgerView}
+                  onLedgerViewChange={setLedgerView}
                 />
               </div>
             </div>
@@ -2141,7 +2149,7 @@ export default function App() {
                     }
                     void fetchVerificationRecords('exclude');
                     setRecordFocusId(recordId);
-                    setActiveTab('reconciliation');
+                    openLedger('records');
                   }}
                   onGoToSettings={() => setActiveTab('settings')}
                 />

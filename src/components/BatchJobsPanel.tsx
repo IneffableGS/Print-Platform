@@ -85,16 +85,21 @@ const STAGE_LABEL: Record<string, string> = {
   recover: '中断恢复',
 };
 
+/** Compact list filters; terminal cancelled/interrupted remain visible on rows via badges. */
 const JOB_FILTERS = [
   '',
-  'PENDING',
   'RUNNING',
   'COMPLETED',
   'COMPLETED_WITH_ERRORS',
   'FAILED',
-  'INTERRUPTED',
-  'CANCELLED',
 ] as const;
+
+const JOB_FILTER_LABEL: Record<string, string> = {
+  RUNNING: '执行中',
+  COMPLETED: '已完成',
+  COMPLETED_WITH_ERRORS: '有异常',
+  FAILED: '失败',
+};
 
 const ITEM_FILTERS = ['', 'SUCCESS', 'FAILED', 'SKIPPED', 'INTERRUPTED', 'RUNNING', 'PENDING'] as const;
 
@@ -613,22 +618,16 @@ export function BatchJobsPanel({
 
       {health && (
         <section
-          aria-label="调度与旧件来源"
+          aria-label="调度"
           className="wb-glass-well p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3.5"
         >
           <div className="flex flex-wrap items-center gap-3 min-w-0">
-            <span className="wb-card-title text-ink-900">调度与旧件</span>
+            <span className="wb-card-title text-ink-900">调度</span>
             <span className={`wb-badge ${health.scheduleEnabled ? 'wb-badge-success' : ''}`}>
               {health.scheduleEnabled ? `定时已开启 · ${health.scheduleTime || health.cron || '—'}` : '定时已关闭'}
             </span>
             <span className="wb-meta">
               扫描前缀 {health.scanPrefix?.trim() ? health.scanPrefix : '（按当天）'}
-            </span>
-            <span className="wb-meta">
-              旧件来源{' '}
-              {health.oldSourceMode === 'S3_PREFIX'
-                ? `青云对象存储${health.oldScanPrefix ? ` · ${health.oldScanPrefix}` : ''}`
-                : `本地目录${health.oldContractDir ? ` · ${health.oldContractDir}` : ''}`}
             </span>
           </div>
           {onGoToSettings ? (
@@ -636,7 +635,7 @@ export function BatchJobsPanel({
               前往设置修改
             </button>
           ) : (
-            <span className="wb-meta">请在「系统设置」中修改定时与旧件来源</span>
+            <span className="wb-meta">请在「系统设置」中修改定时与扫描前缀</span>
           )}
         </section>
       )}
@@ -664,7 +663,7 @@ export function BatchJobsPanel({
                 setPage(0);
               }}
             >
-              {value ? STATUS_LABEL[value] : '全部状态'}
+              {value ? JOB_FILTER_LABEL[value] || STATUS_LABEL[value] : '全部'}
             </button>
           ))}
         </div>
@@ -674,7 +673,7 @@ export function BatchJobsPanel({
             <input
               className="wb-input w-full"
               value={query}
-              placeholder="搜索任务 ID、名称、发起人、保单号"
+              placeholder="搜索任务ID、保单号"
               onChange={(event) => {
                 setQuery(event.target.value);
                 setPage(0);

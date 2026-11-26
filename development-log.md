@@ -18,7 +18,51 @@
 
 ## 2026-11-26（周四）
 
+### 功能迭代
+- **合同文件并入验收台账并收敛主导航**（`已完成` · 模块：验收台账 / 工作台壳层 · 登记人：研发团队）
+  - 概述：下线独立「合同文件」页，将归档 PDF 溯源并入验收台账主工作区；`/contracts` 兼容重定向至台账「归档文件」视图。
+  - 具体改动：
+    - 台账新增 `核验明细 | 归档文件` 分段；核验明细行内展示双端文件摘要；归档文件为宽表并共用详情抽屉
+    - 主导航移除「合同文件」；扇形卡「保单合同」改跳归档文件，「上传」改跳对比验证上传区
+  - 涉及路径：`src/components/VerificationRecordsPanel.tsx`, `src/App.tsx`, `src/workbenchRoutes.ts`, `PRODUCT.md`
+
+- **P1/P2/P3 值班告警邮件分级推送落地**（`已完成` · 模块：批量任务 / 值班告警 · 登记人：研发团队）
+  - 概述：按已批准方案实现恢复通知、WAITING_PAIR 超阈、任务中断与终验失败等分级邮件，并写入审计与设置项。
+  - 具体改动：
+    - P1 恢复通知、P2 `WAITING_PAIR` 达到阈值 10 与 `INTERRUPTED`、P3 `lastResult`/终验失败联动 `ALERT_EMAIL`
+    - `workbench_settings` 与审计日志贯通告警事件；补齐邮件相关单测
+  - 涉及路径：`backend/app/services/alert_notify.py`, `backend/app/services/workbench_settings.py`, `backend/app/services/batch_audit.py`, `backend/tests/test_alert_email.py`
+
+- **整合 PPf-modify 并隐藏实施指南菜单入口**（`已完成` · 模块：工作台壳层 · 登记人：研发团队）
+  - 概述：以 PPf-modify 同名文件为准合入路线图/验收分析等能力，删除旧验收看板面板；`/guides` 代码保留但不在主导航展示。
+  - 具体改动：
+    - 覆盖合入 11 个关键前后端文件并修复引用
+    - 主导航隐藏「实施指南」，保留路由与页面实现
+  - 涉及路径：`src/components/AcceptanceAnalyticsSection.tsx`, `src/components/RoadmapPanel.tsx`, `src/App.tsx`, `src/workbenchRoutes.ts`
+
+### 比对引擎
+- **AI Base model_scene 调用链加固**（`已完成` · 模块：AI 终验 / 视觉识别 · 登记人：研发团队）
+  - 概述：在正式配置密钥前先修调用契约：域名校验、正文裁剪、图片参数与失败重试，避免空参泄漏与误触未配置场景。
+  - 具体改动：
+    - `configured()` 校验域名与凭证；文章正文裁剪；`IMAGE_PARAM` 空值兜底为 `pageImage`
+    - vision / semantic / final_verify 路径统一重试与内容组装；补齐 model_scene 单测
+  - 涉及路径：`backend/app/services/model_scene.py`, `backend/app/services/vision.py`, `backend/app/services/final_verify.py`, `backend/app/services/pdf_compare/semantic.py`, `backend/tests/test_model_scene.py`
+
+- **批量任务差异自动归因与厂商整改单导出**（`进行中` · 模块：批量任务 · 登记人：研发团队）
+  - 概述：正在将高频缺陷字段与模板定位规则联动，自动按外采模板归类生成限期整改清单。
+  - 具体改动：
+    - 聚合批量跑批中的同源版式错位与 XPath 映射缺陷
+    - 一键打包带坐标截图的供应商定责清单
+  - 涉及路径：`/batch-jobs`, `backend/app/services/batch_pipeline.py`
+
 ### 架构调整
+- **青云对象存储路径、健康探测与入口脚本加固**（`已完成` · 模块：批量任务 / 运维入口 · 登记人：研发团队）
+  - 概述：新合同根目录改为 `pdf/`，兼容旧本地 `/tmp/pdf` 扁平扫描；补齐 endpoint 与缺配字段探测；启动脚本自动回收占用的 8001。
+  - 具体改动：
+    - `s3_layout` / `config` 切换至 `pdf/`，保留 `/tmp/pdf` 旧件扫描；endpoint 规范化为 `https`
+    - health / doctor 暴露 `s3_config_gaps`（如缺 `S3_BUCKET`）；`start.ps1` / `start.sh` / `start.bat` 先释放占用端口再拉起
+  - 涉及路径：`backend/app/services/s3_layout.py`, `backend/app/services/s3_client.py`, `backend/app/core/config.py`, `backend/app/api/v1/batch.py`, `scripts/doctor.py`, `start.ps1`, `start.sh`, `start.bat`
+
 - **批量核对全链路加固与文档/Schema 对齐**（`已完成` · 模块：批量任务 · 登记人：研发团队）
   - 概述：全面审查批量扫描→配对→比对→台账→告警衔接，修复取消/续跑/异步与看板口径问题，并补齐生产 DDL 缺口。
   - 具体改动：
@@ -29,28 +73,19 @@
   - 涉及路径：`backend/app/services/batch_runner.py`, `backend/app/services/batch_pipeline.py`, `backend/app/api/v1/batch.py`, `backend/app/services/analytics.py`, `src/components/BatchJobsPanel.tsx`, `docs/mysql-schema.sql`, `docs/batch-s3-layout.md`
 
 ### 界面与交互
+- **登录壁纸、导航层级与对象存储对外文案收敛**（`已完成` · 模块：登录门禁 / 工作台壳层 · 登记人：研发团队）
+  - 概述：更换登录壁纸并居中标题；主导航下移并加大字号；用户可见文案退役「S3」，统一为「青云对象存储」（环境变量键名保留）。
+  - 具体改动：
+    - 更新 `RUI_wallpaper.jpg`；登录卡标题居中、去除返回、直立 or 分隔并上调一级字号
+    - 顶栏导航下移与字号加大；设置/台账/文档/路线图种子中对外「S3」改写为对象存储表述
+  - 涉及路径：`src/components/LoginPage.tsx`, `src/App.tsx`, `public/assets/RUI_wallpaper.jpg`, `DESIGN.md`, `PRODUCT.md`, `src/components/WorkbenchSettingsPanel.tsx`
+
 - **术语收敛为「打印服务商」并精修更新日志字体**（`已完成` · 模块：比对工作台 / 更新日志 · 登记人：研发团队）
   - 概述：全站将「打印服务提供商」统一为「打印服务商」，并同步修正后端遗留「旧平台/新平台」对外文案；更新日志日期改衬线、相对时间改无衬线正体并略增间距。
   - 具体改动：
     - UI、API 备注、文档、roadmap 种子与导出报告统一术语
     - `.wb-filetree-date` 使用 `--font-serif-en`，`.wb-filetree-relative-date` 使用 `--font-sans` 正体，间距调至 `0.875rem`
   - 涉及路径：`src/index.css`, `DESIGN.md`, `PRODUCT.md`, `src/utils/pdfReconciler.ts`, `backend/app/services/batch_verify.py`, `src/components/RoadmapFileTree.tsx`
-
-### 功能迭代
-- **整合 PPf-modify 并隐藏实施指南菜单入口**（`已完成` · 模块：工作台壳层 · 登记人：研发团队）
-  - 概述：以 PPf-modify 同名文件为准合入路线图/验收分析等能力，删除旧验收看板面板；`/guides` 代码保留但不在主导航展示。
-  - 具体改动：
-    - 覆盖合入 11 个关键前后端文件并修复引用
-    - 主导航隐藏「实施指南」，保留路由与页面实现
-  - 涉及路径：`src/components/AcceptanceAnalyticsSection.tsx`, `src/components/RoadmapPanel.tsx`, `src/App.tsx`, `src/workbenchRoutes.ts`
-
-### 比对引擎
-- **批量任务差异自动归因与厂商整改单导出**（`进行中` · 模块：批量任务 · 登记人：研发团队）
-  - 概述：正在将高频缺陷字段与模板定位规则联动，自动按外采模板归类生成限期整改清单。
-  - 具体改动：
-    - 聚合批量跑批中的同源版式错位与 XPath 映射缺陷
-    - 一键打包带坐标截图的供应商定责清单
-  - 涉及路径：`/batch-jobs`, `backend/app/services/batch_pipeline.py`
 
 ---
 

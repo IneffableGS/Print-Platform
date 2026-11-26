@@ -107,6 +107,16 @@ interface VerificationRecordsPanelProps {
   onClearInitialRecord?: () => void;
   analyticsRefreshTrigger?: number;
   defaultAnalyticsExpanded?: boolean;
+  /** 主工作区：核验明细（默认）或归档文件溯源 */
+  ledgerView?: 'records' | 'files';
+  onLedgerViewChange?: (view: 'records' | 'files') => void;
+}
+
+function briefPdfName(fileName: string | undefined, pageCount: number | undefined): string {
+  if (!fileName) return '—';
+  const pages = typeof pageCount === 'number' && pageCount > 0 ? ` · ${pageCount}P` : '';
+  if (fileName.length <= 32) return `${fileName}${pages}`;
+  return `${fileName.slice(0, 16)}…${fileName.slice(-10)}${pages}`;
 }
 
 const CORE_BLOCKER_KEYS = new Set([
@@ -295,7 +305,20 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
   onClearInitialRecord,
   analyticsRefreshTrigger = 0,
   defaultAnalyticsExpanded = false,
+  ledgerView: ledgerViewProp,
+  onLedgerViewChange,
 }) => {
+  const [internalLedgerView, setInternalLedgerView] = useState<'records' | 'files'>(
+    ledgerViewProp ?? 'records'
+  );
+  useEffect(() => {
+    if (ledgerViewProp) setInternalLedgerView(ledgerViewProp);
+  }, [ledgerViewProp]);
+  const ledgerView = ledgerViewProp ?? internalLedgerView;
+  const setLedgerView = (view: 'records' | 'files') => {
+    if (ledgerViewProp === undefined) setInternalLedgerView(view);
+    onLedgerViewChange?.(view);
+  };
   const [dedupByContract, setDedupByContract] = useState<boolean>(true);
   const [days, setDays] = useState<number | null>(null);
   const [analyticsExpanded, setAnalyticsExpanded] = useState<boolean>(() => {
@@ -724,7 +747,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
               <span>验收台账</span>
             </h2>
             <p className="wb-body text-ink-600">
-              手工上传与批量对象存储双轨质量核算及已验证保单明细台账；点击上方指标或缺陷字段可就地筛选列表，点击行查看详情与截图证据。
+              双轨质量核算、核验明细与归档文件溯源；点击上方指标或缺陷字段可就地筛选，点击行查看详情与截图证据。
             </p>
           </div>
 
@@ -1245,6 +1268,31 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
         </div>
       )}
 
+      {/* Main workspace: 核验明细 | 归档文件 */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="wb-seg" role="group" aria-label="验收台账主工作区切换">
+          <button
+            type="button"
+            className={ledgerView === 'records' ? 'wb-chip wb-chip-active' : 'wb-chip'}
+            onClick={() => setLedgerView('records')}
+          >
+            核验明细
+          </button>
+          <button
+            type="button"
+            className={ledgerView === 'files' ? 'wb-chip wb-chip-active' : 'wb-chip'}
+            onClick={() => setLedgerView('files')}
+          >
+            归档文件
+          </button>
+        </div>
+        <p className="wb-meta">
+          {ledgerView === 'files'
+            ? '文件优先溯源；点击行打开同一详情抽屉'
+            : '裁决与证据优先；列表含双端文件摘要'}
+        </p>
+      </div>
+
       {/* Main Master-Detail Area */}
       {loading ? (
         <div className="wb-glass-card p-10 text-center wb-meta flex items-center justify-center gap-2">
@@ -1261,6 +1309,53 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
             点击「保存当前对比为验证记录」，将核对快照写入台账。
           </p>
         </div>
+      ) : ledgerView === 'files' ? (
+        <section className="glass-panel overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-border-strong/75 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="wb-subtitle">归档文件</h3>
+            <span className="wb-badge wb-num">{filteredRecords.length}</span>
+          </div>
+          <div className="overflow-x-auto max-h-[520px] overflow-y-auto">
+            <table className="wb-table">
+              <thead>
+                <tr>
+                  <th>保单合同号</th>
+                  <th>打印服务商 PDF</th>
+                  <th>打印平台 PDF</th>
+                  <th>结论</th>
+                  <th>归档时间</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredRecords.map((rec) => (
+                  <tr
+                    key={rec.id}
+                    className="cursor-pointer hover:bg-brand-50/50"
+                    onClick={() => setSelectedId(rec.id)}
+                  >
+                    <td className="wb-data font-medium text-ink-900 whitespace-nowrap">
+                      {rec.policyNo || '—'}
+                    </td>
+                    <td className="break-all wb-data text-[12px] text-ink-700">
+                      {rec.oldPdfFileName
+                        ? `${rec.oldPdfFileName}（${rec.oldPdfPageCount} 页）`
+                        : '—'}
+                    </td>
+                    <td className="break-all wb-data text-[12px] text-ink-700">
+                      {rec.newPdfFileName
+                        ? `${rec.newPdfFileName}（${rec.newPdfPageCount} 页）`
+                        : '—'}
+                    </td>
+                    <td className="whitespace-nowrap">{getVerdictBadge(rec.verdict)}</td>
+                    <td className="wb-data text-ink-600 whitespace-nowrap">
+                      {new Date(rec.createdAt).toLocaleString()}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
       ) : (
         <div className="wb-glass-well p-1.5 overflow-hidden">
           <div className="px-3 py-2 wb-meta flex items-center justify-between gap-2 text-ink-900">
@@ -1359,8 +1454,16 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                       onClick={() => setSelectedId(rec.id)}
                       className="flex min-w-0 flex-1 items-center gap-2 text-left"
                     >
-                      <span className="dir-list-title wb-data truncate min-w-0 flex-1">
-                        {rec.policyNo}
+                      <span className="min-w-0 flex-1 truncate">
+                        <span className="dir-list-title wb-data">{rec.policyNo}</span>
+                        <span
+                          className="mt-0.5 block truncate wb-meta text-[11px] leading-tight"
+                          title={`${rec.oldPdfFileName || '—'} / ${rec.newPdfFileName || '—'}`}
+                        >
+                          {briefPdfName(rec.oldPdfFileName, rec.oldPdfPageCount)}
+                          <span className="text-ink-400"> · </span>
+                          {briefPdfName(rec.newPdfFileName, rec.newPdfPageCount)}
+                        </span>
                       </span>
                       <span
                         className={`wb-badge wb-num ${

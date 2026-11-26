@@ -41,6 +41,7 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
   const [tokenDraft, setTokenDraft] = useState(() => getStoredAdminToken());
   const [tokenNotice, setTokenNotice] = useState<string | null>(null);
   const [savedToast, setSavedToast] = useState(false);
+  const [scrolledAway, setScrolledAway] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const loggedIn = Boolean(authUsername);
 
@@ -48,6 +49,17 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
     setNameDraft(identity.name);
     setIdDraft(identity.employeeId);
   }, [identity]);
+
+  useEffect(() => {
+    const onScroll = () => {
+      const away = window.scrollY > 44;
+      setScrolledAway(away);
+      if (away) setOpen(false);
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   useEffect(() => {
     const onRequired = () => {
@@ -230,14 +242,17 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
     </div>
   ) : null;
 
+  const wrapClass = `wb-account-chip-host relative ${scrolledAway ? 'is-away' : ''}`;
+
   if (!loggedIn) {
     return (
-      <div ref={wrapRef} className="relative">
+      <div ref={wrapRef} className={wrapClass} aria-hidden={scrolledAway || undefined}>
         <button
           type="button"
           onClick={() => onOpenLogin?.()}
           className="wb-btn-primary h-9 rounded-full px-4 text-[13px]"
           title="登录"
+          tabIndex={scrolledAway ? -1 : undefined}
         >
           <LogIn className="size-3.5" />
           <span>登录</span>
@@ -248,10 +263,11 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
   }
 
   return (
-    <div ref={wrapRef} className="relative">
+    <div ref={wrapRef} className={wrapClass} aria-hidden={scrolledAway || undefined}>
       <button
         type="button"
         onClick={() => {
+          if (scrolledAway) return;
           setTokenDraft(getStoredAdminToken());
           setOpen((prev) => !prev);
         }}
@@ -259,6 +275,7 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
         aria-haspopup="menu"
         aria-label={`账号 ${accountLabel}`}
         title="账号菜单"
+        tabIndex={scrolledAway ? -1 : undefined}
         className="wb-glass-well wb-account-chip inline-flex h-10 items-center gap-2 py-1 pl-1 pr-2.5 text-[13px] font-medium text-ink-900 outline-none transition-colors hover:bg-white/75 focus-visible:shadow-[var(--wb-focus)]"
       >
         <span className="grid size-8 shrink-0 place-items-center rounded-full bg-brand-600 text-white">

@@ -268,11 +268,15 @@ export const WorkbenchStepsStrip: React.FC<{
 /* 6. Signature 5-Card Interactive Fanned Collage */
 interface CollageCardItem {
   id: string;
+  /** Hover caption / aria destination hint */
   title: string;
   subtitle: string;
   tag: string;
   accent?: 'brand' | 'success' | 'danger' | 'neutral';
+  /** Snapshot facts only (max 2); no instructional CTAs */
   lines: string[];
+  /** Real readiness 0–100 for the bottom rail */
+  progress: number;
   onClick: () => void;
 }
 
@@ -353,32 +357,40 @@ export const DirectoryCollage: React.FC<{
                   {card.subtitle}
                 </span>
                 <span
-                  className={`rounded-[5px] px-1.5 py-0.5 wb-num text-[12px] leading-none font-medium shrink-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.65)] ${accentColor}`}
+                  className={`rounded-[5px] px-1.5 py-0.5 text-[12px] leading-none font-medium shrink-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.65)] ${accentColor}`}
                 >
                   {card.tag}
                 </span>
               </div>
-              <div className="space-y-1">
-                {card.lines.slice(0, 3).map((line, li) => (
+              <div className="space-y-1 min-h-[34px]">
+                {card.lines.slice(0, 2).map((line, li) => (
                   <div
                     key={li}
-                    className="truncate wb-num text-[12px] leading-[16px] text-ink-600"
+                    className={`truncate text-[12px] leading-[16px] ${
+                      li === 0 ? 'wb-data text-ink-700' : 'wb-meta'
+                    }`}
                   >
                     {line}
                   </div>
                 ))}
               </div>
-              <div className="h-[2px] w-full overflow-hidden rounded-full bg-brand-100/80">
+              <div
+                className="h-[2px] w-full overflow-hidden rounded-full bg-brand-100/80"
+                aria-hidden="true"
+              >
                 <div
-                  className={`h-full rounded-full ${
+                  className={`h-full rounded-full transition-[width] duration-500 ease-out ${
                     card.accent === 'danger'
-                      ? 'w-4/5 bg-danger'
+                      ? 'bg-danger'
                       : card.accent === 'success'
-                        ? 'w-full bg-success'
+                        ? 'bg-success'
                         : card.accent === 'brand'
-                          ? 'w-5/6 bg-brand-600'
-                          : 'w-1/2 bg-ink-400'
+                          ? 'bg-brand-600'
+                          : 'bg-ink-400'
                   }`}
+                  style={{
+                    width: `${Math.max(0, Math.min(100, card.progress))}%`,
+                  }}
                 />
               </div>
             </div>
@@ -403,7 +415,6 @@ export const DirectoryCollage: React.FC<{
 /* 7. Structured Multi-Column Studio Footer with Ghosted Wordmark */
 export type FooterNavTab =
   | 'visual'
-  | 'uploads'
   | 'reconciliation'
   | 'batch'
   | 'settings'
@@ -444,15 +455,6 @@ export const DirectoryFooter: React.FC<{
                 className="text-ink-600 hover:text-brand-600 transition-colors"
               >
                 对比验证
-              </button>
-            </li>
-            <li>
-              <button
-                type="button"
-                onClick={() => go('uploads')}
-                className="text-ink-600 hover:text-brand-600 transition-colors"
-              >
-                合同文件
               </button>
             </li>
             <li>
@@ -530,8 +532,8 @@ export function buildCollageCards(params: {
   diffCount: number;
   recordsCount: number;
   onGoVisual: () => void;
-  onGoUploads: () => void;
   onGoRecords: () => void;
+  onGoArchivedFiles?: () => void;
   onGoBatch?: () => void;
 }): CollageCardItem[] {
   const {
@@ -542,71 +544,91 @@ export function buildCollageCards(params: {
     diffCount,
     recordsCount,
     onGoVisual,
-    onGoUploads,
     onGoRecords,
-    onGoBatch,
+    onGoArchivedFiles,
   } = params;
+  const openArchivedFiles = onGoArchivedFiles ?? onGoRecords;
+
+  const sidesReady = Number(Boolean(oldPdf)) + Number(Boolean(newPdf));
+  const bothReady = sidesReady === 2;
+  const policyProgress =
+    sidesReady === 0 ? (contNo ? 35 : 8) : sidesReady === 1 ? 55 : contNo ? 100 : 85;
+  const checkProgress = !bothReady
+    ? sidesReady === 0
+      ? 8
+      : 42
+    : diffCount > 0
+      ? 78
+      : checksCount > 0
+        ? 100
+        : 68;
+  const checkAccent: CollageCardItem['accent'] =
+    diffCount > 0 ? 'danger' : checksCount > 0 && bothReady ? 'success' : 'brand';
+  const checkTag =
+    diffCount > 0 ? `${diffCount} 差` : checksCount > 0 && bothReady ? '一致' : '待核';
 
   return [
     {
       id: 'policy',
-      title: '当前对比保单合同',
+      title: '打开归档文件',
       subtitle: '保单合同',
-      tag: contNo ? '已识别' : '待导入',
-      accent: 'brand',
+      tag: contNo ? '已识别' : '待解析',
+      accent: contNo ? 'brand' : 'neutral',
       lines: [
-        contNo || '待从 PDF 解析保单号',
-        oldPdf && newPdf ? '双版本已配对' : '请上传打印服务商与打印平台 PDF',
-        '点击查看合同文件',
+        contNo || '—',
+        bothReady ? '双端已配对' : '待补齐双端 PDF',
       ],
-      onClick: onGoUploads,
+      progress: policyProgress,
+      onClick: openArchivedFiles,
     },
     {
       id: 'old-pdf',
-      title: '打印服务商基准 PDF',
-      subtitle: '打印服务商 PDF',
-      tag: oldPdf ? `${oldPdf.pageCount}P` : '待上传',
+      title: '打开上传区',
+      subtitle: '打印服务商',
+      tag: oldPdf ? `${oldPdf.pageCount}P` : '待传',
       accent: oldPdf ? 'brand' : 'neutral',
       lines: oldPdf
-        ? [oldPdf.fileName, `${oldPdf.pageCount} 页已完成抽取`, '点击查看双屏预览']
-        : ['尚未上传旧版 PDF', '支持拖拽导入', '点击前往上传区'],
+        ? [oldPdf.fileName, `已抽取 · ${oldPdf.pageCount} 页`]
+        : ['基准未就绪', '拖入上传区'],
+      progress: oldPdf ? 100 : 0,
       onClick: onGoVisual,
     },
     {
       id: 'dual-check',
-      title: '双版本交叉核验中心',
-      subtitle: '双版本核对',
-      tag: diffCount > 0 ? `${diffCount}差` : checksCount > 0 ? '一致' : '待核对',
-      accent: diffCount > 0 ? 'danger' : 'brand',
+      title: '打开双屏核对',
+      subtitle: '双端核对',
+      tag: checkTag,
+      accent: checkAccent,
       lines: [
-        `核心核对 ${checksCount} 项`,
-        `差异检出 ${diffCount} 项`,
-        oldPdf && newPdf ? '双版本全量模式' : '单边 / 准备中',
+        `核心 ${checksCount} · 差异 ${diffCount}`,
+        bothReady ? '双端全量' : '单边预核',
       ],
+      progress: checkProgress,
       onClick: onGoVisual,
     },
     {
       id: 'new-pdf',
-      title: '打印平台待验收 PDF',
-      subtitle: '打印平台 PDF',
-      tag: newPdf ? `${newPdf.pageCount}P` : '待上传',
+      title: '打开上传区',
+      subtitle: '打印平台',
+      tag: newPdf ? `${newPdf.pageCount}P` : '待传',
       accent: newPdf ? 'brand' : 'neutral',
       lines: newPdf
-        ? [newPdf.fileName, `${newPdf.pageCount} 页已完成抽取`, '点击核查模板差异']
-        : ['尚未上传新版 PDF', '支持拖拽导入', '点击前往上传区'],
+        ? [newPdf.fileName, `已抽取 · ${newPdf.pageCount} 页`]
+        : ['待验未就绪', '拖入上传区'],
+      progress: newPdf ? 100 : 0,
       onClick: onGoVisual,
     },
     {
       id: 'ledger',
-      title: '已归档保单验收台账',
+      title: '打开验收台账',
       subtitle: '验收台账',
       tag: `${recordsCount} 条`,
-      accent: 'brand',
+      accent: recordsCount > 0 ? 'brand' : 'neutral',
       lines: [
-        `已归档 ${recordsCount} 份验证`,
-        '支持 PASS / FAIL 追溯',
-        '点击管理验收记录',
+        `归档 ${recordsCount} 份`,
+        'PASS / FAIL 可追溯',
       ],
+      progress: recordsCount > 0 ? Math.min(100, 28 + recordsCount * 12) : 10,
       onClick: onGoRecords,
     },
   ];

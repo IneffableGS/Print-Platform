@@ -8,6 +8,7 @@ import {
   Loader2,
   ChevronDown,
   ChevronUp,
+  FileText,
 } from 'lucide-react';
 
 export type PdfSlotProgress = {
@@ -197,36 +198,46 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
         {!collapsed && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
             <div className={`glass-subcard wb-glass-kpi flex flex-col justify-between gap-5 min-h-[164px] ${dragTarget === 'old' ? 'is-hot' : ''}`}>
-              <div className="space-y-3">
-                <span className="wb-eyebrow">01 · Baseline PDF</span>
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="wb-card-title text-ink-900">打印服务商 PDF</div>
+              <div className="space-y-2.5">
+                <div className="inline-flex items-baseline gap-1.5 text-ink-500">
+                  <span className="wb-mono text-[12px] font-medium text-brand-600">01</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="wb-serif-en text-[13.5px] text-ink-600">Baseline PDF</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0 wb-card-title text-ink-900">
+                    <FileText className="w-4 h-4 text-ink-500 shrink-0" strokeWidth={1.4} />
+                    <span className="truncate">打印服务商 PDF</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
                     {oldPdf ? (
-                      <div
-                        className="mt-1 wb-data text-[12px] text-ink-700 truncate"
-                        title={oldPdf.fileName}
-                      >
-                        {oldPdf.fileName} · {oldPdf.pageCount} 页 · {formatFileSize(oldPdf.fileSize)}
-                      </div>
+                      <>
+                        <span className="wb-badge wb-badge-brand">已上传</span>
+                        <button
+                          type="button"
+                          onClick={onClearOldPdf}
+                          className="p-1.5 text-ink-400 hover:text-danger rounded-md hover:bg-danger-soft transition-colors"
+                          aria-label="移除打印服务商PDF"
+                          title="移除打印服务商PDF"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </>
                     ) : (
-                      <div className="mt-1 wb-meta">未上传基准文件</div>
+                      <span className="wb-badge">待上传</span>
                     )}
                   </div>
-                  {oldPdf ? (
-                    <button
-                      type="button"
-                      onClick={onClearOldPdf}
-                      className="p-1.5 text-ink-400 hover:text-danger rounded-md hover:bg-danger-soft transition-colors"
-                      aria-label="移除打印服务商PDF"
-                      title="移除打印服务商PDF"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  ) : (
-                    <span className="wb-badge shrink-0">待上传</span>
-                  )}
                 </div>
+                {oldPdf ? (
+                  <p
+                    className="wb-data text-[12px] text-ink-700 truncate"
+                    title={oldPdf.fileName}
+                  >
+                    {oldPdf.fileName} · {oldPdf.pageCount} 页 · {formatFileSize(oldPdf.fileSize)}
+                  </p>
+                ) : (
+                  <p className="wb-meta">尚未上传</p>
+                )}
               </div>
               {oldProgress && <UploadProgress progress={oldProgress} onRetry={onRetryOldPdf} />}
               <label
@@ -255,36 +266,46 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
             </div>
 
             <div className={`glass-subcard wb-glass-kpi flex flex-col justify-between gap-5 min-h-[164px] ${dragTarget === 'new' ? 'is-hot' : ''}`}>
-              <div className="space-y-3">
-                <span className="wb-eyebrow">02 · Candidate PDF</span>
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="wb-card-title text-ink-900">打印平台 PDF</div>
+              <div className="space-y-2.5">
+                <div className="inline-flex items-baseline gap-1.5 text-ink-500">
+                  <span className="wb-mono text-[12px] font-medium text-brand-600">02</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="wb-serif-en text-[13.5px] text-ink-600">Candidate PDF</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0 wb-card-title text-ink-900">
+                    <FileText className="w-4 h-4 text-ink-500 shrink-0" strokeWidth={1.4} />
+                    <span className="truncate">打印平台 PDF</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
                     {newPdf ? (
-                      <div
-                        className="mt-1 wb-data text-[12px] text-ink-700 truncate"
-                        title={newPdf.fileName}
-                      >
-                        {newPdf.fileName} · {newPdf.pageCount} 页 · {formatFileSize(newPdf.fileSize)}
-                      </div>
+                      <>
+                        <span className="wb-badge wb-badge-brand">已上传</span>
+                        <button
+                          type="button"
+                          onClick={onClearNewPdf}
+                          className="p-1.5 text-ink-400 hover:text-danger rounded-md hover:bg-danger-soft transition-colors"
+                          aria-label="移除打印平台PDF"
+                          title="移除打印平台PDF"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </>
                     ) : (
-                      <div className="mt-1 wb-meta">未上传待验收文件</div>
+                      <span className="wb-badge">待上传</span>
                     )}
                   </div>
-                  {newPdf ? (
-                    <button
-                      type="button"
-                      onClick={onClearNewPdf}
-                      className="p-1.5 text-ink-400 hover:text-danger rounded-md hover:bg-danger-soft transition-colors"
-                      aria-label="移除打印平台PDF"
-                      title="移除打印平台PDF"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  ) : (
-                    <span className="wb-badge shrink-0">待上传</span>
-                  )}
                 </div>
+                {newPdf ? (
+                  <p
+                    className="wb-data text-[12px] text-ink-700 truncate"
+                    title={newPdf.fileName}
+                  >
+                    {newPdf.fileName} · {newPdf.pageCount} 页 · {formatFileSize(newPdf.fileSize)}
+                  </p>
+                ) : (
+                  <p className="wb-meta">尚未上传</p>
+                )}
               </div>
               {newProgress && <UploadProgress progress={newProgress} onRetry={onRetryNewPdf} />}
               <label
