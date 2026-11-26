@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 from app.services.vision import VisionServiceError, configured, complete, ModelSceneError
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_CORE_FIELDS = [
     "ContNo",
@@ -149,10 +152,12 @@ def final_verify_with_ai(
     try:
         raw = complete(system_instruction, [{"type": "text", "text": prompt}], task="audit")
     except (ModelSceneError, VisionServiceError, Exception) as exc:
+        logger.warning("AI final verify unavailable, falling back to rules: %s", exc)
         fallback = _rule_final(checks, focus)
         fallback["summary"] = f"AI 终验不可用，已降级规则终验：{exc}"
         fallback["engine"] = "rules-fallback"
         fallback["verifyEngine"] = "rule_fallback"
+        fallback["aiError"] = str(exc)[:500]
         return fallback
 
     from app.services.vision import _parse_json, _unwrap_scene_fields

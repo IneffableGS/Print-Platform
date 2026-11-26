@@ -25,7 +25,7 @@ chmod +x start.sh
 ./start.sh --check
 ```
 
-浏览器打开 `http://127.0.0.1:8001`。未设置 `DATABASE_URL` 时使用 `.data/print_platform.db`。生产库用 MySQL 时，先执行 `docs/mysql-schema.sql`，再把 `DATABASE_URL` 设为 `mysql+pymysql://...`。S3 或 AI 基座没配时，手工比对仍可启动，批量扫描和 AI 终验会降级。
+浏览器打开 `http://127.0.0.1:8001`。未设置 `DATABASE_URL` 时使用 `.data/print_platform.db`。生产库用 MySQL 时，先执行 `docs/mysql-schema.sql`，再把 `DATABASE_URL` 设为 `mysql+pymysql://...`。青云对象存储或 AI 基座没配时，手工比对仍可启动，批量扫描和 AI 终验会降级。
 
 批量只认两侧合同，不读 XML：新合同仍在青云 `ppf/new/年/月/日/时/`，旧合同放到仓库里的 `old-contracts/`（或 `OLD_CONTRACT_DIR`）。文件名要带合同号。配对成功后旧合同会从该目录移走。
 

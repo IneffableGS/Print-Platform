@@ -137,7 +137,7 @@ export function DirectoryFloatingPillNav<T extends string>({
               role="tab"
               aria-selected={active}
               onClick={() => onSelect(item.id)}
-              className={`relative flex h-8 items-center gap-1.5 rounded-[8px] px-3.5 text-[13px] font-medium max-sm:h-7 max-sm:px-2.5 max-sm:text-[12px] whitespace-nowrap shrink-0 outline-none transition-all duration-200 focus-visible:shadow-[var(--wb-focus)] ${
+              className={`relative flex h-9 items-center gap-1.5 rounded-[8px] px-3.5 text-[14px] font-medium max-sm:h-8 max-sm:px-2.5 max-sm:text-[13px] whitespace-nowrap shrink-0 outline-none transition-all duration-200 focus-visible:shadow-[var(--wb-focus)] ${
                 active
                   ? 'bg-surface-0/95 text-ink-900 shadow-xs'
                   : 'text-ink-600 hover:bg-surface-0/55 hover:text-ink-900'

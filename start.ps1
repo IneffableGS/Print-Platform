@@ -33,6 +33,54 @@ function Fail($message) {
   throw $message
 }
 
+function Clear-ListenPort {
+  param(
+    [string]$Address,
+    [int]$ListenPort
+  )
+  # 再次双击 start.bat 时，上次残留的 uvicorn 常占着 8001；先回收本机监听进程再跑检测。
+  $listeners = @()
+  try {
+    $listeners = @(Get-NetTCPConnection -LocalPort $ListenPort -State Listen -ErrorAction SilentlyContinue |
+      Where-Object {
+        -not $Address -or $_.LocalAddress -eq $Address -or $_.LocalAddress -eq "0.0.0.0" -or $_.LocalAddress -eq "::"
+      })
+  } catch {
+    $listeners = @()
+  }
+  if ($listeners.Count -eq 0) { return }
+
+  $pids = @($listeners | Select-Object -ExpandProperty OwningProcess -Unique)
+  foreach ($procId in $pids) {
+    if ($procId -le 0) { continue }
+    $proc = $null
+    try { $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$procId" -ErrorAction SilentlyContinue } catch {}
+    $cmd = if ($proc) { [string]$proc.CommandLine } else { "" }
+    $name = if ($proc) { [string]$proc.Name } else { "" }
+    $looksLikeOurs = ($cmd -match 'uvicorn') -or ($cmd -match 'app\.main:app') -or ($cmd -match 'Print-Platform') -or ($name -match '^(python|pythonw|uvicorn)(\.exe)?$')
+    if (-not $looksLikeOurs) {
+      Fail "端口 ${Address}:${ListenPort} 被其他进程占用（PID $procId：$name）。请先结束该进程，或换端口：powershell -File .\start.ps1 -Port 8002"
+    }
+    Write-Host "端口 ${ListenPort} 已被本项目旧进程占用（PID $procId），正在结束并回收…" -ForegroundColor Yellow
+    Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue
+  }
+
+  $deadline = (Get-Date).AddSeconds(8)
+  do {
+    Start-Sleep -Milliseconds 400
+    $still = @()
+    try {
+      $still = @(Get-NetTCPConnection -LocalPort $ListenPort -State Listen -ErrorAction SilentlyContinue |
+        Where-Object {
+          -not $Address -or $_.LocalAddress -eq $Address -or $_.LocalAddress -eq "0.0.0.0" -or $_.LocalAddress -eq "::"
+        })
+    } catch { $still = @() }
+    if ($still.Count -eq 0) { return }
+  } while ((Get-Date) -lt $deadline)
+
+  Fail "无法回收端口 ${Address}:${ListenPort}。请手动结束占用进程后重试。"
+}
+
 function Import-EnvFile([string]$Path) {
   if (-not (Test-Path -LiteralPath $Path)) { return }
   Get-Content -LiteralPath $Path -Encoding UTF8 | ForEach-Object {
@@ -123,6 +171,9 @@ if (-not $python) {
 }
 $script:Python = $python
 $script:Doctor = Join-Path $Root "scripts\doctor.py"
+
+Write-Step "回收占用端口（如有）"
+Clear-ListenPort -Address $HostAddress -ListenPort $Port
 
 Write-Step "检查运行环境"
 $preArgs = @(

@@ -1907,7 +1907,7 @@ export default function App() {
   return (
     <div className="min-h-screen bg-transparent relative text-ink-700 font-sans antialiased overflow-x-clip">
       <DirectoryEdgeScrims />
-      <div className="pointer-events-none fixed inset-x-0 top-6 z-40 max-sm:top-3.5">
+      <div className="pointer-events-none fixed inset-x-0 top-16 z-40 max-sm:top-10">
         <div className="relative mx-auto flex h-11 w-full max-w-[var(--layout-max-w)] items-center justify-center px-4 sm:px-8 lg:px-10 max-sm:h-auto max-sm:flex-col max-sm:items-stretch max-sm:gap-2">
           <DirectoryFloatingPillNav
             items={navItems}
@@ -1927,7 +1927,7 @@ export default function App() {
         </div>
       </div>
 
-      <main className="relative mx-auto w-full max-w-[var(--layout-max-w)] px-4 sm:px-8 lg:px-10 pt-32 sm:pt-28 pb-24 space-y-9 sm:space-y-12">
+      <main className="relative mx-auto w-full max-w-[var(--layout-max-w)] px-4 sm:px-8 lg:px-10 pt-40 sm:pt-36 pb-24 space-y-9 sm:space-y-12">
         <header className="space-y-6">
           <div className="wb-brand-lockup">
             <img

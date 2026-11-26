@@ -1,36 +1,37 @@
-# S3 批量验证目录约定
+# 对象存储批量验证目录约定
 
 给上游投递与运维对齐用。完整设计见 `docs/superpowers/specs/2026-11-17-s3-batch-mysql-design.md`。
 
 ## 布局
 
-新合同 PDF 按**日+小时**投到青云对象存储。旧合同支持双模：
+新合同 PDF 投到青云对象存储前缀 `pdf/`（环境变量 `S3_NEW_PDF_ROOT`）：支持**扁平**、**按日**或**按日+小时**。旧合同支持双模：
 
-- **LOCAL_DIR（默认）**：本机 `old-contracts/`（可改 `OLD_CONTRACT_DIR`）
+- **LOCAL_DIR（默认）**：Linux 服务器本地目录（默认 `/tmp/pdf`，可改 `OLD_CONTRACT_DIR`）
 - **S3_PREFIX**：青云旧合同前缀（工作台设置 `oldSourceMode=S3_PREFIX`，或环境变量 `OLD_S3_PREFIX`）
 
 批量**不读取 XML**。
 
 ```text
 s3://{bucket}/
-  ppf/new/{yyyy}/{MM}/{dd}/{HH}/{policyNo}.pdf     # 打印平台 PDF（必有）
-  ppf/old/{yyyy}/{MM}/{dd}/{HH}/{policyNo}.pdf     # 可选：双端 S3 时的打印服务商 PDF
+  pdf/{policyNo}.pdf                               # 打印平台 PDF（扁平，常用）
+  pdf/{yyyy}/{MM}/{dd}/{HH}/{policyNo}.pdf         # 亦可按日+小时
+  pdf/old/...                                      # 可选：双端对象存储时的打印服务商 PDF
 
   print-verify/                                    # 本系统归档前缀（S3_PREFIX）
     work/{jobId}/{policyNo}/
       new-platform.pdf
-      old-platform.pdf                             # S3 旧件模式下也会归档
+      old-platform.pdf                             # 对象存储旧件模式下也会归档
     done/{yyyy}/{mm}/{dd}/{policyNo}/
       new-platform.pdf
-      old-platform.pdf                             # S3 旧件模式
+      old-platform.pdf                             # 对象存储旧件模式
       result.json
     failed/{yyyy}/{mm}/{dd}/{policyNo}/
       new-platform.pdf
-      old-platform.pdf                             # S3 旧件模式
+      old-platform.pdf                             # 对象存储旧件模式
       error.json
 
-{仓库}/old-contracts/                              # LOCAL_DIR 时打印服务商 PDF（必有，可改 OLD_CONTRACT_DIR）
-  {policyNo}.pdf                                   # 直接放在这一层，不要放进子目录
+/tmp/pdf/                                          # LOCAL_DIR 时打印服务商 PDF（可改 OLD_CONTRACT_DIR）
+  {policyNo}.pdf                                   # 可在子目录，但不要放进 done/failed/work/tmp
   done/{yyyy}/{mm}/{dd}/{policyNo}/
     old-platform.pdf
     result.json

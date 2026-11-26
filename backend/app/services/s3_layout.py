@@ -215,9 +215,9 @@ def scan_local_old_pdfs(directory: Path) -> list[LocalOldPdf]:
     return sorted(found.values(), key=lambda item: item.policy_no)
 
 
-def parse_old_s3_pdf_key(key: str, *, root: str) -> HourlyArtifact | None:
-    """Parse either hourly {root}/{yyyy}/{mm}/{dd}/{hh}/{file}.pdf or dated/flat {root}/[yyyy/mm/dd/]{file}.pdf."""
-    hourly = parse_hourly_artifact(key, channel="old-pdf", root=root)
+def parse_flexible_pdf_key(key: str, *, root: str, channel: str) -> HourlyArtifact | None:
+    """Parse hourly {root}/{yyyy}/{mm}/{dd}/{hh}/{file}.pdf or dated/flat {root}/[yyyy/mm/dd/]{file}.pdf."""
+    hourly = parse_hourly_artifact(key, channel=channel, root=root)
     if hourly is not None:
         return hourly
     raw = (key or "").lstrip("/")
@@ -243,7 +243,7 @@ def parse_old_s3_pdf_key(key: str, *, root: str) -> HourlyArtifact | None:
         today = datetime.now()
         yyyy, mm, dd = f"{today.year:04d}", f"{today.month:02d}", f"{today.day:02d}"
     return HourlyArtifact(
-        channel="old-pdf",
+        channel=channel,
         yyyy=yyyy,
         mm=mm,
         dd=dd,
@@ -252,6 +252,11 @@ def parse_old_s3_pdf_key(key: str, *, root: str) -> HourlyArtifact | None:
         key=raw,
         filename=filename,
     )
+
+
+def parse_old_s3_pdf_key(key: str, *, root: str) -> HourlyArtifact | None:
+    """Backward-compatible alias for old-pdf channel flexible parsing."""
+    return parse_flexible_pdf_key(key, root=root, channel="old-pdf")
 
 
 @dataclass(frozen=True)

@@ -82,6 +82,51 @@ run_and_record() {
   fi
 }
 
+clear_listen_port() {
+  local address="$1"
+  local listen_port="$2"
+  # 再次启动时回收本机残留的 uvicorn，避免 doctor 因端口占用直接中止。
+  if ! command -v lsof >/dev/null 2>&1 && ! command -v ss >/dev/null 2>&1; then
+    return 0
+  fi
+  local pids=""
+  if command -v lsof >/dev/null 2>&1; then
+    pids="$(lsof -t -iTCP:"$listen_port" -sTCP:LISTEN 2>/dev/null || true)"
+  else
+    pids="$(ss -ltnp "sport = :$listen_port" 2>/dev/null | sed -n 's/.*pid=\([0-9]\+\).*/\1/p' | sort -u || true)"
+  fi
+  [ -n "$pids" ] || return 0
+  local pid cmd
+  for pid in $pids; do
+    cmd="$(ps -p "$pid" -o args= 2>/dev/null || true)"
+    case "$cmd" in
+      *uvicorn*|*app.main:app*|*Print-Platform*)
+        echo "端口 ${listen_port} 已被本项目旧进程占用（PID $pid），正在结束并回收…"
+        kill "$pid" 2>/dev/null || true
+        ;;
+      *)
+        echo "端口 ${address}:${listen_port} 被其他进程占用（PID $pid）。请先结束该进程，或换 PORT=8002。"
+        exit 1
+        ;;
+    esac
+  done
+  local i
+  for i in 1 2 3 4 5 6 7 8; do
+    sleep 0.4
+    if command -v lsof >/dev/null 2>&1; then
+      pids="$(lsof -t -iTCP:"$listen_port" -sTCP:LISTEN 2>/dev/null || true)"
+    else
+      pids="$(ss -ltnp "sport = :$listen_port" 2>/dev/null | sed -n 's/.*pid=\([0-9]\+\).*/\1/p' | sort -u || true)"
+    fi
+    [ -z "$pids" ] && return 0
+  done
+  echo "无法回收端口 ${address}:${listen_port}。请手动结束后重试。"
+  exit 1
+}
+
+echo "==> 回收占用端口（如有）"
+clear_listen_port "$HOST_ADDRESS" "$PORT"
+
 SKIP_ARGS=()
 if [ "$SKIP_BUILD" = "1" ]; then
   SKIP_ARGS+=(--skip-build)

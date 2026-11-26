@@ -216,7 +216,7 @@ function getVerdictBadge(verdict: VerificationVerdict) {
 
 function getSourceBadge(source?: string) {
   if (source === 'BATCH_S3') {
-    return <span className="wb-badge">批量S3</span>;
+    return <span className="wb-badge">批量对象存储</span>;
   }
   return <span className="wb-badge">手工</span>;
 }
@@ -724,7 +724,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
               <span>验收台账</span>
             </h2>
             <p className="wb-body text-ink-600">
-              手工上传与批量 S3 双轨质量核算及已验证保单明细台账；点击上方指标或缺陷字段可就地筛选列表，点击行查看详情与截图证据。
+              手工上传与批量对象存储双轨质量核算及已验证保单明细台账；点击上方指标或缺陷字段可就地筛选列表，点击行查看详情与截图证据。
             </p>
           </div>
 
@@ -1050,7 +1050,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
             {[
               { id: 'ALL' as const, label: '全部来源' },
               { id: 'MANUAL' as const, label: '手工' },
-              { id: 'BATCH_S3' as const, label: '批量S3' },
+              { id: 'BATCH_S3' as const, label: '批量对象存储' },
             ].map((opt) => (
               <button
                 key={opt.id}
@@ -1138,7 +1138,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                 className="wb-badge wb-badge-brand cursor-pointer"
                 title="点击清除来源筛选"
               >
-                来源：{sourceFilter === 'BATCH_S3' ? '批量S3' : '手工'} ×
+                来源：{sourceFilter === 'BATCH_S3' ? '批量对象存储' : '手工'} ×
               </button>
             )}
             {severityTierFilter !== 'ALL' && (
@@ -1645,7 +1645,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                 </div>
                 <div>
                   <span className="text-ink-600">数据来源: </span>
-                  <span className="text-ink-900">{selectedRecord.source === 'BATCH_S3' ? '批量青云S3' : '手工上传'}</span>
+                  <span className="text-ink-900">{selectedRecord.source === 'BATCH_S3' ? '批量青云对象存储' : '手工上传'}</span>
                 </div>
                 <div>
                   <span className="text-ink-600">打印服务商 PDF: </span>

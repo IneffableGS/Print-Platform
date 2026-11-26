@@ -249,7 +249,7 @@ CREATE TABLE IF NOT EXISTS workbench_settings (
   schedule_time       VARCHAR(5)    NOT NULL DEFAULT '08:00',
   scan_prefix         VARCHAR(300)  NOT NULL DEFAULT '' COMMENT '空则按当天扫描青云新合同',
   old_source_mode     VARCHAR(32)   NOT NULL DEFAULT 'LOCAL_DIR' COMMENT 'LOCAL_DIR 或 S3_PREFIX',
-  old_scan_prefix     VARCHAR(300)  NOT NULL DEFAULT '' COMMENT '双端 S3 时旧合同扫描前缀，留空读取环境变量 OLD_S3_PREFIX',
+  old_scan_prefix     VARCHAR(300)  NOT NULL DEFAULT '' COMMENT '双端对象存储时旧合同扫描前缀，留空读取环境变量 OLD_S3_PREFIX',
   alerts_json         JSON          NOT NULL,
   file_retention_days INT           NOT NULL DEFAULT 7 COMMENT '本地 PDF 原件 TTL 保留天数，0 表示关闭自动清理',
   PRIMARY KEY (id)

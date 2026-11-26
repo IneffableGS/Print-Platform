@@ -13,6 +13,7 @@ Three workbench buttons map to three scenes:
 from __future__ import annotations
 
 import json
+import logging
 import os
 import threading
 import time
@@ -22,11 +23,16 @@ from typing import Any, Literal
 
 SceneTask = Literal["recognize", "audit", "one_click"]
 
+logger = logging.getLogger(__name__)
+
 _TOKEN: str | None = None
 _TOKEN_EXPIRES_AT: float | None = None
 _TOKEN_LOCK = threading.Lock()
 _DEFAULT_TOKEN_TTL_SECONDS = 86400
-_CONTENT_LIMIT = 9999
+# 平台侧历史默认约 9999；可用 MODEL_ARTICLE_LIMIT 提高（建议 12000–32000）
+_DEFAULT_CONTENT_LIMIT = 16000
+_MIN_CONTENT_LIMIT = 4000
+_MAX_CONTENT_LIMIT = 48000
 
 _TASK_ENV = {
     "recognize": ("MODEL_DOMAIN_RECOGNIZE", "MODEL_VERSION_RECOGNIZE"),
@@ -96,17 +102,63 @@ def _env(name: str) -> str:
     return _BUILTIN.get(name, "")
 
 
+def _has_any_domain() -> bool:
+    if _env("MODEL_DOMAIN"):
+        return True
+    return any(_env(domain_key) for domain_key, _version_key in _TASK_ENV.values())
+
+
 def configured() -> bool:
+    """凭证与入口齐全，且至少一个场景 domain（总 DOMAIN 或分场景 DOMAIN_*）已配置。"""
     required = (
         "MODEL_BASE_URL",
         "MODEL_TOKEN_URL",
-        "MODEL_DOMAIN",
         "MODEL_VERSION",
         "MODEL_APP_ID",
         "MODEL_CLIENT_KEY",
         "MODEL_CLIENT_SEC",
     )
-    return all(_env(name) for name in required)
+    return all(_env(name) for name in required) and _has_any_domain()
+
+
+def _content_limit() -> int:
+    raw = _raw_env("MODEL_ARTICLE_LIMIT")
+    if not raw:
+        return _DEFAULT_CONTENT_LIMIT
+    try:
+        value = int(raw)
+    except ValueError:
+        return _DEFAULT_CONTENT_LIMIT
+    return max(_MIN_CONTENT_LIMIT, min(_MAX_CONTENT_LIMIT, value))
+
+
+def _clip_article(article: str, limit: int | None = None) -> str:
+    """截断过长正文：保留头部指令与尾部上下文，避免静默砍掉 JSON 尾部关键字段。"""
+    cap = limit if limit is not None else _content_limit()
+    if len(article) <= cap:
+        return article
+    marker = "\n\n【注意：上下文过长，中间已截断】\n\n"
+    budget = max(64, cap - len(marker))
+    head = int(budget * 0.72)
+    tail = budget - head
+    clipped = article[:head] + marker + article[-tail:]
+    logger.warning(
+        "articleContent truncated from %s to %s chars (limit=%s)",
+        len(article),
+        len(clipped),
+        cap,
+    )
+    return clipped
+
+
+def _image_param_key() -> str | None:
+    """Return image promptParams key. Explicit empty MODEL_IMAGE_PARAM disables images."""
+    if "MODEL_IMAGE_PARAM" in os.environ:
+        value = os.environ.get("MODEL_IMAGE_PARAM", "").strip()
+        return value or None
+    if builtin_disabled():
+        return None
+    return _BUILTIN.get("MODEL_IMAGE_PARAM") or "pageImage"
 
 
 def model_name() -> str:
@@ -144,12 +196,17 @@ def status() -> dict[str, Any]:
 
 
 def _timeout_seconds() -> int:
-    raw = _env("MODEL_TIMEOUT_MS") or _env("VISION_TIMEOUT_MS")
+    """MODEL_TIMEOUT_MS / VISION_TIMEOUT_MS：毫秒；过小值按最小值 5s，避免误写成 500 变成 0s。"""
+    raw = _raw_env("MODEL_TIMEOUT_MS") or _raw_env("VISION_TIMEOUT_MS")
     try:
         milliseconds = int(raw) if raw else 30000
     except ValueError:
         milliseconds = 30000
-    return max(5, min(120, milliseconds // 1000 or 30))
+    if milliseconds < 1000:
+        # 兼容误把「秒」写进 *_MS：小于 1000 时按秒解释
+        seconds = max(5, min(120, milliseconds if milliseconds > 0 else 30))
+        return seconds
+    return max(5, min(120, milliseconds // 1000))
 
 
 def _redact(text: str) -> str:
@@ -306,14 +363,14 @@ def prompt_params(
     params = [
         {"key": "taskType", "value": task},
         {"key": "title", "value": title[:80]},
-        {"key": "articleContent", "value": article[:_CONTENT_LIMIT]},
+        {"key": "articleContent", "value": _clip_article(article)},
         {
             "key": "articleRefineContentLength",
             "value": _env("MODEL_CONTENT_LENGTH") or "200",
         },
     ]
     # Audit scene is text-only; skip images unless explicitly allowed.
-    image_key = _env("MODEL_IMAGE_PARAM") or "pageImage"
+    image_key = _image_param_key()
     if task != "audit" and image_key:
         for index, image in enumerate(images):
             key = image_key if index == 0 else f"{image_key}{index + 1}"
@@ -340,15 +397,18 @@ def _invoke(token: str, params: list[dict[str, str]], task: SceneTask) -> str:
     code = payload.get("code")
     if code not in {1, "1"}:
         message = str(payload.get("message") or "模型平台业务失败")
+        auth_expired = _is_auth_error_payload(code, message)
+        # 仅鉴权类业务失败可重试；参数/场景错误不盲重试
         raise ModelSceneError(
             f"模型平台业务失败：{_redact(message)}",
             None,
-            True,
-            auth_expired=_is_auth_error_payload(code, message),
+            auth_expired,
+            auth_expired=auth_expired,
         )
     data = payload.get("data")
     content = data.get("content") if isinstance(data, dict) else None
     if not isinstance(content, str) or not content.strip():
+        # 偶发空 content 允许重试一次
         raise ModelSceneError("模型平台响应缺少 data.content", None, True)
     return content
 

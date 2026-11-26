@@ -34,11 +34,13 @@ DEFAULT_ALERTS: dict[str, Any] = {
     "smtpPassword": "",
     "smtpFrom": "",
     "recipients": [],
+    "pairingWaitingThreshold": 10,
     "events": {
         "batchJobErrors": True,
         "batchBlocker": True,
         "scheduleTriggerFailed": True,
     },
+    "alertState": {},
     "lastResult": None,
 }
 
@@ -76,6 +78,11 @@ def _alerts_raw(row: WorkbenchSettingsRow) -> dict[str, Any]:
 
 def public_alerts(row: WorkbenchSettingsRow) -> dict[str, Any]:
     raw = _alerts_raw(row)
+    try:
+        threshold = int(raw.get("pairingWaitingThreshold") or 10)
+    except (TypeError, ValueError):
+        threshold = 10
+    threshold = max(1, min(1000, threshold))
     return {
         "enabled": bool(raw.get("enabled")),
         "smtpHost": str(raw.get("smtpHost") or ""),
@@ -84,6 +91,7 @@ def public_alerts(row: WorkbenchSettingsRow) -> dict[str, Any]:
         "smtpUsername": str(raw.get("smtpUsername") or ""),
         "smtpPasswordSet": bool(str(raw.get("smtpPassword") or "").strip()),
         "recipients": [str(item) for item in (raw.get("recipients") or []) if str(item).strip()],
+        "pairingWaitingThreshold": threshold,
         "events": {
             "batchJobErrors": True,
             "batchBlocker": True,
@@ -100,14 +108,30 @@ def record_alert_result(
     ok: bool,
     message: str,
     event: str,
+    level: str | None = None,
+    category: str | None = None,
+    job_id: str | None = None,
+    subject: str | None = None,
 ) -> None:
     raw = _alerts_raw(row)
-    raw["lastResult"] = {
+    result: dict[str, Any] = {
         "ok": bool(ok),
         "message": (message or "")[:500],
         "event": event,
         "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
+    if level:
+        result["level"] = str(level)[:8]
+    if category:
+        result["category"] = str(category)[:120]
+    if job_id:
+        result["jobId"] = str(job_id)[:200]
+    if subject:
+        result["subject"] = str(subject)[:300]
+    raw["lastResult"] = result
+    # 保留 alertState（若调用方已写入）
+    if "alertState" not in raw or not isinstance(raw.get("alertState"), dict):
+        raw["alertState"] = {}
     row.alerts_json = raw
     row.updated_at = datetime.now(timezone.utc)
     session.add(row)
@@ -153,8 +177,18 @@ def _normalize_alerts_update(existing: dict[str, Any], payload: dict) -> dict[st
         if len(recipients) > 30:
             raise ApiError(400, "validation_error", "收件人最多 30 个")
         next_cfg["recipients"] = recipients
+    if "pairingWaitingThreshold" in payload:
+        try:
+            threshold = int(payload.get("pairingWaitingThreshold"))
+        except (TypeError, ValueError) as exc:
+            raise ApiError(400, "validation_error", "待配对积压阈值须为数字") from exc
+        if threshold < 1 or threshold > 1000:
+            raise ApiError(400, "validation_error", "待配对积压阈值须在 1–1000")
+        next_cfg["pairingWaitingThreshold"] = threshold
     # 重要事件由系统固定识别，不允许关闭
     next_cfg["events"] = dict(DEFAULT_ALERTS["events"])
+    if "alertState" not in next_cfg or not isinstance(next_cfg.get("alertState"), dict):
+        next_cfg["alertState"] = existing.get("alertState") if isinstance(existing.get("alertState"), dict) else {}
     return next_cfg
 
 

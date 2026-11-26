@@ -16,6 +16,10 @@ export interface AlertLastResult {
   message: string;
   event: string;
   at: string;
+  level?: string;
+  category?: string;
+  jobId?: string;
+  subject?: string;
 }
 
 export interface AlertSettings {
@@ -26,6 +30,7 @@ export interface AlertSettings {
   smtpUsername: string;
   smtpPasswordSet: boolean;
   recipients: string[];
+  pairingWaitingThreshold: number;
   events: AlertEvents;
   lastResult: AlertLastResult | null;
 }
@@ -57,6 +62,7 @@ const DEFAULT_ALERTS: AlertSettings = {
   smtpUsername: '',
   smtpPasswordSet: false,
   recipients: [],
+  pairingWaitingThreshold: 10,
   events: {
     batchJobErrors: true,
     batchBlocker: true,
@@ -66,9 +72,9 @@ const DEFAULT_ALERTS: AlertSettings = {
 };
 
 const AUTO_ALERT_HINTS = [
-  '批量任务结束且有失败或中断',
-  '批量出现致命（严禁上线）合同',
-  '定时调度触发但未能启动',
+  'P1：批量失败/中断、扫描失败、服务重启中断、致命（严禁上线）合同、定时未能启动',
+  'P2：待配对合同积压达到阈值（可配置，默认 10）',
+  'P3：上述风险解除后发送恢复通知（含定时恢复、任务恢复、积压缓解）',
 ];
 
 export function WorkbenchSettingsPanel({
@@ -184,6 +190,7 @@ export function WorkbenchSettingsPanel({
         smtpUseTls: alerts.smtpUseTls,
         smtpUsername: alerts.smtpUsername,
         recipients: alerts.recipients,
+        pairingWaitingThreshold: alerts.pairingWaitingThreshold,
       };
       if (smtpPassword.trim()) {
         alertsPayload.smtpPassword = smtpPassword;
@@ -412,7 +419,7 @@ export function WorkbenchSettingsPanel({
           </label>
         </div>
         <label className="block space-y-2">
-          <span className="wb-meta text-ink-900 font-medium">新合同 S3 扫描前缀</span>
+          <span className="wb-meta text-ink-900 font-medium">新合同对象存储扫描前缀</span>
           <input
             type="text"
             value={scanPrefix}
@@ -431,21 +438,21 @@ export function WorkbenchSettingsPanel({
                 onClick={() => setOldSourceMode('LOCAL_DIR')}
                 className={oldSourceMode === 'LOCAL_DIR' ? 'wb-chip wb-chip-active' : 'wb-chip'}
               >
-                本地目录 (oldContracts/)
+                本地目录 (/tmp/pdf)
               </button>
               <button
                 type="button"
                 onClick={() => setOldSourceMode('S3_PREFIX')}
                 className={oldSourceMode === 'S3_PREFIX' ? 'wb-chip wb-chip-active' : 'wb-chip'}
               >
-                青云 S3 前缀 (双端 S3)
+                青云对象存储前缀（双端）
               </button>
             </div>
           </div>
 
           {oldSourceMode === 'S3_PREFIX' && (
             <label className="block space-y-2">
-              <span className="wb-meta text-ink-900 font-medium">旧合同 S3 扫描前缀</span>
+              <span className="wb-meta text-ink-900 font-medium">旧合同对象存储扫描前缀</span>
               <input
                 type="text"
                 value={oldScanPrefix}
@@ -456,7 +463,7 @@ export function WorkbenchSettingsPanel({
             </label>
           )}
         </div>
-        <p className="wb-meta">S3 访问密钥仍只从 API 环境变量读取，绝不在设置页存储或暴露。</p>
+        <p className="wb-meta">对象存储访问密钥仍只从 API 环境变量读取，绝不在设置页存储或暴露。</p>
       </section>
 
       <section className="wb-glass-well p-4 sm:p-5 space-y-4" aria-label="容差与忽略白名单">
@@ -671,7 +678,7 @@ export function WorkbenchSettingsPanel({
           <div className="space-y-1.5">
             <h3 className="wb-subtitle">告警与推送</h3>
             <p className="wb-meta leading-relaxed">
-              开启后，系统自动识别重要情况并邮件推送给值班收件人。发件人使用 SMTP 账号，无需单独填写。
+              开启后，系统按 P1/P2/P3 级别自动推送值班邮件。发件人使用 SMTP 账号，无需单独填写。投递记录写入操作审计。
             </p>
           </div>
           <span className={`wb-badge ${alerts.enabled ? 'wb-badge-brand' : ''}`}>
@@ -745,6 +752,27 @@ export function WorkbenchSettingsPanel({
           </label>
         </div>
 
+        <label className="block space-y-2 max-w-xs">
+          <span className="wb-meta text-ink-900 font-medium">待配对积压阈值</span>
+          <input
+            type="number"
+            min={1}
+            max={1000}
+            value={alerts.pairingWaitingThreshold}
+            onChange={(event) =>
+              setAlerts((prev) => ({
+                ...prev,
+                pairingWaitingThreshold: Math.max(
+                  1,
+                  Math.min(1000, Number(event.target.value) || 10)
+                ),
+              }))
+            }
+            className="wb-input wb-num w-full px-3 py-1.5"
+          />
+          <span className="wb-meta">全局 WAITING_PAIR 达到该数量时发 P2 关注邮件。</span>
+        </label>
+
         <div className="space-y-2">
           <span className="wb-meta text-ink-900 font-medium">值班收件人</span>
           <div className="flex flex-wrap gap-2">
@@ -795,7 +823,12 @@ export function WorkbenchSettingsPanel({
 
         {alerts.lastResult && (
           <p className={`wb-data text-[13px] font-medium ${alerts.lastResult.ok ? 'text-ink-700' : 'text-danger'}`}>
-            最近发送：{alerts.lastResult.ok ? '成功' : '失败'} · {alerts.lastResult.message}
+            最近发送：{alerts.lastResult.ok ? '成功' : '失败'}
+            {alerts.lastResult.level ? ` · ${alerts.lastResult.level}` : ''}
+            {alerts.lastResult.category ? ` · ${alerts.lastResult.category}` : ''}
+            {' · '}
+            {alerts.lastResult.message}
+            {alerts.lastResult.jobId ? ` · ${alerts.lastResult.jobId}` : ''}
             {alerts.lastResult.at ? ` · ${alerts.lastResult.at}` : ''}
           </p>
         )}

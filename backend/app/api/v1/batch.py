@@ -24,7 +24,7 @@ from app.services.batch_audit import (
 from app.services.batch_runner import resume_batch_job, run_batch
 from app.services.pdf_compare_store import get_task as get_compare_task
 from app.services.records import ApiError, get_record
-from app.services.s3_client import S3Storage, build_s3_storage
+from app.services.s3_client import S3Storage, build_s3_storage, s3_config_gaps
 
 router = APIRouter(prefix="/batch")
 
@@ -135,6 +135,7 @@ def batch_health(
 
     stored = public_settings(session, settings)
     s3_ok = storage.configured()
+    s3_gaps = s3_config_gaps(settings)
     old_mode = str(stored.get("oldSourceMode") or "LOCAL_DIR").strip().upper()
     old_dir = Path(settings.old_contract_dir)
     old_dir_ok = old_mode != "LOCAL_DIR" or (old_dir.exists() and old_dir.is_dir())
@@ -142,6 +143,10 @@ def batch_health(
     return {
         "data": {
             "s3Configured": s3_ok,
+            "s3MissingFields": s3_gaps,
+            "s3EndpointConfigured": bool((settings.s3_endpoint_url or "").strip()),
+            "s3BucketConfigured": bool((settings.s3_bucket or "").strip()),
+            "s3NewPdfRoot": settings.s3_new_pdf_root,
             "batchReady": batch_ready,
             "oldContractDirReady": old_dir_ok,
             "scheduleEnabled": stored["scheduleEnabled"],
@@ -168,7 +173,7 @@ def batch_run(
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> dict:
     if not storage.configured():
-        raise ApiError(503, "s3_not_configured", "青云 S3 未配置，无法执行批量任务")
+        raise ApiError(503, "s3_not_configured", "青云对象存储未配置，无法执行批量任务")
     payload = body or {}
     prefix = payload.get("prefix") if isinstance(payload, dict) else None
     if prefix is not None and not isinstance(prefix, str):

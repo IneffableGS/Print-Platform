@@ -4,6 +4,7 @@ from app.services.s3_layout import (
     build_stage_prefix,
     extract_policy_no_from_filename,
     pair_new_pdfs_with_local_old,
+    parse_flexible_pdf_key,
     parse_hourly_artifact,
     scan_local_old_pdfs,
     validate_policy_match,
@@ -21,6 +22,19 @@ def test_parse_hourly_new_pdf():
     assert art.policy_no == "2026155082668088"
     assert art.hh == "09"
     assert art.date_parts == ("2026", "11", "18")
+
+
+def test_parse_flexible_flat_new_pdf_under_pdf_root():
+    art = parse_flexible_pdf_key(
+        "pdf/2026155082668088.pdf",
+        root="pdf/",
+        channel="new-pdf",
+    )
+    assert art is not None
+    assert art.channel == "new-pdf"
+    assert art.policy_no == "2026155082668088"
+    assert art.key == "pdf/2026155082668088.pdf"
+    assert art.hh == "00"
 
 
 def test_assemble_across_hours_requires_both_pdfs():

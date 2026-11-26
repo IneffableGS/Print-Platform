@@ -20,7 +20,7 @@
 |---|---|---|---|---|
 | `taskType` | ✅ `recognize` | ✅ `audit` | ✅ `one_click` | 任务类型 |
 | `title` | ✅ | ✅ | ✅ | 取自任务说明首行，截断 80 字 |
-| `articleContent` | ✅ | ✅ | ✅ | system + 用户任务正文（含 JSON 上下文） |
+| `articleContent` | ✅ | ✅ | ✅ | system + 用户任务正文（含 JSON 上下文）；过长时按 `MODEL_ARTICLE_LIMIT`（默认 16000）保留头尾并标注截断 |
 | `articleRefineContentLength` | ✅ | ✅ | ✅ | 默认 `200`，可用 `MODEL_CONTENT_LENGTH` 覆盖 |
 | `pageImage` | ✅ | ❌ | ✅（第 1 张） | 打印服务商页图；可用 `MODEL_IMAGE_PARAM` 改名 |
 | `pageImage2` | 视多图 | ❌ | ✅（第 2 张，若有） | 打印平台页图 |

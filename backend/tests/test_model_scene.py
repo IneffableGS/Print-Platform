@@ -18,12 +18,18 @@ def _configure(monkeypatch):
     monkeypatch.setenv("MODEL_APP_ID", "print-platform")
     monkeypatch.setenv("MODEL_CLIENT_KEY", "client-key")
     monkeypatch.setenv("MODEL_CLIENT_SEC", "client-secret")
+    monkeypatch.setenv("MODEL_IMAGE_PARAM", "pageImage")
     for key in (
         "DASHSCOPE_API_KEY",
         "ZHIPU_API_KEY",
         "DOUBAO_API_KEY",
         "SILICONFLOW_API_KEY",
         "CUSTOM_VISION_BASE_URL",
+        "MODEL_DOMAIN_RECOGNIZE",
+        "MODEL_DOMAIN_AUDIT",
+        "MODEL_DOMAIN_ONE_CLICK",
+        "MODEL_ARTICLE_LIMIT",
+        "MODEL_DISABLE_BUILTIN",
     ):
         monkeypatch.delenv(key, raising=False)
     model_scene.clear_token_cache()
@@ -95,9 +101,10 @@ def test_domain_call_refreshes_token_after_401_and_reads_fenced_json(monkeypatch
     assert len(calls) == 4
 
 
-def test_business_failure_retries_once_then_raises(monkeypatch):
+def test_business_failure_does_not_blind_retry(monkeypatch):
     _configure(monkeypatch)
     monkeypatch.setattr(model_scene, "_TOKEN", "cached-token")
+    monkeypatch.setattr(model_scene, "_TOKEN_EXPIRES_AT", None)
     attempts = {"n": 0}
 
     def fake_urlopen(request, timeout=0):
@@ -110,9 +117,59 @@ def test_business_failure_retries_once_then_raises(monkeypatch):
     except model_scene.ModelSceneError as exc:
         assert "scene down" in str(exc)
         assert "client-secret" not in str(exc)
+        assert exc.retryable is False
     else:
         raise AssertionError("expected ModelSceneError")
-    assert attempts["n"] == 2
+    assert attempts["n"] == 1
+
+
+def test_configured_accepts_scene_domain_without_global_domain(monkeypatch):
+    for key in (
+        "MODEL_BASE_URL",
+        "MODEL_TOKEN_URL",
+        "MODEL_DOMAIN",
+        "MODEL_DOMAIN_RECOGNIZE",
+        "MODEL_VERSION",
+        "MODEL_APP_ID",
+        "MODEL_CLIENT_KEY",
+        "MODEL_CLIENT_SEC",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("MODEL_BASE_URL", "http://10.0.131.90/api/domain/call/")
+    monkeypatch.setenv("MODEL_TOKEN_URL", "http://10.0.131.90/api/getToken")
+    monkeypatch.setenv("MODEL_VERSION", "1.0")
+    monkeypatch.setenv("MODEL_APP_ID", "print-platform")
+    monkeypatch.setenv("MODEL_CLIENT_KEY", "client-key")
+    monkeypatch.setenv("MODEL_CLIENT_SEC", "client-secret")
+    monkeypatch.setenv("MODEL_DOMAIN_RECOGNIZE", "scene-recognize")
+    model_scene.clear_token_cache()
+    assert model_scene.configured() is True
+    assert model_scene.scene_config("recognize")["domain"] == "scene-recognize"
+    assert model_scene.scene_config("audit")["domain"] == ""
+
+
+def test_empty_image_param_disables_images(monkeypatch):
+    _configure(monkeypatch)
+    monkeypatch.setenv("MODEL_IMAGE_PARAM", "")
+    params = model_scene.prompt_params(
+        "识别",
+        [
+            {"type": "text", "text": "正文"},
+            {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,QUJD"}},
+        ],
+        task="recognize",
+    )
+    assert not any(item["key"].startswith("pageImage") for item in params)
+
+
+def test_clip_article_keeps_head_and_tail(monkeypatch):
+    monkeypatch.delenv("MODEL_ARTICLE_LIMIT", raising=False)
+    long_text = "HEAD-" + ("X" * 20000) + "-TAIL-END"
+    clipped = model_scene._clip_article(long_text, limit=4000)
+    assert clipped.startswith("HEAD-")
+    assert clipped.endswith("-TAIL-END")
+    assert "中间已截断" in clipped
+    assert len(clipped) <= 4000
 
 
 def test_recognize_page_uses_private_model_platform(monkeypatch):

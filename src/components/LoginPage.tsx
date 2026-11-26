@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import {
   AlertTriangle,
-  ArrowLeft,
   Eye,
   EyeOff,
   HelpCircle,
@@ -11,7 +10,6 @@ import { AuthSession, apiJson, saveAuthSession } from '../utils/api';
 
 interface LoginPageProps {
   onLoginSuccess: (session: AuthSession) => void;
-  onBack?: () => void;
 }
 
 /**
@@ -24,7 +22,6 @@ const SSO_AUTH_URL =
 
 export const LoginPage: React.FC<LoginPageProps> = ({
   onLoginSuccess,
-  onBack,
 }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -40,20 +37,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   const [isSsoRedirecting, setIsSsoRedirecting] = useState(false);
 
   const isBusy = isSubmitting || isSsoRedirecting;
-
-  const handleBackClick = () => {
-    if (isBusy) return;
-    if (onBack) {
-      onBack();
-      return;
-    }
-    setSubmitError(null);
-    setSsoNotice(null);
-    setSupportOpen(false);
-    if (typeof window !== 'undefined' && window.history.length > 1) {
-      window.history.back();
-    }
-  };
 
   /**
    * 第三方 / 企业快捷认证入口
@@ -160,30 +143,19 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
   return (
     <div className="wb-login-stage text-ink-700 font-sans antialiased">
-      {/* 1. 顶栏只保留返回与技术支持 */}
+      {/* 顶栏仅保留技术支持入口 */}
       <header
         aria-label="登录页顶部导航"
         className="wb-login-topbar wb-enter-nav fixed inset-x-0 top-0 z-30"
       >
-        <div className="relative mx-auto flex h-16 max-w-[1440px] items-center justify-between px-4 sm:px-8">
-          <button
-            type="button"
-            onClick={handleBackClick}
-            disabled={isBusy}
-            className="wb-btn-ghost h-9 px-3 text-[13px] font-medium text-ink-800 hover:text-brand-700"
-          >
-            <ArrowLeft className="w-4 h-4" strokeWidth={1.75} />
-            <span>Back</span>
-          </button>
-
-          {/* 右侧：联系支持链接 (Contact support) */}
+        <div className="relative mx-auto flex h-16 max-w-[1440px] items-center justify-end px-4 sm:px-8">
           <div className="relative">
             <button
               type="button"
               onClick={() => setSupportOpen((prev) => !prev)}
               disabled={isBusy}
               aria-expanded={supportOpen}
-              className="wb-btn-ghost h-9 px-3 text-[13px] font-medium text-ink-800 hover:text-brand-700"
+              className="wb-btn-ghost h-9 px-3 text-[14px] font-medium text-ink-800 hover:text-brand-700"
             >
               <span>Contact support</span>
             </button>
@@ -194,11 +166,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 aria-label="联系技术支持"
                 className="wb-glass-panel absolute right-0 top-full mt-2 z-40 w-[280px] sm:w-[310px] rounded-xl p-3.5 text-left space-y-1.5"
               >
-                <div className="flex items-center gap-1.5 text-[13px] font-semibold text-ink-900">
+                <div className="flex items-center gap-1.5 text-[14px] font-semibold text-ink-900">
                   <HelpCircle className="w-4 h-4 text-brand-600 shrink-0" />
                   <span>保单质检工作台技术支持</span>
                 </div>
-                <p className="wb-meta text-[12px] text-ink-600 leading-relaxed">
+                <p className="wb-meta text-[13px] text-ink-600 leading-relaxed">
                   单机默认账号由服务端环境变量 <code className="wb-kbd">BOOTSTRAP_ADMIN_USERNAME</code> 初始化；如需重置口令或配置值班告警，请联系打印平台质检工程组。
                 </p>
               </div>
@@ -207,15 +179,14 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         </div>
       </header>
 
-      {/* 2. 居中核心玻璃拟态登录卡片 */}
+      {/* 居中核心玻璃拟态登录卡片 */}
       <main className="relative z-10 flex min-h-screen w-full items-center justify-center px-4 pt-20 pb-10">
         <section
           aria-label="登录表单卡片"
           className="wb-studio-frame wb-login-card wb-enter-card w-full max-w-[420px] rounded-2xl p-6 sm:p-8 space-y-5"
         >
-          {/* 卡片头部：主标题 + 副标题 */}
-          <header className="text-left">
-            <h1 className="wb-display text-[25px] sm:text-[27px] leading-[1.2] text-ink-900">
+          <header className="text-center">
+            <h1 className="wb-display text-[27px] sm:text-[29px] leading-[1.2] text-ink-900">
               瑞智核芯•电子保单核验
             </h1>
           </header>
@@ -225,7 +196,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               type="button"
               onClick={() => handleThirdPartyAuthClick('统一认证平台登录')}
               disabled={isBusy}
-              className="wb-btn-raised h-10 w-full"
+              className="wb-btn-raised h-11 w-full text-[15px]"
             >
               {isSsoRedirecting && (
                 <Loader2 className="w-4 h-4 animate-spin text-brand-600" />
@@ -236,7 +207,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             {ssoNotice && (
               <div
                 role="status"
-                className="flex items-start gap-2 rounded-lg border border-warning-line bg-warning-soft/90 px-3 py-2 text-warning wb-meta text-[12px]"
+                className="flex items-start gap-2 rounded-lg border border-warning-line bg-warning-soft/90 px-3 py-2 text-warning wb-meta text-[13px]"
               >
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{ssoNotice}</span>
@@ -251,29 +222,27 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             aria-orientation="horizontal"
           >
             <div className="h-px flex-1 bg-border-strong/80" />
-            <span className="wb-serif-en italic text-[14px] text-ink-500 select-none">
+            <span className="wb-serif-en not-italic text-[15px] text-ink-500 select-none">
               or
             </span>
             <div className="h-px flex-1 bg-border-strong/80" />
           </div>
 
-          {/* 表单区：工号 + 密码 + 登录按钮 */}
           <form onSubmit={handleFormSubmit} noValidate className="space-y-4">
             {submitError && (
               <div
                 role="alert"
-                className="flex items-start gap-2 rounded-lg border border-danger-line bg-danger-soft/90 px-3.5 py-2.5 text-danger wb-meta text-[12px]"
+                className="flex items-start gap-2 rounded-lg border border-danger-line bg-danger-soft/90 px-3.5 py-2.5 text-danger wb-meta text-[13px]"
               >
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{submitError}</span>
               </div>
             )}
 
-            {/* 工号标签与玻璃态输入框 */}
             <div className="space-y-1.5">
               <label
                 htmlFor="login-employee-id"
-                className="block text-[13px] font-medium text-ink-800"
+                className="block text-[14px] font-medium text-ink-800"
               >
                 工号
               </label>
@@ -294,7 +263,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 aria-describedby={
                   usernameError ? 'login-employee-id-error' : undefined
                 }
-                className={`wb-input wb-num w-full ${
+                className={`wb-input wb-num w-full text-[15px] ${
                   usernameError ? 'wb-input-error' : ''
                 }`}
               />
@@ -302,18 +271,17 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 <p
                   id="login-employee-id-error"
                   role="alert"
-                  className="wb-meta text-[12px] text-danger"
+                  className="wb-meta text-[13px] text-danger"
                 >
                   {usernameError}
                 </p>
               )}
             </div>
 
-            {/* 密码标签与玻璃态密码输入框（支持显示/隐藏密码） */}
             <div className="space-y-1.5">
               <label
                 htmlFor="login-password"
-                className="block text-[13px] font-medium text-ink-800"
+                className="block text-[14px] font-medium text-ink-800"
               >
                 密码
               </label>
@@ -335,7 +303,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   aria-describedby={
                     passwordError ? 'login-password-error' : undefined
                   }
-                  className={`wb-input w-full pr-10 ${
+                  className={`wb-input w-full pr-10 text-[15px] ${
                     passwordError ? 'wb-input-error' : ''
                   }`}
                 />
@@ -358,19 +326,18 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 <p
                   id="login-password-error"
                   role="alert"
-                  className="wb-meta text-[12px] text-danger"
+                  className="wb-meta text-[13px] text-danger"
                 >
                   {passwordError}
                 </p>
               )}
             </div>
 
-            {/* 主操作按钮：登录（使用网站主题强调色 --color-brand-600） */}
             <div className="pt-1">
               <button
                 type="submit"
                 disabled={isBusy}
-                className="wb-btn-primary h-10 w-full justify-center text-[14px] font-semibold"
+                className="wb-btn-primary h-11 w-full justify-center text-[15px] font-semibold"
               >
                 {isSubmitting && (
                   <Loader2 className="w-4 h-4 animate-spin text-white" />

@@ -427,7 +427,7 @@ def run_batch(
     wait_for_completion: bool = True,
 ) -> BatchJobRow:
     if not storage.configured():
-        raise RuntimeError("S3 未配置")
+        raise RuntimeError("对象存储未配置")
 
     clean_idem = (idempotency_key or "").strip() or None
     existing = _find_by_idempotency(session, clean_idem)
@@ -525,6 +525,12 @@ def run_batch(
             level="error",
             detail=traceback.format_exc(),
         )
+        try:
+            from app.services.alert_notify import notify_batch_scan_failed
+
+            notify_batch_scan_failed(session, settings, job)
+        except Exception:  # noqa: BLE001
+            logger.warning("batch scan alert notify skipped", exc_info=True)
         session.commit()
         return job
 
@@ -606,7 +612,7 @@ def run_batch(
     scan_message = (
         "本次扫描没有合同"
         if not intakes
-        else f"扫描完成（旧件来源：{'青云S3' if old_source_kind == 'S3' else '本地目录'}），共 {len(intakes)} 份，其中 {len(ready)} 份进入比对"
+        else f"扫描完成（旧件来源：{'青云对象存储' if old_source_kind == 'S3' else '本地目录'}），共 {len(intakes)} 份，其中 {len(ready)} 份进入比对"
     )
     add_event(session, job_id, "scan", scan_message)
     session.commit()
@@ -728,7 +734,7 @@ def resume_batch_job(
     wait_for_completion: bool = True,
 ) -> BatchJobRow:
     if not storage.configured():
-        raise ApiError(503, "s3_not_configured", "青云 S3 未配置，无法执行续跑")
+        raise ApiError(503, "s3_not_configured", "青云对象存储未配置，无法执行续跑")
     job = session.get(BatchJobRow, job_id)
     if job is None:
         raise ApiError(404, "not_found", "未找到批量任务")

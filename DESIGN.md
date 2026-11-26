@@ -124,15 +124,15 @@
 | **源云明体 (`GenWanMin2`)** | 全站中文标题与重点文字：页面主标题（`h2`）、子分区与弹窗标题（`h3`）、重点强调语句、更新日志 L2 分类标题 | `--font-serif` / `.wb-title`、`.wb-subtitle`、`.wb-emphasis`、`.wb-filetree-category` | 与正文黑体形成明确温润的衬线层级锚点；不铺设到常规按钮、输入框、表格单元或长段说明 |
 | **思源黑体 (`Source Han Sans SC` / `Noto Sans SC`)** | 中文界面、正文段落、顶部导航、卡片常规标题、表单控件、表格内容及次要元信息 | `--font-sans` / `.wb-body`、`.wb-card-title`、`.wb-meta`、全局 `body` | 排在 `Inter` 之后作为全站中文主力阅读字，优先保障长时间高密度审阅的可读性与低视觉疲劳 |
 | **Inter** | 英文正文、数字、核心 KPI 指标、百分比、图表刻度、保单号、日期时间及核对值 | `--font-num` / `.wb-kpi-value`、`.wb-num`、`.wb-data`、`.wb-count`、`.wb-matrix-value`；并置于 `--font-sans` 首位承接常规 UI 中的英文与数字 | 全局启用 `tabular-nums lining-nums` 及 `"tnum" 1, "cv05" 1, "cv11" 1`（清晰区分 `l / I / 1` 与单层 `a`） |
-| **Geist Mono** | 代码块、字段路径/XPath、任务与记录 ID、SHA256 哈希、S3 前缀、规则/执行版本号、系统状态徽章与实时轮询芯片 | `--font-mono` / `.wb-mono`、`.wb-code`、`.wb-eyebrow`、`.wb-badge`、`.wb-chip-live`、`.wb-matrix-xpath`、`.wb-kbd` | 排在思源黑体之前使徽章/状态条中的代码、编号与数值呈现精致等宽质感，中文仍清晰回落至思源黑体；不用于大号 KPI 指标卡片 |
+| **Geist Mono** | 代码块、字段路径/XPath、任务与记录 ID、SHA256 哈希、对象存储前缀、规则/执行版本号、系统状态徽章与实时轮询芯片 | `--font-mono` / `.wb-mono`、`.wb-code`、`.wb-eyebrow`、`.wb-badge`、`.wb-chip-live`、`.wb-matrix-xpath`、`.wb-kbd` | 排在思源黑体之前使徽章/状态条中的代码、编号与数值呈现精致等宽质感，中文仍清晰回落至思源黑体；不用于大号 KPI 指标卡片 |
 
 ### 字号、字重、行高与字间距规范
 
 | 角色 / 类名 | 桌面端 (`≥ 640px`) | 平板 / 移动端 (`≤ 820px` / `< 640px`) | 字重 | 行高 | 字间距 | 字体与用途 |
 |---|---|---|---|---|---|---|
-| `.wb-display` | `2.125rem` (34px) | `1.6875rem` (27px) `< 640px` | `400` | `1.15` | `0.025em` | Adobe Jenson Pro + 汇文明朝体；Hero 品牌展示名（与 Logo 高度齐平略微溢出；登录页 `25–27px`、页脚 `19px`） |
+| `.wb-display` | `2.125rem` (34px) | `1.6875rem` (27px) `< 640px` | `400` | `1.15` | `0.025em` | Adobe Jenson Pro + 汇文明朝体；Hero 品牌展示名（与 Logo 高度齐平略微溢出；登录页 `27–29px`、页脚 `19px`） |
 | `.wb-tagline` | `0.9375rem` (15px) | `0.875rem` (14px) `< 640px` | `400` | `1.5` | `0.02em` | Adobe Jenson Pro + 源云明体；品牌标语与编辑副题 |
-| `.wb-serif-en` | 随上下文 (`12–16px`) | 随上下文 | `500` | 继承 | `0.015em` | Adobe Jenson Pro；英文衬线标语、双语眉标（`Baseline PDF` / `Stack`）与斜体分隔（`or`） |
+| `.wb-serif-en` | 随上下文 (`12–16px`) | 随上下文 | `500` | 继承 | `0.015em` | Adobe Jenson Pro；英文衬线标语、双语眉标（`Baseline PDF` / `Stack`）与登录分隔 `or`（正体） |
 | `.wb-kpi-value` | `1.625rem` (26px) | `1.3125rem` (21px) `≤ 820px` / `1.25rem` (20px) `< 640px` | `600` | `1.1` | `-0.025em` | Inter (`--font-num`)；KPI 卡片主数值（等宽数字） |
 | `.wb-title` | `1.375rem` (22px) | `1.1875rem` (19px) `< 640px` | `600` | `1.36` | `0.015em` | Adobe Jenson Pro + 源云明体；页面与主要分区标题（`h2`，启用 `text-wrap: balance`） |
 | `.wb-subtitle` | `1.0625rem` (17px) | `1rem` (16px) `< 640px` | `600` | `1.44` | `0.012em` | Adobe Jenson Pro + 源云明体；子区块、弹窗与面板标题（`h3`） |
@@ -142,7 +142,7 @@
 | `--text-control` | `0.875rem` (14px) | `0.875rem` (14px) | `500` | `1` / `1.5` | `normal` | Inter + 思源黑体；按钮、输入框、分段控件、表格正文 |
 | `.wb-meta` | `0.8125rem` (13px) | `0.75rem` (12px) `< 640px` | `400` | `1.5` | `0.01em` | Inter + 思源黑体；次要说明、KPI 标签、表单提示（表头 `600`，`0.02em`） |
 | `.wb-data` | `0.8125rem` (13px) | `0.8125rem` (13px) | `500` | `1.5` | `-0.005em` | Inter (`--font-num`)；保单号、日期时间、核对值与常规业务数据 |
-| `.wb-mono` | `0.78125rem` (12.5px) | `0.78125rem` (12.5px) | `400` | `1.5` | `-0.01em` | Geist Mono；任务 ID、记录 UUID、SHA256 哈希、S3 前缀、版本号、目录路径与技术标识 |
+| `.wb-mono` | `0.78125rem` (12.5px) | `0.78125rem` (12.5px) | `400` | `1.5` | `-0.01em` | Geist Mono；任务 ID、记录 UUID、SHA256 哈希、对象存储前缀、版本号、目录路径与技术标识 |
 | `.wb-eyebrow` | `0.75rem` (12px) | `0.75rem` (12px) | `500` | `1.25` | `0.04em` | Geist Mono；步骤序号与技术眉标（`01 ·` 可与 `.wb-serif-en` 英文衬线组合） |
 | `.wb-badge` / `.wb-chip-live` | `0.75rem` (12px) | `0.75rem` (12px) | `500` | `18px` | `0.01em` | Geist Mono + 思源黑体；状态徽章、系统状态与实时轮询提示（最小可读 12px） |
 | `.wb-count` | `0.75rem` (12px) | `0.75rem` (12px) | `500` | `18px` | `normal` | Inter (`--font-num`)；轻量计数与图表刻度 |
@@ -180,14 +180,14 @@
 | `--space-block` | `1.5rem` (24px) | `1.5rem` (24px) | `1.25rem` (20px) | 区块内子模块间距 |
 | `--space-card-pad` | `1.25rem` (20px) | `1.25rem` (20px) | `0.9375rem` (15px) | 标准卡片内边距 |
 | `--space-sheet-pad` (`.wb-sheet-pad`) | `1.75rem` (28px) | `1.375rem` (22px) | `1rem` (16px) | `.dir-sheet` 统一业务内边距 |
-| `<main>` 外边距 | `px-10 pt-28 pb-24` | `px-8 pt-28 pb-24` | `px-4 pt-24 pb-24` | 适配悬浮顶导航与页脚呼吸 |
+| `<main>` 外边距 | `px-10 pt-36 pb-24`（宽屏 `pt-40`） | `px-8 pt-36 pb-24` | `px-4 pt-40 pb-24` | 适配下移后的悬浮顶导航与页脚呼吸 |
 | `.dir-tray` | `0` | `0` | `0` | 已退役的外框，不再占视觉层级 |
 | `.wb-glass-kpi` | `16px 18px` | `16px 18px` | `14px` | 指标卡片内部留白 |
 | `.wb-table` / `.wb-matrix` | `13px 16px` / `14px 16px` | `13px 16px` | `10px 12px`（table） | 表格与矩阵单元格内边距 |
 
 布局约定：
-- 顶部导航：`DirectoryFloatingPillNav` 在固定顶栏内水平居中（`z-40`），右上角只放账号入口，不显示菜单计数，也不再显示 CST 时钟。`sm` 以上导航最大宽度为 `calc(100% - 22rem)`，给右侧账号胶囊留出空位。
-- 顶部边缘氛围：`DirectoryEdgeScrims`（`z-30`），不遮挡 `z-40` 导航与 `z-50` 弹窗。
+- 顶部导航：`DirectoryFloatingPillNav` 在固定顶栏内水平居中（`z-40`，桌面距顶 `top-16` / `4rem`，移动端 `top-10` / `2.5rem`），右上角只放账号入口，不显示菜单计数，也不再显示 CST 时钟。导航项桌面 `14px` / 高 `36px`，移动端 `13px` / 高 `32px`。`sm` 以上导航最大宽度为 `calc(100% - 22rem)`，给右侧账号胶囊留出空位。
+- 顶部边缘氛围：`DirectoryEdgeScrims`（`z-30`），不遮挡 `z-40` 导航与 `z-50` 弹窗。主内容上边距桌面 `pt-36`、宽屏 `pt-40`，避免与下移后的导航重叠。
 - 不使用页面底部悬浮 `DirectoryStickyCta`；「保存为验证记录」入口置于核心字段矩阵标题右侧，批量导出置于「验收台账」工具区。
 - 业务视图覆盖：对比验证 / 合同文件 / 批量任务 / 验收台账 / 系统设置 / 实施指南 / 更新日志（共 7 项主导航，「批量任务」位于「验收台账」之前以契合“执行跑批 → 质量验收与裁定”工作流；`/analytics` 保留为「验收台账」并自动展开深度分析区的兼容别名），双屏 PDF 在内容柱内横向滚动，画布尺寸契约不变。
 
@@ -195,21 +195,21 @@
 
 ### 壳层与页脚（`DirectoryPrimitives.tsx`、`OperatorIdentityBar.tsx`）
 - 品牌锁区 `.wb-brand-lockup`：瑞众保险 Logo（桌面端高 `86px`、移动端 `74px`，配合负外边距补偿素材透明留白使可视主体高约 `31px`、左对齐并贴近竖线）+ 桌面端 `32px` 竖线分隔 + `.wb-line-mask` 遮罩滑升入场的汇文明朝体 `.wb-display`「瑞智核芯•电子保单核验」。Logo 与标题间距收紧为 `gap: 6px 10px`。页头不再放品牌标语、就绪状态芯片和核心运行统计带。
-- 账号入口：`OperatorIdentityBar` 固定在页面右上角，与居中导航同一水平线（`top-6`，账号胶囊高 `40px`）。未登录时只显示一枚 `.wb-btn-primary`「登录」，打开 `LoginPage`。登录后该按钮消失，改为 `.wb-account-chip`（品牌色圆形用户标 + 姓名，姓名过长截断）。点击芯片从右侧向下展开账号菜单，可改复核人姓名/工号，并提供「退出登录」。退出会清除本地会话并回到登录页。复核人姓名/工号写入 `localStorage`，请求头携带 `X-Operator-Name`；仅当后端开启 `ADMIN_ACCESS_TOKEN` 或用户主动配置时，菜单才呈现访问口令。`< 640px` 时导航单独一行，账号落到导航下方右侧，主内容上边距增至 `128px`。
+- 账号入口：`OperatorIdentityBar` 固定在页面右上角，与居中导航同一水平线（`top-16`，账号胶囊高 `40px`）。未登录时只显示一枚 `.wb-btn-primary`「登录」，打开 `LoginPage`。登录后该按钮消失，改为 `.wb-account-chip`（品牌色圆形用户标 + 姓名，姓名过长截断）。点击芯片从右侧向下展开账号菜单，可改复核人姓名/工号，并提供「退出登录」。退出会清除本地会话并回到登录页。复核人姓名/工号写入 `localStorage`，请求头携带 `X-Operator-Name`；仅当后端开启 `ADMIN_ACCESS_TOKEN` 或用户主动配置时，菜单才呈现访问口令。`< 640px` 时导航单独一行，账号落到导航下方右侧，主内容上边距增至 `160px`。
 - 3 步编号流程条 `WorkbenchStepsStrip`（`.wb-steps-strip`）：进入视口时顶部 `1.5px` 蓝色渐变高光线从 `0` 延展至 `62%`（1.4s），用于「对比验证」空态引导及「实施指南」上线路线图。
 - 数据源上传是单层 `.glass-panel`。标题旁不再放「已就绪 n / 2」胶囊。其内「打印服务商 PDF」与「打印平台 PDF」两列是 `.glass-subcard`，眉题只留文字，不放文件图标；上传控件是 `.glass-button`。选择文件后，每列在按钮上方显示 `.wb-upload-track` 进度条：轨道为白 20%、`blur(12px)`、无描边、无阴影，填充为 `--color-brand-600`，右侧用 `.wb-num` 显示实时百分比。进度来自文件读取字节和 PDF 页解析，覆盖上传中、上传完成和失败重试。比对进行中不展示「后端正在解析两份 PDF」提示。支持「单边预核对」与「双版本比对」两种状态，不涉及 XML 上传与三方对比。拖拽进入时子卡片与按钮边框变为 `--color-brand-600`。
 - 多栏工作室页脚 `DirectoryFooter`：左侧展示工作台简介，右侧提供工作台模块、批处理与配置快速跳转及核验体系摘要。页脚不再展示「电子保单双版比对」水印及底部模板说明条，页面也不再展示 CST 时钟。
 
 ### 登录页 `LoginPage.tsx`（`.wb-login-stage` + `.wb-login-topbar` + `.wb-login-card`）
 - 默认入口是 `/login`。未登录访问 `/` 或其他业务路径时替换到 `/login`。登录成功进入 `/`。右上角在已登录后只显示账号芯片；退出登录调用 `DELETE /api/v1/sessions/current`，清除本地会话并回到 `/login`。
-- 全屏背景层 `.wb-login-stage`：使用瑞众主题壁纸 `/assets/RUI_wallpaper.jpg`（`background-size: cover; background-position: center bottom`）铺满视口，叠加亮色冰蓝柔光渐变面纱（`::before`），在完整呈现底部群山云海画面的同时确保顶栏与居中卡片具备高可读对比度。
-- 登录页顶栏 `.wb-login-topbar` 不再铺玻璃底和底边。左侧保留 `← Back`，右侧保留 `Contact support`，不放 Logo 和产品名。
+- 全屏背景层 `.wb-login-stage`：使用瑞众主题壁纸 `/assets/RUI_wallpaper.jpg`（山水标语画面；`background-size: cover; background-position: center center`）铺满视口，叠加亮色冰蓝柔光渐变面纱（`::before`），确保顶栏与居中卡片具备高可读对比度。
+- 登录页顶栏 `.wb-login-topbar` 不再铺玻璃底和底边。不放 `Back`、Logo 与产品名；右侧仅保留 `Contact support`（`14px`）。
 - 居中核心玻璃拟态登录卡片 `.wb-studio-frame.wb-login-card`（最大宽度 `420px`，响应式自适应）：
-  - 头部：左对齐汇文明朝体 `.wb-display`（`25px` / `27px`）「瑞智核芯•电子保单核验」，无副标题。
-  - 统一认证：一枚通栏 `.wb-btn-raised`「统一认证平台登录」。已配置 `VITE_SSO_AUTH_URL` 时跳转该地址，未配置时提示改用工号密码。
-  - 分割线：居中的斜体 Adobe Jenson Pro（`.wb-serif-en italic`）`or` 文本 + 两侧半透明细线（`bg-border-strong/80`）。
-  - 表单区：`工号` 标签与玻璃态输入框（`.wb-input wb-num`）、`密码` 标签与支持显隐切换的玻璃态密码输入框（`.wb-input`），聚焦时边框高亮为主题蓝（`--wb-focus`）。
-  - 主操作按钮：全站统一的主题蓝渐变 `.wb-btn-primary`「登录」按钮。不含任何注册入口或文案。
+  - 头部：居中汇文明朝体 `.wb-display`（`27px` / `29px`）「瑞智核芯•电子保单核验」，无副标题。
+  - 统一认证：一枚通栏 `.wb-btn-raised`「统一认证平台登录」（`15px` / 高 `44px`）。已配置 `VITE_SSO_AUTH_URL` 时跳转该地址，未配置时提示改用工号密码。
+  - 分割线：居中的正体 Adobe Jenson Pro（`.wb-serif-en`，`15px`，非斜体）`or` 文本 + 两侧半透明细线（`bg-border-strong/80`）。
+  - 表单区：`工号` / `密码` 标签 `14px`，玻璃态输入框 `.wb-input` 为 `15px`（密码框支持显隐切换）；提示与错误文案 `13px`；聚焦时边框高亮为主题蓝（`--wb-focus`）。
+  - 主操作按钮：全站统一的主题蓝渐变 `.wb-btn-primary`「登录」按钮（`15px` / 高 `44px`）。不含任何注册入口或文案。
 
 ### 对比展示与双版本核心字段矩阵 `.wb-matrix`（`RealPdfDualViewer.tsx`、`QuickExemptControl.tsx`）
 - 页内控制精简为两个按钮：「本页核对」（`.wb-btn-secondary`）与「全部页核对」（`.wb-btn-primary`）；附 `44×44` 全合同文字可读率环形仪表（`.wb-ring-draw`）与全合同页态分布条（`.wb-bar-grow-x`）。
@@ -219,13 +219,13 @@
 - `.wb-matrix` 仅包含 **4 列**：核对字段、打印服务商 PDF 抽取值、打印平台 PDF 抽取值、比对结论；`wb-matrix-col-old` 与 `wb-matrix-col-new` 统一采用中性表头，不以绿/红区分通道；新旧均未检出时标为「均未检出」（`warning`），不判为一致。
 
 ### 验收台账、批量任务、审计与设置（`VerificationRecordsPanel.tsx`、`AcceptanceAnalyticsSection.tsx`、`StudioAnalytics.tsx`、`AuditLogsModal.tsx`）
-- **批量任务（`BatchJobsPanel` — 跑批执行调度与异常定位中心）**：顶部展示 4 张带 `StudioSparkline` 的玻璃 KPI 统计卡 + `1.75fr / 1fr` 批次合同处理趋势图与状态分布条（轮询时附 `LiveStatusChip`） + 内嵌 `.wb-glass-well` 定时调度设置栏；列表与详情头对 `INTERRUPTED` / `FAILED` / `COMPLETED_WITH_ERRORS` 任务呈现「断点续跑 / 重试失败项」操作；明细区提供「仅看异常/差异」快捷筛选芯片，明细行标注 `S3旧件` 与「待补齐配对 / 已重配」徽章；已归档合同提供一键「验收台账详情」直达验收台账完整裁定弹窗，页内「单份合同问题速览与执行诊断」不再重复渲染 4 列核心字段矩阵，仅保留轻量问题速览、双端文件哈希、执行异常原因、原始引擎报告链接与单合同执行事件；本批次异常与问题汇总同样支持一键跳转「验收台账」或定位合同诊断，并识别 `exempted` 白名单豁免状态。
+- **批量任务（`BatchJobsPanel` — 跑批执行调度与异常定位中心）**：顶部展示 4 张带 `StudioSparkline` 的玻璃 KPI 统计卡 + `1.75fr / 1fr` 批次合同处理趋势图与状态分布条（轮询时附 `LiveStatusChip`） + 内嵌 `.wb-glass-well` 定时调度设置栏；列表与详情头对 `INTERRUPTED` / `FAILED` / `COMPLETED_WITH_ERRORS` 任务呈现「断点续跑 / 重试失败项」操作；明细区提供「仅看异常/差异」快捷筛选芯片，明细行标注 `对象存储旧件` 与「待补齐配对 / 已重配」徽章；已归档合同提供一键「验收台账详情」直达验收台账完整裁定弹窗，页内「单份合同问题速览与执行诊断」不再重复渲染 4 列核心字段矩阵，仅保留轻量问题速览、双端文件哈希、执行异常原因、原始引擎报告链接与单合同执行事件；本批次异常与问题汇总同样支持一键跳转「验收台账」或定位合同诊断，并识别 `exempted` 白名单豁免状态。
 - **验收台账（`VerificationRecordsPanel` + `AcceptanceAnalyticsSection` — 质量验收与缺陷治理中心）**：合并原「偏差清单」与「验收看板」，采用方案 A 同页分层结构，由顶栏统一的「最新合同口径（去重）/ 全部流水」与「近 7 天 / 近 30 天 / 全部」分段控件（`.wb-seg`）同步驱动上方统计与下方台账明细，彻底消除口径不一致与重复卡片：
   1. **顶层 4 张放行 KPI 卡（常驻）**：已验证总合同（含手工/批量计数）、综合验收通过率（含双轨通过率）、严禁上线（致命阻断合同数与阻断项数）、严重/轻微缺陷与待复测计数；点击任意卡片或数值就地筛选下方台账并高亮当前激活态。
-  2. **双轨健康摘要条与可折叠深度分析区**：常驻 `.wb-glass-well` 紧凑条并排展示「手工上传轨道」与「批量 S3 轨道」通过率进度条、致命/待配对摘要及「展开深度分析 / 收起深度分析」开关（持久化于 `localStorage`，经 `/analytics` 兼容路径进入时自动展开）。展开后呈现 `1:1` 双轨拆解卡片（通过率进度条、4 格可点击风险等级矩阵、终验引擎构成）与 `1.15fr / 1fr` 高频缺陷字段 Top 8 分轨排行、每日双轨通过率趋势及新增致命分布，并以轻量跳转条链接至「批量任务」（不再重复渲染 `batch_jobs` 运行统计卡）；所有统计数字与字段芯片均支持就地过滤下方列表。
+  2. **双轨健康摘要条与可折叠深度分析区**：常驻 `.wb-glass-well` 紧凑条并排展示「手工上传轨道」与「批量对象存储轨道」通过率进度条、致命/待配对摘要及「展开深度分析 / 收起深度分析」开关（持久化于 `localStorage`，经 `/analytics` 兼容路径进入时自动展开）。展开后呈现 `1:1` 双轨拆解卡片（通过率进度条、4 格可点击风险等级矩阵、终验引擎构成）与 `1.15fr / 1fr` 高频缺陷字段 Top 8 分轨排行、每日双轨通过率趋势及新增致命分布，并以轻量跳转条链接至「批量任务」（不再重复渲染 `batch_jobs` 运行统计卡）；所有统计数字与字段芯片均支持就地过滤下方列表。
   3. **核心保单明细台账与权威裁定弹窗（常驻）**：完整保留归档表单抽屉、关键字检索、「正常台账 / 回收站 (`trashedCount`)」切换与恢复、来源/风险等级/结论过滤及可逐项清除的生效筛选条、复选框批量导出「图文 ZIP / HTML 报告」、`第 N 轮` 徽章与多轮合同行内 `历史(N)` 折叠时间线、终验引擎徽章（`AI 终验` / `规则降级终验` / `本地 OCR 预览` 及琥珀警告横幅）、权威合同详情弹窗（`z-50` `.wb-glass-modal`：4 列核心字段矩阵、多轮演化对比、缺陷现场局部对比截图与 `z-[60]` 放大灯箱、快捷白名单豁免与已豁免审计抽屉、结论/复核人/备注编辑及图文导出）及顶部「操作审计」入口。
 - **操作审计弹窗（`AuditLogsModal`）**：独立 `z-50` 玻璃弹窗，查询 `/api/v1/audit-logs`，提供全部/新增台账/编辑台账/软删除/恢复台账/批量导出/触发批量/取消批量/修改设置/清理文件等 `.wb-chip` 筛选与关键字过滤，展示操作人、行为、目标 ID 与摘要上下文。
-- **系统设置（`WorkbenchSettingsPanel`）**：统一使用 `.wb-glass-well` 包裹「默认关注字段（AI 重点核对字段）」「批量任务（定时开关 + 每天时刻 + 新合同前缀 + 旧合同本地/青云 S3 双模切换与前缀）」「容差与忽略白名单（`ignore_rules` 新增/启停/删除管理区）」「告警与推送（自动告警开关 + STARTTLS + SMTP 参数 + 值班收件人 + 测试邮件）」四大分区及顶部「查看操作审计日志」入口；不提供本地保单原件 TTL 清理配置界面。异步读取/保存全链路具备 `try / catch / finally` 兜底。
+- **系统设置（`WorkbenchSettingsPanel`）**：统一使用 `.wb-glass-well` 包裹「默认关注字段（AI 重点核对字段）」「批量任务（定时开关 + 每天时刻 + 新合同前缀 + 旧合同本地/青云对象存储双模切换与前缀）」「容差与忽略白名单（`ignore_rules` 新增/启停/删除管理区）」「告警与推送（自动告警开关 + STARTTLS + SMTP 参数 + 值班收件人 + 待配对积压阈值 + P1/P2/P3 场景说明 + 测试邮件 + 最近发送结果）」四大分区及顶部「查看操作审计日志」入口；不提供本地保单原件 TTL 清理配置界面。异步读取/保存全链路具备 `try / catch / finally` 兜底。
 - **实施指南（`MethodologyGuide`）**：顶部采用 4 列 `.wb-feature-card` 高通透玻璃卡，悬停只把底色提到 30%，第 3 节嵌入 `WorkbenchStepsStrip` 展示上线割接三阶段路线图。
 - **更新日志（`RoadmapPanel` + `RoadmapFileTree`）**：主导航第 7 项（`/roadmap`），纯只读轻量化展示页（无任何点击、展开、折叠、筛选或编辑交互）。页面直接置于冰白折射背景画布上，移除外层 `.dir-sheet` 及所有玻璃态（`backdrop-filter` / 阴影 / 子图层），仅展示已完成并实际交付的系统变更，不展示规划中、待开发、进行中事项，也不展示任何代码片段、文件名或文件路径。目录树采用真实多层级嵌套结构（`.wb-filetree-level` / `.wb-filetree-node`）：L1 日期 `0px` → L2 开发类别 `32px` → L3 具体开发事项 `64px` → L4 细分内容 `96px` → L5 更细分内容 `128px`（每级固定递增 `32px`，作用于完整节点及子树）；采用 `1px` 细黑线（`color-mix(in srgb, var(--color-ink-900) 54%, transparent)`）绘制连续纵向主线与独立短横线分支（`::after`），行距宽松易扫读，不使用任何文件夹或文件图标。文字色阶与字体严格复用本规范 `@theme`：全部 L1 日期统一采用黑色 `--color-ink-900` 与 Adobe Jenson Pro（`--font-serif-en`），基线右侧并排呈现 `15px`（移动端 `14px`）正体 Inter（`--font-sans`）无边框相对时间小字（如 `today`、`yesterday`、`2 days ago`、`last week`、`2 weeks ago`、`last month` 等；当日 `today` 使用 `--color-brand-400`，过往日期使用 `--color-ink-400`）；L2 开发类别使用源云明体（`--font-serif`）并采用与主题蓝协调的明亮简约色阶（功能迭代 `--color-brand-400` `#3b82f6`、界面与交互 `--color-roadmap-ui` `#0d9488`、比对引擎 `--color-roadmap-engine` `#0ea5e9`、架构调整 `--color-orange-bright` `#f97316`、Bug 修复 `--color-roadmap-fix` `#ef4444`）；L3 事项标题 `--color-ink-900`、摘要 `--color-ink-700`、L4 细分 `--color-ink-600`、L5 更细分 `--color-ink-400`，逐级降阶清晰可读。
 
@@ -278,7 +278,7 @@
   - **源云明体（`--font-serif` / `.wb-title`、`.wb-subtitle`、`.wb-emphasis`、`GenWanMin2` WOFF2 动态分片）**：全面接管页面主标题、子标题、重点强调文字与更新日志 L2 分类标题，配 `text-wrap: balance` 与舒展行高字距。
   - **思源黑体（`--font-sans`）**：承接全站中文正文、导航、表格与常规 UI，位于 `Inter` 之后保障中英文自然混排。
   - **Inter（`--font-num`）**：承接英文正文、KPI 指标、计数、百分比、保单号与核对值，全局启用 `tabular-nums lining-nums` 与 `cv05 / cv11`。
-  - **Geist Mono（`--font-mono` / `.wb-mono`）**：全面替换 `JetBrains Mono`，统一用于代码、字段 XPath、任务/台账/审计 ID、SHA256 哈希、S3 前缀、版本号、技术眉标及系统状态徽章/实时轮询芯片。
+  - **Geist Mono（`--font-mono` / `.wb-mono`）**：全面替换 `JetBrains Mono`，统一用于代码、字段 XPath、任务/台账/审计 ID、SHA256 哈希、对象存储前缀、版本号、技术眉标及系统状态徽章/实时轮询芯片。
 
 ### 2026-11-25 (Batch Jobs vs Acceptance Ledger Responsibility Split & Nav Reorder)
 
@@ -342,19 +342,19 @@
 
 ### 2026-11-25 (Login Page Redesign — Full-Screen RUI Wallpaper × Centered Glassmorphism Card)
 
-- **全屏壁纸与居中玻璃卡片布局（`LoginPage.tsx`、`src/index.css`）**：退役旧版 `1:1` 左右分栏 `.wb-login-brand`，改为以 `/assets/RUI_wallpaper.jpg`（`cover` + `center bottom`）为全屏背景的 `.wb-login-stage`、通栏悬浮极简玻璃顶栏 `.wb-login-topbar`（左 `← Back`、中瑞众 Logo + 品牌名、右 `Contact support`）以及居中 `.wb-studio-frame.wb-login-card` 核心玻璃面板（3 等宽 `.wb-btn-raised` 快捷认证按钮、`or` 分割线、`工号`/`密码` `.wb-input` 与主题蓝 `.wb-btn-primary`「登录」按钮），并在顶栏 `OperatorIdentityBar` 提供一键打开登录页与返回工作台的闭环交互。
+- **全屏壁纸与居中玻璃卡片布局（`LoginPage.tsx`、`src/index.css`）**：退役旧版 `1:1` 左右分栏 `.wb-login-brand`，改为以 `/assets/RUI_wallpaper.jpg`（`cover` + `center bottom`）为全屏背景的 `.wb-login-stage`、通栏悬浮极简玻璃顶栏 `.wb-login-topbar`（无 `Back`、无 Logo；右 `Contact support`）以及居中 `.wb-studio-frame.wb-login-card` 核心玻璃面板（通栏 `.wb-btn-raised` 统一认证、正体 `or` 分割线、`工号`/`密码` `.wb-input` 与主题蓝 `.wb-btn-primary`「登录」按钮；登录页字号整体大一号）。
 
 ### 2026-11-24 (Acceptance Dashboard — Dual-Track Quality Analytics & Ledger Drill-Down)
 
-- **7 项主导航与「验收看板」（`AcceptanceDashboardPanel.tsx`、`App.tsx`）**：主导航扩展为 7 项（在「偏差清单」与「批量任务」之间新增「验收看板」），严格沿用冷白纯蓝玻璃卡片与四字体规范，采用原生 SVG 与 CSS 进度条呈现全局汇总、左「手工上传轨道」× 右「批量 S3 轨道」对照、Top 8 高频缺陷字段双轨分布、按日趋势及批量配对汇总，无记录时展示 `0` / `—` 空态。
-- **看板与「偏差清单」一键联动下钻（`VerificationRecordsPanel.tsx`、`contract.ts`）**：在「偏差清单」增补来源（手工/批量S3）、风险等级（通过/严禁上线/严重/轻微）及终验引擎过滤芯片，支持从「验收看板」点击任意状态数字或缺陷字段直达对应合同列表。
+- **7 项主导航与「验收看板」（`AcceptanceDashboardPanel.tsx`、`App.tsx`）**：主导航扩展为 7 项（在「偏差清单」与「批量任务」之间新增「验收看板」），严格沿用冷白纯蓝玻璃卡片与四字体规范，采用原生 SVG 与 CSS 进度条呈现全局汇总、左「手工上传轨道」× 右「批量对象存储轨道」对照、Top 8 高频缺陷字段双轨分布、按日趋势及批量配对汇总，无记录时展示 `0` / `—` 空态。
+- **看板与「偏差清单」一键联动下钻（`VerificationRecordsPanel.tsx`、`contract.ts`）**：在「偏差清单」增补来源（手工/批量对象存储）、风险等级（通过/严禁上线/严重/轻微）及终验引擎过滤芯片，支持从「验收看板」点击任意状态数字或缺陷字段直达对应合同列表。
 
 ### 2026-11-24 (Stage 2 Enhancement — False Positive Suppression, Evidence Persistence, Decision Strip & Batch Recovery)
 
 - **误报治理与差异白名单（`QuickExemptControl.tsx`、`WorkbenchSettingsPanel.tsx`、`ignoreRules.ts`）**：新增共享内联控件 `QuickExemptControl` 及设置页「容差与忽略白名单」管理区；在「对比验证」与「偏差清单」详情实时识别并折叠 `exempted` 合理差异，移除其阻断裁定计数但完整保留审计线索。
 - **BBox 缺陷截图固化与带图导出（`VerificationRecordsPanel.tsx`、`api.ts`）**：在台账详情字段表与引擎差异区并排嵌入 `.data/evidence/{record_id}/` 局部截图缩略图与 `z-50` 放大灯箱，并在列表批量区及弹窗头部接入图文 ZIP 与离线 HTML 报告导出。
 - **上线质量评估概览条与多轮复测串联（`VerificationRecordsPanel.tsx`）**：新增紧凑型评估概览区（总合同数、最新通过率、致命待清零合同与高频缺陷 Top 5 筛选芯片），新增「最新轮次 / 全部归档」切换、行内 `历史(N)` 折叠展开与详情弹窗多轮复测对比（复测关闭 / 仍未修复 / 本轮新增）。
-- **批量双端 S3 对齐与中断续跑交互（`BatchJobsPanel.tsx`、`WorkbenchSettingsPanel.tsx`）**：增加旧合同本地目录 / 青云 S3 前缀双模配置（严格保持凭证仅读环境变量）、任务「断点续跑 / 重试失败项」按钮，以及合同明细的 `S3旧件` / `待补齐配对` / `已重配` 状态标识。
+- **批量双端对象存储对齐与中断续跑交互（`BatchJobsPanel.tsx`、`WorkbenchSettingsPanel.tsx`）**：增加旧合同本地目录 / 青云对象存储前缀双模配置（严格保持凭证仅读环境变量）、任务「断点续跑 / 重试失败项」按钮，以及合同明细的 `对象存储旧件` / `待补齐配对` / `已重配` 状态标识。
 
 ### 2026-11-24 (Stage 1 P0 Base & Compliance Governance Hardening)
 

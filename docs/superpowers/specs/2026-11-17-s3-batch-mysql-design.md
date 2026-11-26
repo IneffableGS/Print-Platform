@@ -55,7 +55,7 @@
 - **入口双轨，台账归一**：手工与批量最终都进 `verification_records`。
 - **入库分目录、归档按合同合并**：适配多上游分别写入。
 - **批量闭环在服务端**：避免浏览器无法扛批量 PDF。
-- **视觉密钥与 S3 密钥只在 API 进程环境变量**。
+- **视觉密钥与对象存储密钥只在 API 进程环境变量**。
 
 ## 3. S3 目录约定
 
@@ -201,14 +201,14 @@ BATCH_TMP_DIR=.data/batch-tmp
 ## 9. 前端（一期最小）
 
 - 保留全部手工流程。
-- 「偏差清单」展示可区分来源（徽章：`手工` / `批量S3`）。
+- 「偏差清单」展示可区分来源（徽章：`手工` / `批量对象存储`）。
 - 导航「批量任务」页：列表 + 详情 + 手动跑批。
 
 ## 10. 错误处理
 
 | 情况 | 行为 |
 |---|---|
-| S3 未配置 | `batch/health` 报未就绪；调度 no-op；手动 run 返回 503 |
+| 对象存储未配置 | `batch/health` 报未就绪；调度 no-op；手动 run 返回 503 |
 | 缺旧或新 PDF | **不入本批**（留 inbound）；不算 item FAILED |
 | 有 XML 但 ContNo 不一致 | item FAILED；写 `error.json`；已领文件进 failed |
 | AI 基座失败 | 该项 FAILED；不阻断同批其他项 |
@@ -216,7 +216,7 @@ BATCH_TMP_DIR=.data/batch-tmp
 
 ## 11. 测试
 
-- 单元：inbound 路径解析、齐套拼装、policyNo 校验、done/failed 归档（Fake S3）。
+- 单元：inbound 路径解析、齐套拼装、policyNo 校验、done/failed 归档（模拟对象存储）。
 - API：触发 run（假 S3）、jobs 列表、MySQL 与 SQLite 双测（CI 默认 SQLite）。
 - 手工路径：现有 records / vision 测试不回退。
 

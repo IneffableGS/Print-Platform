@@ -665,7 +665,7 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
             </div>
           </button>
 
-          {/* Batch S3 Track Compact Strip */}
+          {/* Batch object-storage track compact strip */}
           <button
             type="button"
             onClick={() =>
@@ -680,12 +680,12 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
                 ? 'bg-brand-50/70 ring-1 ring-brand-600/35'
                 : 'bg-surface-0/45 hover:bg-surface-0/75'
             }`}
-            title="点击仅看批量 S3 轨道记录"
+            title="点击仅看批量对象存储轨道记录"
           >
             <div className="flex items-center justify-between gap-2 text-[12px]">
               <span className="inline-flex items-center gap-1.5 font-medium text-ink-900">
                 <FolderSync className="w-3.5 h-3.5 text-brand-600 shrink-0" />
-                <span>批量 S3 轨道</span>
+                <span>批量对象存储轨道</span>
                 <span className="wb-meta wb-num">
                   {batchTrack.passCount}/{batchTrack.totalCount} {scopeUnit}
                 </span>
@@ -756,7 +756,7 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
       {/* Layer 2: Collapsible Deep Analytics Area */}
       {expanded && (
         <div className="space-y-4 pt-0.5" aria-label="深度质量分析区">
-          {/* Row A: Left Manual Track vs Right Batch S3 Track */}
+          {/* Row A: Left Manual Track vs Right Batch object-storage Track */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
             {renderTrackCard(
               'MANUAL',
@@ -767,7 +767,7 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
             )}
             {renderTrackCard(
               'BATCH_S3',
-              '批量 S3 轨道',
+              '批量对象存储轨道',
               '青云对象存储 / 本地旧件自动配对跑批记录（source = BATCH_S3）',
               <FolderSync className="w-4 h-4 text-brand-600 shrink-0" />,
               batchTrack
@@ -798,7 +798,7 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
                   </span>
                   <span className="inline-flex items-center gap-1.5">
                     <span className="size-2 rounded-[2px] bg-warning" />
-                    <span>批量 S3</span>
+                    <span>批量对象存储</span>
                   </span>
                 </div>
               </div>
@@ -903,7 +903,7 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
                                   ? 'wb-chip-active'
                                   : ''
                               }`}
-                              title={`筛选批量 S3 轨道中的「${item.fieldLabel}」缺陷`}
+                              title={`筛选批量对象存储轨道中的「${item.fieldLabel}」缺陷`}
                             >
                               <span>批量</span>
                               <strong className="text-warning">{item.batchCount}</strong>

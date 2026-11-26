@@ -1,6 +1,6 @@
 import hashlib
 import json
-import os
+import logging
 import re
 from collections import OrderedDict
 from typing import Any
@@ -14,6 +14,8 @@ from app.services.model_scene import (
     platform_label,
     status as model_scene_status,
 )
+
+logger = logging.getLogger(__name__)
 
 MAX_BATCH_PAGES = 4
 _CACHE: OrderedDict[str, dict[str, Any]] = OrderedDict()
@@ -46,7 +48,8 @@ def _model_scene_provider() -> dict[str, Any] | None:
         "envKey": "MODEL_CLIENT_KEY",
         "role": "PDF 对比验证 / Domain 场景调用（GLM-5.3-Flash）",
         "kind": "model_scene",
-        "api_key": os.environ.get("MODEL_CLIENT_KEY"),
+        # 与 configured() 对齐，避免只用裸环境变量导致 health 分叉
+        "api_key": "configured",
         "json_mode": False,
     }
 
@@ -483,6 +486,8 @@ def one_click_verify_page(
             "}\n"
             f"上下文：\n{json.dumps(payload, ensure_ascii=False)}"
         )
+        scene_error: Exception | None = None
+        data: dict[str, Any] = {}
         try:
             raw = complete(
                 "你是保险电子保单一键核对引擎。先忠实识别页图，再给出语义核对结论。"
@@ -492,8 +497,12 @@ def one_click_verify_page(
             )
             parsed = _unwrap_scene_fields(_parse_json(raw))
             data = parsed if isinstance(parsed, dict) else {}
-        except (ModelSceneError, ValueError, json.JSONDecodeError):
-            data = {}
+        except ModelSceneError as exc:
+            scene_error = exc
+            logger.warning("one_click scene call failed, will chain recognize+audit: %s", exc)
+        except (ValueError, json.JSONDecodeError) as exc:
+            scene_error = exc
+            logger.warning("one_click scene parse failed, will chain recognize+audit: %s", exc)
 
         old_rec = data.get("oldRecognition") if isinstance(data.get("oldRecognition"), dict) else None
         new_rec = data.get("newRecognition") if isinstance(data.get("newRecognition"), dict) else None
@@ -555,33 +564,48 @@ def one_click_verify_page(
         )
 
         # Chain fallback when one_click scene only partially answered.
-        if (old_image_base64 and not old_result) or (new_image_base64 and not new_result) or not audit:
-            if old_image_base64 and not old_result:
-                old_result = recognize_page(
-                    page_number,
-                    old_image_base64,
-                    mime,
-                    str((old_elements or {}).get("fullText") or ""),
-                    section_hint,
-                    "model_scene",
-                )
-            if new_image_base64 and not new_result:
-                new_result = recognize_page(
-                    page_number,
-                    new_image_base64,
-                    mime,
-                    str((new_elements or {}).get("fullText") or ""),
-                    section_hint,
-                    "model_scene",
-                )
-            if not audit:
-                audit = audit_page(
-                    page_number,
-                    old_result or old_elements,
-                    new_result or new_elements,
-                    xml_summary,
-                    "model_scene",
-                )
+        need_chain = (
+            (old_image_base64 and not old_result)
+            or (new_image_base64 and not new_result)
+            or not audit
+        )
+        if need_chain:
+            try:
+                if old_image_base64 and not old_result:
+                    old_result = recognize_page(
+                        page_number,
+                        old_image_base64,
+                        mime,
+                        str((old_elements or {}).get("fullText") or ""),
+                        section_hint,
+                        "model_scene",
+                    )
+                if new_image_base64 and not new_result:
+                    new_result = recognize_page(
+                        page_number,
+                        new_image_base64,
+                        mime,
+                        str((new_elements or {}).get("fullText") or ""),
+                        section_hint,
+                        "model_scene",
+                    )
+                if not audit:
+                    audit = audit_page(
+                        page_number,
+                        old_result or old_elements,
+                        new_result or new_elements,
+                        xml_summary,
+                        "model_scene",
+                    )
+            except (ModelSceneError, VisionServiceError) as chain_exc:
+                if scene_error is not None:
+                    raise VisionServiceError(
+                        f"一键核对失败（场景：{scene_error}；串联：{chain_exc}）",
+                        502,
+                        False,
+                        [],
+                    ) from chain_exc
+                raise
 
         return {
             "pageNumber": page_number,
@@ -591,6 +615,7 @@ def one_click_verify_page(
             "providerUsed": "AI 基座平台",
             "modelUsed": model,
             "sceneTask": "one_click",
+            "oneClickFallback": bool(scene_error) or need_chain,
         }
 
     _require_model_scene()

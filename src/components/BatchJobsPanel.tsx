@@ -627,7 +627,7 @@ export function BatchJobsPanel({
             <span className="wb-meta">
               旧件来源{' '}
               {health.oldSourceMode === 'S3_PREFIX'
-                ? `青云 S3${health.oldScanPrefix ? ` · ${health.oldScanPrefix}` : ''}`
+                ? `青云对象存储${health.oldScanPrefix ? ` · ${health.oldScanPrefix}` : ''}`
                 : `本地目录${health.oldContractDir ? ` · ${health.oldContractDir}` : ''}`}
             </span>
           </div>
@@ -1118,7 +1118,7 @@ export function BatchJobsPanel({
 
                         {statusBadge(item.status)}
                         {item.oldSourceKind === 'S3' && (
-                          <span className="wb-badge wb-badge-brand">S3旧件</span>
+                          <span className="wb-badge wb-badge-brand">对象存储旧件</span>
                         )}
                         {item.pairingState === 'WAITING_PAIR' && (
                           <span className="wb-badge wb-badge-warning">待补齐配对</span>

@@ -15,6 +15,7 @@ const ACTION_OPTIONS = [
   { id: 'UPDATE_SETTINGS', label: '修改设置' },
   { id: 'EXPORT_RECORDS', label: '导出清单' },
   { id: 'CLEANUP_FILES', label: 'TTL 清理' },
+  { id: 'ALERT_EMAIL', label: '告警邮件' },
 ] as const;
 
 function actionBadge(action: string) {
@@ -45,6 +46,8 @@ function actionBadge(action: string) {
       return <span className="wb-badge">导出清单</span>;
     case 'CLEANUP_FILES':
       return <span className="wb-badge wb-badge-warning">TTL 清理</span>;
+    case 'ALERT_EMAIL':
+      return <span className="wb-badge wb-badge-warning">告警邮件</span>;
     case 'CREATE_ROADMAP_ENTRY':
       return <span className="wb-badge wb-badge-brand">新增路线图</span>;
     case 'UPDATE_ROADMAP_ENTRY':

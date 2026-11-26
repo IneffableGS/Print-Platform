@@ -34,10 +34,10 @@ class Settings(BaseSettings):
     s3_bucket: str = ""
     s3_prefix: str = "print-verify/"
     s3_force_path_style: bool = True
-    # 新合同在青云对象存储，按小时目录。
-    s3_new_pdf_root: str = "ppf/new/"
-    # 旧合同青云前缀（可通过环境变量 OLD_S3_PREFIX 覆盖）。
-    s3_old_pdf_root: str = "ppf/old/"
+    # 新合同在青云对象存储根前缀（支持 pdf/ 扁平、按日或按小时子目录）。
+    s3_new_pdf_root: str = "pdf/"
+    # 旧合同青云前缀（双端对象存储模式；可通过环境变量 OLD_S3_PREFIX 覆盖）。
+    s3_old_pdf_root: str = "pdf/old/"
     old_s3_prefix: str = Field(
         default="",
         validation_alias=AliasChoices("OLD_S3_PREFIX", "old_s3_prefix"),
@@ -45,9 +45,9 @@ class Settings(BaseSettings):
 
     @property
     def resolved_old_s3_root(self) -> str:
-        return (self.old_s3_prefix or self.s3_old_pdf_root or "ppf/old/").strip()
-    # 旧合同投递目录。默认仓库下的 oldContracts，处理完移入 done/ 或 failed/。
-    old_contract_dir: str = str(_REPO_ROOT / "oldContracts")
+        return (self.old_s3_prefix or self.s3_old_pdf_root or "pdf/old/").strip()
+    # 旧合同本地投递目录（Linux 常用 /tmp/pdf；处理完移入 done/ 或 failed/）。
+    old_contract_dir: str = "/tmp/pdf"
 
     # Batch verification
     batch_schedule_enabled: bool = False

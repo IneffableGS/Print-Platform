@@ -482,6 +482,14 @@ def recover_interrupted_jobs(session: Session) -> int:
         )
         recovered += 1
     if recovered:
+        try:
+            from app.core.config import Settings
+            from app.services.alert_notify import notify_jobs_interrupted
+
+            notify_jobs_interrupted(session, Settings(), jobs)
+        except Exception:  # noqa: BLE001
+            # 告警失败不影响中断标记落库
+            pass
         session.commit()
     return recovered
 

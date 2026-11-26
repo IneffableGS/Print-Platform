@@ -1050,7 +1050,7 @@ textarea.wb-input {
   background-color: var(--color-surface-1);
   background-image: url("/assets/RUI_wallpaper.jpg");
   background-size: cover;
-  background-position: center bottom;
+  background-position: center center;
   background-repeat: no-repeat;
 }
 

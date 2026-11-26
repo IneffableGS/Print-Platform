@@ -141,24 +141,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
                     with factory() as session:
                         notify_schedule_trigger_failed(
-                            session, resolved, "青云 S3 未配置，定时批量未能启动"
+                            session, resolved, "青云对象存储未配置，定时批量未能启动"
                         )
                 except Exception:
                     logger.warning("schedule failure alert skipped", exc_info=True)
                 return
             with factory() as session:
-                stored = ensure_settings(session, resolved)
-                prefix = stored.scan_prefix or None
-                job = run_batch(
-                    session,
-                    storage,
-                    resolved,
-                    trigger="SCHEDULE",
-                    prefix=prefix,
-                    session_factory=factory,
-                    actor="scheduler",
-                )
-                _app.state.last_job_id = job.id
+                try:
+                    stored = ensure_settings(session, resolved)
+                    prefix = stored.scan_prefix or None
+                    job = run_batch(
+                        session,
+                        storage,
+                        resolved,
+                        trigger="SCHEDULE",
+                        prefix=prefix,
+                        session_factory=factory,
+                        actor="scheduler",
+                    )
+                    _app.state.last_job_id = job.id
+                except Exception as exc:
+                    logger.warning("scheduled batch failed: %s", exc, exc_info=True)
+                    try:
+                        session.rollback()
+                    except Exception:
+                        pass
+                    try:
+                        from app.services.alert_notify import notify_schedule_trigger_failed
+
+                        notify_schedule_trigger_failed(
+                            session, resolved, f"定时批量执行异常：{exc}"[:500]
+                        )
+                    except Exception:
+                        logger.warning("schedule failure alert skipped", exc_info=True)
 
         def _apply_schedule(enabled: bool, cron: str) -> None:
             from app.services.batch_scheduler import apply_schedule

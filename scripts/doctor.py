@@ -51,15 +51,21 @@ S3_KEYS = (
     "S3_SECRET_ACCESS_KEY",
     "S3_BUCKET",
 )
-AI_KEYS = (
+AI_CORE_KEYS = (
     "MODEL_BASE_URL",
     "MODEL_TOKEN_URL",
-    "MODEL_DOMAIN",
     "MODEL_VERSION",
     "MODEL_APP_ID",
     "MODEL_CLIENT_KEY",
     "MODEL_CLIENT_SEC",
 )
+AI_DOMAIN_KEYS = (
+    "MODEL_DOMAIN",
+    "MODEL_DOMAIN_RECOGNIZE",
+    "MODEL_DOMAIN_AUDIT",
+    "MODEL_DOMAIN_ONE_CLICK",
+)
+AI_KEYS = AI_CORE_KEYS + ("MODEL_DOMAIN",)
 TRACKED_KEYS = ("DATABASE_URL", "STATIC_DIR") + S3_KEYS + AI_KEYS
 _SECRET_ASSIGN = re.compile(
     r"(?i)\b([A-Za-z0-9_]*(?:SECRET|PASSWORD|TOKEN|API_KEY|ACCESS_KEY|CLIENT_SEC)[A-Za-z0-9_]*)"
@@ -413,10 +419,14 @@ def run_pre(args: argparse.Namespace) -> int:
                 "青云对象存储未配齐（" + "、".join(missing) + "）。批量扫描不可用；手工比对不受影响",
             )
         )
-    if all(configured.get(key) for key in AI_KEYS):
+    ai_core_ok = all(configured.get(key) for key in AI_CORE_KEYS)
+    ai_domain_ok = any(configured.get(key) for key in AI_DOMAIN_KEYS)
+    if ai_core_ok and ai_domain_ok:
         findings.append(Finding("info", "AI 基座：已填写，模型 GLM-5.3-Flash"))
     else:
-        missing_ai = [key for key in AI_KEYS if not configured.get(key)]
+        missing_ai = [key for key in AI_CORE_KEYS if not configured.get(key)]
+        if not ai_domain_ok:
+            missing_ai.append("MODEL_DOMAIN|MODEL_DOMAIN_RECOGNIZE|AUDIT|ONE_CLICK")
         findings.append(
             Finding(
                 "info",

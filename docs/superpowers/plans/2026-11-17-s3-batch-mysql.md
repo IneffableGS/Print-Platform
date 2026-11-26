@@ -1,4 +1,4 @@
-# S3 批量验证 + MySQL Implementation Plan
+# 对象存储批量验证 + MySQL Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -359,7 +359,7 @@ def test_batch_run_processes_one_policy():
 
 - [ ] **Step 3: Implement runner (scan today's incoming or given prefix; concurrency via ThreadPoolExecutor max_workers=settings.batch_concurrency) + routes + deps `get_s3_storage`**
 
-- [ ] **Step 4: PASS; S3 未配置时 POST run → 503**
+- [ ] **Step 4: PASS; 对象存储未配置时 POST run → 503**
 
 - [ ] **Step 5: Commit if requested**
 
@@ -387,7 +387,7 @@ def test_batch_run_processes_one_policy():
 **Files:**
 - Modify: `PRODUCT.md`, `docs/architecture.md`, spec status already approved
 - Modify: `src/types/contract.ts` — `source?: 'MANUAL' | 'BATCH_S3'`
-- Modify: `src/components/VerificationRecordsPanel.tsx` — badge 手工/批量S3
+- Modify: `src/components/VerificationRecordsPanel.tsx` — badge 手工/批量对象存储
 - Modify: `backend/app/services/records.py` + frontend create payload default `MANUAL`
 
 - [ ] **Step 1: Ensure API returns source; panel shows badge**
@@ -427,7 +427,7 @@ def test_batch_run_processes_one_policy():
 
 ## Placeholder / consistency review
 
-- No TBD. Fake S3 used in tests; real boto3 behind `build_s3_storage`.
+- No TBD. 模拟对象存储 used in tests; real boto3 behind `build_s3_storage`.
 - `source` values: `MANUAL` | `BATCH_S3` everywhere.
 - Stages: `incoming` / `processing` / `done` / `failed`.
 - PDF rendering explicitly mockable in Task 6 to keep TDD unblocked.

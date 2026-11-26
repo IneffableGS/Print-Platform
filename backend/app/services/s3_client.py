@@ -2,16 +2,45 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Protocol
+from urllib.parse import urlparse
 
 from app.core.config import Settings
 from app.services.s3_layout import (
     HourlyArtifact,
     PolicyDir,
     _normalize_prefix,
+    parse_flexible_pdf_key,
     parse_hourly_artifact,
-    parse_old_s3_pdf_key,
     parse_policy_dir_key,
 )
+
+
+def normalize_s3_endpoint_url(raw: str) -> str:
+    """Ensure QingCloud/MinIO endpoints carry a scheme; bare hosts break boto3."""
+    value = (raw or "").strip()
+    if not value:
+        return ""
+    if "://" not in value:
+        value = f"https://{value}"
+    parsed = urlparse(value)
+    if not parsed.scheme or not parsed.netloc:
+        return value
+    # Drop trailing slash for boto3 endpoint_url consistency
+    return value.rstrip("/")
+
+
+def s3_config_gaps(settings: Settings) -> list[str]:
+    """Return missing/invalid S3 env field names (no secret values)."""
+    gaps: list[str] = []
+    if not (settings.s3_endpoint_url or "").strip():
+        gaps.append("S3_ENDPOINT_URL")
+    if not (settings.s3_access_key_id or "").strip():
+        gaps.append("S3_ACCESS_KEY_ID")
+    if not (settings.s3_secret_access_key or "").strip():
+        gaps.append("S3_SECRET_ACCESS_KEY")
+    if not (settings.s3_bucket or "").strip():
+        gaps.append("S3_BUCKET")
+    return gaps
 
 
 class S3Storage(Protocol):
@@ -144,11 +173,8 @@ class BotoS3Storage:
         self._client = None
 
     def configured(self) -> bool:
-        return bool(
-            self.settings.s3_bucket
-            and self.settings.s3_access_key_id
-            and self.settings.s3_secret_access_key
-        )
+        # 青云/私有化对象存储必须有 endpoint + bucket + 密钥，缺一不可。
+        return not s3_config_gaps(self.settings)
 
     def _get_client(self):
         if self._client is not None:
@@ -156,14 +182,15 @@ class BotoS3Storage:
         import boto3
         from botocore.config import Config
 
+        endpoint = normalize_s3_endpoint_url(self.settings.s3_endpoint_url)
         kwargs: dict = {
             "service_name": "s3",
             "region_name": self.settings.s3_region or None,
             "aws_access_key_id": self.settings.s3_access_key_id,
             "aws_secret_access_key": self.settings.s3_secret_access_key,
         }
-        if self.settings.s3_endpoint_url:
-            kwargs["endpoint_url"] = self.settings.s3_endpoint_url
+        if endpoint:
+            kwargs["endpoint_url"] = endpoint
         if self.settings.s3_force_path_style:
             kwargs["config"] = Config(s3={"addressing_style": "path"})
         self._client = boto3.client(**kwargs)
@@ -315,10 +342,24 @@ def build_s3_storage(settings: Settings) -> S3Storage:
 
 
 def collect_day_artifacts(storage: S3Storage, settings: Settings, date_prefix: str) -> list[HourlyArtifact]:
-    """List new-contract PDFs on QingCloud for one calendar day (all hours)."""
-    return storage.list_hourly_artifacts(
-        channel="new-pdf", root=settings.s3_new_pdf_root, date_prefix=date_prefix
+    """List new-contract PDFs on QingCloud (hourly, dated, or flat under s3_new_pdf_root)."""
+    root_n = _normalize_prefix(settings.s3_new_pdf_root)
+    hourly = storage.list_hourly_artifacts(
+        channel="new-pdf", root=root_n, date_prefix=date_prefix
     )
+    by_key = {art.key: art for art in hourly}
+    # Also accept flat / dated keys under pdf/ (or other configured root), not only …/HH/…
+    for key in storage.list_prefix_keys(root_n):
+        if key in by_key:
+            continue
+        parsed = parse_flexible_pdf_key(key, root=root_n, channel="new-pdf")
+        if parsed is None:
+            continue
+        if date_prefix and re_has_date(parsed.key, root_n):
+            if "/".join(parsed.date_parts) != date_prefix.strip("/"):
+                continue
+        by_key[parsed.key] = parsed
+    return sorted(by_key.values(), key=lambda item: item.key)
 
 
 def collect_day_old_artifacts(
@@ -336,7 +377,7 @@ def collect_day_old_artifacts(
     for key in storage.list_prefix_keys(root_n):
         if key in by_key:
             continue
-        parsed = parse_old_s3_pdf_key(key, root=root_n)
+        parsed = parse_flexible_pdf_key(key, root=root_n, channel="old-pdf")
         if parsed is None:
             continue
         if date_prefix and re_has_date(parsed.key, root_n):

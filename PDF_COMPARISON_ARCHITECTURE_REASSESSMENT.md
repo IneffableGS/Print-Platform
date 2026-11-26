@@ -13,7 +13,7 @@
 
 ### 1.1 核心结论
 
-`Print-Platform` 当前已经具备一个**可用的确定性 PDF 对比内核（`backend/app/services/pdf_compare/`）**以及完善的质检治理外围（台账、白名单豁免、证据裁剪、S3 批量调度、验收看板）。但从架构事实来看，系统当前处于明显的**“多轨割裂（Split-Brain）+ 重复解析渲染 + 评测基线失真”**状态：
+`Print-Platform` 当前已经具备一个**可用的确定性 PDF 对比内核（`backend/app/services/pdf_compare/`）**以及完善的质检治理外围（台账、白名单豁免、证据裁剪、对象存储批量调度、验收看板）。但从架构事实来看，系统当前处于明显的**“多轨割裂（Split-Brain）+ 重复解析渲染 + 评测基线失真”**状态：
 
 1. **四套互不贯通的解析/比对流水线并存**：后端全量引擎（`pdf_compare/engine.py`）、批量大文档快速模式（`batch_verify.py:_fast_compare_large_pdf_bytes`，`>16` 页触发）、批量正则字段抽检（`batch_verify.py:_extract_core_checks`）和前端浏览器对比（`pdfBrowser.ts` + `pageElements.ts` + `pdfReconciler.ts` + `localOcr.ts`）各自独立解析 PDF、独立产出差异，前端甚至直接将不同管线的差异数简单相加（`baseCmp.diffCount + engDiffs.length`），导致重复告警、漏报盲区和口径分裂。
 2. **存在高危静默漏报（Fail-Safe 破口）**：在批量路径中，当两份 PDF 总页数 `> 16` 页（真实保险合同通常 20–90 页）时，系统自动切换至 `_fast_compare_large_pdf_bytes()`。该函数跳过表格、矢量、图片、视觉、OCR 和二维码检测，并将每页 `imageCount`、`drawingCount` 硬编码为 `0`；若输入为多页扫描件/纯图 PDF，`match_pages()` 会将无文字且无图元记录的页面误判为空白页一对一匹配，最终可能返回 **`verdict = "一致"`（静默假通过）**。
@@ -62,7 +62,7 @@ flowchart TD
         VIS["visual.py: PyMuPDF(Pass5) 96DPI -> ECC平移配准 -> SSIM/单全局BBox/热力图"]
     end
 
-    subgraph BackendBatch["后端批量 S3 链路 (batch_runner.py -> batch_pipeline.py -> batch_verify.py)"]
+    subgraph BackendBatch["后端批量对象存储链路 (batch_runner.py -> batch_pipeline.py -> batch_verify.py)"]
         PRB["_probe_pdf (Pass0)"]
         BR{"old_cnt + new_cnt <= 16?"}
         FAST["_fast_compare_large_pdf_bytes (纯文本快比, 图元/表格/视觉/OCR/QR全跳过)"]

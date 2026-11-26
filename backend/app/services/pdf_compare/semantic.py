@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Any, Protocol
 
 from app.services.pdf_compare.normalize import tokens_differ
+
+logger = logging.getLogger(__name__)
 
 _NUM_TOKEN = re.compile(r"(?<!\d)\d+(?:,\d{3})*(?:\.\d+)?(?!\d)")
 _PROTECTED_TYPES = {"numeric", "table_data", "qr", "page_structure"}
@@ -32,19 +35,23 @@ class ModelSceneSemanticVerifier:
             "oldText": str(diff.get("oldText") or "")[:600],
             "newText": str(diff.get("newText") or "")[:600],
         }
-        raw = model_scene.complete(
-            "你是保险单证差异复核助手。仅根据 oldText 与 newText 判断是否为实质业务差异还是等价措辞。"
-            '只输出 JSON：{"judgment":"substantive_diff|equivalent_phrasing|chart_value_diff|uncertain","explanation":""}',
-            [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}],
-            task="audit",
-        )
+        try:
+            raw = model_scene.complete(
+                "你是保险单证差异复核助手。仅根据 oldText 与 newText 判断是否为实质业务差异还是等价措辞。"
+                '只输出 JSON：{"judgment":"substantive_diff|equivalent_phrasing|chart_value_diff|uncertain","explanation":""}',
+                [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}],
+                task="audit",
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("semantic verify call failed: %s", exc)
+            return {}
         try:
             stripped = re.sub(r"^```json\s*|\s*```$", "", raw.strip(), flags=re.IGNORECASE)
             parsed = json.loads(stripped)
             if isinstance(parsed, dict):
                 return parsed
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("semantic verify parse failed: %s", exc)
         return {}
 
 
@@ -150,7 +157,8 @@ def run_semantic_verification(
         calls += 1
         try:
             verdict_data = engine.verify_diff(diff) or {}
-        except Exception:
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("semantic overlay skipped for page diff: %s", exc)
             continue
         if not isinstance(verdict_data, dict) or not verdict_data:
             continue

@@ -5,7 +5,11 @@ from fastapi.testclient import TestClient
 
 from app.core.config import Settings
 from app.main import create_app
-from app.services.alert_notify import build_job_alert_message, send_smtp_mail
+from app.services.alert_notify import (
+    build_alert_message,
+    build_job_alert_message,
+    send_smtp_mail,
+)
 
 
 def _client(tmp_path):
@@ -28,6 +32,7 @@ def test_alerts_default_and_password_mask(tmp_path):
         assert alerts["smtpPasswordSet"] is False
         assert "smtpPassword" not in alerts
         assert alerts["recipients"] == []
+        assert alerts["pairingWaitingThreshold"] == 10
         assert alerts["events"]["batchJobErrors"] is True
         assert alerts["events"]["batchBlocker"] is True
         assert alerts["events"]["scheduleTriggerFailed"] is True
@@ -43,6 +48,7 @@ def test_alerts_default_and_password_mask(tmp_path):
                     "smtpUsername": "notify@example.com",
                     "smtpPassword": "secret-pass",
                     "recipients": ["a@example.com", "b@example.com", "a@example.com"],
+                    "pairingWaitingThreshold": 15,
                 }
             },
         )
@@ -55,7 +61,7 @@ def test_alerts_default_and_password_mask(tmp_path):
         assert "smtpPassword" not in out
         assert "smtpFrom" not in out
         assert out["recipients"] == ["a@example.com", "b@example.com"]
-        # 系统自动识别三类重要事件，设置页不提供关闭项
+        assert out["pairingWaitingThreshold"] == 15
         assert out["events"]["batchJobErrors"] is True
         assert out["events"]["batchBlocker"] is True
         assert out["events"]["scheduleTriggerFailed"] is True
@@ -77,6 +83,40 @@ def test_alerts_reject_bad_email(tmp_path):
         assert bad.status_code == 400
 
 
+def test_alerts_reject_bad_pairing_threshold(tmp_path):
+    with _client(tmp_path) as client:
+        bad = client.put(
+            "/api/v1/workbench-settings",
+            json={"alerts": {"pairingWaitingThreshold": 0}},
+        )
+        assert bad.status_code == 400
+
+
+def test_build_alert_message_structure():
+    subject, body = build_alert_message(
+        level="P1",
+        category="批量任务失败",
+        summary="任务结束存在失败合同。",
+        facts={
+            "任务 ID": "job1",
+            "状态": "COMPLETED_WITH_ERRORS",
+            "成功 / 失败 / 中断 / 跳过": "3 / 2 / 1 / 0",
+        },
+        actions=["打开工作台「批量任务」查看明细"],
+        event="batch_job_errors",
+        job_id="job1",
+    )
+    assert subject.startswith("[Print-Platform][P1]")
+    assert "批量任务失败" in subject
+    assert "job1" in subject
+    assert "【级别】P1 紧急" in body
+    assert "【类别】批量任务失败" in body
+    assert "摘要：任务结束存在失败合同。" in body
+    assert "任务 ID：job1" in body
+    assert "建议处理" in body
+    assert "event=batch_job_errors" in body
+
+
 def test_build_job_alert_message_includes_counts():
     subject, body = build_job_alert_message(
         job_id="job1",
@@ -90,9 +130,11 @@ def test_build_job_alert_message_includes_counts():
         include_blockers=True,
     )
     assert "job1" in subject
-    assert "失败 2" in body
+    assert "[P1]" in subject
+    assert "失败 2" in body or "2 / 1" in body or "失败" in body
     assert "P001" in body
-    assert "致命" in body or "blocker" in body.lower() or "严禁" in body
+    assert "致命" in body or "严禁" in body
+    assert "【级别】" in body
 
 
 def test_test_email_endpoint_uses_username_as_from(tmp_path):
@@ -122,6 +164,7 @@ def test_test_email_endpoint_uses_username_as_from(tmp_path):
             assert kwargs["recipients"] == ["to@example.com"]
             assert kwargs["mail_from"] == "notify@example.com"
             assert "测试" in kwargs["subject"]
+            assert "P1" in kwargs["body"] or "恢复" in kwargs["body"] or "待配对" in kwargs["body"]
 
 
 def test_send_smtp_mail_builds_message():

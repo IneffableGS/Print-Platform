@@ -162,13 +162,13 @@ export const ROADMAP_SEED_ENTRIES: RoadmapEntry[] = [
     entryDate: '2026-11-24',
     title: '双轨验收看板上线与台账一键下钻',
     summary:
-      '新增 /analytics「验收看板」视图，分轨道核算手工上传与批量 S3 的通过率、风险等级与高频缺陷字段，并支持点击指标直达偏差清单。',
+      '新增 /analytics「验收看板」视图，分轨道核算手工上传与批量对象存储的通过率、风险等级与高频缺陷字段，并支持点击指标直达偏差清单。',
     category: 'feature',
     status: 'done',
     module: '验收看板',
     highlights: [
       '新增 GET /api/v1/analytics/overview，支持最新合同去重口径与近 7/30 天/全部历史切换',
-      '左右 1:1 对照呈现手工上传轨道与批量 S3 轨道通过率进度条、终验引擎占比与最近动态',
+      '左右 1:1 对照呈现手工上传轨道与批量对象存储轨道通过率进度条、终验引擎占比与最近动态',
       'Top 8 高频缺陷字段与每日双轨趋势支持点击一键下钻并预填偏差清单筛选条件',
     ],
     affectedPaths: [
@@ -191,7 +191,7 @@ export const ROADMAP_SEED_ENTRIES: RoadmapEntry[] = [
       '新增 ignore_rules 字段与归一化坐标区域白名单，支持就地快捷豁免并折叠留痕审计',
       '自动裁剪固化缺陷局部截图至 .data/evidence，支持台账放大灯箱与带图 ZIP / 离线 HTML 导出',
       '台账新增上线质量评估概览条、同合同多轮复测对比（已复测关闭 / 仍未修复 / 本轮新增）',
-      '批量任务支持旧合同本地目录 / 青云 S3 双模配置、跨批补齐配对与失败断点续跑',
+      '批量任务支持旧合同本地目录 / 青云对象存储双模配置、跨批补齐配对与失败断点续跑',
     ],
     affectedPaths: [
       'src/components/QuickExemptControl.tsx',
@@ -288,9 +288,9 @@ export const ROADMAP_SEED_ENTRIES: RoadmapEntry[] = [
   {
     id: 'RM-20261117-01',
     entryDate: '2026-11-17',
-    title: '青云 S3 批量验证流水线与 MySQL 持久化支持',
+    title: '青云对象存储批量验证流水线与 MySQL 持久化支持',
     summary:
-      '新增服务端青云 S3 批量拉取、并发比对与定时调度能力，支持 SQLite 本地与 MySQL 生产双模式平滑切换。',
+      '新增服务端青云对象存储批量拉取、并发比对与定时调度能力，支持 SQLite 本地与 MySQL 生产双模式平滑切换。',
     category: 'infra',
     status: 'done',
     module: '批量任务',
