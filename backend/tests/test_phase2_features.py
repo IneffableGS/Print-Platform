@@ -384,9 +384,9 @@ def test_multi_round_tracking_and_round_diff_closure(tmp_path):
 
 
 def test_batch_dual_s3_and_cross_run_repair_and_resume(tmp_path):
-    settings = _app_settings(tmp_path, old_s3_prefix="ppf/old/")
+    settings = _app_settings(tmp_path, old_s3_prefix="ppf/old/", s3_prefix="pdf-verify/")
     app = create_app(settings)
-    fake = FakeS3Storage(prefix="print-verify/")
+    fake = FakeS3Storage(prefix="pdf-verify/")
     app.state.s3_storage = fake
 
     pdf_a = _pdf_bytes(["PolicyNo: 20261124001", "Amnt: 10000.00"])
@@ -418,8 +418,13 @@ def test_batch_dual_s3_and_cross_run_repair_and_resume(tmp_path):
         by_pol = {i["policyNo"]: i for i in job_dual["items"]}
         assert by_pol["20261124001"]["oldSourceKind"] == "S3"
         assert by_pol["20261124002"]["oldSourceKind"] == "S3"
-        assert fake.exists("print-verify/done/2026/11/24/20261124001/old-platform.pdf")
-        assert fake.exists("print-verify/done/2026/11/18/20261124002/old-platform.pdf")
+        # Source PDFs remain untouched on QingCloud; result.json written to pdf-verify/
+        assert fake.exists("ppf/old/2026/11/24/09/20261124001.pdf")
+        assert fake.exists("ppf/new/2026/11/24/09/20261124001.pdf")
+        assert fake.exists("ppf/old/2026/11/24/09/20261124002.pdf")
+        assert fake.exists("ppf/new/2026/11/18/10/20261124002.pdf")
+        assert fake.exists("pdf-verify/2026/11/24/20261124001/result.json")
+        assert fake.exists("pdf-verify/2026/11/18/20261124002/result.json")
 
         # Historical WAITING_PAIR item marked REPAIRED
         prev_detail = client.get(f"/api/v1/batch/jobs/{job_wait['id']}/items").json()["data"]["items"]

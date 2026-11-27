@@ -43,7 +43,7 @@ def test_batch_and_s3_settings_defaults(monkeypatch):
     ):
         monkeypatch.delenv(key, raising=False)
     s = Settings(database_url="sqlite+pysqlite:///:memory:")
-    assert s.s3_prefix == "print-verify/"
+    assert s.s3_prefix == "pdf-verify/"
     assert s.batch_cron == "0 8 * * *"
     assert s.batch_timezone == "Asia/Shanghai"
     assert s.batch_concurrency == 2

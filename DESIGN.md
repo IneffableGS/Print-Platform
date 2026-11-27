@@ -200,7 +200,7 @@
   - 标题配 `GlassIconBadge`（`md`）；4 张顶层放行 KPI 卡采用 `grid-cols-1 sm:grid-cols-2 lg:grid-cols-4`（移动端单列防窄屏标题纵折）与 `gap-4 sm:gap-5`；双轨健康摘要条配 `h-2` 进度条与 `13px` 可读指标；展开后的双轨拆解卡采用 `flex items-start justify-between` 防长副题挤换行，Top 8 缺陷排行与每日新增致命芯片全部升至 `12px` 以上。
   - 页内全部 7 处单选切换与筛选组（去重口径、时间范围、台账/回收站、来源轨道、风险等级、结论筛选、主工作区切换）统一采用高通透横向玻璃滑块单选组 `GlassRadioGroup`（源自 Uiverse `june7011/kind-donkey-56` MIT 适配：保留原生 `<input type="radio">` 键盘可访问语义，极高通透 `12%–24%` 玻璃底让网格背景清晰透出，选中态通过 `ResizeObserver` 动态对齐真实项宽并以 `cubic-bezier(0.22, 1.08, 0.36, 1)` 水平平滑滑动底部 `2px` 品牌蓝发光细条与上扬柔光束）。
   - 主工作区「核验明细」与「归档文件」行距与表头全面放宽，详情弹窗与放大灯箱采用 `rounded-[20px]` `.wb-glass-modal` 及 `px-6 sm:px-7 py-5` / `p-6 sm:p-7` 宽裕留白。
-- **批量任务（`BatchJobsPanel.tsx` + `StudioAnalytics.tsx`）**：4 枚带 `StudioSparkline` 的高通透语义玻璃 KPI 瓦片 + `1.75fr / 1fr` 趋势与状态分布图（`p-5 sm:p-6`）+ 定时调度与执行底座信息井（展示定时状态、主库方言徽章 `MySQL`/`SQLite` 与 `独立子进程池` 并发/超时隔离徽章）+ `GlassRadioGroup` 任务状态筛选组及自定义居中 `<select class="wb-input">` + 高通透任务与合同明细卡片列表（`.wb-glass-card` / `bg-surface-0/30–44`）。
+- **批量任务（`BatchJobsPanel.tsx` + `StudioAnalytics.tsx`）**：4 枚带 `StudioSparkline` 的高通透语义玻璃 KPI 瓦片 + `1.75fr / 1fr` 趋势与状态分布图（`p-5 sm:p-6`，批次任务层移除易与定时规则混淆的「等待」文案，统一展示为 `执行中`；单批次内部合同队列展示为 `排队中`）+ 定时调度与执行底座信息井（展示定时状态、下次自动触发时间徽章 `下次自动触发 · 今日/明日 HH:MM（到点生成任务）`、主库方言徽章 `MySQL`/`SQLite` 与 `独立子进程池` 并发/超时隔离徽章）+ `GlassRadioGroup` 任务状态筛选组及自定义居中 `<select class="wb-input">` + 高通透任务与合同明细卡片列表（`.wb-glass-card` / `bg-surface-0/30–44`）。
 - **操作审计弹窗（`AuditLogsModal.tsx`）**：`z-50` 高通透 `.wb-glass-modal`，页头采用 `GlassIconBadge` + 固定右侧按钮组防移动端关闭按钮折行，筛选区接入 `GlassRadioGroup` 操作类型单选组。
 - **系统设置（`WorkbenchSettingsPanel.tsx`）**：四大高通透 `.wb-glass-well` 分区统一 `p-5 sm:p-6`；定时调度开关、旧合同来源模式、忽略规则类型及告警开关均接入 `GlassRadioGroup`；「容差与忽略白名单」标题附 `GlassIconBadge`。「告警与推送」区块头部支持原生 `<button aria-expanded aria-controls="settings-alerts-panel">` 点击折叠/展开（默认展开），收起时保留 `Bell` 玻璃图标徽标、标题说明、自动告警状态、收件人数及最近发送状态徽章，内容区通过 `.wb-collapse-panel` 实现流畅的 CSS Grid 行高与透明度过渡（`240ms cubic-bezier(.22,1,.36,1)`）。
 - **实施指南（`MethodologyGuide.tsx`）**：4 列 `.wb-feature-card` 与正误对比卡（`bg-danger-soft/52`、`bg-success-soft/52` + `backdrop-blur-md`）及三阶段上线路线图均统一高通透玻璃材质与 `1.72` 行高。
@@ -245,6 +245,13 @@
 - 详情弹窗的 `z-50` 层次（高于 `z-30` scrim 与 `z-40` 导航）与放大灯箱的 `z-[60]` 层次
 
 ## Change Log
+
+### 2026-11-27 (Batch Job Status Clarity, Next Scheduled Trigger Badge & Read-Only PDF Storage)
+
+- **批量任务状态语义澄清与下次触发提示（`src/components/BatchJobsPanel.tsx`、`src/types/batch.ts`）**：
+  - 批次任务层移除「等待」文案（分布图由 `执行中 / 等待` 收敛为 `执行中`，批次徽章统一映射为 `执行中`），消除“定时未到点会预生成等待任务”的误解；单批次内部并发队列中的待执行合同统一表述为 `排队中`。
+  - 在「定时调度与执行底座」`.wb-glass-well` 新增 `.wb-badge-brand` 下次触发时间展示（`下次自动触发 · 今日/明日 HH:MM（到点生成任务）`），并优化空列表引导说明。
+- **批量比对源 PDF 原位只读与 `/pdf-verify` 结果输出**：批量任务不再移动或删除 Linux 本地与青云对象存储中的源 PDF，比对结果仅以 JSON 写入青云 `pdf-verify/{yyyy}/{mm}/{dd}/{policyNo}/result.json`（失败写 `error.json`），并在后续跑批时自动跳过未变更的已核对合同。
 
 ### 2026-11-27 (Global High-Transparency Glassmorphism Upgrade, Login Simplification & Collapsible Alerts)
 

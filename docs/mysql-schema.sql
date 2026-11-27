@@ -155,6 +155,7 @@ CREATE TABLE IF NOT EXISTS batch_job_items (
   old_source_kind         VARCHAR(16)    NOT NULL DEFAULT 'LOCAL' COMMENT 'LOCAL 或 S3',
   pairing_state           VARCHAR(32)    NOT NULL DEFAULT 'PAIRED' COMMENT 'PAIRED / WAITING_PAIR / REPAIRED',
   repaired_by_job_id      VARCHAR(32)    NULL COMMENT '后续跨批补齐配对的任务 ID',
+  source_fingerprint      VARCHAR(64)    NOT NULL DEFAULT '' COMMENT '双端源文件指纹（用于未变更合同跳过重复比对）',
   PRIMARY KEY (id),
   KEY ix_batch_job_items_job_id (job_id),
   KEY ix_batch_job_items_policy_no (policy_no),

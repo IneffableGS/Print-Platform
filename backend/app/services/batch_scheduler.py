@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Callable
 
 from fastapi import FastAPI
@@ -9,6 +9,44 @@ from fastapi import FastAPI
 from app.core.config import Settings
 
 logger = logging.getLogger(__name__)
+
+
+def get_next_scheduled_at(
+    app: FastAPI,
+    *,
+    enabled: bool,
+    schedule_time: str,
+    timezone_name: str,
+) -> str | None:
+    """Return next scheduled fire timestamp in ISO-8601 UTC when schedule is enabled."""
+    if not enabled:
+        return None
+    scheduler = getattr(app.state, "batch_scheduler", None)
+    if scheduler is not None:
+        try:
+            job = scheduler.get_job("batch-daily")
+            next_run = getattr(job, "next_run_time", None) if job is not None else None
+            if isinstance(next_run, datetime):
+                return next_run.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+        except Exception:  # noqa: BLE001
+            pass
+    parts = (schedule_time or "").strip().split(":")
+    if len(parts) != 2 or not (parts[0].isdigit() and parts[1].isdigit()):
+        return None
+    hour, minute = int(parts[0]), int(parts[1])
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        return None
+    try:
+        from zoneinfo import ZoneInfo
+
+        tz = ZoneInfo(timezone_name)
+    except Exception:  # noqa: BLE001
+        tz = timezone(timedelta(hours=8))
+    now_local = datetime.now(tz)
+    candidate = now_local.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if candidate <= now_local:
+        candidate = candidate + timedelta(days=1)
+    return candidate.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def parse_cron(cron: str):

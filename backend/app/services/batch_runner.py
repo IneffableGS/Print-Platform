@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import datetime, timezone
 import hashlib
+import json
 import logging
 import multiprocessing
 from pathlib import Path
@@ -29,6 +30,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import Settings
 from app.models.batch import EXEC_VERSION, RULES_VERSION, BatchJobItemRow, BatchJobRow
+from app.models.records import VerificationRecordRow
 from app.services.batch_audit import (
     add_event,
     public_status,
@@ -53,13 +55,14 @@ from app.services.s3_layout import (
     HourlyArtifact,
     LocalOldPdf,
     PolicyBundle,
+    build_verify_result_prefix,
     intake_contracts,
     scan_local_old_pdfs,
 )
 from app.services.workbench_settings import ensure_settings
 
 logger = logging.getLogger(__name__)
-_S3_URI_DATE_RE = re.compile(r"^inbound://(?P<yyyy>\d{4})/(?P<mm>\d{2})/(?P<dd>\d{2})/")
+_S3_URI_DATE_RE = re.compile(r"(?:^|/)(?P<yyyy>\d{4})/(?P<mm>\d{2})/(?P<dd>\d{2})(?:/|$)")
 _BATCH_TRIGGER_LOCK = threading.Lock()
 
 
@@ -322,8 +325,10 @@ def _merge_waiting_pairs(
 
         resolved_new_key = cur.new_pdf_key if (cur and cur.new_pdf_key) else ""
         resolved_new_name = cur.new_name if (cur and cur.new_name) else ""
+        resolved_new_fp = cur.new_fingerprint if cur else ""
         resolved_old_key = cur.old_pdf_key if (cur and cur.old_pdf_key) else ""
         resolved_old_name = cur.old_name if (cur and cur.old_name) else ""
+        resolved_old_fp = cur.old_fingerprint if cur else ""
         resolved_old_kind = cur.old_source_kind if cur else old_source_kind
         yyyy = cur.yyyy if cur else datetime.now().strftime("%Y")
         mm = cur.mm if cur else datetime.now().strftime("%m")
@@ -334,7 +339,12 @@ def _merge_waiting_pairs(
             if not resolved_new_key and hist.new_pdf_key and storage.exists(hist.new_pdf_key):
                 resolved_new_key = hist.new_pdf_key
                 resolved_new_name = hist.new_pdf_name or Path(hist.new_pdf_key).name
-                m = _S3_URI_DATE_RE.match(hist.s3_uri or "")
+                resolved_new_fp = (
+                    storage.object_fingerprint(hist.new_pdf_key)
+                    if hasattr(storage, "object_fingerprint")
+                    else ""
+                )
+                m = _S3_URI_DATE_RE.search(hist.s3_uri or "")
                 if m:
                     yyyy, mm, dd = m.group("yyyy"), m.group("mm"), m.group("dd")
             hist_old_kind = getattr(hist, "old_source_kind", None) or "LOCAL"
@@ -342,12 +352,15 @@ def _merge_waiting_pairs(
                 resolved_old_key = hist.old_pdf_key
                 resolved_old_name = hist.old_pdf_name or Path(hist.old_pdf_key).name
                 resolved_old_kind = hist_old_kind
+                if hist_old_kind == "S3" and hasattr(storage, "object_fingerprint"):
+                    resolved_old_fp = storage.object_fingerprint(hist.old_pdf_key)
 
         # Last-chance lookup in current S3 roots without date restriction when one side waited earlier
         if not resolved_new_key and policy_no in extra_s3_news:
             art = extra_s3_news[policy_no]
             resolved_new_key = art.key
             resolved_new_name = art.filename
+            resolved_new_fp = art.fingerprint
             yyyy, mm, dd, hour = art.yyyy, art.mm, art.dd, art.hh
         if not resolved_old_key:
             if old_source_kind == "S3":
@@ -355,6 +368,7 @@ def _merge_waiting_pairs(
                     art = extra_s3_olds[policy_no]
                     resolved_old_key = art.key
                     resolved_old_name = art.filename
+                    resolved_old_fp = art.fingerprint
                     resolved_old_kind = "S3"
             elif policy_no in extra_local_olds:
                 lold = extra_local_olds[policy_no]
@@ -367,6 +381,7 @@ def _merge_waiting_pairs(
             if match_old is not None:
                 resolved_old_key = match_old.key
                 resolved_old_name = match_old.filename
+                resolved_old_fp = match_old.fingerprint
                 resolved_old_kind = "S3"
 
         if resolved_new_key and resolved_old_key:
@@ -382,6 +397,8 @@ def _merge_waiting_pairs(
                 skip_reason="",
                 hour=hour,
                 old_source_kind=resolved_old_kind,
+                old_fingerprint=resolved_old_fp,
+                new_fingerprint=resolved_new_fp,
             )
             repaired_targets[policy_no] = hist_items
             add_event(
@@ -568,24 +585,25 @@ def _execute_ready_bundles(
             except Exception:  # noqa: BLE001
                 pass
 
-        def _cleanup_or_restore_work_files(bnd: PolicyBundle, *, restore_to_inbound: bool) -> None:
-            work_base = f"{s3_pfx}work/{job_id}/{bnd.policy_no}/"
-            failed_base = f"{s3_pfx}failed/{bnd.yyyy}/{bnd.mm}/{bnd.dd}/{bnd.policy_no}/"
-            work_new = f"{work_base}new-platform.pdf"
-            work_old = f"{work_base}old-platform.pdf"
+        def _upload_crash_error_json(bnd: PolicyBundle, err_msg: str) -> None:
+            result_prefix = build_verify_result_prefix(
+                settings.s3_prefix, bnd.yyyy, bnd.mm, bnd.dd, bnd.policy_no
+            )
             try:
-                if storage.exists(work_new):
-                    if restore_to_inbound and bnd.new_pdf_key and not storage.exists(bnd.new_pdf_key):
-                        storage.move_object(work_new, bnd.new_pdf_key)
-                    elif not restore_to_inbound:
-                        storage.move_object(work_new, f"{failed_base}new-platform.pdf")
-                if bnd.old_source_kind == "S3" and storage.exists(work_old):
-                    if restore_to_inbound and bnd.old_pdf_key and not storage.exists(bnd.old_pdf_key):
-                        storage.move_object(work_old, bnd.old_pdf_key)
-                    elif not restore_to_inbound:
-                        storage.move_object(work_old, f"{failed_base}old-platform.pdf")
+                error_bytes = json.dumps(
+                    {
+                        "policyNo": bnd.policy_no,
+                        "jobId": job_id,
+                        "oldPdfKey": bnd.old_pdf_key,
+                        "newPdfKey": bnd.new_pdf_key,
+                        "error": err_msg,
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ).encode("utf-8")
+                storage.upload_bytes(f"{result_prefix}error.json", error_bytes, "application/json")
             except Exception:  # noqa: BLE001
-                logger.debug("work file cleanup skipped policy=%s", bnd.policy_no, exc_info=True)
+                logger.debug("crash error.json upload skipped policy=%s", bnd.policy_no, exc_info=True)
 
         queue: deque[tuple[str, PolicyBundle]] = deque(ready)
         in_flight: dict[Future[str], tuple[str, PolicyBundle, float]] = {}
@@ -632,12 +650,13 @@ def _execute_ready_bundles(
                         with factory() as err_session:
                             row = err_session.get(BatchJobItemRow, item_id)
                             if row is not None and row.status in {"PENDING", "RUNNING"}:
-                                _cleanup_or_restore_work_files(bundle, restore_to_inbound=False)
+                                crash_msg = f"隔离工作子进程异常退出：{exc}"
+                                _upload_crash_error_json(bundle, crash_msg)
                                 _mark_unhandled_failure(
                                     err_session,
                                     item_id,
                                     bundle,
-                                    RuntimeError(f"隔离工作子进程异常退出：{exc}"),
+                                    RuntimeError(crash_msg),
                                     traceback.format_exc(),
                                 )
                     except Exception as exc:  # noqa: BLE001
@@ -668,19 +687,17 @@ def _execute_ready_bundles(
                             if row is None or row.status in {"SUCCESS", "SKIPPED", "FAILED"}:
                                 continue
                             if fut in expired_futs:
-                                _cleanup_or_restore_work_files(bnd, restore_to_inbound=False)
+                                timeout_msg = f"单份合同比对子进程超时（超过 {item_timeout} 秒），已强制终止隔离工作进程"
+                                _upload_crash_error_json(bnd, timeout_msg)
                                 _mark_unhandled_failure(
                                     rec_session,
                                     iid,
                                     bnd,
-                                    TimeoutError(
-                                        f"单份合同比对子进程超时（超过 {item_timeout} 秒），已强制终止隔离工作进程"
-                                    ),
+                                    TimeoutError(timeout_msg),
                                     "",
                                 )
                             else:
-                                # Non-expired sibling interrupted by pool reset: restore & re-queue.
-                                _cleanup_or_restore_work_files(bnd, restore_to_inbound=True)
+                                # Non-expired sibling interrupted by pool reset: source PDFs are untouched, re-queue directly.
                                 with _sqlite_write_guard(rec_session):
                                     row.status = "PENDING"
                                     row.started_at = None
@@ -773,6 +790,73 @@ def _execute_ready_bundles(
             logger.warning("batch alert notify skipped", exc_info=True)
         _commit_with_retry(session)
     return job
+
+
+def _compute_intake_fingerprint(
+    storage: S3Storage,
+    intake: ContractIntake,
+) -> tuple[str, str]:
+    if intake.old_source_kind == "S3":
+        old_fp = intake.old_fingerprint or (
+            storage.object_fingerprint(intake.old_pdf_key)
+            if hasattr(storage, "object_fingerprint")
+            else ""
+        )
+        old_sig = f"S3:{intake.old_pdf_key}:{old_fp}"
+        local_old_sha = ""
+    else:
+        local_old_sha = _sha256_file(Path(intake.old_pdf_key)) if intake.old_pdf_key else ""
+        old_sig = f"LOCAL:{intake.old_pdf_key}:{local_old_sha}"
+    new_fp = intake.new_fingerprint or (
+        storage.object_fingerprint(intake.new_pdf_key)
+        if hasattr(storage, "object_fingerprint")
+        else ""
+    )
+    new_sig = f"S3:{intake.new_pdf_key}:{new_fp}"
+    digest = hashlib.sha256(f"{old_sig}||{new_sig}".encode("utf-8")).hexdigest()
+    return digest, local_old_sha
+
+
+def _load_latest_verified_fingerprints(
+    session: Session,
+    policy_nos: list[str],
+) -> dict[str, str]:
+    """Return latest SUCCESS source_fingerprint per policy_no whose verification record is not deleted."""
+    if not policy_nos:
+        return {}
+    rows = list(
+        session.scalars(
+            select(BatchJobItemRow)
+            .where(
+                BatchJobItemRow.policy_no.in_(policy_nos),
+                BatchJobItemRow.status == "SUCCESS",
+            )
+            .order_by(BatchJobItemRow.created_at.desc(), BatchJobItemRow.id.desc())
+        ).all()
+    )
+    latest_by_policy: dict[str, BatchJobItemRow] = {}
+    for row in rows:
+        if row.policy_no not in latest_by_policy:
+            latest_by_policy[row.policy_no] = row
+    rec_ids = [r.verification_record_id for r in latest_by_policy.values() if r.verification_record_id]
+    deleted_rec_ids: set[str] = set()
+    if rec_ids:
+        deleted_rec_ids = set(
+            session.scalars(
+                select(VerificationRecordRow.id).where(
+                    VerificationRecordRow.id.in_(rec_ids),
+                    VerificationRecordRow.deleted_at.is_not(None),
+                )
+            ).all()
+        )
+    result: dict[str, str] = {}
+    for pol, row in latest_by_policy.items():
+        if row.verification_record_id and row.verification_record_id in deleted_rec_ids:
+            continue
+        fp = getattr(row, "source_fingerprint", "") or ""
+        if fp:
+            result[pol] = fp
+    return result
 
 
 def run_batch(
@@ -910,30 +994,48 @@ def run_batch(
     ready: list[tuple[str, PolicyBundle]] = []
     created_items: list[BatchJobItemRow] = []
     created = _now()
+    paired_policies = [it.policy_no for it in intakes if not it.skip_reason]
+    latest_verified_fps = _load_latest_verified_fingerprints(session, paired_policies)
+    unchanged_skipped = 0
+
     for intake in intakes:
         skipped = bool(intake.skip_reason)
         is_waiting = intake.skip_reason in {"MISSING_NEW", "MISSING_OLD"}
+        pair_fp = ""
+        local_old_sha = ""
+        if not skipped:
+            pair_fp, local_old_sha = _compute_intake_fingerprint(storage, intake)
+            if pair_fp and latest_verified_fps.get(intake.policy_no) == pair_fp:
+                unchanged_skipped += 1
+                continue
+        elif intake.old_pdf_key and intake.old_source_kind != "S3":
+            local_old_sha = _sha256_file(Path(intake.old_pdf_key))
+
+        item_s3_uri = (
+            f"inbound://{intake.yyyy}/{intake.mm}/{intake.dd}/{intake.policy_no}"
+            if skipped
+            else build_verify_result_prefix(
+                settings.s3_prefix, intake.yyyy, intake.mm, intake.dd, intake.policy_no
+            )
+        )
         item = BatchJobItemRow(
             id=_new_id("BI"),
             job_id=job_id,
             policy_no=intake.policy_no,
             status="SKIPPED" if skipped else "PENDING",
-            s3_uri=f"inbound://{intake.yyyy}/{intake.mm}/{intake.dd}/{intake.policy_no}",
+            s3_uri=item_s3_uri,
             xml_key="",
             old_pdf_key=intake.old_pdf_key,
             new_pdf_key=intake.new_pdf_key,
             contract_name=intake.old_name or intake.new_name or intake.policy_no,
             old_pdf_name=intake.old_name,
             new_pdf_name=intake.new_name,
-            old_sha256=(
-                _sha256_file(Path(intake.old_pdf_key))
-                if intake.old_pdf_key and intake.old_source_kind != "S3"
-                else ""
-            ),
+            old_sha256=local_old_sha,
             new_sha256="",
             skip_reason=intake.skip_reason,
             pairing_state="WAITING_PAIR" if is_waiting else "PAIRED",
             old_source_kind=intake.old_source_kind,
+            source_fingerprint=pair_fp,
             error_message=(
                 "缺少新合同，保留待配对"
                 if intake.skip_reason == "MISSING_NEW"
@@ -980,13 +1082,25 @@ def run_batch(
             hist.repaired_by_job_id = job_id
             hist.updated_at = created
 
+    job.config_json = {
+        **(job.config_json if isinstance(job.config_json, dict) else {}),
+        "unchangedSkippedCount": unchanged_skipped,
+    }
     summarize_counts_only(job, created_items)
     job.updated_at = _now()
-    scan_message = (
-        "本次扫描没有合同"
-        if not intakes
-        else f"扫描完成（旧件来源：{'青云对象存储' if old_source_kind == 'S3' else '本地目录'}），共 {len(intakes)} 份，其中 {len(ready)} 份进入比对"
-    )
+    if not intakes:
+        scan_message = "本次扫描没有合同"
+    elif not created_items and unchanged_skipped > 0:
+        scan_message = (
+            f"扫描完成（旧件来源：{'青云对象存储' if old_source_kind == 'S3' else '本地目录'}），"
+            f"共扫描 {len(intakes)} 份，全部未变更且已核对（自动跳过 {unchanged_skipped} 份），无需重复比对"
+        )
+    else:
+        skip_clause = f"，自动跳过未变更已核对 {unchanged_skipped} 份" if unchanged_skipped > 0 else ""
+        scan_message = (
+            f"扫描完成（旧件来源：{'青云对象存储' if old_source_kind == 'S3' else '本地目录'}），"
+            f"共扫描 {len(intakes)} 份{skip_clause}，其中 {len(ready)} 份进入比对"
+        )
     add_event(session, job_id, "scan", scan_message)
     session.commit()
 
@@ -1031,7 +1145,7 @@ def run_batch(
 
 
 def _date_parts_for_item(item: BatchJobItemRow, job: BatchJobRow) -> tuple[str, str, str]:
-    m = _S3_URI_DATE_RE.match(item.s3_uri or "")
+    m = _S3_URI_DATE_RE.search(item.s3_uri or "")
     if m:
         return (m.group("yyyy"), m.group("mm"), m.group("dd"))
     cfg = job.config_json if isinstance(job.config_json, dict) else {}

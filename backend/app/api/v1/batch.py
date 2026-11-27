@@ -131,6 +131,8 @@ def batch_health(
     settings: Settings = Depends(get_settings),
     storage: S3Storage = Depends(get_s3_storage),
 ) -> dict:
+    from app.services.batch_scheduler import get_next_scheduled_at
+    from app.services.s3_layout import _normalize_prefix
     from app.services.workbench_settings import public_settings
 
     stored = public_settings(session, settings)
@@ -143,6 +145,12 @@ def batch_health(
     db_dialect = getattr(getattr(request.app.state, "engine", None), "dialect", None)
     dialect_name = getattr(db_dialect, "name", "mysql")
     exec_mode = str(getattr(settings, "batch_executor_mode", "process") or "process").lower()
+    next_scheduled_at = get_next_scheduled_at(
+        request.app,
+        enabled=bool(stored["scheduleEnabled"]),
+        schedule_time=str(stored.get("scheduleTime") or "08:00"),
+        timezone_name=settings.batch_timezone,
+    )
     return {
         "data": {
             "s3Configured": s3_ok,
@@ -150,6 +158,7 @@ def batch_health(
             "s3EndpointConfigured": bool((settings.s3_endpoint_url or "").strip()),
             "s3BucketConfigured": bool((settings.s3_bucket or "").strip()),
             "s3NewPdfRoot": settings.s3_new_pdf_root,
+            "s3VerifyPrefix": _normalize_prefix(settings.s3_prefix) or "pdf-verify/",
             "batchReady": batch_ready,
             "oldContractDirReady": old_dir_ok,
             "databaseDialect": dialect_name,
@@ -159,6 +168,7 @@ def batch_health(
             "maxTasksPerChild": int(getattr(settings, "batch_worker_max_tasks_per_child", 8)),
             "scheduleEnabled": stored["scheduleEnabled"],
             "scheduleTime": stored["scheduleTime"],
+            "nextScheduledAt": next_scheduled_at,
             "cron": stored["scheduleCron"],
             "scanPrefix": stored["scanPrefix"],
             "oldSourceMode": stored.get("oldSourceMode", "LOCAL_DIR"),

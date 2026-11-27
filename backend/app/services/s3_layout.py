@@ -38,6 +38,7 @@ class HourlyArtifact:
     policy_no: str
     key: str
     filename: str
+    fingerprint: str = ""
 
     @property
     def date_parts(self) -> tuple[str, str, str]:
@@ -102,6 +103,7 @@ def parse_hourly_artifact(
     *,
     channel: str,
     root: str,
+    fingerprint: str = "",
 ) -> HourlyArtifact | None:
     raw = (key or "").lstrip("/")
     root_n = _normalize_prefix(root).rstrip("/")
@@ -132,7 +134,20 @@ def parse_hourly_artifact(
         policy_no=policy_no,
         key=raw,
         filename=filename,
+        fingerprint=fingerprint,
     )
+
+
+def build_verify_result_prefix(
+    prefix: str,
+    yyyy: str,
+    mm: str,
+    dd: str,
+    policy_no: str,
+) -> str:
+    """Build S3 output directory prefix for comparison results (e.g. pdf-verify/2026/11/27/{policy}/)."""
+    base = _normalize_prefix(prefix) or "pdf-verify/"
+    return f"{base}{yyyy}/{mm}/{dd}/{policy_no}/"
 
 
 def build_stage_prefix(
@@ -191,14 +206,18 @@ class LocalOldPdf:
 
 
 def scan_local_old_pdfs(directory: Path) -> list[LocalOldPdf]:
-    """List PDFs in the drop folder (including subdirectories). Subfolders done/failed/work/tmp are ignored."""
-    directory.mkdir(parents=True, exist_ok=True)
+    """Read-only scan of PDFs in the local directory (including subdirectories)."""
+    if not directory.exists():
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return []
     found: dict[str, LocalOldPdf] = {}
     for entry in sorted(directory.rglob("*.pdf")):
         if not entry.is_file() or entry.suffix.lower() != ".pdf":
             continue
         rel_parts = {p.lower() for p in entry.relative_to(directory).parts[:-1]}
-        if rel_parts & {"done", "failed", "work", "tmp"}:
+        if rel_parts & {"done", "failed", "work", "tmp", "pdf-verify", "print-verify"}:
             continue
         policy_no = extract_policy_no_from_filename(entry.name)
         if not policy_no:
@@ -215,9 +234,15 @@ def scan_local_old_pdfs(directory: Path) -> list[LocalOldPdf]:
     return sorted(found.values(), key=lambda item: item.policy_no)
 
 
-def parse_flexible_pdf_key(key: str, *, root: str, channel: str) -> HourlyArtifact | None:
+def parse_flexible_pdf_key(
+    key: str,
+    *,
+    root: str,
+    channel: str,
+    fingerprint: str = "",
+) -> HourlyArtifact | None:
     """Parse hourly {root}/{yyyy}/{mm}/{dd}/{hh}/{file}.pdf or dated/flat {root}/[yyyy/mm/dd/]{file}.pdf."""
-    hourly = parse_hourly_artifact(key, channel=channel, root=root)
+    hourly = parse_hourly_artifact(key, channel=channel, root=root, fingerprint=fingerprint)
     if hourly is not None:
         return hourly
     raw = (key or "").lstrip("/")
@@ -230,7 +255,10 @@ def parse_flexible_pdf_key(key: str, *, root: str, channel: str) -> HourlyArtifa
     rel_parts = [p for p in rel.split("/") if p]
     if not rel_parts:
         return None
-    if any(part.lower() in {"done", "failed", "work", "tmp"} for part in rel_parts[:-1]):
+    if any(
+        part.lower() in {"done", "failed", "work", "tmp", "pdf-verify", "print-verify"}
+        for part in rel_parts[:-1]
+    ):
         return None
     filename = rel_parts[-1]
     policy_no = extract_policy_no_from_filename(filename)
@@ -251,12 +279,13 @@ def parse_flexible_pdf_key(key: str, *, root: str, channel: str) -> HourlyArtifa
         policy_no=policy_no,
         key=raw,
         filename=filename,
+        fingerprint=fingerprint,
     )
 
 
-def parse_old_s3_pdf_key(key: str, *, root: str) -> HourlyArtifact | None:
+def parse_old_s3_pdf_key(key: str, *, root: str, fingerprint: str = "") -> HourlyArtifact | None:
     """Backward-compatible alias for old-pdf channel flexible parsing."""
-    return parse_flexible_pdf_key(key, root=root, channel="old-pdf")
+    return parse_flexible_pdf_key(key, root=root, channel="old-pdf", fingerprint=fingerprint)
 
 
 @dataclass(frozen=True)
@@ -274,6 +303,8 @@ class ContractIntake:
     skip_reason: str
     hour: str = "00"
     old_source_kind: str = "LOCAL"
+    old_fingerprint: str = ""
+    new_fingerprint: str = ""
 
 
 def _latest_by_policy(artifacts: list[HourlyArtifact], channel: str) -> dict[str, HourlyArtifact]:
@@ -301,10 +332,10 @@ def intake_contracts(
 ) -> list[ContractIntake]:
     """Every scanned new or old file becomes one intake row. A missing side is skip_reason."""
     latest_new = _latest_by_policy(new_artifacts, "new-pdf")
-    old_entries: dict[str, tuple[str, str]] = {}
+    old_entries: dict[str, tuple[str, str, str]] = {}
     if old_source_kind == "S3":
         for art in _latest_by_policy(s3_olds or [], "old-pdf").values():
-            old_entries[art.policy_no] = (art.key, art.filename)
+            old_entries[art.policy_no] = (art.key, art.filename, art.fingerprint)
     else:
         old_by_policy: dict[str, LocalOldPdf] = {}
         for old in local_olds:
@@ -312,7 +343,7 @@ def intake_contracts(
             if prev is None or old.mtime >= prev.mtime:
                 old_by_policy[old.policy_no] = old
         for pol, old in old_by_policy.items():
-            old_entries[pol] = (old.path, old.filename)
+            old_entries[pol] = (old.path, old.filename, "")
 
     today = datetime.now()
     rows: list[ContractIntake] = []
@@ -342,6 +373,8 @@ def intake_contracts(
                 skip_reason=reason,
                 hour=hour,
                 old_source_kind=old_source_kind,
+                old_fingerprint=old_entry[2] if old_entry else "",
+                new_fingerprint=new.fingerprint if new else "",
             )
         )
     return rows

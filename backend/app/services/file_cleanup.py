@@ -213,24 +213,7 @@ def cleanup_expired_local_files(
             }
         )
 
-    # 2. 本地旧合同投递与归档目录 (oldContracts/ 及 done/, failed/)
-    old_root = Path(settings.old_contract_dir)
-    if old_root.is_dir():
-        o_files, o_dirs, o_bytes = _clean_directory_files_by_mtime(
-            old_root, cutoff_ts=cutoff_ts, dry_run=dry_run, prune_dirs=True
-        )
-        total_files += o_files
-        total_dirs += o_dirs
-        total_bytes += o_bytes
-        areas.append(
-            {
-                "name": "oldContractDir",
-                "path": str(old_root),
-                "deletedFiles": o_files,
-                "deletedDirs": o_dirs,
-                "freedBytes": o_bytes,
-            }
-        )
+    # 2. 注意：严禁清理或修改 settings.old_contract_dir（如 /tmp/pdf），源 PDF 目录由上游管理且只读保留。
 
     # 3. 批量运行临时工作目录 (batch-tmp/)
     batch_tmp = (

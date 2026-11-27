@@ -303,7 +303,7 @@ def test_ttl_cleanup_deletes_expired_files_and_preserves_db_records(tmp_path):
         assert created.status_code == 201
         record_id = created.json()["data"]["record"]["id"]
 
-        # Trigger manual cleanup
+        # Trigger manual cleanup (only cleans pdfCompareDir & batchTmpDir; oldContractDir source PDFs are untouched!)
         cleanup = client.post(
             "/api/v1/system/cleanup-files",
             headers=_op_header("清理测试员"),
@@ -311,15 +311,15 @@ def test_ttl_cleanup_deletes_expired_files_and_preserves_db_records(tmp_path):
         assert cleanup.status_code == 200
         result = cleanup.json()["data"]["result"]
         assert result["retentionDays"] == 7
-        assert result["deletedFiles"] == 4
+        assert result["deletedFiles"] == 2
         assert result["freedBytes"] > 0
 
-        # Expired files deleted, fresh files preserved, DB ledger preserved
+        # Expired compare/tmp files deleted; ALL files under old_dir preserved intact; DB ledger preserved
         assert not expired_compare_pdf.exists()
         assert not old_task.exists()
-        assert not expired_old_pdf.exists()
-        assert not expired_failed_pdf.exists()
         assert not expired_tmp_pdf.exists()
+        assert expired_old_pdf.exists()
+        assert expired_failed_pdf.exists()
         assert fresh_compare_pdf.exists()
         assert fresh_old_pdf.exists()
         assert old_dir.is_dir()

@@ -262,7 +262,7 @@ def test_mid_flight_cancellation_transitions_cleanly_and_restores_s3_work_file(t
 
         def download(self, key: str, dest: Path) -> None:
             super().download(key, dest)
-            if not self._triggered and "new-platform.pdf" in key:
+            if not self._triggered and key.endswith(".pdf"):
                 self._triggered = True
                 with self._factory() as s:
                     j = s.scalars(select(BatchJobRow).where(BatchJobRow.status == "RUNNING")).first()
@@ -270,7 +270,7 @@ def test_mid_flight_cancellation_transitions_cleanly_and_restores_s3_work_file(t
                         transition_job_status(j, "CANCELLING")
                         s.commit()
 
-    storage = CancelDuringDownloadS3(factory, prefix="print-verify/", configured=True)
+    storage = CancelDuringDownloadS3(factory, prefix="pdf-verify/", configured=True)
     key1 = "pdf/2026/11/26/09/8808128321111111.pdf"
     key2 = "pdf/2026/11/26/09/8808128322222222.pdf"
     storage.put(key1, pdf_ok)

@@ -67,6 +67,7 @@ _SQLITE_COLUMNS: list[tuple[str, str, str]] = [
     ("batch_job_items", "old_source_kind", "VARCHAR(16) NOT NULL DEFAULT 'LOCAL'"),
     ("batch_job_items", "pairing_state", "VARCHAR(32) NOT NULL DEFAULT 'PAIRED'"),
     ("batch_job_items", "repaired_by_job_id", "VARCHAR(32)"),
+    ("batch_job_items", "source_fingerprint", "VARCHAR(64) NOT NULL DEFAULT ''"),
 ]
 
 _MYSQL_COLUMNS: list[tuple[str, str, str]] = [
@@ -126,6 +127,7 @@ _MYSQL_COLUMNS: list[tuple[str, str, str]] = [
     ("batch_job_items", "old_source_kind", "VARCHAR(16) NOT NULL DEFAULT 'LOCAL'"),
     ("batch_job_items", "pairing_state", "VARCHAR(32) NOT NULL DEFAULT 'PAIRED'"),
     ("batch_job_items", "repaired_by_job_id", "VARCHAR(32) NULL"),
+    ("batch_job_items", "source_fingerprint", "VARCHAR(64) NOT NULL DEFAULT ''"),
 ]
 
 

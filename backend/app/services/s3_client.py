@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 import threading
 from typing import Protocol
@@ -57,6 +58,10 @@ class S3Storage(Protocol):
 
     def list_prefix_keys(self, prefix: str) -> list[str]: ...
 
+    def list_prefix_meta(self, prefix: str) -> dict[str, str]: ...
+
+    def object_fingerprint(self, key: str) -> str: ...
+
     def list_policy_dirs(self, stage: str, date_prefix: str | None = None) -> list[PolicyDir]: ...
 
     def list_objects(self, dir_key: str) -> list[str]: ...
@@ -75,8 +80,8 @@ class S3Storage(Protocol):
 class FakeS3Storage:
     subprocess_capable: bool = False
 
-    def __init__(self, prefix: str = "print-verify/", *, configured: bool = True) -> None:
-        self.prefix = prefix if prefix.endswith("/") else f"{prefix}/"
+    def __init__(self, prefix: str = "pdf-verify/", *, configured: bool = True) -> None:
+        self.prefix = _normalize_prefix(prefix) or "pdf-verify/"
         self._configured = configured
         self.objects: dict[str, bytes] = {}
         self._lock = threading.RLock()
@@ -110,6 +115,23 @@ class FakeS3Storage:
             keys = list(self.objects.keys())
         return sorted(key for key in keys if not base or key.startswith(base))
 
+    def list_prefix_meta(self, prefix: str) -> dict[str, str]:
+        base = _normalize_prefix(prefix)
+        meta: dict[str, str] = {}
+        with self._lock:
+            items = list(self.objects.items())
+        for key, data in sorted(items):
+            if not base or key.startswith(base):
+                meta[key] = f"{hashlib.md5(data).hexdigest()}:{len(data)}"
+        return meta
+
+    def object_fingerprint(self, key: str) -> str:
+        with self._lock:
+            data = self.objects.get(key.lstrip("/"))
+        if data is None:
+            return ""
+        return f"{hashlib.md5(data).hexdigest()}:{len(data)}"
+
     def list_hourly_artifacts(
         self,
         *,
@@ -121,11 +143,12 @@ class FakeS3Storage:
         date_prefix = date_prefix.strip("/") if date_prefix else None
         found: list[HourlyArtifact] = []
         with self._lock:
-            keys = list(self.objects.keys())
-        for key in keys:
+            items = list(self.objects.items())
+        for key, data in items:
             if root_n and not key.startswith(root_n):
                 continue
-            art = parse_hourly_artifact(key, channel=channel, root=root_n)
+            fp = f"{hashlib.md5(data).hexdigest()}:{len(data)}"
+            art = parse_hourly_artifact(key, channel=channel, root=root_n, fingerprint=fp)
             if art is None:
                 continue
             if date_prefix and "/".join(art.date_parts) != date_prefix:
@@ -191,13 +214,13 @@ class DiskS3Storage:
     def __init__(
         self,
         root_dir: Path,
-        prefix: str = "print-verify/",
+        prefix: str = "pdf-verify/",
         *,
         configured: bool = True,
     ) -> None:
         self.root_dir = Path(root_dir).resolve()
         self.root_dir.mkdir(parents=True, exist_ok=True)
-        self.prefix = prefix if prefix.endswith("/") else f"{prefix}/"
+        self.prefix = _normalize_prefix(prefix) or "pdf-verify/"
         self._configured = configured
 
     def configured(self) -> bool:
@@ -240,6 +263,21 @@ class DiskS3Storage:
         base = _normalize_prefix(prefix)
         return [key for key in self._all_keys() if not base or key.startswith(base)]
 
+    def object_fingerprint(self, key: str) -> str:
+        fpath = self._file_for_key(key)
+        if not fpath.is_file():
+            return ""
+        data = fpath.read_bytes()
+        return f"{hashlib.md5(data).hexdigest()}:{len(data)}"
+
+    def list_prefix_meta(self, prefix: str) -> dict[str, str]:
+        base = _normalize_prefix(prefix)
+        meta: dict[str, str] = {}
+        for key in self._all_keys():
+            if not base or key.startswith(base):
+                meta[key] = self.object_fingerprint(key)
+        return meta
+
     def list_hourly_artifacts(
         self,
         *,
@@ -253,7 +291,12 @@ class DiskS3Storage:
         for key in self._all_keys():
             if root_n and not key.startswith(root_n):
                 continue
-            art = parse_hourly_artifact(key, channel=channel, root=root_n)
+            art = parse_hourly_artifact(
+                key,
+                channel=channel,
+                root=root_n,
+                fingerprint=self.object_fingerprint(key),
+            )
             if art is None:
                 continue
             if date_prefix and "/".join(art.date_parts) != date_prefix:
@@ -316,7 +359,7 @@ class BotoS3Storage:
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
-        self.prefix = settings.s3_prefix if settings.s3_prefix.endswith("/") else f"{settings.s3_prefix}/"
+        self.prefix = _normalize_prefix(settings.s3_prefix) or "pdf-verify/"
         self._client = None
         self._client_lock = threading.Lock()
 
@@ -376,9 +419,12 @@ class BotoS3Storage:
         return sorted(names)
 
     def list_prefix_keys(self, prefix: str) -> list[str]:
+        return sorted(self.list_prefix_meta(prefix).keys())
+
+    def list_prefix_meta(self, prefix: str) -> dict[str, str]:
         client = self._get_client()
         base = _normalize_prefix(prefix)
-        keys: list[str] = []
+        meta: dict[str, str] = {}
         token = None
         while True:
             kwargs = {"Bucket": self.settings.s3_bucket, "Prefix": base}
@@ -386,11 +432,23 @@ class BotoS3Storage:
                 kwargs["ContinuationToken"] = token
             resp = client.list_objects_v2(**kwargs)
             for item in resp.get("Contents") or []:
-                keys.append(item["Key"])
+                etag = str(item.get("ETag") or "").strip('"')
+                size = int(item.get("Size") or 0)
+                meta[item["Key"]] = f"{etag}:{size}"
             if not resp.get("IsTruncated"):
                 break
             token = resp.get("NextContinuationToken")
-        return sorted(keys)
+        return meta
+
+    def object_fingerprint(self, key: str) -> str:
+        client = self._get_client()
+        try:
+            resp = client.head_object(Bucket=self.settings.s3_bucket, Key=key.lstrip("/"))
+            etag = str(resp.get("ETag") or "").strip('"')
+            size = int(resp.get("ContentLength") or 0)
+            return f"{etag}:{size}"
+        except Exception:
+            return ""
 
     def list_hourly_artifacts(
         self,
@@ -412,7 +470,14 @@ class BotoS3Storage:
                 kwargs["ContinuationToken"] = token
             resp = client.list_objects_v2(**kwargs)
             for item in resp.get("Contents") or []:
-                art = parse_hourly_artifact(item["Key"], channel=channel, root=root_n)
+                etag = str(item.get("ETag") or "").strip('"')
+                size = int(item.get("Size") or 0)
+                art = parse_hourly_artifact(
+                    item["Key"],
+                    channel=channel,
+                    root=root_n,
+                    fingerprint=f"{etag}:{size}",
+                )
                 if art is None:
                     continue
                 found[art.key] = art
@@ -492,6 +557,12 @@ def build_s3_storage(settings: Settings) -> S3Storage:
     return BotoS3Storage(settings)
 
 
+def _prefix_meta_map(storage: S3Storage, root_n: str) -> dict[str, str]:
+    if hasattr(storage, "list_prefix_meta"):
+        return storage.list_prefix_meta(root_n)
+    return {k: "" for k in storage.list_prefix_keys(root_n)}
+
+
 def collect_day_artifacts(
     storage: S3Storage,
     settings: Settings,
@@ -502,7 +573,7 @@ def collect_day_artifacts(
     """List new-contract PDFs on QingCloud (hourly, dated, or flat under s3_new_pdf_root)."""
     root_n = _normalize_prefix(settings.s3_new_pdf_root)
     blocked: list[str] = []
-    for raw_ex in [settings.resolved_old_s3_root, *(exclude_prefixes or [])]:
+    for raw_ex in [settings.resolved_old_s3_root, settings.s3_prefix, *(exclude_prefixes or [])]:
         ex_n = _normalize_prefix(raw_ex)
         # Only exclude sub-prefixes nested strictly inside root_n (e.g. pdf/old/ under pdf/).
         if ex_n and ex_n != root_n and (not root_n or ex_n.startswith(root_n)):
@@ -518,10 +589,10 @@ def collect_day_artifacts(
     )
     by_key = {art.key: art for art in hourly if not _is_excluded(art.key)}
     # Also accept flat / dated keys under pdf/ (or other configured root), not only …/HH/…
-    for key in storage.list_prefix_keys(root_n):
+    for key, fp in _prefix_meta_map(storage, root_n).items():
         if key in by_key or _is_excluded(key):
             continue
-        parsed = parse_flexible_pdf_key(key, root=root_n, channel="new-pdf")
+        parsed = parse_flexible_pdf_key(key, root=root_n, channel="new-pdf", fingerprint=fp)
         if parsed is None:
             continue
         if date_prefix and re_has_date(parsed.key, root_n):
@@ -543,10 +614,10 @@ def collect_day_old_artifacts(
     )
     by_key = {art.key: art for art in hourly}
     # Also scan flat or date-prefixed PDFs under old_root that do not carry /HH/ subdirs.
-    for key in storage.list_prefix_keys(root_n):
+    for key, fp in _prefix_meta_map(storage, root_n).items():
         if key in by_key:
             continue
-        parsed = parse_flexible_pdf_key(key, root=root_n, channel="old-pdf")
+        parsed = parse_flexible_pdf_key(key, root=root_n, channel="old-pdf", fingerprint=fp)
         if parsed is None:
             continue
         if date_prefix and re_has_date(parsed.key, root_n):

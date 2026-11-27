@@ -32,6 +32,15 @@
 
 ## 2026-11-27（周五）
 
+### 功能迭代
+- **登录与账号身份精简及系统设置「告警与推送」平滑折叠交互**（`已完成` · 模块：登录门禁 / 系统设置 · 登记人：研发团队）
+  - 概述：删除登录页与顶栏账号菜单中的「复核人姓名」及选填工号输入项，保持后端会话认证契约不变；同时为系统设置「告警与推送」区块增加默认展开的平滑折叠能力。
+  - 具体改动：
+    - `LoginPage.tsx` 仅保留「工号」与「密码」双字段及统一认证入口；`OperatorIdentityBar.tsx` 移除姓名/工号编辑框，保留当前工号角色展示、访问口令配置与退出登录；`api.ts` 与 `App.tsx` 清理默认复核人姓名冗余依赖
+    - `WorkbenchSettingsPanel.tsx` 与 `src/index.css` 新增 `.wb-collapse-panel`（CSS Grid `0fr -> 1fr` 过渡并兼容 `prefers-reduced-motion`），点击「告警与推送」页头按钮可平滑收起/展开，收起态保留 `Bell` 玻璃图标、说明及自动告警状态、收件人数、最近发送结果徽章
+    - `RoadmapPanel.tsx` 与 `roadmap.py` 支持服务端持久化记录与前端内置里程碑种子按 ID 自动合并补齐，确保新增交付日志无需等待手工录库即可实时呈现
+  - 涉及路径：`src/components/LoginPage.tsx`, `src/components/OperatorIdentityBar.tsx`, `src/utils/api.ts`, `src/App.tsx`, `src/components/WorkbenchSettingsPanel.tsx`, `src/components/RoadmapPanel.tsx`, `backend/app/services/roadmap.py`
+
 ### 架构调整
 - **切换默认主数据库至 MySQL 并落地独立子进程池（ProcessPoolExecutor）批量隔离架构**（`已完成` · 模块：数据库底座 / 批量任务 · 登记人：研发团队）
   - 概述：按架构升级决策将系统默认主库全面切换至 MySQL 8.0+（`utf8mb4`），并将批量单合同核验由进程内线程池迁移至 `ProcessPoolExecutor` 独立子进程池，补齐单合同卡死硬终止、子进程内存定额回收与历史数据迁移工具。
@@ -54,6 +63,14 @@
   - 涉及路径：`backend/app/services/pdf_compare/session.py`, `backend/app/services/pdf_compare/extract.py`, `backend/app/services/pdf_compare/graphics.py`, `backend/app/services/pdf_compare/tables.py`, `backend/app/services/pdf_compare/visual.py`, `backend/app/services/pdf_compare/fusion.py`, `backend/app/services/pdf_compare/engine.py`, `backend/app/services/batch_pipeline.py`, `backend/app/services/batch_verify.py`, `backend/app/services/batch_audit.py`, `backend/app/services/pdf_compare_store.py`, `backend/tests/test_pdf_compare_and_batch_reliability.py`, `PDF_COMPARISON_ARCHITECTURE_REASSESSMENT.md`, `docs/architecture.md`
 
 ### 界面与交互
+- **全局高通透玻璃拟态（Glassmorphism）视觉升级与水平滑块单选组件全站统一**（`已完成` · 模块：全局设计系统 / 全部前端页面 · 登记人：研发团队）
+  - 概述：基于 `DESIGN.md` 冷白纯蓝与六字体规范完成全站高通透玻璃拟态重构，并将基于 Uiverse `june7011/kind-donkey-56`（MIT）适配的高通透水平滑块单选组件 `GlassRadioGroup` 扩展至全站所有单选筛选与视图切换场景。
+  - 具体改动：
+    - 大幅降低 `src/index.css` 四级玻璃表面不透明度（主面板 `0.36->0.22`、子卡片/KPI `0.30->0.18`、凹陷玻璃井 `0.24->0.14`、玻璃按钮 `0.42->0.24`、悬浮顶栏 `0.44->0.28`、弹窗 `0.72->0.58`、登录卡 `0.34->0.20`、输入框 `0.34`、首屏扇形卡 `0.44->0.26`），增强 `80px` 品牌蓝网格（`11.5%` / `0.28` 蒙版）透景感，清理各业务组件高不透明实色底块并补齐 `@supports not (backdrop-filter)` 优雅降级
+    - 新增并完善 `src/components/GlassRadioGroup.tsx`（保留原生 `<input type="radio">` 键盘可访问性、`ResizeObserver` 动态项宽对齐、底部 `2px` 品牌蓝发光 `.wb-glider` 及 `cubic-bezier(0.22, 1.08, 0.36, 1)` 无邻格越界过渡，支持 `disabled`、`fullWidth`、`tall`、`numeric`）
+    - 全站接入验收台账（7 处）、批量任务、双屏比对工具栏与页码筛选、逐页要素检查器、快速白名单豁免、操作审计弹窗、系统设置与更新日志；同步更新 `DESIGN.md`
+  - 涉及路径：`DESIGN.md`, `src/index.css`, `src/components/GlassRadioGroup.tsx`, `src/components/DirectoryPrimitives.tsx`, `src/components/VerificationRecordsPanel.tsx`, `src/components/AcceptanceAnalyticsSection.tsx`, `src/components/BatchJobsPanel.tsx`, `src/components/RealPdfDualViewer.tsx`, `src/components/PageElementsInspector.tsx`, `src/components/QuickExemptControl.tsx`, `src/components/AuditLogsModal.tsx`, `src/components/WorkbenchSettingsPanel.tsx`, `src/components/MethodologyGuide.tsx`, `src/components/RoadmapPanel.tsx`
+
 - **批量任务执行底座状态透出与更新日志「后续待办提醒」切换**（`已完成` · 模块：批量任务 / 更新日志 · 登记人：研发团队）
   - 概述：同步更新前后端健康检查与页面展示，让运维与质检人员直观查看当前主数据库类型、子进程隔离并发配置，并在工作台随时查阅后续待办风险提醒。
   - 具体改动：

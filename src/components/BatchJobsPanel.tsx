@@ -36,7 +36,7 @@ function jsonHeaders(): Record<string, string> {
 }
 
 const STATUS_LABEL: Record<string, string> = {
-  PENDING: '等待',
+  PENDING: '排队中',
   RUNNING: '执行中',
   COMPLETED: '已完成',
   COMPLETED_WITH_ERRORS: '已完成(有异常)',
@@ -128,6 +128,10 @@ function statusBadge(status: BatchJobStatus | string) {
   return <span className="wb-badge">{label}</span>;
 }
 
+function jobStatusBadge(status: BatchJobStatus | string) {
+  return statusBadge(status === 'PENDING' ? 'RUNNING' : status);
+}
+
 function severityBadge(severity?: string) {
   const sev = severity || 'none';
   const label = SEVERITY_LABEL[sev] || sev;
@@ -156,6 +160,42 @@ function formatDuration(ms?: number): string {
 function formatTime(iso?: string | null): string {
   if (!iso) return '—';
   return new Date(iso).toLocaleString('zh-CN');
+}
+
+function formatNextScheduledLabel(nextIso?: string | null, scheduleTime?: string): string | null {
+  if (nextIso) {
+    const dt = new Date(nextIso);
+    if (!Number.isNaN(dt.getTime())) {
+      const dateFmt = new Intl.DateTimeFormat('zh-CN', {
+        timeZone: 'Asia/Shanghai',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      });
+      const hmFmt = new Intl.DateTimeFormat('zh-CN', {
+        timeZone: 'Asia/Shanghai',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      });
+      const now = new Date();
+      const tomorrow = new Date(now.getTime() + 86400 * 1000);
+      const targetDay = dateFmt.format(dt);
+      const hm = hmFmt.format(dt);
+      if (targetDay === dateFmt.format(now)) return `今日 ${hm}`;
+      if (targetDay === dateFmt.format(tomorrow)) return `明日 ${hm}`;
+      return `${targetDay} ${hm}`;
+    }
+  }
+  const hhmm = (scheduleTime || '').trim();
+  if (/^\d{2}:\d{2}$/.test(hhmm)) {
+    const [h, m] = hhmm.split(':').map(Number);
+    const now = new Date();
+    const candidate = new Date(now);
+    candidate.setHours(h, m, 0, 0);
+    return candidate > now ? `今日 ${hhmm}` : `明日 ${hhmm}`;
+  }
+  return null;
 }
 
 function isOpen(status: string | undefined): boolean {
@@ -491,6 +531,9 @@ export function BatchJobsPanel({
   const jobsDenominator = Math.max(1, jobs.length);
   const completedJobPct =
     jobs.length > 0 ? Math.round((batchSummary.completed / jobsDenominator) * 100) : 0;
+  const nextScheduledLabel = health?.scheduleEnabled
+    ? formatNextScheduledLabel(health.nextScheduledAt, health.scheduleTime)
+    : null;
 
   return (
     <div className="space-y-7">
@@ -608,7 +651,7 @@ export function BatchJobsPanel({
               tone: 'danger',
             },
             {
-              label: '执行中 / 等待',
+              label: '执行中',
               count: batchSummary.activeJobs,
               pct: jobs.length > 0 ? Math.round((batchSummary.activeJobs / jobsDenominator) * 100) : 0,
               tone: 'brand',
@@ -625,8 +668,13 @@ export function BatchJobsPanel({
           <div className="flex flex-wrap items-center gap-3 min-w-0">
             <span className="wb-card-title text-ink-900">定时调度与执行底座</span>
             <span className={`wb-badge ${health.scheduleEnabled ? 'wb-badge-success' : ''}`}>
-              {health.scheduleEnabled ? `定时已开启 · ${health.scheduleTime || health.cron || '—'}` : '定时已关闭'}
+              {health.scheduleEnabled ? `定时已开启 · 每天 ${health.scheduleTime || health.cron || '—'}` : '定时已关闭'}
             </span>
+            {health.scheduleEnabled && nextScheduledLabel && (
+              <span className="wb-badge wb-badge-brand wb-num">
+                下次自动触发 · {nextScheduledLabel}（到点生成任务）
+              </span>
+            )}
             {health.databaseDialect && (
               <span className="wb-badge wb-badge-brand">
                 主库 ·{' '}
@@ -785,7 +833,9 @@ export function BatchJobsPanel({
         {jobs.length === 0 && !loading ? (
           <div className="wb-glass-well px-6 py-14 text-center space-y-2.5">
             <p className="wb-subtitle">还没有启动过批量任务</p>
-            <p className="wb-body text-ink-600">任务一旦启动就会持久化留在这里，包括失败、部分成功、取消和中断。</p>
+            <p className="wb-body text-ink-600">
+              任务在点击「手动跑批」或到达设定定时时刻后自动生成并持久化（未到触发时刻前不会预生成任务记录）。
+            </p>
           </div>
         ) : (
           jobs.map((job) => {
@@ -815,7 +865,7 @@ export function BatchJobsPanel({
                     </span>
                   </div>
 
-                  {statusBadge(job.status)}
+                  {jobStatusBadge(job.status)}
 
                   <div className="flex items-center gap-2 min-w-[110px]">
                     <div className="w-16 h-1.5 rounded-full bg-surface-3 overflow-hidden">
@@ -917,7 +967,7 @@ export function BatchJobsPanel({
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="wb-subtitle">任务概览</h3>
                 <span className="wb-data">{detail.name || detail.id}</span>
-                {statusBadge(detail.status)}
+                {jobStatusBadge(detail.status)}
                 <span className="wb-badge wb-num">{detail.jobType || 'CONTRACT_COMPARE'}</span>
                 <span className="wb-badge">{detail.trigger === 'SCHEDULE' ? '定时调度' : '手动触发'}</span>
                 <span className="wb-badge">{detail.source || '—'}</span>
@@ -976,7 +1026,7 @@ export function BatchJobsPanel({
                 ['失败', detail.failedItems],
                 ['跳过', detail.skippedItems ?? 0],
                 ['中断', detail.interruptedItems ?? 0],
-                ['待处理', detail.pendingItems ?? 0],
+                ['排队中', detail.pendingItems ?? 0],
                 ['处理中', detail.runningItems ?? 0],
                 ['差异总数', detail.diffCount ?? 0],
                 ['问题总数', detail.issueCount ?? 0],

@@ -81,6 +81,7 @@ class BatchJobItemRow(Base):
     old_source_kind: Mapped[str] = mapped_column(String(16), nullable=False, default="LOCAL")
     pairing_state: Mapped[str] = mapped_column(String(32), nullable=False, default="PAIRED", index=True)
     repaired_by_job_id: Mapped[str | None] = mapped_column(String(32), nullable=True, default=None)
+    source_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False, default="")
 
 
 class BatchJobEventRow(Base):

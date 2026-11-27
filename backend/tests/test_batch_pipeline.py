@@ -54,11 +54,11 @@ def test_process_pairs_local_old_with_qingcloud_new(tmp_path: Path):
     old_pdf.write_bytes(b"%PDF-old")
     settings = Settings(
         database_url="sqlite+pysqlite:///:memory:",
-        s3_prefix="print-verify/",
+        s3_prefix="pdf-verify/",
         batch_tmp_dir=str(tmp_path / "tmp"),
         old_contract_dir=str(old_dir),
     )
-    fake = FakeS3Storage(prefix="print-verify/")
+    fake = FakeS3Storage(prefix="pdf-verify/")
     fake.put("ppf/new/2026/11/18/09/PN1.pdf", b"%PDF-new")
     bundle = PolicyBundle(
         yyyy="2026",
@@ -85,14 +85,18 @@ def test_process_pairs_local_old_with_qingcloud_new(tmp_path: Path):
         item = session.get(BatchJobItemRow, "item1")
         assert item is not None
         assert item.xml_key == ""
-        assert "old-platform.pdf" in item.old_pdf_key
-        assert not old_pdf.exists()
-        archived = old_dir / "done" / "2026" / "11" / "18" / "PN1" / "old-platform.pdf"
-        assert archived.read_bytes() == b"%PDF-old"
-        assert (archived.parent / "result.json").is_file()
-        assert fake.exists("print-verify/done/2026/11/18/PN1/new-platform.pdf")
-        assert fake.exists("print-verify/done/2026/11/18/PN1/result.json")
-        assert not fake.exists("print-verify/done/2026/11/18/PN1/underwriting.xml")
+        # Source PDFs on both Linux and QingCloud S3 remain untouched in their original locations!
+        assert old_pdf.exists()
+        assert old_pdf.read_bytes() == b"%PDF-old"
+        assert item.old_pdf_key == str(old_pdf)
+        assert item.new_pdf_key == "ppf/new/2026/11/18/09/PN1.pdf"
+        assert fake.exists("ppf/new/2026/11/18/09/PN1.pdf")
+        assert not (old_dir / "done").exists()
+        # Only result.json is written under pdf-verify/{yyyy}/{mm}/{dd}/{policyNo}/
+        assert fake.exists("pdf-verify/2026/11/18/PN1/result.json")
+        assert not fake.exists("pdf-verify/2026/11/18/PN1/new-platform.pdf")
+        assert not fake.exists("pdf-verify/2026/11/18/PN1/old-platform.pdf")
+        assert item.source_fingerprint != ""
 
 
 def test_process_fails_when_local_old_missing(tmp_path: Path):
@@ -102,11 +106,11 @@ def test_process_fails_when_local_old_missing(tmp_path: Path):
     old_dir.mkdir()
     settings = Settings(
         database_url="sqlite+pysqlite:///:memory:",
-        s3_prefix="print-verify/",
+        s3_prefix="pdf-verify/",
         batch_tmp_dir=str(tmp_path / "tmp"),
         old_contract_dir=str(old_dir),
     )
-    fake = FakeS3Storage(prefix="print-verify/")
+    fake = FakeS3Storage(prefix="pdf-verify/")
     fake.put("ppf/new/2026/11/18/09/PN1.pdf", b"%PDF-new")
     bundle = PolicyBundle(
         yyyy="2026",
@@ -133,3 +137,4 @@ def test_process_fails_when_local_old_missing(tmp_path: Path):
         assert item is not None
         assert "本地旧合同不存在" in item.error_message
         assert fake.exists("ppf/new/2026/11/18/09/PN1.pdf")
+        assert fake.exists("pdf-verify/2026/11/18/PN1/error.json")

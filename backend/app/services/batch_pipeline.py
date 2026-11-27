@@ -35,8 +35,7 @@ from app.services.s3_layout import (
     ARCHIVE_NEW_PDF,
     ARCHIVE_OLD_PDF,
     PolicyBundle,
-    build_stage_prefix,
-    build_work_prefix,
+    build_verify_result_prefix,
 )
 
 logger = logging.getLogger(__name__)
@@ -84,26 +83,28 @@ def _job_status_fresh(session: Session, job_id: str) -> str:
     return str(status or "")
 
 
-def _restore_work_objects_on_cancel(
+def _compute_bundle_fingerprint(
     storage: S3Storage,
-    *,
-    work_new_key: str,
-    orig_new_key: str,
-    old_is_s3: bool,
-    work_old_key: str,
-    orig_old_key: str,
-) -> None:
-    """Best-effort rollback of S3 work/ objects back to inbound keys when cancelled mid-flight."""
-    try:
-        if work_new_key and orig_new_key and work_new_key != orig_new_key and storage.exists(work_new_key):
-            storage.move_object(work_new_key, orig_new_key)
-    except Exception:
-        logger.warning("cancel rollback failed for new key %s", work_new_key, exc_info=True)
-    try:
-        if old_is_s3 and work_old_key and orig_old_key and work_old_key != orig_old_key and storage.exists(work_old_key):
-            storage.move_object(work_old_key, orig_old_key)
-    except Exception:
-        logger.warning("cancel rollback failed for old key %s", work_old_key, exc_info=True)
+    bundle: PolicyBundle,
+    local_old_sha256: str,
+) -> str:
+    old_is_s3 = getattr(bundle, "old_source_kind", "LOCAL") == "S3"
+    if old_is_s3:
+        old_fp = (
+            storage.object_fingerprint(bundle.old_pdf_key)
+            if hasattr(storage, "object_fingerprint")
+            else ""
+        )
+        old_sig = f"S3:{bundle.old_pdf_key}:{old_fp}"
+    else:
+        old_sig = f"LOCAL:{bundle.old_pdf_key}:{local_old_sha256}"
+    new_fp = (
+        storage.object_fingerprint(bundle.new_pdf_key)
+        if hasattr(storage, "object_fingerprint")
+        else ""
+    )
+    new_sig = f"S3:{bundle.new_pdf_key}:{new_fp}"
+    return hashlib.sha256(f"{old_sig}||{new_sig}".encode("utf-8")).hexdigest()
 
 
 def _now() -> datetime:
@@ -130,59 +131,6 @@ def _tmp_root(settings: Settings) -> Path:
     if settings.batch_tmp_dir:
         return Path(settings.batch_tmp_dir)
     return Path(".data") / "batch-tmp"
-
-
-def _move_local_staged(
-    root: Path,
-    src: Path,
-    stage: str,
-    yyyy: str,
-    mm: str,
-    dd: str,
-    policy_no: str,
-    filename: str,
-) -> Path | None:
-    """Move a drop-folder or failed-stage PDF into {root}/{done|failed}/.../{filename}."""
-    root = root.resolve()
-    if not src.is_file():
-        return None
-    src_resolved = src.resolve()
-    failed_root = (root / "failed").resolve()
-    in_drop = src_resolved.parent == root
-    in_failed = src_resolved.is_relative_to(failed_root)
-    if not in_drop and not in_failed:
-        return None
-    dest_dir = root / stage / yyyy / mm / dd / policy_no
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    dest = dest_dir / filename
-    if src_resolved == dest.resolve():
-        return dest
-    if dest.exists():
-        dest.unlink()
-    shutil.move(str(src_resolved), str(dest))
-    return dest
-
-
-def _move_local_old(
-    settings: Settings,
-    src: Path,
-    stage: str,
-    yyyy: str,
-    mm: str,
-    dd: str,
-    policy_no: str,
-) -> Path | None:
-    """Move a drop-folder PDF into old-contracts/{done|failed}/.../old-platform.pdf."""
-    return _move_local_staged(
-        Path(settings.old_contract_dir),
-        src,
-        stage,
-        yyyy,
-        mm,
-        dd,
-        policy_no,
-        ARCHIVE_OLD_PDF,
-    )
 
 
 def _persist_compare_task(
@@ -278,46 +226,29 @@ def process_policy_bundle(
         _commit_with_retry(session)
 
     yyyy, mm, dd = bundle.date_parts
-    work_key = build_work_prefix(settings.s3_prefix, job_id, bundle.policy_no)
-    done_key = build_stage_prefix(settings.s3_prefix, "done", yyyy, mm, dd, bundle.policy_no)
-    failed_key = build_stage_prefix(settings.s3_prefix, "failed", yyyy, mm, dd, bundle.policy_no)
+    result_prefix = build_verify_result_prefix(settings.s3_prefix, yyyy, mm, dd, bundle.policy_no)
     work_dir = _tmp_root(settings) / item_id / bundle.policy_no
     work_dir.mkdir(parents=True, exist_ok=True)
-    work_old_key = ""
-    work_new_key = ""
 
     try:
         old_path = work_dir / ARCHIVE_OLD_PDF
         new_path = work_dir / ARCHIVE_NEW_PDF
+        # 只读下载/拷贝源 PDF 到临时计算目录，绝不移动或删除 Linux 与青云对象存储原路径下的 PDF
         if old_is_s3:
-            work_old_key = f"{work_key}{ARCHIVE_OLD_PDF}"
-            if bundle.old_pdf_key != work_old_key:
-                storage.move_object(bundle.old_pdf_key, work_old_key)
-            storage.download(work_old_key, old_path)
+            storage.download(bundle.old_pdf_key, old_path)
         else:
             if not old_source.is_file():
                 raise FileNotFoundError(f"本地旧合同不存在：{old_source}")
             shutil.copyfile(old_source, old_path)
 
-        work_new_key = f"{work_key}{ARCHIVE_NEW_PDF}"
-        if bundle.new_pdf_key != work_new_key:
-            storage.move_object(bundle.new_pdf_key, work_new_key)
-        storage.download(work_new_key, new_path)
+        storage.download(bundle.new_pdf_key, new_path)
 
-        # Persist work keys and release DB write lock BEFORE long CPU/PDF comparison.
+        # Release DB write lock BEFORE long CPU/PDF comparison.
         with _sqlite_write_guard(session):
             live_status = _job_status_fresh(session, job_id)
             item = session.get(BatchJobItemRow, item_id)
             assert item is not None
             if live_status in {"CANCELLING", "CANCELLED"}:
-                _restore_work_objects_on_cancel(
-                    storage,
-                    work_new_key=work_new_key,
-                    orig_new_key=bundle.new_pdf_key,
-                    old_is_s3=old_is_s3,
-                    work_old_key=work_old_key,
-                    orig_old_key=bundle.old_pdf_key,
-                )
                 transition_item_status(item, "SKIPPED")
                 item.skip_reason = "CANCELLED"
                 item.pairing_state = "PAIRED"
@@ -337,12 +268,11 @@ def process_policy_bundle(
                 refresh_job_counts(session, job_id)
                 _commit_with_retry(session)
                 return "SKIPPED"
-            if old_is_s3:
-                item.old_pdf_key = work_old_key
-            item.s3_uri = work_key
-            item.new_pdf_key = work_new_key
-            old_pdf_name_snap = item.old_pdf_name or ARCHIVE_OLD_PDF
-            new_pdf_name_snap = item.new_pdf_name or ARCHIVE_NEW_PDF
+            item.s3_uri = result_prefix
+            item.old_pdf_key = bundle.old_pdf_key
+            item.new_pdf_key = bundle.new_pdf_key
+            old_pdf_name_snap = item.old_pdf_name or Path(bundle.old_pdf_key).name or ARCHIVE_OLD_PDF
+            new_pdf_name_snap = item.new_pdf_name or Path(bundle.new_pdf_key).name or ARCHIVE_NEW_PDF
             from app.services.workbench_settings import get_focus_fields
 
             focus_fields = get_focus_fields(session, settings)
@@ -381,8 +311,8 @@ def process_policy_bundle(
                     new_name=new_pdf_name_snap,
                     old_size=old_size,
                     new_size=new_size,
-                    old_path=str(old_source),
-                    new_path=item.new_pdf_key,
+                    old_path=bundle.old_pdf_key,
+                    new_path=bundle.new_pdf_key,
                     old_sha256=old_sha256,
                     new_sha256=new_sha256,
                 )
@@ -434,31 +364,19 @@ def process_policy_bundle(
             apply_finding_counts(item, findings)
             _commit_with_retry(session)
 
-        # Archive files outside DB write lock.
+        # 仅将对比结果 JSON 写入青云对象存储 /pdf-verify/{yyyy}/{mm}/{dd}/{policyNo}/result.json，不复制或移动任何源 PDF
         result_bytes = json.dumps(record, ensure_ascii=False, indent=2).encode("utf-8")
-        archived_local: Path | None = None
-        if not old_is_s3:
-            archived_local = _move_local_old(settings, old_source, "done", yyyy, mm, dd, bundle.policy_no)
-            if archived_local is not None:
-                (archived_local.parent / "result.json").write_bytes(result_bytes)
-        storage.move_dir(work_key, done_key)
-        storage.upload_bytes(f"{done_key}result.json", result_bytes, "application/json")
+        storage.upload_bytes(f"{result_prefix}result.json", result_bytes, "application/json")
+        computed_fp = _compute_bundle_fingerprint(storage, bundle, old_sha256)
 
         with _sqlite_write_guard(session):
             item = session.get(BatchJobItemRow, item_id)
             assert item is not None
-            compare_row = session.get(PdfCompareTaskRow, compare_row_id) if compare_row_id else None
-            if archived_local is not None:
-                item.old_pdf_key = str(archived_local)
-                if compare_row is not None:
-                    compare_row.old_path = str(archived_local)
-            item.new_pdf_key = f"{done_key}{ARCHIVE_NEW_PDF}"
-            if old_is_s3:
-                item.old_pdf_key = f"{done_key}{ARCHIVE_OLD_PDF}"
-                if compare_row is not None:
-                    compare_row.old_path = item.old_pdf_key
-            if compare_row is not None:
-                compare_row.new_path = item.new_pdf_key
+            item.s3_uri = result_prefix
+            item.old_pdf_key = bundle.old_pdf_key
+            item.new_pdf_key = bundle.new_pdf_key
+            if not getattr(item, "source_fingerprint", ""):
+                item.source_fingerprint = computed_fp
 
             transition_item_status(item, "SUCCESS")
             item.error_message = ""
@@ -488,6 +406,9 @@ def process_policy_bundle(
             item = session.get(BatchJobItemRow, item_id)
             if item is not None and item.status in {"PENDING", "RUNNING"}:
                 transition_item_status(item, "FAILED")
+                item.s3_uri = result_prefix
+                item.old_pdf_key = bundle.old_pdf_key
+                item.new_pdf_key = bundle.new_pdf_key
                 item.error_message = str(exc)[:2000]
                 item.finished_at = _now()
                 item.updated_at = item.finished_at
@@ -508,32 +429,18 @@ def process_policy_bundle(
                 _commit_with_retry(session)
         try:
             error_bytes = json.dumps(
-                {"policyNo": bundle.policy_no, "error": str(exc)},
+                {
+                    "policyNo": bundle.policy_no,
+                    "jobId": job_id,
+                    "itemId": item_id,
+                    "oldPdfKey": bundle.old_pdf_key,
+                    "newPdfKey": bundle.new_pdf_key,
+                    "error": str(exc),
+                },
                 ensure_ascii=False,
+                indent=2,
             ).encode("utf-8")
-            archived_fail: Path | None = None
-            if not old_is_s3:
-                archived_fail = _move_local_old(
-                    settings, old_source, "failed", yyyy, mm, dd, bundle.policy_no
-                )
-                if archived_fail is not None:
-                    (archived_fail.parent / "error.json").write_bytes(error_bytes)
-            moved_s3 = False
-            if storage.list_objects(work_key):
-                storage.move_dir(work_key, failed_key)
-                storage.upload_bytes(f"{failed_key}error.json", error_bytes, "application/json")
-                moved_s3 = True
-            with _sqlite_write_guard(session):
-                item = session.get(BatchJobItemRow, item_id)
-                if item is not None:
-                    if archived_fail is not None:
-                        item.old_pdf_key = str(archived_fail)
-                    if moved_s3:
-                        if storage.exists(f"{failed_key}{ARCHIVE_NEW_PDF}"):
-                            item.new_pdf_key = f"{failed_key}{ARCHIVE_NEW_PDF}"
-                        if old_is_s3 and storage.exists(f"{failed_key}{ARCHIVE_OLD_PDF}"):
-                            item.old_pdf_key = f"{failed_key}{ARCHIVE_OLD_PDF}"
-                    _commit_with_retry(session)
+            storage.upload_bytes(f"{result_prefix}error.json", error_bytes, "application/json")
         except Exception:
             pass
         return "FAILED"

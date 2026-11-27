@@ -86,6 +86,50 @@ export const ROADMAP_SEED_ENTRIES: RoadmapEntry[] = [
     author: '研发团队',
   },
   {
+    id: 'RM-20261127-04',
+    entryDate: '2026-11-27',
+    title: '全站高通透玻璃拟态视觉升级与水平滑块单选组件统一覆盖',
+    summary:
+      '大幅提升全站面板、卡片、导航、表单与弹窗的光学通透度，让底层冰白柔光与蓝色网格自然透现，并将水平发光滑块单选组统一覆盖至全部业务页面。',
+    category: 'ui',
+    status: 'done',
+    module: '设计系统',
+    highlights: [
+      '重构主面板、嵌套子卡片、凹陷工具井、悬浮顶栏、登录卡与弹窗四级高通透磨砂层次，清理冗余实色遮挡色块并补齐浏览器兼容降级',
+      '全站单选筛选与视图切换统一升级为高通透水平滑块单选组，支持不等宽选项自适应对齐、底部品牌蓝柔光滑条平滑过渡与键盘方向键无障碍切换',
+      '覆盖对比验证双屏工具栏、逐页要素检查、快速白名单豁免、批量任务、验收台账、操作审计弹窗、系统设置及更新日志全部单选交互',
+    ],
+    affectedPaths: [
+      'DESIGN.md',
+      'src/index.css',
+      'src/components/GlassRadioGroup.tsx',
+      'src/components/VerificationRecordsPanel.tsx',
+    ],
+    author: '研发团队',
+  },
+  {
+    id: 'RM-20261127-03',
+    entryDate: '2026-11-27',
+    title: '登录与账号身份精简及系统设置「告警与推送」折叠交互',
+    summary:
+      '移除登录页与顶栏账号菜单中的复核人姓名输入项，仅保留工号与密码认证；同时为系统设置页「告警与推送」区块增加默认展开的平滑收起与展开能力。',
+    category: 'feature',
+    status: 'done',
+    module: '认证与设置',
+    highlights: [
+      '登录界面仅保留工号、密码与统一认证入口，右上角账号菜单同步精简并保持后端登录认证契约完全兼容',
+      '系统设置「告警与推送」支持点击标题栏平滑折叠与展开，收起态持续展示自动告警开关、值班收件人数与最近发送结果摘要徽章',
+      '更新日志支持服务端持久化记录与内置交付里程碑自动合并展示，确保最新交付进展实时完整呈现',
+    ],
+    affectedPaths: [
+      'src/components/LoginPage.tsx',
+      'src/components/OperatorIdentityBar.tsx',
+      'src/components/WorkbenchSettingsPanel.tsx',
+      'src/components/RoadmapPanel.tsx',
+    ],
+    author: '研发团队',
+  },
+  {
     id: 'RM-20261127-02',
     entryDate: '2026-11-27',
     title: '切换主数据库至 MySQL 并落地独立子进程池批量隔离架构',

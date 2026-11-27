@@ -110,6 +110,19 @@ function loadLocalEntries(): RoadmapEntry[] {
   return ROADMAP_SEED_ENTRIES;
 }
 
+function mergeWithSeedEntries(items: RoadmapEntry[]): RoadmapEntry[] {
+  const byId = new Map<string, RoadmapEntry>();
+  for (const item of items) {
+    byId.set(item.id, item);
+  }
+  for (const seed of ROADMAP_SEED_ENTRIES) {
+    if (!byId.has(seed.id)) {
+      byId.set(seed.id, seed);
+    }
+  }
+  return Array.from(byId.values());
+}
+
 interface RoadmapPanelProps {
   defaultAuthor?: string;
 }
@@ -131,11 +144,11 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = () => {
           throw new Error('fallback');
         }
         if (active) {
-          setEntries(data.data.items);
+          setEntries(mergeWithSeedEntries(data.data.items));
         }
       } catch {
         if (active) {
-          setEntries(loadLocalEntries());
+          setEntries(mergeWithSeedEntries(loadLocalEntries()));
         }
       } finally {
         if (active) {

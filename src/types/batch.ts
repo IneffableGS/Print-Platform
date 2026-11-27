@@ -138,6 +138,7 @@ export interface BatchItemDetail {
 
 export interface BatchHealth {
   s3Configured: boolean;
+  s3VerifyPrefix?: string;
   batchReady?: boolean;
   oldContractDirReady?: boolean;
   databaseDialect?: string;
@@ -147,6 +148,7 @@ export interface BatchHealth {
   maxTasksPerChild?: number;
   scheduleEnabled: boolean;
   scheduleTime?: string;
+  nextScheduledAt?: string | null;
   cron: string;
   scanPrefix?: string;
   oldSourceMode?: 'LOCAL_DIR' | 'S3_PREFIX' | string;
