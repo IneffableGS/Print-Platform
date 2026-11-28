@@ -100,7 +100,7 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
     >
       {loggedIn && (
         <div className="flex items-center gap-3 px-0.5 py-0.5">
-          <span className="grid size-10 shrink-0 place-items-center rounded-full bg-gradient-to-b from-brand-400 to-brand-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_3px_10px_-2px_rgba(37,99,235,0.34)]">
+          <span className="grid size-10 shrink-0 place-items-center rounded-[3px] bg-gradient-to-b from-brand-400 to-brand-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_3px_10px_-2px_rgba(37,99,235,0.34)]">
             <User className="size-4" strokeWidth={1.8} />
           </span>
           <div className="min-w-0">
@@ -117,7 +117,7 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
       {tokenNotice && (
         <div
           role="alert"
-          className="rounded-xl border border-warning-line bg-warning-soft/65 backdrop-blur-sm px-3.5 py-2.5 text-[13px] font-medium leading-relaxed text-warning"
+          className="rounded-[3px] border border-warning-line bg-warning-soft/65 backdrop-blur-sm px-3.5 py-2.5 text-[13px] font-medium leading-relaxed text-warning"
         >
           {tokenNotice}
         </div>
@@ -180,7 +180,7 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
               setOpen(false);
               onLogout();
             }}
-            className="wb-btn-danger-ghost h-9 w-full justify-start rounded-xl px-3.5 text-[13.5px]"
+            className="wb-btn-danger-ghost h-9 w-full justify-start px-3.5 text-[13.5px]"
           >
             <LogOut className="size-3.5" />
             <span>退出登录</span>
@@ -209,7 +209,7 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
         <button
           type="button"
           onClick={() => onOpenLogin?.()}
-          className="wb-btn-primary h-9 rounded-full px-4 text-[13px]"
+          className="wb-btn-primary h-9 px-4 text-[13px]"
           title="登录"
           tabIndex={scrolledAway ? -1 : undefined}
         >
@@ -237,7 +237,7 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
         tabIndex={scrolledAway ? -1 : undefined}
         className="wb-account-chip inline-flex h-11 items-center gap-2.5 py-1.5 pl-1.5 pr-3.5 text-[14px] font-medium text-ink-900 outline-none transition-all focus-visible:shadow-[var(--wb-focus)]"
       >
-        <span className="grid size-8 shrink-0 place-items-center rounded-full bg-gradient-to-b from-brand-400 to-brand-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.42),0_2px_6px_-1px_rgba(37,99,235,0.38)]">
+        <span className="grid size-8 shrink-0 place-items-center rounded-[2px] bg-gradient-to-b from-brand-400 to-brand-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.42),0_2px_6px_-1px_rgba(37,99,235,0.38)]">
           <User className="size-4" strokeWidth={1.8} />
         </span>
         <span className="max-w-[5.5rem] truncate">{accountLabel}</span>

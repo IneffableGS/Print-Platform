@@ -30,7 +30,7 @@ export class ErrorBoundary extends React.Component<
             <h2 className="wb-subtitle text-danger">
               工作台渲染异常
             </h2>
-            <p className="wb-data text-ink-700 bg-surface-2/85 p-4 rounded-xl border border-border-subtle break-all leading-relaxed">
+            <p className="wb-data text-ink-700 bg-surface-2/85 p-4 rounded-none border border-border-subtle break-all leading-relaxed">
               {this.state.errorMessage}
             </p>
             <button

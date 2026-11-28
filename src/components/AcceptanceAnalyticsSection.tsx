@@ -2,10 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpRight,
-  BarChart3,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Cpu,
   FolderSync,
   Layers,
@@ -23,6 +20,7 @@ import {
 import { apiJson } from '../utils/api';
 import { GlassIconBadge } from './DirectoryPrimitives';
 import { StudioDualTrendChart } from './StudioAnalytics';
+import { CtaArrowButton } from './CtaArrowButton';
 
 export interface LedgerInPlaceFilterPatch {
   source?: 'ALL' | VerificationSource;
@@ -323,9 +321,9 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
                 </span>
               </div>
             </div>
-            <div className="h-2 w-full overflow-hidden rounded-full bg-surface-3/90">
+            <div className="h-2 w-full overflow-hidden rounded-none bg-surface-3/90">
               <div
-                className="wb-bar-fill h-full rounded-full"
+                className="wb-bar-fill h-full rounded-none"
                 style={{
                   width: hasData ? `${Math.max(3, Math.min(100, track.passRate))}%` : '0%',
                   background:
@@ -338,7 +336,7 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
           </div>
 
           {/* 4-Cell Clickable Conclusion & Severity Distribution */}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="wb-hairline-grid grid-cols-2">
             {buckets.map((b) => {
               const active =
                 activeFilter.source === source && activeFilter.severityTier === b.tier;
@@ -354,10 +352,10 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
                     )
                   }
                   aria-label={`${title} - ${b.label} ${b.count} ${scopeUnit}`}
-                  className={`group text-left rounded-xl border px-3.5 py-3 transition-all duration-150 outline-none focus-visible:shadow-[var(--wb-focus)] backdrop-blur-sm ${
+                  className={`group text-left wb-hairline-cell px-3.5 py-3 transition-all duration-150 outline-none focus-visible:shadow-[var(--wb-focus)] ${
                     active
-                      ? 'border-brand-600 bg-brand-50/54 ring-1 ring-brand-600/30'
-                      : `border-border-subtle/85 bg-surface-0/34 ${b.toneCls}`
+                      ? 'bg-brand-50/58 ring-1 ring-inset ring-brand-600/60'
+                      : `${b.toneCls}`
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1.5">
@@ -434,169 +432,171 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
       {error && (
         <div
           role="alert"
-          className="px-4 py-3 rounded-xl bg-danger-soft border border-danger-line text-[13.5px] text-danger flex items-center gap-2.5"
+          className="px-4 py-3 rounded-[3px] bg-danger-soft border border-danger-line text-[13.5px] text-danger flex items-center gap-2.5"
         >
           <AlertTriangle className="w-4 h-4 text-danger shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
-      {/* Layer 1A: 4 Gatekeeper KPI Cards (Always Visible, Click-to-Filter In Place) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
-        <button
-          type="button"
-          onClick={() => onApplyFilter({ resetOthers: true })}
-          className={`wb-glass-kpi wb-glass-kpi-brand text-left flex flex-col justify-between gap-3 group outline-none focus-visible:shadow-[var(--wb-focus)] ${
-            isNoFilterActive ? 'ring-1 ring-brand-600/45' : ''
-          }`}
-          title="显示当前口径下的全部记录"
-        >
-          <div className="flex items-center justify-between gap-2 w-full">
-            <span className="wb-meta font-medium text-ink-700">
-              {dedupByContract ? '已验证总合同' : '总验证流水'}
-            </span>
-            <span className="wb-badge wb-badge-brand wb-num">
-              {isNoFilterActive ? '全部显示' : '查看全部'}
-            </span>
-          </div>
-          <div className="wb-kpi-value">
-            {overall.totalCount}
-            <span className="wb-meta font-normal ml-1.5">{scopeUnit}</span>
-          </div>
-          <div className="wb-meta wb-num text-[13px] flex items-center justify-between">
-            <span>手工 {manualTrack.totalCount}</span>
-            <span>·</span>
-            <span>批量 {batchTrack.totalCount}</span>
-          </div>
-        </button>
+      {/* Layer 1A: 4 Gatekeeper KPI Strip (Single-Layer Cut-Glass Panel with 1px Hairline Dividers) */}
+      <div className="glass-panel">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-border-strong/75">
+          <button
+            type="button"
+            onClick={() => onApplyFilter({ resetOthers: true })}
+            className={`p-5 sm:p-6 text-left flex flex-col justify-between gap-3 group outline-none transition-colors hover:bg-surface-0/30 focus-visible:shadow-[var(--wb-focus)] ${
+              isNoFilterActive ? 'bg-brand-50/32 ring-1 ring-inset ring-brand-600/35' : ''
+            }`}
+            title="显示当前口径下的全部记录"
+          >
+            <div className="flex items-center justify-between gap-2 w-full">
+              <span className="wb-meta font-medium text-ink-700">
+                {dedupByContract ? '已验证总合同' : '总验证流水'}
+              </span>
+              <span className="wb-badge wb-badge-brand wb-num">
+                {isNoFilterActive ? '全部显示' : '查看全部'}
+              </span>
+            </div>
+            <div className="wb-kpi-value">
+              {overall.totalCount}
+              <span className="wb-meta font-normal ml-1.5">{scopeUnit}</span>
+            </div>
+            <div className="wb-meta wb-num text-[13px] flex items-center justify-between">
+              <span>手工 {manualTrack.totalCount}</span>
+              <span>·</span>
+              <span>批量 {batchTrack.totalCount}</span>
+            </div>
+          </button>
 
-        <button
-          type="button"
-          onClick={() =>
-            onApplyFilter(
-              isPassActive ? { resetOthers: true } : { severityTier: 'PASS', resetOthers: true }
-            )
-          }
-          className={`wb-glass-kpi wb-glass-kpi-success text-left flex flex-col justify-between gap-3 group outline-none focus-visible:shadow-[var(--wb-focus)] ${
-            isPassActive ? 'ring-1 ring-success/60' : ''
-          }`}
-          title="点击筛选验收通过合同"
-        >
-          <div className="flex items-center justify-between gap-2 w-full">
-            <span className="wb-meta font-medium text-ink-700">综合验收通过率</span>
-            <span className="wb-badge wb-badge-success wb-num inline-flex items-center gap-1">
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>通过 {overall.passCount}</span>
-            </span>
-          </div>
-          <div className="wb-kpi-value text-success">
-            {formatRate(overall.totalCount, overall.passRate)}
-          </div>
-          <div className="wb-meta wb-num text-[13px] flex items-center justify-between">
-            <span>手工 {formatRate(manualTrack.totalCount, manualTrack.passRate)}</span>
-            <span>·</span>
-            <span>批量 {formatRate(batchTrack.totalCount, batchTrack.passRate)}</span>
-          </div>
-        </button>
+          <button
+            type="button"
+            onClick={() =>
+              onApplyFilter(
+                isPassActive ? { resetOthers: true } : { severityTier: 'PASS', resetOthers: true }
+              )
+            }
+            className={`p-5 sm:p-6 text-left flex flex-col justify-between gap-3 group outline-none transition-colors hover:bg-surface-0/30 focus-visible:shadow-[var(--wb-focus)] ${
+              isPassActive ? 'bg-success-soft/38 ring-1 ring-inset ring-success/50' : ''
+            }`}
+            title="点击筛选验收通过合同"
+          >
+            <div className="flex items-center justify-between gap-2 w-full">
+              <span className="wb-meta font-medium text-ink-700">综合验收通过率</span>
+              <span className="wb-badge wb-badge-success wb-num inline-flex items-center gap-1">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>通过 {overall.passCount}</span>
+              </span>
+            </div>
+            <div className="wb-kpi-value text-success">
+              {formatRate(overall.totalCount, overall.passRate)}
+            </div>
+            <div className="wb-meta wb-num text-[13px] flex items-center justify-between">
+              <span>手工 {formatRate(manualTrack.totalCount, manualTrack.passRate)}</span>
+              <span>·</span>
+              <span>批量 {formatRate(batchTrack.totalCount, batchTrack.passRate)}</span>
+            </div>
+          </button>
 
-        <button
-          type="button"
-          onClick={() =>
-            onApplyFilter(
-              isBlockerActive
-                ? { resetOthers: true }
-                : { severityTier: 'BLOCKER', resetOthers: true }
-            )
-          }
-          className={`wb-glass-kpi wb-glass-kpi-danger text-left flex flex-col justify-between gap-3 group outline-none focus-visible:shadow-[var(--wb-focus)] ${
-            isBlockerActive ? 'ring-1 ring-danger/60' : ''
-          }`}
-          title="点击筛选严禁上线（致命阻断）合同"
-        >
-          <div className="flex items-center justify-between gap-2 w-full">
-            <span className="wb-meta font-medium text-ink-700">严禁上线 (致命)</span>
-            <span className="wb-badge wb-badge-danger wb-num inline-flex items-center gap-1">
-              <XCircle className="w-3.5 h-3.5" />
-              <span>{overall.defectItems?.blocker ?? 0} 项阻断</span>
-            </span>
-          </div>
-          <div className="wb-kpi-value text-danger">
-            {overall.blockerCount}
-            <span className="wb-meta font-normal ml-1.5">{scopeUnit}</span>
-          </div>
-          <div className="wb-meta wb-num text-[13px] flex items-center justify-between">
-            <span>手工 {manualTrack.blockerCount}</span>
-            <span>·</span>
-            <span>批量 {batchTrack.blockerCount}</span>
-          </div>
-        </button>
+          <button
+            type="button"
+            onClick={() =>
+              onApplyFilter(
+                isBlockerActive
+                  ? { resetOthers: true }
+                  : { severityTier: 'BLOCKER', resetOthers: true }
+              )
+            }
+            className={`p-5 sm:p-6 text-left flex flex-col justify-between gap-3 group outline-none transition-colors hover:bg-surface-0/30 focus-visible:shadow-[var(--wb-focus)] ${
+              isBlockerActive ? 'bg-danger-soft/38 ring-1 ring-inset ring-danger/50' : ''
+            }`}
+            title="点击筛选严禁上线（致命阻断）合同"
+          >
+            <div className="flex items-center justify-between gap-2 w-full">
+              <span className="wb-meta font-medium text-ink-700">严禁上线 (致命)</span>
+              <span className="wb-badge wb-badge-danger wb-num inline-flex items-center gap-1">
+                <XCircle className="w-3.5 h-3.5" />
+                <span>{overall.defectItems?.blocker ?? 0} 项阻断</span>
+              </span>
+            </div>
+            <div className="wb-kpi-value text-danger">
+              {overall.blockerCount}
+              <span className="wb-meta font-normal ml-1.5">{scopeUnit}</span>
+            </div>
+            <div className="wb-meta wb-num text-[13px] flex items-center justify-between">
+              <span>手工 {manualTrack.blockerCount}</span>
+              <span>·</span>
+              <span>批量 {batchTrack.blockerCount}</span>
+            </div>
+          </button>
 
-        <div className="wb-glass-kpi wb-glass-kpi-warning flex flex-col justify-between gap-3">
-          <div className="flex items-center justify-between gap-2 w-full">
-            <span className="wb-meta font-medium text-ink-700">严重 / 轻微缺陷</span>
-            <button
-              type="button"
-              onClick={() =>
-                onApplyFilter(
-                  isPendingActive
-                    ? { resetOthers: true }
-                    : { verdict: 'PENDING_RETEST', resetOthers: true }
-                )
-              }
-              className={`wb-badge wb-badge-warning wb-num cursor-pointer transition-opacity hover:opacity-85 ${
-                isPendingActive ? 'ring-1 ring-warning/60' : ''
-              }`}
-              title="点击筛选待复测合同"
-            >
-              待复测 {overall.pendingRetestCount}
-            </button>
-          </div>
-          <div className="grid grid-cols-2 gap-2.5 pt-0.5">
-            <button
-              type="button"
-              onClick={() =>
-                onApplyFilter(
+          <div className="p-5 sm:p-6 flex flex-col justify-between gap-3">
+            <div className="flex items-center justify-between gap-2 w-full">
+              <span className="wb-meta font-medium text-ink-700">严重 / 轻微缺陷</span>
+              <button
+                type="button"
+                onClick={() =>
+                  onApplyFilter(
+                    isPendingActive
+                      ? { resetOthers: true }
+                      : { verdict: 'PENDING_RETEST', resetOthers: true }
+                  )
+                }
+                className={`wb-badge wb-badge-warning wb-num cursor-pointer transition-opacity hover:opacity-85 ${
+                  isPendingActive ? 'ring-1 ring-warning/60' : ''
+                }`}
+                title="点击筛选待复测合同"
+              >
+                待复测 {overall.pendingRetestCount}
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2 pt-0.5">
+              <button
+                type="button"
+                onClick={() =>
+                  onApplyFilter(
+                    isMajorActive
+                      ? { resetOthers: true }
+                      : { severityTier: 'MAJOR', resetOthers: true }
+                  )
+                }
+                className={`text-left rounded-none border px-3 py-2 transition-colors backdrop-blur-sm outline-none focus-visible:shadow-[var(--wb-focus)] ${
                   isMajorActive
-                    ? { resetOthers: true }
-                    : { severityTier: 'MAJOR', resetOthers: true }
-                )
-              }
-              className={`text-left rounded-xl border px-3 py-2 transition-colors backdrop-blur-sm outline-none focus-visible:shadow-[var(--wb-focus)] ${
-                isMajorActive
-                  ? 'bg-warning-soft/56 border-warning-line'
-                  : 'bg-surface-0/34 hover:bg-warning-soft/52 border-border-subtle'
-              }`}
-              title="点击筛选严重缺陷合同"
-            >
-              <span className="wb-meta block text-[12px]">严重</span>
-              <span className="wb-data text-[17px] font-semibold text-warning">
-                {overall.majorCount} {scopeUnit}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                onApplyFilter(
+                    ? 'bg-warning-soft/56 border-warning-line'
+                    : 'bg-surface-0/34 hover:bg-warning-soft/52 border-border-subtle'
+                }`}
+                title="点击筛选严重缺陷合同"
+              >
+                <span className="wb-meta block text-[12px]">严重</span>
+                <span className="wb-data text-[17px] font-semibold text-warning">
+                  {overall.majorCount} {scopeUnit}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onApplyFilter(
+                    isMinorActive
+                      ? { resetOthers: true }
+                      : { severityTier: 'MINOR', resetOthers: true }
+                  )
+                }
+                className={`text-left rounded-none border px-3 py-2 transition-colors backdrop-blur-sm outline-none focus-visible:shadow-[var(--wb-focus)] ${
                   isMinorActive
-                    ? { resetOthers: true }
-                    : { severityTier: 'MINOR', resetOthers: true }
-                )
-              }
-              className={`text-left rounded-xl border px-3 py-2 transition-colors backdrop-blur-sm outline-none focus-visible:shadow-[var(--wb-focus)] ${
-                isMinorActive
-                  ? 'bg-brand-50/56 border-brand-200'
-                  : 'bg-surface-0/34 hover:bg-brand-50/52 border-border-subtle'
-              }`}
-              title="点击筛选轻微缺陷合同"
-            >
-              <span className="wb-meta block text-[12px]">轻微</span>
-              <span className="wb-data text-[17px] font-semibold text-ink-900">
-                {overall.minorCount} {scopeUnit}
-              </span>
-            </button>
-          </div>
-          <div className="wb-meta text-[12.5px]">
-            点击卡片或数值就地筛选台账
+                    ? 'bg-brand-50/56 border-brand-200'
+                    : 'bg-surface-0/34 hover:bg-brand-50/52 border-border-subtle'
+                }`}
+                title="点击筛选轻微缺陷合同"
+              >
+                <span className="wb-meta block text-[12px]">轻微</span>
+                <span className="wb-data text-[17px] font-semibold text-ink-900">
+                  {overall.minorCount} {scopeUnit}
+                </span>
+              </button>
+            </div>
+            <div className="wb-meta text-[12.5px]">
+              点击卡片或数值就地筛选台账
+            </div>
           </div>
         </div>
       </div>
@@ -604,7 +604,7 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
       {/* Layer 1B: Compact Dual-Track Health Summary Bar + Deep Analytics Toggle */}
       <div
         aria-label="双轨验收健康摘要"
-        className="wb-glass-well px-4 sm:px-5 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5"
+        className="glass-panel px-4 sm:px-6 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 flex-1 min-w-0">
           {/* Manual Track Compact Strip */}
@@ -617,7 +617,7 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
                   : { source: 'MANUAL', resetOthers: true }
               )
             }
-            className={`text-left rounded-xl px-3.5 py-2.5 transition-colors backdrop-blur-sm outline-none focus-visible:shadow-[var(--wb-focus)] ${
+            className={`text-left rounded-none px-3.5 py-2.5 transition-colors backdrop-blur-sm outline-none focus-visible:shadow-[var(--wb-focus)] ${
               activeFilter.source === 'MANUAL'
                 ? 'bg-brand-50/52 ring-1 ring-brand-600/35'
                 : 'bg-surface-0/32 hover:bg-surface-0/48'
@@ -651,9 +651,9 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
                 </strong>
               </span>
             </div>
-            <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-surface-3/90">
+            <div className="mt-2 h-2 w-full overflow-hidden rounded-none bg-surface-3/90">
               <div
-                className="wb-bar-fill h-full rounded-full"
+                className="wb-bar-fill h-full rounded-none"
                 style={{
                   width:
                     manualTrack.totalCount > 0
@@ -678,7 +678,7 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
                   : { source: 'BATCH_S3', resetOthers: true }
               )
             }
-            className={`text-left rounded-xl px-3.5 py-2.5 transition-colors backdrop-blur-sm outline-none focus-visible:shadow-[var(--wb-focus)] ${
+            className={`text-left rounded-none px-3.5 py-2.5 transition-colors backdrop-blur-sm outline-none focus-visible:shadow-[var(--wb-focus)] ${
               activeFilter.source === 'BATCH_S3'
                 ? 'bg-brand-50/52 ring-1 ring-brand-600/35'
                 : 'bg-surface-0/32 hover:bg-surface-0/48'
@@ -717,9 +717,9 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
                 </strong>
               </span>
             </div>
-            <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-surface-3/90">
+            <div className="mt-2 h-2 w-full overflow-hidden rounded-none bg-surface-3/90">
               <div
-                className="wb-bar-fill h-full rounded-full"
+                className="wb-bar-fill h-full rounded-none"
                 style={{
                   width:
                     batchTrack.totalCount > 0
@@ -735,24 +735,16 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
           </button>
         </div>
 
-        <div className="flex items-center justify-between lg:justify-end gap-3 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 lg:border-l border-border-subtle/75 lg:pl-4">
-          <span className="wb-meta text-[13px] hidden sm:inline">
-            双轨拆解 · Top 8 缺陷 · 趋势
-          </span>
-          <button
-            type="button"
+        <div className="flex flex-wrap items-center justify-between lg:justify-end gap-5 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 lg:border-l border-border-subtle/75 lg:pl-5">
+          {onGoToBatchJobs && (
+            <CtaArrowButton label="前往批量任务" onClick={onGoToBatchJobs} />
+          )}
+          <CtaArrowButton
+            label={expanded ? '收起深度分析' : '展开深度分析'}
             onClick={onToggleExpanded}
-            aria-expanded={expanded}
-            className="wb-btn-secondary"
-          >
-            <BarChart3 className="w-4 h-4 text-brand-600" />
-            <span>{expanded ? '收起深度分析' : '展开深度分析'}</span>
-            {expanded ? (
-              <ChevronUp className="w-4 h-4 text-ink-500" />
-            ) : (
-              <ChevronDown className="w-4 h-4 text-ink-500" />
-            )}
-          </button>
+            ariaExpanded={expanded}
+            direction={expanded ? 'up' : 'down'}
+          />
         </div>
       </div>
 
@@ -809,7 +801,7 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
               </div>
 
               {topDefects.length === 0 ? (
-                <div className="flex-1 min-h-[200px] flex flex-col items-center justify-center rounded-xl border border-dashed border-border-strong bg-surface-1/55 px-5 py-9 text-center gap-2">
+                <div className="flex-1 min-h-[200px] flex flex-col items-center justify-center rounded-none border border-dashed border-border-strong bg-surface-1/55 px-5 py-9 text-center gap-2">
                   <Layers className="w-5 h-5 text-ink-400" />
                   <span className="wb-meta font-medium text-ink-700">
                     当前统计范围暂无未豁免缺陷字段记录（0 项）
@@ -827,7 +819,7 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
                     return (
                       <div
                         key={item.fieldLabel}
-                        className={`rounded-xl border px-3.5 py-3 space-y-2 transition-colors backdrop-blur-sm ${
+                        className={`rounded-none border px-3.5 py-3 space-y-2 transition-colors backdrop-blur-sm ${
                           fieldActive
                             ? 'border-brand-600 bg-brand-50/50'
                             : 'border-border-subtle/80 bg-surface-0/32'
@@ -929,7 +921,7 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
                           </div>
                         </div>
 
-                        <div className="h-2 w-full overflow-hidden rounded-full bg-surface-3/90 flex">
+                        <div className="h-2 w-full overflow-hidden rounded-none bg-surface-3/90 flex">
                           {item.manualCount > 0 && (
                             <div
                               className="h-full bg-brand-600 transition-all duration-300"
@@ -1017,14 +1009,7 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
                       </span>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={onGoToBatchJobs}
-                    className="wb-btn-ghost h-8 px-3 text-[13px] text-brand-700 inline-flex items-center gap-1 shrink-0"
-                  >
-                    <span>前往批量任务</span>
-                    <ArrowUpRight className="w-3.5 h-3.5" />
-                  </button>
+                  <CtaArrowButton label="前往批量任务" onClick={onGoToBatchJobs} />
                 </div>
               )}
             </div>

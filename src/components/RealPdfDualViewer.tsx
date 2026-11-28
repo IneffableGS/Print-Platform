@@ -14,6 +14,7 @@ import { AnnotatedPdfCompareDiff } from '../utils/ignoreRules';
 import { QuickExemptControl } from './QuickExemptControl';
 import { GlassIconBadge } from './DirectoryPrimitives';
 import { GlassRadioGroup } from './GlassRadioGroup';
+import { CtaArrowButton } from './CtaArrowButton';
 import { apiUrl } from '../utils/api';
 import { ContractPageCanvas } from './ContractPageCanvas';
 import {
@@ -151,7 +152,7 @@ const PdfCanvasView: React.FC<PdfCanvasViewProps> = ({
                     <button
                       key={item.id}
                       type="button"
-                      className={`absolute pointer-events-auto rounded-sm ${
+                      className={`absolute pointer-events-auto rounded-[2px] ${
                         item.selected ? 'ring-2 ring-brand-600' : ''
                       } border border-danger`}
                       style={{
@@ -204,7 +205,11 @@ interface RealPdfDualViewerProps {
   onVerifySinglePage: (pageNumber: number) => void;
   onOneClickVerify: () => void;
   onSaveVerificationRecord?: () => void;
+  onGoToRecords?: () => void;
   onQuickExempt?: (draft: QuickExemptDraft) => Promise<void>;
+  focusFields?: string[];
+  onToggleFocusField?: (fieldKey: string) => void;
+  onActivePageChange?: (pageNumber: number) => void;
 }
 
 export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
@@ -230,9 +235,16 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
   onVerifySinglePage,
   onOneClickVerify,
   onSaveVerificationRecord,
+  onGoToRecords,
   onQuickExempt,
+  focusFields,
+  onToggleFocusField,
+  onActivePageChange,
 }) => {
   const [showExemptedDiffs, setShowExemptedDiffs] = useState(false);
+  const [matrixFilter, setMatrixFilter] = useState<
+    'ALL' | 'BLOCKER' | 'WARNING' | 'PASS' | 'EXEMPTED'
+  >('ALL');
   const maxPages = Math.max(
     oldPdf?.pageCount ?? 0,
     newPdf?.pageCount ?? 0,
@@ -258,6 +270,10 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
   useEffect(() => {
     if (currentPage > maxPages) setCurrentPage(1);
   }, [maxPages, currentPage]);
+
+  useEffect(() => {
+    onActivePageChange?.(currentPage);
+  }, [currentPage, onActivePageChange]);
 
   const matchedRightPage = useMemo(() => {
     const match = engineTask?.pageMatches.find(
@@ -407,314 +423,339 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
     return out;
   }, [oldPdf, newPdf, lineDiffs, currentPage, currentOldLines, currentNewLines]);
 
+  const pageRailData = useMemo(() => {
+    const pageEntries = allPageComparisons.map((cmp) => {
+      const oEl = oldPdf?.pages.find((p) => p.pageNumber === cmp.pageNumber)?.elements;
+      const nEl = newPdf?.pages.find((p) => p.pageNumber === cmp.pageNumber)?.elements;
+      const anyPendingOcr = Boolean(oEl?.needsVisionOcr || nEl?.needsVisionOcr);
+      const anySealPage = Boolean(
+        oEl?.recognitionMode === 'SEAL_PAGE' ||
+          oEl?.recognitionMode === 'HYBRID_PENDING' ||
+          nEl?.recognitionMode === 'SEAL_PAGE' ||
+          nEl?.recognitionMode === 'HYBRID_PENDING'
+      );
+      const anyAiDone = Boolean(
+        oEl?.recognitionMode === 'VISION_OCR' ||
+          oEl?.recognitionMode === 'HYBRID' ||
+          oEl?.recognitionMode === 'LOCAL_OCR' ||
+          nEl?.recognitionMode === 'VISION_OCR' ||
+          nEl?.recognitionMode === 'HYBRID' ||
+          nEl?.recognitionMode === 'LOCAL_OCR'
+      );
+      const statusGroup: 'PENDING_OCR' | 'SEAL_PAGE' | 'OCR_DONE' | 'VECTOR_TEXT' =
+        anyPendingOcr
+          ? 'PENDING_OCR'
+          : anySealPage
+          ? 'SEAL_PAGE'
+          : anyAiDone
+          ? 'OCR_DONE'
+          : 'VECTOR_TEXT';
+
+      return { cmp, statusGroup };
+    });
+
+    const counts = {
+      all: pageEntries.length,
+      pendingOcr: pageEntries.filter((e) => e.statusGroup === 'PENDING_OCR').length,
+      sealPage: pageEntries.filter((e) => e.statusGroup === 'SEAL_PAGE').length,
+      done: pageEntries.filter(
+        (e) => e.statusGroup === 'VECTOR_TEXT' || e.statusGroup === 'OCR_DONE'
+      ).length,
+      diff: pageEntries.filter((e) => e.cmp.diffCount > 0).length,
+    };
+
+    const visibleEntries = pageEntries.filter((e) => {
+      if (pageFilter === 'PENDING_OCR') return e.statusGroup === 'PENDING_OCR';
+      if (pageFilter === 'HYBRID_PENDING') return e.statusGroup === 'SEAL_PAGE';
+      if (pageFilter === 'DONE')
+        return e.statusGroup === 'VECTOR_TEXT' || e.statusGroup === 'OCR_DONE';
+      if (pageFilter === 'DIFF') return e.cmp.diffCount > 0;
+      return true;
+    });
+
+    const totalCount = Math.max(1, counts.all);
+    const ocrDoneCount = pageEntries.filter((e) => e.statusGroup === 'OCR_DONE').length;
+    const vectorCount = pageEntries.filter((e) => e.statusGroup === 'VECTOR_TEXT').length;
+
+    return { counts, visibleEntries, totalCount, ocrDoneCount, vectorCount };
+  }, [allPageComparisons, oldPdf, newPdf, pageFilter]);
+
+  const matrixStats = useMemo(() => {
+    const classify = (chk: ThreeWayFieldCheck) => {
+      if (chk.exempted) return 'EXEMPTED' as const;
+      if (chk.status === 'NEW_PLATFORM_ERR' || chk.status === 'BOTH_DIFF') return 'BLOCKER' as const;
+      if (
+        chk.status === 'OLD_PLATFORM_DIFF' ||
+        chk.status === 'XML_ONLY' ||
+        (!chk.oldPdfValue && !chk.newPdfValue)
+      ) {
+        return 'WARNING' as const;
+      }
+      return 'PASS' as const;
+    };
+    const counts = { all: checks.length, blocker: 0, warning: 0, pass: 0, exempted: 0 };
+    for (const c of checks) {
+      const k = classify(c);
+      if (k === 'BLOCKER') counts.blocker += 1;
+      else if (k === 'WARNING') counts.warning += 1;
+      else if (k === 'EXEMPTED') counts.exempted += 1;
+      else counts.pass += 1;
+    }
+    const filtered = checks.filter((c) => {
+      if (matrixFilter === 'ALL') return true;
+      return classify(c) === matrixFilter;
+    });
+    return { counts, filtered };
+  }, [checks, matrixFilter]);
+
   return (
-    <div className="space-y-6">
-      {/* Toolbar — unified 40px frosted control rhythm */}
-      <div className="wb-glass-well p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3.5">
-        <div className="flex items-center gap-3 flex-wrap">
-          <span className="wb-meta wb-num whitespace-nowrap">
-            PDF页码 (共 {maxPages} 页):
-          </span>
-          <div className="wb-seg h-10 items-stretch">
+    <div className="space-y-8 sm:space-y-9">
+      {/* Module 4: Full-Width Dual-Screen PDF Original Canvas */}
+      <section aria-label="双屏 PDF 原件画布" className="dir-sheet wb-studio-frame wb-sheet-pad space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="wb-subtitle">双屏 PDF 原件画布</h2>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {ocrInProgress.active && (
+              <span className="wb-badge wb-badge-brand">
+                {ocrInProgress.label || '正在自动识别图片页 OCR...'}
+              </span>
+            )}
+            {enginePhase === 'running' ? (
+              <span className="wb-meta text-brand-700 font-medium">全量对比引擎扫描中...</span>
+            ) : engineError ? (
+              <span className="wb-meta text-danger font-medium">{engineError}</span>
+            ) : null}
+          </div>
+        </div>
+
+        {/* Toolbar — unified 40px frosted control rhythm */}
+        <div className="wb-glass-well p-4 flex flex-wrap items-center justify-between gap-3.5">
+          <div className="flex items-center gap-3 flex-wrap">
+            <span className="wb-meta wb-num whitespace-nowrap">
+              PDF页码 (共 {maxPages} 页):
+            </span>
+            <div className="wb-seg h-10 items-stretch">
+              <button
+                type="button"
+                onClick={() => goToPage(Math.max(1, currentPage - 1))}
+                disabled={currentPage === 1}
+                className="wb-chip h-full min-w-9 px-2"
+                aria-label="上一页"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+
+              <select
+                aria-label="选择PDF页码"
+                value={currentPage}
+                onChange={(e) => goToPage(Number(e.target.value))}
+                className="wb-num h-full min-w-[200px] max-w-[min(100%,380px)] bg-transparent text-ink-900 text-[14px] font-medium px-3 focus:outline-hidden cursor-pointer"
+              >
+                {allPageComparisons.map((cmp) => (
+                  <option key={cmp.pageNumber} value={cmp.pageNumber}>
+                    第 {cmp.pageNumber} 页 · {cmp.sectionName}
+                    {cmp.diffCount > 0 ? ` (${cmp.diffCount}项差异)` : ''}
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                onClick={() => goToPage(Math.min(maxPages, currentPage + 1))}
+                disabled={currentPage === maxPages}
+                className="wb-chip h-full min-w-9 px-2"
+                aria-label="下一页"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+
             <button
               type="button"
-              onClick={() => goToPage(Math.max(1, currentPage - 1))}
-              disabled={currentPage === 1}
-              className="wb-chip h-full min-w-9 px-2"
-              aria-label="上一页"
+              onClick={() => setShowPageMap((s) => !s)}
+              className="wb-btn-secondary"
             >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-
-            <select
-              aria-label="选择PDF页码"
-              value={currentPage}
-              onChange={(e) => goToPage(Number(e.target.value))}
-              className="wb-num h-full min-w-[220px] max-w-[min(100%,420px)] bg-transparent text-ink-900 text-[14px] font-medium px-3 focus:outline-hidden cursor-pointer"
-            >
-              {allPageComparisons.map((cmp) => (
-                <option key={cmp.pageNumber} value={cmp.pageNumber}>
-                  第 {cmp.pageNumber} 页 · {cmp.sectionName}
-                  {cmp.diffCount > 0 ? ` (${cmp.diffCount}项差异)` : ''}
-                </option>
-              ))}
-            </select>
-
-            <button
-              type="button"
-              onClick={() => goToPage(Math.min(maxPages, currentPage + 1))}
-              disabled={currentPage === maxPages}
-              className="wb-chip h-full min-w-9 px-2"
-              aria-label="下一页"
-            >
-              <ChevronRight className="w-4 h-4" />
+              <LayoutGrid className="w-4 h-4 text-brand-600" />
+              <span>{showPageMap ? '收起页码索引轨' : '展开页码索引轨'}</span>
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setShowPageMap((s) => !s)}
-            className="wb-btn-secondary"
-          >
-            <LayoutGrid className="w-4 h-4 text-brand-600" />
-            <span>{showPageMap ? '收起全部页码索引' : '展开全部页码索引'}</span>
-          </button>
+          {/* Sub view switcher (Scheme 03) */}
+          <GlassRadioGroup
+            ariaLabel="双屏比对视图模式"
+            tall
+            value={subView}
+            onChange={(val) => setSubView(val)}
+            options={[
+              {
+                value: 'elements',
+                label: (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Layers className="w-3.5 h-3.5" />
+                    <span>逐页原件与差异</span>
+                  </span>
+                ),
+              },
+              {
+                value: 'canvas',
+                label: (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Columns2 className="w-3.5 h-3.5" />
+                    <span>双屏画布对照</span>
+                  </span>
+                ),
+              },
+              {
+                value: 'textDiff',
+                label: (
+                  <span className="inline-flex items-center gap-1.5">
+                    <AlignLeft className="w-3.5 h-3.5" />
+                    <span>文本行 Diff</span>
+                  </span>
+                ),
+              },
+            ]}
+          />
+
+          {/* Zoom */}
+          <div className="wb-seg h-10 items-center gap-1 px-1">
+            <button
+              type="button"
+              onClick={() => setZoom((z) => Math.max(70, z - 15))}
+              className="wb-chip h-8 w-8 p-0"
+              aria-label="缩小"
+            >
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+            <span className="w-12 text-center wb-num text-[13.5px] font-medium text-ink-800">
+              {zoom}%
+            </span>
+            <button
+              type="button"
+              onClick={() => setZoom((z) => Math.min(145, z + 15))}
+              className="wb-chip h-8 w-8 p-0"
+              aria-label="放大"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <GlassRadioGroup
+            ariaLabel="画布叠加对比模式"
+            tall
+            value={overlayMode}
+            onChange={(val) => setOverlayMode(val)}
+            options={[
+              { value: 'raw', label: '原始页面' },
+              { value: 'highlight', label: '差异高亮' },
+              {
+                value: 'heatmap',
+                label: '差异热力图',
+                disabled: !engineTask?.visualPages?.length,
+                title: engineTask?.visualPages?.length
+                  ? '配准前热力图在左，配准后在右。偏移不会被配准结果抹掉。'
+                  : '当前任务还没有视觉热力图',
+              },
+            ]}
+          />
         </div>
 
-        {/* Sub view switcher */}
-        <GlassRadioGroup
-          ariaLabel="双屏比对视图模式"
-          tall
-          value={subView}
-          onChange={(val) => setSubView(val)}
-          options={[
-            {
-              value: 'elements',
-              label: (
-                <span className="inline-flex items-center gap-1.5">
-                  <Layers className="w-3.5 h-3.5" />
-                  <span>逐页要素识别与对比</span>
-                </span>
-              ),
-            },
-            {
-              value: 'canvas',
-              label: (
-                <span className="inline-flex items-center gap-1.5">
-                  <Columns2 className="w-3.5 h-3.5" />
-                  <span>双屏画布对照</span>
-                </span>
-              ),
-            },
-            {
-              value: 'textDiff',
-              label: (
-                <span className="inline-flex items-center gap-1.5">
-                  <AlignLeft className="w-3.5 h-3.5" />
-                  <span>文本行 Diff</span>
-                </span>
-              ),
-            },
-          ]}
-        />
-
-        {/* Zoom */}
-        <div className="wb-seg h-10 items-center gap-1 px-1">
-          <button
-            type="button"
-            onClick={() => setZoom((z) => Math.max(70, z - 15))}
-            className="wb-chip h-8 w-8 p-0"
-            aria-label="缩小"
-          >
-            <ZoomOut className="w-3.5 h-3.5" />
-          </button>
-          <span className="w-12 text-center wb-num text-[13.5px] font-medium text-ink-800">
-            {zoom}%
-          </span>
-          <button
-            type="button"
-            onClick={() => setZoom((z) => Math.min(145, z + 15))}
-            className="wb-chip h-8 w-8 p-0"
-            aria-label="放大"
-          >
-            <ZoomIn className="w-3.5 h-3.5" />
-          </button>
-        </div>
-
-        <GlassRadioGroup
-          ariaLabel="画布叠加对比模式"
-          tall
-          value={overlayMode}
-          onChange={(val) => setOverlayMode(val)}
-          options={[
-            { value: 'raw', label: '原始页面' },
-            { value: 'highlight', label: '差异高亮' },
-            {
-              value: 'heatmap',
-              label: '差异热力图',
-              disabled: !engineTask?.visualPages?.length,
-              title: engineTask?.visualPages?.length
-                ? '配准前热力图在左，配准后在右。偏移不会被配准结果抹掉。'
-                : '当前任务还没有视觉热力图',
-            },
-          ]}
-        />
-      </div>
-
-      {/* All-Pages Section Navigator Strip (works smoothly for 46+ pages) */}
-      {showPageMap && (() => {
-        const pageEntries = allPageComparisons.map((cmp) => {
-          const oEl = oldPdf?.pages.find((p) => p.pageNumber === cmp.pageNumber)?.elements;
-          const nEl = newPdf?.pages.find((p) => p.pageNumber === cmp.pageNumber)?.elements;
-          const anyPendingOcr = Boolean(oEl?.needsVisionOcr || nEl?.needsVisionOcr);
-          const anySealPage = Boolean(
-            oEl?.recognitionMode === 'SEAL_PAGE' ||
-              oEl?.recognitionMode === 'HYBRID_PENDING' ||
-              nEl?.recognitionMode === 'SEAL_PAGE' ||
-              nEl?.recognitionMode === 'HYBRID_PENDING'
-          );
-          const anyAiDone = Boolean(
-            oEl?.recognitionMode === 'VISION_OCR' ||
-              oEl?.recognitionMode === 'HYBRID' ||
-              oEl?.recognitionMode === 'LOCAL_OCR' ||
-              nEl?.recognitionMode === 'VISION_OCR' ||
-              nEl?.recognitionMode === 'HYBRID' ||
-              nEl?.recognitionMode === 'LOCAL_OCR'
-          );
-          const statusGroup: 'PENDING_OCR' | 'SEAL_PAGE' | 'OCR_DONE' | 'VECTOR_TEXT' =
-            anyPendingOcr
-              ? 'PENDING_OCR'
-              : anySealPage
-              ? 'SEAL_PAGE'
-              : anyAiDone
-              ? 'OCR_DONE'
-              : 'VECTOR_TEXT';
-
-          return { cmp, statusGroup };
-        });
-
-        const counts = {
-          all: pageEntries.length,
-          pendingOcr: pageEntries.filter((e) => e.statusGroup === 'PENDING_OCR').length,
-          sealPage: pageEntries.filter((e) => e.statusGroup === 'SEAL_PAGE').length,
-          done: pageEntries.filter(
-            (e) => e.statusGroup === 'VECTOR_TEXT' || e.statusGroup === 'OCR_DONE'
-          ).length,
-          diff: pageEntries.filter((e) => e.cmp.diffCount > 0).length,
-        };
-
-        const visibleEntries = pageEntries.filter((e) => {
-          if (pageFilter === 'PENDING_OCR') return e.statusGroup === 'PENDING_OCR';
-          if (pageFilter === 'HYBRID_PENDING') return e.statusGroup === 'SEAL_PAGE';
-          if (pageFilter === 'DONE')
-            return e.statusGroup === 'VECTOR_TEXT' || e.statusGroup === 'OCR_DONE';
-          if (pageFilter === 'DIFF') return e.cmp.diffCount > 0;
-          return true;
-        });
-
-        const totalCount = Math.max(1, counts.all);
-        const ocrDoneCount = pageEntries.filter((e) => e.statusGroup === 'OCR_DONE').length;
-        const vectorCount = pageEntries.filter((e) => e.statusGroup === 'VECTOR_TEXT').length;
-
-        return (
-          <div className="wb-glass-well p-4 sm:p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="space-y-1">
-                <h3 className="wb-subtitle">
-                  全合同逐页章节索引与识别状态
-                </h3>
-                <p className="wb-meta">
-                  点击页码定位对比；橙色为印章/待 OCR，蓝色为 AI 识别，绿色为矢量就绪，红色为含差异页。
-                </p>
-              </div>
-              {ocrInProgress.active && (
-                <span className="wb-badge wb-badge-brand">
-                  {ocrInProgress.label || '正在自动识别图片页 OCR...'}
-                </span>
-              )}
-            </div>
-
-            {/* Page Status Distribution Bar */}
-            <div className="h-2 w-full overflow-hidden rounded-full bg-surface-3 flex">
+        {/* Page Status Filter Bar */}
+        {showPageMap && (
+          <div className="border-y border-border-subtle/80 py-2.5 flex flex-wrap items-center justify-between gap-3">
+            <GlassRadioGroup
+              ariaLabel="页码状态筛选"
+              numeric
+              value={pageFilter}
+              onChange={(val) => setPageFilter(val)}
+              options={[
+                { value: 'ALL' as const, label: `全部 (${pageRailData.counts.all})` },
+                ...(pageRailData.counts.pendingOcr > 0
+                  ? [{ value: 'PENDING_OCR' as const, label: `图片OCR中 (${pageRailData.counts.pendingOcr})` }]
+                  : []),
+                { value: 'HYBRID_PENDING' as const, label: `印章页 (${pageRailData.counts.sealPage})` },
+                { value: 'DONE' as const, label: `已完成 (${pageRailData.counts.done})` },
+                { value: 'DIFF' as const, label: `含差异 (${pageRailData.counts.diff})` },
+              ]}
+            />
+            <div className="w-full sm:w-52 h-2 overflow-hidden rounded-none bg-surface-3 flex shrink-0">
               <div
                 className="wb-bar-grow-x h-full bg-success transition-all"
-                style={{ width: `${(vectorCount / totalCount) * 100}%` }}
-                title={`矢量就绪: ${vectorCount} 页`}
+                style={{ width: `${(pageRailData.vectorCount / pageRailData.totalCount) * 100}%` }}
+                title={`矢量就绪: ${pageRailData.vectorCount} 页`}
               />
               <div
                 className="wb-bar-grow-x h-full bg-brand-600 transition-all"
-                style={{ width: `${(ocrDoneCount / totalCount) * 100}%` }}
-                title={`AI/OCR 完成: ${ocrDoneCount} 页`}
+                style={{ width: `${(pageRailData.ocrDoneCount / pageRailData.totalCount) * 100}%` }}
+                title={`AI/OCR 完成: ${pageRailData.ocrDoneCount} 页`}
               />
               <div
                 className="wb-bar-grow-x h-full bg-warning transition-all"
-                style={{ width: `${((counts.sealPage + counts.pendingOcr) / totalCount) * 100}%` }}
-                title={`印章或待识别: ${counts.sealPage + counts.pendingOcr} 页`}
+                style={{
+                  width: `${((pageRailData.counts.sealPage + pageRailData.counts.pendingOcr) / pageRailData.totalCount) * 100}%`,
+                }}
+                title={`印章或待识别: ${pageRailData.counts.sealPage + pageRailData.counts.pendingOcr} 页`}
               />
-            </div>
-
-            {/* Filter Row */}
-            <div className="wb-glass-card flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
-              <GlassRadioGroup
-                ariaLabel="页码状态筛选"
-                numeric
-                value={pageFilter}
-                onChange={(val) => setPageFilter(val)}
-                options={[
-                  { value: 'ALL' as const, label: `全部 (${counts.all})` },
-                  ...(counts.pendingOcr > 0
-                    ? [{ value: 'PENDING_OCR' as const, label: `图片页OCR识别中 (${counts.pendingOcr})` }]
-                    : []),
-                  { value: 'HYBRID_PENDING' as const, label: `印章页 (${counts.sealPage})` },
-                  { value: 'DONE' as const, label: `已完成解析 (${counts.done})` },
-                  { value: 'DIFF' as const, label: `含差异页 (${counts.diff})` },
-                ]}
-              />
-              {enginePhase === 'running' ? (
-                <span className="wb-meta text-brand-700 font-medium">全量对比引擎扫描中...</span>
-              ) : engineError ? (
-                <span className="wb-meta text-danger font-medium">{engineError}</span>
-              ) : null}
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2.5 max-h-60 overflow-y-auto pr-1">
-              {visibleEntries.map(({ cmp, statusGroup }) => {
-                const isActive = cmp.pageNumber === currentPage;
-                const dotColor =
-                  statusGroup === 'PENDING_OCR'
-                    ? 'bg-warning'
-                    : statusGroup === 'SEAL_PAGE'
-                    ? 'bg-warning'
-                    : statusGroup === 'OCR_DONE'
-                    ? 'bg-brand-600'
-                    : 'bg-success';
-
-                const tileStyle = isActive
-                  ? 'bg-surface-0/54 backdrop-blur-sm text-ink-900 ring-2 ring-brand-600 shadow-xs border-brand-200'
-                  : cmp.diffCount > 0
-                  ? 'bg-danger-soft/56 backdrop-blur-sm border-danger-line text-danger hover:bg-danger-soft/75'
-                  : statusGroup === 'PENDING_OCR'
-                  ? 'bg-warning-soft/56 backdrop-blur-sm border-warning-line text-ink-900 hover:bg-warning-soft/75'
-                  : statusGroup === 'SEAL_PAGE'
-                  ? 'bg-warning-soft/56 backdrop-blur-sm border-warning-line text-ink-900 hover:bg-warning-soft/75'
-                  : statusGroup === 'OCR_DONE'
-                  ? 'bg-brand-50/52 backdrop-blur-sm border-brand-200/80 text-ink-900 hover:bg-brand-100/60'
-                  : 'bg-surface-0/36 backdrop-blur-sm border-border-subtle text-ink-900 hover:bg-brand-50/55';
-
-                return (
-                  <button
-                    key={cmp.pageNumber}
-                    type="button"
-                    onClick={() => goToPage(cmp.pageNumber)}
-                    className={`p-2.5 rounded-xl border text-left transition-all text-[12.5px] ${tileStyle}`}
-                  >
-                    <div className="flex items-center justify-between gap-1 wb-num font-semibold">
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className={`w-2 h-2 rounded-full shrink-0 ${dotColor}`} />
-                        <span>P.{cmp.pageNumber}</span>
-                      </span>
-                      {cmp.diffCount > 0 && (
-                        <span className="px-1.5 py-0.5 rounded-md text-[12px] leading-none font-semibold bg-danger text-white">
-                          {cmp.diffCount}差
-                        </span>
-                      )}
-                    </div>
-                    <div
-                      className={`truncate mt-1 text-[12px] leading-snug ${
-                        isActive ? 'text-brand-700 font-medium' : 'text-ink-600'
-                      }`}
-                      title={cmp.sectionName}
-                    >
-                      {cmp.sectionName}
-                    </div>
-                  </button>
-                );
-              })}
             </div>
           </div>
-        );
-      })()}
+        )}
 
+        {/* Main Canvas Area with Left Vertical Scheme 03 Page/Section Index Rail */}
+        <div
+          className={
+            showPageMap
+              ? 'grid grid-cols-1 lg:grid-cols-[232px_minmax(0,1fr)] gap-5 items-start'
+              : 'space-y-4'
+          }
+        >
+          {showPageMap && (
+            <aside
+              aria-label="页码与章节快速索引轨"
+              className="lg:border-r lg:border-border-strong/70 lg:pr-4 max-h-56 lg:max-h-[640px] overflow-y-auto"
+            >
+              {pageRailData.visibleEntries.length > 0 ? (
+                <GlassRadioGroup
+                  ariaLabel="逐页章节索引"
+                  orientation="vertical"
+                  numeric
+                  value={String(currentPage)}
+                  onChange={(val) => goToPage(Number(val))}
+                  options={pageRailData.visibleEntries.map(({ cmp, statusGroup }) => {
+                    const dotColor =
+                      statusGroup === 'PENDING_OCR' || statusGroup === 'SEAL_PAGE'
+                        ? 'bg-warning'
+                        : statusGroup === 'OCR_DONE'
+                        ? 'bg-brand-600'
+                        : 'bg-success';
+                    return {
+                      value: String(cmp.pageNumber),
+                      title: `第 ${cmp.pageNumber} 页 · ${cmp.sectionName}`,
+                      label: (
+                        <span className="flex w-full items-center justify-between gap-2 min-w-0">
+                          <span className="inline-flex items-center gap-2 min-w-0">
+                            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotColor}`} />
+                            <span className="wb-num font-semibold shrink-0">P.{cmp.pageNumber}</span>
+                            <span className="truncate text-[12.5px] font-normal text-ink-600">
+                              {cmp.sectionName}
+                            </span>
+                          </span>
+                          {cmp.diffCount > 0 && (
+                            <span className="px-1.5 py-0.5 rounded-[2px] text-[12px] leading-none font-semibold bg-danger text-white shrink-0">
+                              {cmp.diffCount}
+                            </span>
+                          )}
+                        </span>
+                      ),
+                    };
+                  })}
+                />
+              ) : (
+                <p className="wb-meta py-4 text-center">当前筛选无匹配页码</p>
+              )}
+            </aside>
+          )}
+
+          <div className="min-w-0 overflow-x-auto space-y-4">
       {/* Main Content */}
       {subView === 'elements' && (
         <div className="space-y-4">
@@ -768,7 +809,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                       onScroll={() => syncScroll('left')}
                     />
                   ) : (
-                    <div className="h-[380px] rounded-xl border border-dashed border-border-strong bg-surface-0/30 backdrop-blur-sm flex items-center justify-center wb-meta">
+                    <div className="h-[380px] rounded-none border border-dashed border-border-strong bg-surface-0/30 backdrop-blur-sm flex items-center justify-center wb-meta">
                       未上传打印服务商 PDF
                     </div>
                   )}
@@ -797,7 +838,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                       onScroll={() => syncScroll('right')}
                     />
                   ) : (
-                    <div className="h-[380px] rounded-xl border border-dashed border-border-strong bg-surface-0/30 backdrop-blur-sm flex flex-col items-center justify-center wb-meta p-6 text-center gap-2">
+                    <div className="h-[380px] rounded-none border border-dashed border-border-strong bg-surface-0/30 backdrop-blur-sm flex flex-col items-center justify-center wb-meta p-6 text-center gap-2">
                       <FileText className="w-8 h-8 text-ink-400" />
                       <p>
                         请在上方「打印平台 PDF」上传区域导入新版合同，进行双屏画布与逐页要素比对；
@@ -918,11 +959,11 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                               </div>
                             </div>
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                              <div className="rounded-lg border border-border-subtle bg-surface-0/34 backdrop-blur-sm px-3 py-2 text-ink-900 break-all">
+                              <div className="rounded-none border border-border-subtle bg-surface-0/34 backdrop-blur-sm px-3 py-2 text-ink-900 break-all">
                                 <span className="wb-meta text-[12px] block mb-0.5">打印服务商内容</span>
                                 <span className="wb-data">{ed.oldText || <em className="text-ink-400">（无对应内容）</em>}</span>
                               </div>
-                              <div className="rounded-lg border border-danger-line bg-danger-soft/54 backdrop-blur-sm px-3 py-2 text-danger break-all">
+                              <div className="rounded-none border border-danger-line bg-danger-soft/54 backdrop-blur-sm px-3 py-2 text-danger break-all">
                                 <span className="text-[12px] text-danger block mb-0.5">打印平台内容</span>
                                 <span className="wb-data text-danger">{ed.newText || <em className="text-danger/70">（无对应内容）</em>}</span>
                               </div>
@@ -971,26 +1012,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
             );
           })()}
 
-          {/* Full Per-Page Elements Inspector */}
-          <PageElementsInspector
-            currentPage={currentPage}
-            oldPdf={oldPdf}
-            newPdf={newPdf}
-            oldElements={currentOldPage?.elements}
-            newElements={currentNewPage?.elements}
-            comparison={currentComparison}
-            parsedXml={parsedXml}
-            visionConfigured={visionConfigured}
-            modelPlatformConfigured={modelPlatformConfigured}
-            modelPlatformModel={modelPlatformModel}
-            visionProviders={visionProviders}
-            ocrInProgress={ocrInProgress}
-            ocrError={ocrError}
-            aiAudit={aiAuditMap[currentPage]}
-            onRecognizeSinglePage={onRecognizeSinglePage}
-            onVerifySinglePage={onVerifySinglePage}
-            onOneClickVerify={onOneClickVerify}
-          />
+          {/* Backend Engine Per-Page Diff Details ends above; PageElementsInspector rendered as independent Module 5A below */}
         </div>
       )}
 
@@ -1014,7 +1036,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                 <div className="space-y-2">
                   <p className="wb-meta wb-num font-medium text-ink-900">配准前热力图 · SSIM {visual?.ssimBefore ?? '—'}</p>
                   {before ? (
-                    <img src={before} alt="配准前差异热力图" className="w-full rounded-xl border border-border-subtle bg-surface-0 shadow-xs" />
+                    <img src={before} alt="配准前差异热力图" className="w-full rounded-none border border-border-subtle bg-surface-0 shadow-xs" />
                   ) : (
                     <p className="wb-meta">当前页没有配准前热力图。</p>
                   )}
@@ -1024,7 +1046,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                     配准后热力图 · SSIM {visual?.ssimAfter ?? '—'} · 位移 {visual?.shiftDx ?? 0},{visual?.shiftDy ?? 0}
                   </p>
                   {after ? (
-                    <img src={after} alt="配准后差异热力图" className="w-full rounded-xl border border-border-subtle bg-surface-0 shadow-xs" />
+                    <img src={after} alt="配准后差异热力图" className="w-full rounded-none border border-border-subtle bg-surface-0 shadow-xs" />
                   ) : (
                     <p className="wb-meta">当前页没有配准后热力图。</p>
                   )}
@@ -1142,13 +1164,13 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                       行 #{ld.lineIndex}
                     </span>
                   </div>
-                  <div className="md:col-span-5 bg-surface-0/34 backdrop-blur-sm border border-border-subtle rounded-lg p-2.5 wb-data text-ink-900 break-all">
+                  <div className="md:col-span-5 bg-surface-0/34 backdrop-blur-sm border border-border-subtle rounded-none p-2.5 wb-data text-ink-900 break-all">
                     <span className="wb-meta text-[12px] block mb-0.5">
                       打印服务商PDF:
                     </span>
                     {ld.oldLine || <em className="text-ink-400">(空行)</em>}
                   </div>
-                  <div className="md:col-span-5 bg-danger-soft/54 backdrop-blur-sm border border-danger-line rounded-lg p-2.5 wb-data text-danger break-all">
+                  <div className="md:col-span-5 bg-danger-soft/54 backdrop-blur-sm border border-danger-line rounded-none p-2.5 wb-data text-danger break-all">
                     <span className="text-[12px] text-danger block mb-0.5">
                       打印平台PDF:
                     </span>
@@ -1172,9 +1194,36 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
           )}
         </div>
       )}
+          </div>
+        </div>
+      </section>
 
-      {/* Dual-Version Core Field Matrix Summary right below the viewer */}
-      <section className="mt-10 space-y-5" aria-label="双版本核心字段自动核对矩阵">
+      {/* Module 5A: Independent Per-Page Elements Inspector */}
+      <section aria-label="逐页要素检查器" className="glass-panel wb-sheet-pad space-y-4">
+        <h3 className="wb-subtitle">逐页要素检查器</h3>
+        <PageElementsInspector
+          currentPage={currentPage}
+          oldPdf={oldPdf}
+          newPdf={newPdf}
+          oldElements={currentOldPage?.elements}
+          newElements={currentNewPage?.elements}
+          comparison={currentComparison}
+          parsedXml={parsedXml}
+          visionConfigured={visionConfigured}
+          modelPlatformConfigured={modelPlatformConfigured}
+          modelPlatformModel={modelPlatformModel}
+          visionProviders={visionProviders}
+          ocrInProgress={ocrInProgress}
+          ocrError={ocrError}
+          aiAudit={aiAuditMap[currentPage]}
+          onRecognizeSinglePage={onRecognizeSinglePage}
+          onVerifySinglePage={onVerifySinglePage}
+          onOneClickVerify={onOneClickVerify}
+        />
+      </section>
+
+      {/* Module 5B: Independent 4-Column Core Field Matrix & Whitelist Exemption */}
+      <section className="glass-panel wb-sheet-pad space-y-5" aria-label="双版本核心字段自动核对矩阵">
           <div className="flex flex-wrap items-center justify-between gap-3.5">
             <div className="flex items-center gap-3 flex-wrap min-w-0">
               <GlassIconBadge tone="brand" size="sm">
@@ -1186,14 +1235,14 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
               {oldPdf && newPdf ? (
                 <span className="wb-badge wb-badge-brand">双版本全量对比中</span>
               ) : (
-                <span className="wb-badge wb-badge-brand">
+                <span className="wb-badge wb-badge-warning">
                   {newPdf
                     ? '单边预核对（仅打印平台 PDF）'
                     : '单边预核对（仅打印服务商 PDF）'}
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-3 wb-meta">
+            <div className="flex flex-wrap items-center gap-4 wb-meta">
               <span>
                 共核对{' '}
                 <strong className="wb-num font-semibold text-brand-900">
@@ -1216,6 +1265,9 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                   </>
                 )}
               </span>
+              {onGoToRecords && (
+                <CtaArrowButton label="前往验收台账" onClick={onGoToRecords} />
+              )}
               {onSaveVerificationRecord && (
                 <button
                   type="button"
@@ -1223,30 +1275,62 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                   className="wb-btn-primary"
                 >
                   <BookmarkCheck className="w-3.5 h-3.5" />
-                  <span>保存为验证记录</span>
+                  <span>归档至验收台账</span>
                 </button>
               )}
             </div>
+          </div>
+
+          {/* Scheme 03 Matrix Filter + Pre-archive Focus Field Counter */}
+          <div className="border-y border-border-subtle/80 py-2.5 flex flex-wrap items-center justify-between gap-3">
+            <GlassRadioGroup
+              ariaLabel="核心字段矩阵状态筛选"
+              numeric
+              value={matrixFilter}
+              onChange={(val) => setMatrixFilter(val)}
+              options={[
+                { value: 'ALL', label: `全部 (${matrixStats.counts.all})` },
+                { value: 'BLOCKER', label: `致命 (${matrixStats.counts.blocker})` },
+                { value: 'WARNING', label: `严重·印章 (${matrixStats.counts.warning})` },
+                { value: 'PASS', label: `已通过 (${matrixStats.counts.pass})` },
+                { value: 'EXEMPTED', label: `已豁免 (${matrixStats.counts.exempted})` },
+              ]}
+            />
+            {focusFields && onToggleFocusField && (
+              <span className="wb-badge wb-badge-brand wb-num">
+                归档关注字段已勾选 {focusFields.length} 项
+              </span>
+            )}
           </div>
 
           <div className="wb-matrix-wrap">
             <table className="wb-matrix">
               <thead>
                 <tr>
-                  <th>核对字段</th>
+                  <th>核对字段（勾选纳入终验）</th>
                   <th className="wb-matrix-col-old">打印服务商 PDF 抽取值</th>
                   <th className="wb-matrix-col-new">打印平台 PDF 抽取值</th>
                   <th>比对结论</th>
                 </tr>
               </thead>
               <tbody>
-                {checks.map((chk) => {
+                {matrixStats.filtered.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="text-center py-8 wb-meta">
+                      当前筛选条件下无匹配的核心字段记录。
+                    </td>
+                  </tr>
+                ) : (
+                matrixStats.filtered.map((chk) => {
                   const isExempt = Boolean(chk.exempted);
                   const isErr =
                     !isExempt &&
                     (chk.status === 'NEW_PLATFORM_ERR' ||
                       chk.status === 'BOTH_DIFF' ||
                       chk.status === 'OLD_PLATFORM_DIFF');
+                  const isFocusChecked = focusFields
+                    ? focusFields.includes(chk.fieldKey)
+                    : true;
 
                   return (
                     <tr
@@ -1254,8 +1338,22 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                       className={isErr ? 'is-mismatch' : undefined}
                     >
                       <td>
-                        <div className="wb-matrix-field">{chk.fieldLabel}</div>
-                        <div className="wb-matrix-xpath">{chk.fieldKey}</div>
+                        <div className="flex items-start gap-2.5">
+                          {focusFields && onToggleFocusField && (
+                            <input
+                              type="checkbox"
+                              checked={isFocusChecked}
+                              onChange={() => onToggleFocusField(chk.fieldKey)}
+                              aria-label={`归档重点关注字段 ${chk.fieldLabel}`}
+                              title="勾选后将在归档终验时作为重点关注字段"
+                              className="mt-1 h-4 w-4 accent-brand-600 cursor-pointer shrink-0"
+                            />
+                          )}
+                          <div className="min-w-0">
+                            <div className="wb-matrix-field">{chk.fieldLabel}</div>
+                            <div className="wb-matrix-xpath">{chk.fieldKey}</div>
+                          </div>
+                        </div>
                       </td>
                       <td>
                         <div
@@ -1362,7 +1460,8 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                       </td>
                     </tr>
                   );
-                })}
+                })
+                )}
               </tbody>
             </table>
           </div>

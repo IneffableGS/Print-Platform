@@ -45,15 +45,15 @@ export const ContractViewer: React.FC<ContractViewerProps> = ({
   return (
     <div className="space-y-4">
       {/* Viewer Toolbar */}
-      <div className="bg-surface-0 rounded-xl p-3 sm:p-4 shadow-sm flex flex-wrap items-center justify-between gap-3 border border-border-subtle">
+      <div className="bg-surface-0 rounded-none p-3 sm:p-4 shadow-sm flex flex-wrap items-center justify-between gap-3 border border-border-subtle">
         {/* Left: Page Navigator */}
         <div className="flex items-center gap-2">
           <span className="text-xs text-ink-500 font-medium">保单页码:</span>
-          <div className="flex items-center bg-surface-2 rounded-lg border border-border-subtle p-0.5">
+          <div className="flex items-center bg-surface-2 rounded-[3px] border border-border-subtle p-0.5">
             <button
               onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
               disabled={currentPage === 1}
-              className="p-1.5 hover:bg-brand-50 disabled:opacity-30 rounded text-ink-700 transition-colors"
+              className="p-1.5 hover:bg-brand-50 disabled:opacity-30 rounded-[2px] text-ink-700 transition-colors"
               aria-label="Previous Page"
             >
               <ChevronLeft className="w-4 h-4" />
@@ -62,7 +62,7 @@ export const ContractViewer: React.FC<ContractViewerProps> = ({
               <button
                 key={page}
                 onClick={() => setCurrentPage(page)}
-                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                className={`px-2.5 py-1 text-xs font-medium rounded-[2px] transition-colors ${
                   currentPage === page
                     ? 'wb-chip-active font-bold shadow-xs'
                     : 'text-ink-700 hover:bg-brand-50'
@@ -71,7 +71,7 @@ export const ContractViewer: React.FC<ContractViewerProps> = ({
                 第{page}页
                 {diffs.some((d) => d.page === page) && (
                   <span
-                    className={`ml-1 px-1 py-0.2 rounded-full text-[9px] ${
+                    className={`ml-1 px-1 py-0.2 rounded-[2px] text-[9px] ${
                       currentPage === page
                         ? 'bg-danger text-white'
                         : 'bg-danger text-white'
@@ -85,7 +85,7 @@ export const ContractViewer: React.FC<ContractViewerProps> = ({
             <button
               onClick={() => setCurrentPage((p) => Math.min(4, p + 1))}
               disabled={currentPage === 4}
-              className="p-1.5 hover:bg-brand-50 disabled:opacity-30 rounded text-ink-700 transition-colors"
+              className="p-1.5 hover:bg-brand-50 disabled:opacity-30 rounded-[2px] text-ink-700 transition-colors"
               aria-label="Next Page"
             >
               <ChevronRight className="w-4 h-4" />
@@ -95,7 +95,7 @@ export const ContractViewer: React.FC<ContractViewerProps> = ({
 
         {/* Center: View Mode & Highlights */}
         <div className="flex items-center gap-2">
-          <div className="flex items-center bg-surface-2 rounded-lg border border-border-subtle p-0.5 text-xs">
+          <div className="flex items-center bg-surface-2 rounded-[3px] border border-border-subtle p-0.5 text-xs">
             <button
               onClick={() => setViewMode('split')}
               className={`flex items-center gap-1.5 px-3 py-1 rounded-md transition-colors ${
@@ -159,7 +159,7 @@ export const ContractViewer: React.FC<ContractViewerProps> = ({
 
       {/* Main Canvas Area */}
       <div
-        className="w-full overflow-x-auto p-4 bg-surface-2 rounded-xl border border-border-subtle min-h-[600px]"
+        className="w-full overflow-x-auto p-4 bg-surface-2 rounded-none border border-border-subtle min-h-[600px]"
         style={{
           transform: `scale(${zoomLevel / 100})`,
           transformOrigin: 'top center',
@@ -215,7 +215,7 @@ export const ContractViewer: React.FC<ContractViewerProps> = ({
         ) : (
           /* Overlay Mode */
           <div className="max-w-3xl mx-auto space-y-2">
-            <div className="px-3 py-1.5 bg-brand-50 border border-brand-100 rounded-lg text-xs text-brand-900 flex justify-between items-center">
+            <div className="px-3 py-1.5 bg-brand-50 border border-brand-100 rounded-none text-xs text-brand-900 flex justify-between items-center">
               <span className="font-semibold">
                 差异热力透视模式：红色框表示打印平台错误字段，点击可聚焦诊断
               </span>

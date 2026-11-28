@@ -62,17 +62,19 @@ import { defaultCoreFieldKeys } from './utils/coreFields';
 import { LoginPage } from './components/LoginPage';
 import { OperatorIdentityBar } from './components/OperatorIdentityBar';
 import { AuditLogsModal } from './components/AuditLogsModal';
-import { Layers } from 'lucide-react';
+import { BookmarkCheck, Layers, Loader2, ScanText, Sparkles, Terminal } from 'lucide-react';
 import {
   DirectoryCollage,
   DirectoryEdgeScrims,
   DirectoryFloatingPillNav,
   DirectoryFooter,
   GlassIconBadge,
+  OpticalDepthBackdrop,
   ScrollReveal,
   WorkbenchStepsStrip,
   buildCollageCards,
 } from './components/DirectoryPrimitives';
+import { CtaArrowButton } from './components/CtaArrowButton';
 
 function applyVisionResultToDoc(
   doc: UploadedPdfDoc,
@@ -234,6 +236,14 @@ export default function App() {
     Record<number, AiPageAuditState>
   >({});
   const [selectedExportIds, setSelectedExportIds] = useState<string[]>([]);
+  const [activeComparePage, setActiveComparePage] = useState<number>(1);
+  const [compareDurationMs, setCompareDurationMs] = useState<number | null>(null);
+  const [latestAuditLog, setLatestAuditLog] = useState<{
+    action: string;
+    actor: string;
+    at: string;
+    summary: string;
+  } | null>(null);
 
   const oldPdfRef = useRef(oldPdf);
   const newPdfRef = useRef(newPdf);
@@ -253,6 +263,49 @@ export default function App() {
     }
   };
 
+  const fetchLatestAuditLog = useCallback(async () => {
+    try {
+      const { response, data } = await apiJson<{
+        data?: {
+          items?: Array<{
+            action?: string;
+            actor?: string;
+            createdAt?: string;
+            targetId?: string;
+            detail?: Record<string, unknown>;
+          }>;
+        };
+      }>('/api/v1/audit-logs?limit=1');
+      const item = response.ok ? data?.data?.items?.[0] : undefined;
+      if (item) {
+        const detail = item.detail || {};
+        const detailHint = detail.verdict
+          ? `结论 ${String(detail.verdict)}`
+          : detail.fieldKey
+            ? `字段 ${String(detail.fieldKey)}`
+            : item.targetId
+              ? `目标 ${item.targetId}`
+              : '';
+        setLatestAuditLog({
+          action: item.action || 'AUDIT',
+          actor: item.actor || 'system',
+          at: item.createdAt || '',
+          summary: detailHint,
+        });
+      }
+    } catch {
+      // keep silent when offline
+    }
+  }, []);
+
+  const handleToggleCompareFocusField = useCallback((fieldKey: string) => {
+    setDefaultFocusKeys((prev) =>
+      prev.includes(fieldKey)
+        ? prev.filter((k) => k !== fieldKey)
+        : [...prev, fieldKey]
+    );
+  }, []);
+
   const handleQuickExempt = async (draft: QuickExemptDraft) => {
     const { response, data } = await apiJson<{ error?: { message?: string } }>(
       '/api/v1/ignore-rules',
@@ -266,6 +319,7 @@ export default function App() {
       throw new Error(data?.error?.message || '加入白名单失败');
     }
     await fetchIgnoreRules();
+    void fetchLatestAuditLog();
   };
 
   const fetchVerificationRecords = async (scope: 'exclude' | 'only' = recordsScope) => {
@@ -377,7 +431,8 @@ export default function App() {
 
     void fetchVerificationRecords('exclude');
     void fetchIgnoreRules();
-  }, [authSession]);
+    void fetchLatestAuditLog();
+  }, [authSession, fetchLatestAuditLog]);
 
   const parsedData = useMemo(() => parseInsuranceXml(''), []);
 
@@ -486,6 +541,8 @@ export default function App() {
     engineToken.current = token;
     setEnginePhase('running');
     setEngineError(null);
+    setCompareDurationMs(null);
+    const startedAt = performance.now();
     const form = new FormData();
     form.append('old_pdf', oldFile, oldFile.name);
     form.append('new_pdf', newFile, newFile.name);
@@ -496,6 +553,7 @@ export default function App() {
     )
       .then(({ response, data }) => {
         if (!active || token !== engineToken.current) return;
+        setCompareDurationMs(Math.max(1, Math.round(performance.now() - startedAt)));
         if (!response.ok || !data.data?.task) {
           setEnginePhase('failed');
           setEngineError(data.error?.message || '后端比对失败，结论为无法判定');
@@ -507,6 +565,7 @@ export default function App() {
         if (data.data.task.status !== 'succeeded') {
           setEngineError(data.data.task.statement || '后端比对失败，结论为无法判定');
         }
+        void fetchLatestAuditLog();
       })
       .catch((err: unknown) => {
         if (!active || token !== engineToken.current) return;
@@ -1770,6 +1829,7 @@ export default function App() {
         pass: prev.pass + (created.verdict === 'PASS' ? 1 : 0),
       }));
       setAnalyticsRefreshTrigger((n) => n + 1);
+      void fetchLatestAuditLog();
     } catch (err) {
       setRecordsError(
         err instanceof Error ? err.message : '保存对比验证记录失败'
@@ -1925,6 +1985,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-transparent relative text-ink-700 font-sans antialiased overflow-x-clip">
+      <OpticalDepthBackdrop />
       <DirectoryEdgeScrims />
       <div className="pointer-events-none fixed inset-x-0 top-14 z-40 max-sm:top-4">
         <div className="relative mx-auto flex h-12 w-full max-w-[var(--layout-max-w)] items-center justify-center px-4 sm:px-8 lg:px-10 max-sm:h-auto max-sm:flex-col max-sm:items-stretch max-sm:gap-2">
@@ -1949,7 +2010,7 @@ export default function App() {
         </div>
       </div>
 
-      <main className="relative mx-auto w-full max-w-[var(--layout-max-w)] px-4 sm:px-8 lg:px-10 pt-36 sm:pt-36 max-sm:pt-32 pb-28 space-y-11 sm:space-y-14">
+      <main className="relative mx-auto w-full max-w-[var(--layout-max-w)] px-4 sm:px-8 lg:px-10 pt-36 sm:pt-36 max-sm:pt-32 pb-24 space-y-8 sm:space-y-9">
         <header className="space-y-7">
           <div className="wb-brand-lockup">
             <img
@@ -1974,8 +2035,137 @@ export default function App() {
           )}
         </header>
 
-        {activeTab === 'visual' && (
-          <div className="space-y-11 sm:space-y-14">
+        {activeTab === 'visual' && (() => {
+          const isDualReady = Boolean(oldPdf && newPdf);
+          const compareEngineLabel = currentSnapshotPreview.hasLocalOcrPreview
+            ? '本地 OCR 预览'
+            : modelPlatformConfigured
+              ? 'AI 终验'
+              : '规则降级终验';
+          const compareEngineBadgeCls = currentSnapshotPreview.hasLocalOcrPreview
+            ? 'wb-badge wb-badge-warning'
+            : modelPlatformConfigured
+              ? 'wb-badge wb-badge-brand'
+              : 'wb-badge';
+
+          const blockerTotal =
+            enginePhase === 'succeeded' && effectiveEngineTask
+              ? Math.max(stats.blocker, effectiveEngineTask.summary.highRiskCount)
+              : stats.blocker;
+          const majorAndSealCount =
+            stats.major +
+            [...(oldPdf?.pages || []), ...(newPdf?.pages || [])].filter(
+              (p) =>
+                p.elements?.recognitionMode === 'SEAL_PAGE' ||
+                p.elements?.recognitionMode === 'HYBRID_PENDING'
+            ).length;
+
+          const verdictBadge = !hasUploadedPdf
+            ? { label: '待上传', cls: 'wb-badge', toneText: 'text-ink-600' }
+            : !isDualReady
+              ? { label: '单边预核对', cls: 'wb-badge wb-badge-warning', toneText: 'text-warning' }
+              : blockerTotal > 0 || headlineDiffCount > 0
+                ? {
+                    label: blockerTotal > 0 ? '严禁上线 · 致命' : '严禁上线',
+                    cls: 'wb-badge wb-badge-danger',
+                    toneText: 'text-danger',
+                  }
+                : currentSnapshotPreview.hasLocalOcrPreview
+                  ? { label: '待复核', cls: 'wb-badge wb-badge-warning', toneText: 'text-warning' }
+                  : { label: '通过', cls: 'wb-badge wb-badge-success', toneText: 'text-success' };
+
+          const coreMatchRate =
+            currentSnapshotPreview.stats.totalChecks > 0
+              ? Math.round(
+                  (currentSnapshotPreview.stats.matchedCount /
+                    currentSnapshotPreview.stats.totalChecks) *
+                    100
+                )
+              : 0;
+
+          const durationLabel =
+            compareDurationMs != null
+              ? compareDurationMs >= 1000
+                ? `${(compareDurationMs / 1000).toFixed(2)}s`
+                : `${compareDurationMs}ms`
+              : enginePhase === 'running'
+                ? '比对中…'
+                : '—';
+
+          return (
+          <div className="space-y-8 sm:space-y-9">
+            {/* Module 1: Frameless Top Title & Real-Time Verdict Bar directly on optical canvas */}
+            <section
+              aria-label="双版电子保单核验状态与操作栏"
+              className="flex flex-wrap items-end justify-between gap-5 pt-1"
+            >
+              <div className="space-y-2 min-w-0">
+                <div className="flex flex-wrap items-center gap-3">
+                  <h2 className="wb-title">双版电子保单核验</h2>
+                  <span className={verdictBadge.cls}>{verdictBadge.label}</span>
+                  <span className={compareEngineBadgeCls}>{compareEngineLabel}</span>
+                  {currentSnapshotPreview.policyNo && (
+                    <span className="wb-mono text-ink-600">
+                      保单号 {currentSnapshotPreview.policyNo}
+                    </span>
+                  )}
+                </div>
+                <p className="wb-meta text-ink-600">
+                  打印服务商与打印平台电子保单双版本坐标级差异核验、核心字段终验与台账归档。
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={!hasUploadedPdf || ocrInProgress.active || Boolean(aiAuditMap[activeComparePage]?.loading)}
+                  onClick={() => void handleVerifySinglePage(activeComparePage)}
+                  className="wb-btn-secondary"
+                  title={
+                    hasUploadedPdf
+                      ? `对当前第 ${activeComparePage} 页执行识别与核对`
+                      : '请先上传合同 PDF'
+                  }
+                >
+                  {aiAuditMap[activeComparePage]?.loading ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <ScanText className="w-3.5 h-3.5" />
+                  )}
+                  <span>本页核对</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!hasUploadedPdf || ocrInProgress.active}
+                  onClick={() => void handleOneClickVerify()}
+                  className="wb-btn-primary"
+                  title={hasUploadedPdf ? '对整份合同逐页识别并核对' : '请先上传合同 PDF'}
+                >
+                  {ocrInProgress.active ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {ocrInProgress.active
+                      ? `${ocrInProgress.label || '核对中'}${ocrInProgress.total > 0 ? ` (${ocrInProgress.current}/${ocrInProgress.total})` : ''}`
+                      : '全部页核对'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!hasUploadedPdf}
+                  onClick={handleQuickSaveRecordClick}
+                  className={isDualReady && enginePhase !== 'running' ? 'wb-btn-primary' : 'wb-btn-secondary'}
+                  title={isDualReady ? '归档当前双版核对结果至验收台账' : '上传合同 PDF 后可归档至验收台账'}
+                >
+                  <BookmarkCheck className="w-3.5 h-3.5" />
+                  <span>归档至验收台账</span>
+                </button>
+              </div>
+            </section>
+
+            {/* Module 2: Single-Layer Dual-Source Upload Panel */}
             <ScrollReveal>
               <ThreeWayUploadPanel
                 oldPdf={oldPdf}
@@ -1985,6 +2175,7 @@ export default function App() {
                 parseError={parseError}
                 oldProgress={oldUpload}
                 newProgress={newUpload}
+                hasLocalOcrPreview={currentSnapshotPreview.hasLocalOcrPreview}
                 engineNote={
                   enginePhase === 'failed'
                       ? `后端比对失败，结论为无法判定。${engineError || ''}`
@@ -2018,159 +2209,235 @@ export default function App() {
               />
             </ScrollReveal>
 
-            {hasUploadedPdf ? (
-              <ScrollReveal delayMs={60}>
-                <section className="space-y-4" aria-label="验证对比展示">
-                  <h2 className="wb-title">验证对比展示</h2>
-                  <div className="dir-tray">
-                    <div className="dir-sheet wb-studio-frame wb-sheet-pad overflow-x-auto">
-                      <RealPdfDualViewer
-                        parsedXml={parsedData}
-                        oldPdf={oldPdf}
-                        newPdf={newPdf}
-                        checks={exemptApplied.checks}
-                        diffs={diffs}
-                        lineDiffs={threeWayResult.lineDiffs}
-                        selectedDiffId={selectedDiffId}
-                        engineTask={effectiveEngineTask}
-                        enginePhase={enginePhase}
-                        engineError={engineError}
-                        visionConfigured={visionConfigured}
-                        modelPlatformConfigured={modelPlatformConfigured}
-                        modelPlatformModel={modelPlatformModel}
-                        visionProviders={visionProviders}
-                        ocrInProgress={ocrInProgress}
-                        ocrError={ocrError}
-                        aiAuditMap={aiAuditMap}
-                        onSelectDiff={(id) => setSelectedDiffId(id)}
-                        onRecognizeSinglePage={handleRecognizeSinglePage}
-                        onVerifySinglePage={handleVerifySinglePage}
-                        onOneClickVerify={handleOneClickVerify}
-                        onSaveVerificationRecord={handleQuickSaveRecordClick}
-                        onQuickExempt={handleQuickExempt}
-                      />
-                    </div>
-                  </div>
-                </section>
-              </ScrollReveal>
-            ) : (
-              <ScrollReveal delayMs={60}>
-                <section className="space-y-5" aria-label="验证对比展示">
-                  <h2 className="wb-title">验证对比展示</h2>
-                  <div className="dir-tray">
-                    <div className="dir-sheet wb-studio-frame px-6 sm:px-10 py-14 sm:py-16 space-y-12">
-                      <div className="text-center space-y-4">
-                        <GlassIconBadge tone="brand" size="lg" className="mx-auto">
-                          <Layers className="w-5 h-5" strokeWidth={1.65} />
-                        </GlassIconBadge>
-                        <div className="space-y-2 max-w-2xl mx-auto">
-                          <p className="wb-subtitle">尚未上传合同 PDF</p>
-                          <p className="wb-body text-ink-600">
-                            请先在上方载入打印服务商与打印平台 PDF，工作台将自动渲染双屏画布与核心字段核对矩阵。
-                          </p>
-                        </div>
+            {/* Module 3: 4-Cell Verification Telemetry Summary Strip (visible once PDF uploaded) */}
+            {hasUploadedPdf && (
+              <ScrollReveal delayMs={40}>
+                <section aria-label="核验遥测摘要带" className="glass-panel">
+                  <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-border-strong/75">
+                    <div className="px-5 sm:px-6 py-5 space-y-1.5">
+                      <div className="wb-meta">最终裁定与风险等级</div>
+                      <div className={`wb-kpi-value text-[22px] sm:text-[24px] ${verdictBadge.toneText}`}>
+                        {verdictBadge.label}
                       </div>
+                      <div className="wb-meta wb-num text-[12.5px]">
+                        {isDualReady ? '双版本全量核验' : '单边预核对（待补齐）'}
+                      </div>
+                    </div>
 
-                      <WorkbenchStepsStrip
-                        steps={[
-                          {
-                            index: '01',
-                            title: '上传双版合同 PDF',
-                            description: '分别拖入打印服务商基准 PDF 与打印平台待验收 PDF，保留原件坐标与文本图层。',
-                          },
-                          {
-                            index: '02',
-                            title: '逐页坐标与语义核验',
-                            description: '比对引擎自动校对文本键值、表格行列与视觉框线，图片页自动分流 OCR 识别。',
-                          },
-                          {
-                            index: '03',
-                            title: '核心字段终验与归档',
-                            description: '围绕默认关注字段完成核查并归档至验收台账，随时导出问题清单定责修复。',
-                          },
-                        ]}
-                      />
+                    <div className="px-5 sm:px-6 py-5 space-y-1.5">
+                      <div className="wb-meta">差异统计（豁免实时重算）</div>
+                      <div className="wb-kpi-value text-[22px] sm:text-[24px] text-ink-900">
+                        {headlineDiffCount}
+                        <span className="wb-meta font-normal ml-1.5">项有效</span>
+                      </div>
+                      <div className="wb-meta wb-num text-[12.5px] flex flex-wrap gap-x-2 gap-y-0.5">
+                        <span className={blockerTotal > 0 ? 'text-danger font-medium' : ''}>致命 {blockerTotal}</span>
+                        <span>·</span>
+                        <span className={majorAndSealCount > 0 ? 'text-warning font-medium' : ''}>严重/印章 {majorAndSealCount}</span>
+                        <span>·</span>
+                        <span>轻微 {stats.minor}</span>
+                        <span>·</span>
+                        <span className="text-brand-700 font-medium">已豁免 {exemptApplied.exemptedCount}</span>
+                      </div>
+                    </div>
+
+                    <div className="px-5 sm:px-6 py-5 space-y-1.5">
+                      <div className="wb-meta">核心字段一致率与页覆盖</div>
+                      <div className="wb-kpi-value text-[22px] sm:text-[24px] text-ink-900">
+                        {coreMatchRate}%
+                      </div>
+                      <div className="wb-meta wb-num text-[12.5px]">
+                        一致 {currentSnapshotPreview.stats.matchedCount}/{currentSnapshotPreview.stats.totalChecks} 项 · 页覆盖 {currentSnapshotPreview.stats.recognizedPages}/{currentSnapshotPreview.stats.totalPages} 页
+                      </div>
+                    </div>
+
+                    <div className="px-5 sm:px-6 py-5 space-y-1.5">
+                      <div className="wb-meta">终验引擎与核对耗时</div>
+                      <div className="wb-kpi-value text-[22px] sm:text-[24px] text-brand-700">
+                        {durationLabel}
+                      </div>
+                      <div className="wb-meta wb-num text-[12.5px] truncate">
+                        {compareEngineLabel}
+                        {modelPlatformConfigured ? ` · ${modelPlatformModel}` : ''}
+                      </div>
                     </div>
                   </div>
                 </section>
               </ScrollReveal>
             )}
+
+            {hasUploadedPdf ? (
+              <ScrollReveal delayMs={60}>
+                <RealPdfDualViewer
+                  parsedXml={parsedData}
+                  oldPdf={oldPdf}
+                  newPdf={newPdf}
+                  checks={exemptApplied.checks}
+                  diffs={diffs}
+                  lineDiffs={threeWayResult.lineDiffs}
+                  selectedDiffId={selectedDiffId}
+                  engineTask={effectiveEngineTask}
+                  enginePhase={enginePhase}
+                  engineError={engineError}
+                  visionConfigured={visionConfigured}
+                  modelPlatformConfigured={modelPlatformConfigured}
+                  modelPlatformModel={modelPlatformModel}
+                  visionProviders={visionProviders}
+                  ocrInProgress={ocrInProgress}
+                  ocrError={ocrError}
+                  aiAuditMap={aiAuditMap}
+                  focusFields={defaultFocusKeys}
+                  onToggleFocusField={handleToggleCompareFocusField}
+                  onActivePageChange={setActiveComparePage}
+                  onSelectDiff={(id) => setSelectedDiffId(id)}
+                  onRecognizeSinglePage={handleRecognizeSinglePage}
+                  onVerifySinglePage={handleVerifySinglePage}
+                  onOneClickVerify={handleOneClickVerify}
+                  onSaveVerificationRecord={handleQuickSaveRecordClick}
+                  onGoToRecords={() => openLedger('records')}
+                  onQuickExempt={handleQuickExempt}
+                />
+              </ScrollReveal>
+            ) : (
+              <ScrollReveal delayMs={60}>
+                <section aria-label="验证对比展示">
+                  <div className="dir-sheet wb-studio-frame px-6 sm:px-10 py-14 sm:py-16 space-y-12">
+                    <div className="text-center space-y-4">
+                      <GlassIconBadge tone="brand" size="lg" className="mx-auto">
+                        <Layers className="w-5 h-5" strokeWidth={1.65} />
+                      </GlassIconBadge>
+                      <div className="space-y-2 max-w-2xl mx-auto">
+                        <p className="wb-subtitle">尚未上传合同 PDF</p>
+                        <p className="wb-body text-ink-600">
+                          请先在上方载入打印服务商与打印平台 PDF，工作台将自动渲染 4 格遥测摘要、双屏原件画布、逐页要素检查器与核心字段核对矩阵。
+                        </p>
+                      </div>
+                      <div className="pt-2 flex justify-center">
+                        <CtaArrowButton
+                          label="前往批量任务"
+                          onClick={() => setActiveTab('batch')}
+                        />
+                      </div>
+                    </div>
+
+                    <WorkbenchStepsStrip
+                      steps={[
+                        {
+                          index: '01',
+                          title: '上传双版合同 PDF',
+                          description: '分别拖入打印服务商基准 PDF 与打印平台待验收 PDF，保留原件坐标与文本图层。',
+                        },
+                        {
+                          index: '02',
+                          title: '逐页坐标与语义核验',
+                          description: '比对引擎自动校对文本键值、表格行列与视觉框线，图片页自动分流 OCR 识别。',
+                        },
+                        {
+                          index: '03',
+                          title: '核心字段终验与归档',
+                          description: '围绕勾选的重点关注字段完成终验并归档至验收台账，随时导出问题清单定责修复。',
+                        },
+                      ]}
+                    />
+                  </div>
+                </section>
+              </ScrollReveal>
+            )}
+
+            {/* Module 5C: Bottom Terminal Telemetry & Audit Strip */}
+            <section
+              aria-label="底部终端遥测与审计条"
+              className="glass-panel px-5 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3.5"
+            >
+              <div className="flex flex-wrap items-center gap-3 min-w-0 wb-mono text-[12.5px] text-ink-700">
+                <span className="inline-flex items-center gap-1.5 text-brand-700 font-semibold shrink-0">
+                  <Terminal className="w-3.5 h-3.5" />
+                  <span>最近操作审计</span>
+                </span>
+                {latestAuditLog ? (
+                  <span className="truncate">
+                    [{latestAuditLog.action}] {latestAuditLog.actor}
+                    {latestAuditLog.summary ? ` · ${latestAuditLog.summary}` : ''}
+                    {latestAuditLog.at
+                      ? ` · ${new Date(latestAuditLog.at).toLocaleString('zh-CN')}`
+                      : ''}
+                  </span>
+                ) : (
+                  <span className="truncate">
+                    双端比对、规则豁免与台账写入操作均实时写入操作审计表
+                  </span>
+                )}
+              </div>
+              <CtaArrowButton
+                label="查看操作审计"
+                onClick={() => setAuditModalOpen(true)}
+              />
+            </section>
           </div>
-        )}
+          );
+        })()}
 
         {activeTab === 'reconciliation' && (
           <ScrollReveal key="reconciliation">
-            <div className="dir-tray">
-              <div className="dir-sheet wb-studio-frame wb-sheet-pad">
-                <VerificationRecordsPanel
-                  initialRecordId={recordFocusId}
-                  onClearInitialRecord={() => setRecordFocusId(null)}
-                  records={verificationRecords}
-                  trashedCount={trashedCount}
-                  recordsScope={recordsScope}
-                  onChangeRecordsScope={handleChangeRecordsScope}
-                  loading={recordsLoading}
-                  error={recordsError}
-                  saving={savingRecord}
-                  saveFormOpen={saveRecordFormOpen}
-                  onToggleSaveForm={setSaveRecordFormOpen}
-                  defaultFocusKeys={defaultFocusKeys}
-                  defaultReviewerName={formatOperatorDisplay(operatorIdentity)}
-                  currentSnapshotPreview={currentSnapshotPreview}
-                  visionProviders={visionProviders}
-                  selectedExportIds={selectedExportIds}
-                  onChangeSelectedExportIds={setSelectedExportIds}
-                  onExportSelected={exportSelectedVerificationRecords}
-                  onQuickExempt={handleQuickExempt}
-                  onCreateRecord={handleCreateVerificationRecord}
-                  onUpdateRecord={handleUpdateVerificationRecord}
-                  onDeleteRecord={handleDeleteVerificationRecord}
-                  onRestoreRecord={handleRestoreVerificationRecord}
-                  onOpenAuditLogs={() => setAuditModalOpen(true)}
-                  onGoToBatchJobs={() => setActiveTab('batch')}
-                  onRefresh={() => void fetchVerificationRecords(recordsScope)}
-                  analyticsRefreshTrigger={analyticsRefreshTrigger}
-                  defaultAnalyticsExpanded={isAnalyticsAliasPath(routePath)}
-                  ledgerView={ledgerView}
-                  onLedgerViewChange={setLedgerView}
-                />
-              </div>
-            </div>
+            <VerificationRecordsPanel
+              initialRecordId={recordFocusId}
+              onClearInitialRecord={() => setRecordFocusId(null)}
+              records={verificationRecords}
+              trashedCount={trashedCount}
+              recordsScope={recordsScope}
+              onChangeRecordsScope={handleChangeRecordsScope}
+              loading={recordsLoading}
+              error={recordsError}
+              saving={savingRecord}
+              saveFormOpen={saveRecordFormOpen}
+              onToggleSaveForm={setSaveRecordFormOpen}
+              defaultFocusKeys={defaultFocusKeys}
+              defaultReviewerName={formatOperatorDisplay(operatorIdentity)}
+              currentSnapshotPreview={currentSnapshotPreview}
+              visionProviders={visionProviders}
+              selectedExportIds={selectedExportIds}
+              onChangeSelectedExportIds={setSelectedExportIds}
+              onExportSelected={exportSelectedVerificationRecords}
+              onQuickExempt={handleQuickExempt}
+              onCreateRecord={handleCreateVerificationRecord}
+              onUpdateRecord={handleUpdateVerificationRecord}
+              onDeleteRecord={handleDeleteVerificationRecord}
+              onRestoreRecord={handleRestoreVerificationRecord}
+              onOpenAuditLogs={() => setAuditModalOpen(true)}
+              onGoToBatchJobs={() => setActiveTab('batch')}
+              onRefresh={() => void fetchVerificationRecords(recordsScope)}
+              analyticsRefreshTrigger={analyticsRefreshTrigger}
+              defaultAnalyticsExpanded={isAnalyticsAliasPath(routePath)}
+              ledgerView={ledgerView}
+              onLedgerViewChange={setLedgerView}
+            />
           </ScrollReveal>
         )}
 
         {activeTab === 'batch' && (
           <ScrollReveal key="batch">
-            <div className="dir-tray">
-              <div className="dir-sheet wb-studio-frame wb-sheet-pad">
-                <BatchJobsPanel
-                  onOpenRecord={(recordId) => {
-                    if (recordsScope !== 'exclude') {
-                      setRecordsScope('exclude');
-                    }
-                    void fetchVerificationRecords('exclude');
-                    setRecordFocusId(recordId);
-                    openLedger('records');
-                  }}
-                  onGoToSettings={() => setActiveTab('settings')}
-                />
-              </div>
-            </div>
+            <BatchJobsPanel
+              onOpenRecord={(recordId) => {
+                if (recordsScope !== 'exclude') {
+                  setRecordsScope('exclude');
+                }
+                void fetchVerificationRecords('exclude');
+                setRecordFocusId(recordId);
+                openLedger('records');
+              }}
+              onGoToSettings={() => setActiveTab('settings')}
+            />
           </ScrollReveal>
         )}
 
         {activeTab === 'settings' && (
           <ScrollReveal key="settings">
-            <div className="dir-tray">
-              <div className="dir-sheet wb-studio-frame wb-sheet-pad">
-                <WorkbenchSettingsPanel
-                  onSaved={(settings) => setDefaultFocusKeys(settings.focusFields)}
-                  onAdminTokenStatus={setAdminTokenRequired}
-                  onOpenAuditLogs={() => setAuditModalOpen(true)}
-                  onIgnoreRulesChanged={() => void fetchIgnoreRules()}
-                />
-              </div>
-            </div>
+            <WorkbenchSettingsPanel
+              onSaved={(settings) => setDefaultFocusKeys(settings.focusFields)}
+              onAdminTokenStatus={setAdminTokenRequired}
+              onOpenAuditLogs={() => setAuditModalOpen(true)}
+              onIgnoreRulesChanged={() => void fetchIgnoreRules()}
+            />
           </ScrollReveal>
         )}
 

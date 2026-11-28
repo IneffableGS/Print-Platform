@@ -1,5 +1,16 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { UploadedPdfDoc } from '../types/contract';
+import { CtaArrowButton } from './CtaArrowButton';
+
+/* 0a. Optical Depth-of-Field 3-Layer Refractive Grid Backdrop */
+export const OpticalDepthBackdrop: React.FC = () => (
+  <div aria-hidden="true" className="wb-optical-backdrop">
+    <div className="wb-optical-glows" />
+    <div className="wb-optical-grid-sharp" />
+    <div className="wb-optical-grid-bokeh" />
+    <div className="wb-optical-noise" />
+  </div>
+);
 
 /* 0. Nucleo-Inspired Multi-Layer Frosted Glass Icon Container */
 export type GlassIconTone = 'brand' | 'success' | 'warning' | 'danger' | 'neutral';
@@ -90,7 +101,11 @@ export const DirectoryEdgeScrims: React.FC = () => (
   />
 );
 
-/* 2. Centered Top Floating Capsule Switcher (scroll-aware glass elevation) */
+/*
+ * 2. Scheme 01 Frameless Hairline Top Main Nav + Uiverse Pure-Blue Luminous Glider
+ * From Uiverse.io by june7011 - https://uiverse.io/june7011/kind-donkey-56
+ * MIT License, Copyright (c) Smit-Prajapati (Smit Prajapati), june7011 (Qihai)
+ */
 export interface FloatingNavItem<T extends string> {
   id: T;
   label: string;
@@ -106,16 +121,77 @@ export function DirectoryFloatingPillNav<T extends string>({
   activeId: T;
   onSelect: (id: T) => void;
 }) {
-  const [scrolled, setScrolled] = useState(false);
+  const railRef = useRef<HTMLDivElement | null>(null);
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const [glider, setGlider] = useState<{ x: number; w: number; ready: boolean }>({
+    x: 0,
+    w: 0,
+    ready: false,
+  });
+  const [animated, setAnimated] = useState(false);
+
+  const activeIndex = Math.max(
+    0,
+    items.findIndex((item) => item.id === activeId)
+  );
+
+  const measureGlider = useCallback(() => {
+    const activeTab = tabRefs.current[activeIndex];
+    if (!activeTab || activeTab.offsetWidth <= 0) return;
+    const nextX = activeTab.offsetLeft;
+    const nextW = activeTab.offsetWidth;
+    setGlider((prev) =>
+      prev.ready && prev.x === nextX && prev.w === nextW
+        ? prev
+        : { x: nextX, w: nextW, ready: true }
+    );
+  }, [activeIndex]);
+
+  useLayoutEffect(() => {
+    measureGlider();
+  }, [measureGlider, items]);
 
   useEffect(() => {
-    const onScroll = () => {
-      setScrolled(window.scrollY > 44);
-    };
-    onScroll();
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
+    const rafId = window.requestAnimationFrame(() => setAnimated(true));
+    return () => window.cancelAnimationFrame(rafId);
   }, []);
+
+  useEffect(() => {
+    const rail = railRef.current;
+    if (!rail) return;
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => measureGlider());
+      ro.observe(rail);
+      for (const tab of tabRefs.current) {
+        if (tab) ro.observe(tab);
+      }
+    }
+
+    const onWindowResize = () => measureGlider();
+    window.addEventListener('resize', onWindowResize);
+
+    if (typeof document !== 'undefined' && 'fonts' in document) {
+      void (document as Document & { fonts?: FontFaceSet }).fonts?.ready.then(() => {
+        measureGlider();
+      });
+    }
+
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', onWindowResize);
+    };
+  }, [measureGlider, items.length]);
+
+  const inlineVars = (
+    glider.ready
+      ? {
+          '--wb-nav-glider-x': `${glider.x}px`,
+          '--wb-nav-glider-w': `${glider.w}px`,
+        }
+      : undefined
+  ) as React.CSSProperties | undefined;
 
   return (
     <nav
@@ -123,30 +199,25 @@ export function DirectoryFloatingPillNav<T extends string>({
       className="pointer-events-auto max-w-full max-sm:w-full sm:max-w-[calc(100%-22rem)]"
     >
       <div
+        ref={railRef}
         role="tablist"
-        className={`wb-glass-nav wb-enter-nav ${scrolled ? 'is-scrolled' : ''} flex items-center gap-1 rounded-2xl p-1.5 max-sm:grid max-sm:grid-cols-5 max-sm:gap-0.5 max-sm:p-1 max-sm:rounded-xl`}
+        style={inlineVars}
+        className={`wb-nav-rail wb-enter-nav ${animated ? 'is-animated' : ''}`}
       >
-        {items.map((item) => {
+        {items.map((item, idx) => {
           const active = item.id === activeId;
           return (
             <button
               key={item.id}
+              ref={(el) => {
+                tabRefs.current[idx] = el;
+              }}
               type="button"
               role="tab"
               aria-selected={active}
               onClick={() => onSelect(item.id)}
-              className={`relative flex h-10 items-center justify-center gap-2 rounded-[11px] px-4 text-[14px] font-medium max-sm:h-9 max-sm:px-1 max-sm:gap-1 max-sm:rounded-[9px] max-sm:text-[12px] whitespace-nowrap shrink-0 outline-none transition-all duration-200 focus-visible:shadow-[var(--wb-focus)] ${
-                active
-                  ? 'bg-surface-0/44 text-ink-900 shadow-[inset_0_1px_0_rgba(255,255,255,0.75),0_2px_10px_rgba(15,23,42,0.06)] ring-1 ring-white/65'
-                  : 'text-ink-600 hover:bg-surface-0/28 hover:text-ink-900'
-              }`}
+              className="wb-nav-tab"
             >
-              {active && (
-                <span
-                  aria-hidden="true"
-                  className="size-1.5 max-sm:size-1 rounded-full bg-brand-600 shrink-0 shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-brand-600)_20%,transparent)]"
-                />
-              )}
               <span>{item.label}</span>
               {typeof item.count === 'number' && (
                 <span
@@ -160,6 +231,12 @@ export function DirectoryFloatingPillNav<T extends string>({
             </button>
           );
         })}
+
+        {glider.ready && (
+          <div className="wb-nav-glider-track" aria-hidden="true">
+            <div className="wb-nav-glider" />
+          </div>
+        )}
       </div>
     </nav>
   );
@@ -184,7 +261,7 @@ export const ArrowActionLink: React.FC<{
   <button
     type="button"
     onClick={onClick}
-    className={`wb-arrow-link outline-none focus-visible:shadow-[var(--wb-focus)] rounded-md ${className}`}
+    className={`wb-arrow-link outline-none focus-visible:shadow-[var(--wb-focus)] rounded-[2px] ${className}`}
   >
     <span>{label}</span>
     <svg
@@ -250,7 +327,7 @@ export const WorkbenchStepsStrip: React.FC<{
     >
       {steps.map((step) => (
         <li key={step.index} className="wb-step-item">
-          <span className="wb-mono inline-grid place-items-center h-6 min-w-7 px-1.5 rounded-md bg-brand-50/48 backdrop-blur-sm text-[12px] font-semibold tracking-wider text-brand-700 shrink-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.72),0_0_0_1px_rgba(37,99,235,0.16)]">
+          <span className="wb-mono inline-grid place-items-center h-6 min-w-7 px-1.5 rounded-[2px] bg-brand-50/48 backdrop-blur-sm text-[12px] font-semibold tracking-wider text-brand-700 shrink-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.72),0_0_0_1px_rgba(37,99,235,0.16)]">
             {step.index}
           </span>
           <div className="min-w-0 space-y-1.5">
@@ -347,13 +424,13 @@ export const DirectoryCollage: React.FC<{
             }}
             className="wb-collage-card absolute top-1/2 left-1/2 block w-[228px] p-[6px] text-left outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
           >
-            <div className="aspect-[16/10] w-full rounded-[11px] bg-surface-0/36 backdrop-blur-md border border-white/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.55)] p-3 flex flex-col justify-between overflow-hidden">
+            <div className="aspect-[16/10] w-full rounded-none bg-surface-0/36 backdrop-blur-md border border-white/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.55)] p-3 flex flex-col justify-between overflow-hidden">
               <div className="flex items-center justify-between gap-2">
                 <span className="wb-card-title text-[14px] text-ink-900 truncate">
                   {card.subtitle}
                 </span>
                 <span
-                  className={`rounded-[6px] px-2 py-0.5 text-[12px] leading-tight font-medium shrink-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.65)] ${accentColor}`}
+                  className={`rounded-[2px] px-2 py-0.5 text-[12px] leading-tight font-medium shrink-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.65)] ${accentColor}`}
                 >
                   {card.tag}
                 </span>
@@ -371,11 +448,11 @@ export const DirectoryCollage: React.FC<{
                 ))}
               </div>
               <div
-                className="h-[3px] w-full overflow-hidden rounded-full bg-brand-100/85"
+                className="h-[3px] w-full overflow-hidden rounded-none bg-brand-100/85"
                 aria-hidden="true"
               >
                 <div
-                  className={`h-full rounded-full transition-[width] duration-500 ease-out ${
+                  className={`h-full rounded-none transition-[width] duration-500 ease-out ${
                     card.accent === 'danger'
                       ? 'bg-danger'
                       : card.accent === 'success'
@@ -439,6 +516,9 @@ export const DirectoryFooter: React.FC<{
           <p className="wb-meta text-ink-600 max-w-[320px] leading-[1.72]">
             瑞众保险电子保单打印服务商与打印平台双版本差异核验、坐标溯源与批量自动化回归工作台。
           </p>
+          <div className="pt-1">
+            <CtaArrowButton label="查阅实施指南" onClick={onOpenMethodology} />
+          </div>
         </div>
 
         <div className="space-y-3">

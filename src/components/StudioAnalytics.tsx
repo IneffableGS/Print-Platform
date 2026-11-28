@@ -261,7 +261,7 @@ export const StudioDualTrendChart: React.FC<DualTrendChartProps> = ({
   const lastLabel = labels.length > 1 ? labels[labels.length - 1] : '';
 
   return (
-    <div className="wb-glass-card p-5 sm:p-6 flex flex-col justify-between gap-4">
+    <div className="glass-panel p-5 sm:p-6 flex flex-col justify-between gap-4">
       <div className="flex flex-wrap items-start justify-between gap-2.5">
         <div className="min-w-0">
           <div className="wb-card-title text-ink-900">{title}</div>
@@ -398,7 +398,7 @@ export const StudioDualTrendChart: React.FC<DualTrendChartProps> = ({
           )}
         </div>
       ) : (
-        <div className="h-[176px] max-[820px]:h-[140px] flex items-center justify-center rounded-lg border border-dashed border-border-strong bg-surface-1/50 px-4 text-center wb-meta">
+        <div className="h-[176px] max-[820px]:h-[140px] flex items-center justify-center rounded-none border border-dashed border-border-strong bg-surface-1/50 px-4 text-center wb-meta">
           {emptyText}
         </div>
       )}
@@ -425,7 +425,7 @@ export const StudioDistributionBars: React.FC<{
   );
 
   return (
-    <div className="wb-glass-card p-5 sm:p-6 flex flex-col justify-between gap-5">
+    <div className="glass-panel p-5 sm:p-6 flex flex-col justify-between gap-5">
       <div className="flex items-center justify-between gap-2">
         <div className="wb-card-title text-ink-900">{title}</div>
         {headerBadge}
@@ -444,9 +444,9 @@ export const StudioDistributionBars: React.FC<{
                   <span className="text-ink-500 font-normal ml-1.5">({item.pct}%)</span>
                 </span>
               </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-surface-3/90">
+              <div className="h-2 w-full overflow-hidden rounded-none bg-surface-3/90">
                 <div
-                  className="wb-bar-fill h-full rounded-full"
+                  className="wb-bar-fill h-full rounded-none"
                   style={{
                     width: ready ? `${relativeWidth}%` : '0%',
                     background: `linear-gradient(90deg, ${stroke}, color-mix(in srgb, ${stroke} 68%, #ffffff))`,

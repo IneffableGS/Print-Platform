@@ -142,17 +142,10 @@ if __name__ == "__main__":
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
-        <div className="wb-glass-card wb-feature-card p-6 flex flex-col justify-between gap-6">
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-baseline gap-1.5 text-ink-500">
-              <span className="wb-mono text-[12.5px] font-medium text-brand-600">01</span>
-              <span aria-hidden="true">·</span>
-              <span className="wb-serif-en text-[15px] text-ink-600">Stack</span>
-            </span>
-            <GlassIconBadge tone="brand" size="sm">
-              <Layers className="w-4 h-4" strokeWidth={1.6} />
-            </GlassIconBadge>
-          </div>
+        <div className="wb-glass-card wb-feature-card p-6 flex flex-col justify-between gap-5">
+          <GlassIconBadge tone="brand" size="sm">
+            <Layers className="w-4 h-4" strokeWidth={1.6} />
+          </GlassIconBadge>
           <div className="space-y-2">
             <div className="wb-card-title text-ink-900">四层融合比对</div>
             <p className="wb-meta text-ink-600 leading-[1.68]">
@@ -160,17 +153,10 @@ if __name__ == "__main__":
             </p>
           </div>
         </div>
-        <div className="wb-glass-card wb-feature-card p-6 flex flex-col justify-between gap-6">
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-baseline gap-1.5 text-ink-500">
-              <span className="wb-mono text-[12.5px] font-medium text-brand-600">02</span>
-              <span aria-hidden="true">·</span>
-              <span className="wb-serif-en text-[15px] text-ink-600">Locate</span>
-            </span>
-            <GlassIconBadge tone="brand" size="sm">
-              <Crosshair className="w-4 h-4" strokeWidth={1.6} />
-            </GlassIconBadge>
-          </div>
+        <div className="wb-glass-card wb-feature-card p-6 flex flex-col justify-between gap-5">
+          <GlassIconBadge tone="brand" size="sm">
+            <Crosshair className="w-4 h-4" strokeWidth={1.6} />
+          </GlassIconBadge>
           <div className="space-y-2">
             <div className="wb-card-title text-ink-900">双版定位溯源</div>
             <p className="wb-meta text-ink-600 leading-[1.68]">
@@ -178,17 +164,10 @@ if __name__ == "__main__":
             </p>
           </div>
         </div>
-        <div className="wb-glass-card wb-feature-card p-6 flex flex-col justify-between gap-6">
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-baseline gap-1.5 text-ink-500">
-              <span className="wb-mono text-[12.5px] font-medium text-brand-600">03</span>
-              <span aria-hidden="true">·</span>
-              <span className="wb-serif-en text-[15px] text-ink-600">Pipeline</span>
-            </span>
-            <GlassIconBadge tone="brand" size="sm">
-              <Workflow className="w-4 h-4" strokeWidth={1.6} />
-            </GlassIconBadge>
-          </div>
+        <div className="wb-glass-card wb-feature-card p-6 flex flex-col justify-between gap-5">
+          <GlassIconBadge tone="brand" size="sm">
+            <Workflow className="w-4 h-4" strokeWidth={1.6} />
+          </GlassIconBadge>
           <div className="space-y-2">
             <div className="wb-card-title text-ink-900">批处理流水线</div>
             <p className="wb-meta text-ink-600 leading-[1.68]">
@@ -196,17 +175,10 @@ if __name__ == "__main__":
             </p>
           </div>
         </div>
-        <div className="wb-glass-card wb-feature-card p-6 flex flex-col justify-between gap-6">
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-baseline gap-1.5 text-ink-500">
-              <span className="wb-mono text-[12.5px] font-medium text-brand-600">04</span>
-              <span aria-hidden="true">·</span>
-              <span className="wb-serif-en text-[15px] text-ink-600">Signoff</span>
-            </span>
-            <GlassIconBadge tone="brand" size="sm">
-              <FileSearch2 className="w-4 h-4" strokeWidth={1.6} />
-            </GlassIconBadge>
-          </div>
+        <div className="wb-glass-card wb-feature-card p-6 flex flex-col justify-between gap-5">
+          <GlassIconBadge tone="brand" size="sm">
+            <FileSearch2 className="w-4 h-4" strokeWidth={1.6} />
+          </GlassIconBadge>
           <div className="space-y-2">
             <div className="wb-card-title text-ink-900">供应商定责</div>
             <p className="wb-meta text-ink-600 leading-[1.68]">
@@ -228,7 +200,7 @@ if __name__ == "__main__":
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5 text-[14.5px] leading-[1.72]">
-          <div className="bg-danger-soft/52 backdrop-blur-md border border-danger-line p-5 rounded-2xl space-y-3">
+          <div className="bg-danger-soft/52 backdrop-blur-md border border-danger-line p-5 rounded-none space-y-3">
             <div className="wb-card-title text-danger flex items-center gap-2">
               <AlertOctagon className="w-4 h-4 text-danger shrink-0" />
               <span>常见误区：使用 ImageMagick / Pixelmatch 直接比对两份PDF图片</span>
@@ -249,7 +221,7 @@ if __name__ == "__main__":
             </ul>
           </div>
 
-          <div className="bg-success-soft/52 backdrop-blur-md border border-success-line p-5 rounded-2xl space-y-3">
+          <div className="bg-success-soft/52 backdrop-blur-md border border-success-line p-5 rounded-none space-y-3">
             <div className="wb-card-title text-success flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-success shrink-0" />
               <span>正确实践：多层次比对引擎 (推荐企业级路线)</span>
@@ -338,7 +310,7 @@ if __name__ == "__main__":
         <div className="space-y-4 text-[14.5px] leading-[1.72] text-ink-700">
           <div className="wb-glass-well p-5 space-y-2">
             <h4 className="wb-card-title text-ink-900 flex items-center gap-2.5">
-              <span className="wb-num w-6 h-6 rounded-full bg-brand-600 text-white flex items-center justify-center text-[12.5px] font-semibold shrink-0">
+              <span className="wb-num w-6 h-6 rounded-[2px] bg-brand-600 text-white flex items-center justify-center text-[12.5px] font-semibold shrink-0">
                 1
               </span>
               阶段一：拿准证据，召开紧急技术对齐会（第 1 天）
@@ -350,7 +322,7 @@ if __name__ == "__main__":
 
           <div className="wb-glass-well p-5 space-y-2">
             <h4 className="wb-card-title text-ink-900 flex items-center gap-2.5">
-              <span className="wb-num w-6 h-6 rounded-full bg-brand-700 text-white flex items-center justify-center text-[12.5px] font-semibold shrink-0">
+              <span className="wb-num w-6 h-6 rounded-[2px] bg-brand-700 text-white flex items-center justify-center text-[12.5px] font-semibold shrink-0">
                 2
               </span>
               阶段二：全量多险种批跑回归验证（第 2 天）
@@ -362,7 +334,7 @@ if __name__ == "__main__":
 
           <div className="wb-glass-well p-5 space-y-2">
             <h4 className="wb-card-title text-ink-900 flex items-center gap-2.5">
-              <span className="wb-num w-6 h-6 rounded-full bg-success text-white flex items-center justify-center text-[12.5px] font-semibold shrink-0">
+              <span className="wb-num w-6 h-6 rounded-[2px] bg-success text-white flex items-center justify-center text-[12.5px] font-semibold shrink-0">
                 3
               </span>
               阶段三：双轨并行 (Shadow Run) 灰度上线（第 3–7 天）

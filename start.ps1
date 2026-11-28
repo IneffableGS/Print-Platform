@@ -3,6 +3,7 @@
 param(
   [switch]$SkipBuild,
   [switch]$CheckOnly,
+  [switch]$StrictDb,
   [string]$HostAddress = "127.0.0.1",
   [int]$Port = 8001
 )
@@ -214,12 +215,12 @@ function Test-BackendReady([string]$PythonExe) {
   return ($LASTEXITCODE -eq 0)
 }
 
-function Test-PypiReachable {
+function Test-TcpEndpoint([string]$TargetHost, [int]$TargetPort, [int]$TimeoutMs = 2500) {
   $client = $null
   try {
     $client = New-Object System.Net.Sockets.TcpClient
-    $wait = $client.BeginConnect("pypi.org", 443, $null, $null)
-    if (-not $wait.AsyncWaitHandle.WaitOne(2500, $false)) {
+    $wait = $client.BeginConnect($TargetHost, $TargetPort, $null, $null)
+    if (-not $wait.AsyncWaitHandle.WaitOne($TimeoutMs, $false)) {
       return $false
     }
     $client.EndConnect($wait)
@@ -229,6 +230,10 @@ function Test-PypiReachable {
   } finally {
     if ($client) { $client.Close() }
   }
+}
+
+function Test-PypiReachable {
+  return (Test-TcpEndpoint -TargetHost "pypi.org" -TargetPort 443 -TimeoutMs 2500)
 }
 
 $wheelDir = Join-Path $Root "backend\vendor\wheels"
@@ -322,6 +327,54 @@ if ($actions["NEED_NODE"] -eq "1") {
 
 if (-not $env:DATABASE_URL) {
   $env:DATABASE_URL = "mysql+pymysql://root:root@127.0.0.1:3306/print_platform?charset=utf8mb4"
+}
+if ((-not $StrictDb) -and ($env:DATABASE_URL -match '^mysql[^:]*://')) {
+  $probeScript = @'
+import os, sys, pymysql
+from sqlalchemy.engine import make_url
+u = make_url(os.environ['DATABASE_URL'])
+host = u.host or '127.0.0.1'
+port = int(u.port or 3306)
+try:
+    conn = pymysql.connect(
+        host=host,
+        port=port,
+        user=u.username or '',
+        password=u.password or '',
+        connect_timeout=3,
+        read_timeout=3,
+        write_timeout=3,
+    )
+    with conn.cursor() as cur:
+        cur.execute('SELECT 1')
+    conn.close()
+    sys.exit(0)
+except pymysql.err.OperationalError as exc:
+    code = exc.args[0] if exc.args else 0
+    if code in (2003, 2006, 2013):
+        print(f'{host}:{port} ({code})')
+        sys.exit(2)
+    sys.exit(0)
+except OSError:
+    print(f'{host}:{port} (oserror)')
+    sys.exit(2)
+'@
+  $prevEA = $ErrorActionPreference
+  try {
+    $ErrorActionPreference = "Continue"
+    $probeOut = & $venvPython -c $probeScript 2>$null
+    $probeCode = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $prevEA
+  }
+  if ($probeCode -eq 2) {
+    $sqlitePath = (Join-Path $Root ".data\print_platform.db") -replace '\\', '/'
+    $targetDesc = if ($probeOut) { ($probeOut | Select-Object -Last 1).ToString().Trim() } else { "MySQL" }
+    Write-Host ""
+    Write-Host "[提示] 无法完成内网/远端 MySQL 协议握手：$targetDesc（可能未接入内网，或代理/隧道仅完成了本地 TCP 伪连接）。" -ForegroundColor Yellow
+    Write-Host "       本次自动回退至本地 SQLite 数据库：$sqlitePath（接入内网后双击 start.bat 将自动恢复连接 MySQL）" -ForegroundColor Yellow
+    $env:DATABASE_URL = "sqlite+pysqlite:///$sqlitePath"
+  }
 }
 if (-not $env:STATIC_DIR) {
   $env:STATIC_DIR = Join-Path $Root "dist"

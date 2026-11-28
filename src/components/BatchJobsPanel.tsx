@@ -16,6 +16,7 @@ import {
 import { apiJson, apiUrl } from '../utils/api';
 import { LiveStatusChip } from './DirectoryPrimitives';
 import { GlassRadioGroup } from './GlassRadioGroup';
+import { CtaArrowButton } from './CtaArrowButton';
 import {
   StudioDistributionBars,
   StudioDualTrendChart,
@@ -536,10 +537,11 @@ export function BatchJobsPanel({
     : null;
 
   return (
-    <div className="space-y-7">
-      <div className="flex flex-wrap items-start justify-between gap-4">
+    <div className="space-y-8 sm:space-y-9">
+      {/* Module 1: Frameless Top Title & Primary Action Bar directly on optical canvas */}
+      <header className="flex flex-wrap items-end justify-between gap-4 pt-1">
         <div className="space-y-2 min-w-0">
-          <h2 className="wb-title">批量任务管理</h2>
+          <h2 className="wb-title">批量任务</h2>
           <p className="wb-body text-ink-600">
             每次启动均先创建持久化任务记录并逐份落库执行明细，无论成功、失败、部分成功、取消或中断均可完整追溯。
           </p>
@@ -562,266 +564,276 @@ export function BatchJobsPanel({
             className="wb-btn-primary"
             onClick={() => void runBatch()}
             disabled={running || !batchReady}
-            title={!batchReady ? '青云对象存储未配置，点击不会产生任务' : '手动触发一批'}
+            title={!batchReady ? '青云对象存储未配置，点击不会产生任务' : '立即触发一批自动化比对'}
           >
             {running ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
-            手动跑批
+            立即执行跑批
           </button>
         </div>
-      </div>
+      </header>
 
-      {/* Studio Batch KPI Tiles with Sparklines */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
-        <div className="wb-glass-kpi wb-glass-kpi-brand flex flex-col justify-between gap-3.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="wb-meta font-medium text-ink-700">任务总数</span>
-            <span className="wb-badge wb-badge-brand wb-num">分页 {jobs.length}</span>
+      {/* Module 2: 4-Cell Running KPI Strip + 1.75fr / 1fr Trend & Distribution Row */}
+      <section aria-label="批量运行指标与趋势" className="space-y-5">
+        <div className="glass-panel">
+          <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-border-strong/75">
+            <div className="p-5 sm:p-6 flex flex-col justify-between gap-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="wb-meta font-medium text-ink-700">任务总数</span>
+                <span className="wb-badge wb-badge-brand wb-num">分页 {jobs.length}</span>
+              </div>
+              <div className="wb-kpi-value">{total}</div>
+              <StudioSparkline values={batchSummary.contractSeries} tone="brand" />
+            </div>
+            <div className="p-5 sm:p-6 flex flex-col justify-between gap-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="wb-meta font-medium text-ink-700">当前列表已完成</span>
+                <span className="wb-badge wb-badge-success wb-num">{completedJobPct}%</span>
+              </div>
+              <div className="wb-kpi-value text-success">{batchSummary.completed}</div>
+              <StudioSparkline values={batchSummary.successSeries} tone="success" />
+            </div>
+            <div className="p-5 sm:p-6 flex flex-col justify-between gap-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="wb-meta font-medium text-ink-700">当前列表合同数</span>
+                <span className="wb-badge wb-num">筛选命中 {total} 批</span>
+              </div>
+              <div className="wb-kpi-value">{batchSummary.contracts}</div>
+              <StudioSparkline values={batchSummary.contractSeries} tone="neutral" />
+            </div>
+            <div className="p-5 sm:p-6 flex flex-col justify-between gap-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="wb-meta font-medium text-ink-700">累计差异项</span>
+                <span className="wb-badge wb-badge-warning wb-num">
+                  失败 {batchSummary.failedItemsCount}
+                </span>
+              </div>
+              <div className="wb-kpi-value text-warning">{batchSummary.totalDiffs}</div>
+              <StudioSparkline values={batchSummary.diffSeries} tone="warning" />
+            </div>
           </div>
-          <div className="wb-kpi-value">{total}</div>
-          <StudioSparkline values={batchSummary.contractSeries} tone="brand" />
         </div>
-        <div className="wb-glass-kpi wb-glass-kpi-success flex flex-col justify-between gap-3.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="wb-meta font-medium text-ink-700">当前列表已完成</span>
-            <span className="wb-badge wb-badge-success wb-num">{completedJobPct}%</span>
-          </div>
-          <div className="wb-kpi-value text-success">{batchSummary.completed}</div>
-          <StudioSparkline values={batchSummary.successSeries} tone="success" />
-        </div>
-        <div className="wb-glass-kpi flex flex-col justify-between gap-3.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="wb-meta font-medium text-ink-700">当前列表合同数</span>
-            <span className="wb-badge wb-num">筛选命中 {total} 批</span>
-          </div>
-          <div className="wb-kpi-value">{batchSummary.contracts}</div>
-          <StudioSparkline values={batchSummary.contractSeries} tone="neutral" />
-        </div>
-        <div className="wb-glass-kpi wb-glass-kpi-warning flex flex-col justify-between gap-3.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="wb-meta font-medium text-ink-700">累计差异项</span>
-            <span className="wb-badge wb-badge-warning wb-num">
-              失败 {batchSummary.failedItemsCount}
-            </span>
-          </div>
-          <div className="wb-kpi-value text-warning">{batchSummary.totalDiffs}</div>
-          <StudioSparkline values={batchSummary.diffSeries} tone="warning" />
-        </div>
-      </div>
 
-      {/* 1.75fr / 1fr Studio Batch Chart Row */}
-      <div className="grid grid-cols-1 lg:grid-cols-[1.75fr_1fr] gap-4 sm:gap-5 items-stretch">
-        <StudioDualTrendChart
-          title="批次合同处理与差异趋势"
-          subtitle="按近期批次创建顺序展示扫描合同数与检出差异数量"
-          primaryLabel="扫描合同数"
-          primaryValues={batchSummary.contractSeries}
-          primaryTone="brand"
-          secondaryLabel="检出差异项"
-          secondaryValues={batchSummary.diffSeries}
-          secondaryTone="warning"
-          labels={batchSummary.labels}
-          emptyText="暂无批量任务记录，触发跑批或配置定时调度后将显示执行趋势。"
-        />
-        <StudioDistributionBars
-          title="当前列表批次状态分布"
-          headerBadge={
-            live ? (
-              <LiveStatusChip label="准实时轮询中" />
-            ) : (
-              <span className="wb-badge wb-num">本页 {jobs.length} / 共 {total} 批</span>
-            )
-          }
-          items={[
-            {
-              label: '已完成',
-              count: batchSummary.completed,
-              pct: completedJobPct,
-              tone: 'success',
-            },
-            {
-              label: '已完成 (有异常)',
-              count: batchSummary.withErrors,
-              pct: jobs.length > 0 ? Math.round((batchSummary.withErrors / jobsDenominator) * 100) : 0,
-              tone: 'warning',
-            },
-            {
-              label: '失败 / 中断',
-              count: batchSummary.failedOrInterrupted,
-              pct: jobs.length > 0 ? Math.round((batchSummary.failedOrInterrupted / jobsDenominator) * 100) : 0,
-              tone: 'danger',
-            },
-            {
-              label: '执行中',
-              count: batchSummary.activeJobs,
-              pct: jobs.length > 0 ? Math.round((batchSummary.activeJobs / jobsDenominator) * 100) : 0,
-              tone: 'brand',
-            },
-          ]}
-        />
-      </div>
+        <div className="grid grid-cols-1 min-[821px]:grid-cols-[1.75fr_1fr] gap-5 items-stretch">
+          <StudioDualTrendChart
+            title="批次合同处理与差异趋势"
+            subtitle="按近期批次创建顺序展示扫描合同数与检出差异数量"
+            primaryLabel="扫描合同数"
+            primaryValues={batchSummary.contractSeries}
+            primaryTone="brand"
+            secondaryLabel="检出差异项"
+            secondaryValues={batchSummary.diffSeries}
+            secondaryTone="warning"
+            labels={batchSummary.labels}
+            emptyText="暂无批量任务记录，触发跑批或配置定时调度后将显示执行趋势。"
+          />
+          <StudioDistributionBars
+            title="当前列表批次状态分布"
+            headerBadge={
+              live ? (
+                <LiveStatusChip label="准实时轮询中" />
+              ) : (
+                <span className="wb-badge wb-num">本页 {jobs.length} / 共 {total} 批</span>
+              )
+            }
+            items={[
+              {
+                label: '已完成',
+                count: batchSummary.completed,
+                pct: completedJobPct,
+                tone: 'success',
+              },
+              {
+                label: '已完成 (有异常)',
+                count: batchSummary.withErrors,
+                pct: jobs.length > 0 ? Math.round((batchSummary.withErrors / jobsDenominator) * 100) : 0,
+                tone: 'warning',
+              },
+              {
+                label: '失败 / 中断',
+                count: batchSummary.failedOrInterrupted,
+                pct: jobs.length > 0 ? Math.round((batchSummary.failedOrInterrupted / jobsDenominator) * 100) : 0,
+                tone: 'danger',
+              },
+              {
+                label: '执行中',
+                count: batchSummary.activeJobs,
+                pct: jobs.length > 0 ? Math.round((batchSummary.activeJobs / jobsDenominator) * 100) : 0,
+                tone: 'brand',
+              },
+            ]}
+          />
+        </div>
+      </section>
 
+      {/* Module 3: Scheduled Orchestration & Runtime Infrastructure Well */}
       {health && (
         <section
-          aria-label="调度"
-          className="wb-glass-well p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4"
+          aria-label="定时调度与执行底座"
+          className="glass-panel p-5 sm:p-6 space-y-3"
         >
-          <div className="flex flex-wrap items-center gap-3 min-w-0">
-            <span className="wb-card-title text-ink-900">定时调度与执行底座</span>
-            <span className={`wb-badge ${health.scheduleEnabled ? 'wb-badge-success' : ''}`}>
-              {health.scheduleEnabled ? `定时已开启 · 每天 ${health.scheduleTime || health.cron || '—'}` : '定时已关闭'}
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+              <span className="wb-card-title text-ink-900">定时调度与执行底座</span>
+              <span className={`wb-badge ${health.scheduleEnabled ? 'wb-badge-success' : ''}`}>
+                {health.scheduleEnabled ? `定时已开启 · 每天 ${health.scheduleTime || health.cron || '—'}` : '定时已关闭'}
+              </span>
+              {health.scheduleEnabled && nextScheduledLabel && (
+                <span className="wb-badge wb-badge-brand wb-num">
+                  下次自动触发 · {nextScheduledLabel}（到点生成任务）
+                </span>
+              )}
+              {health.databaseDialect && (
+                <span className="wb-badge wb-badge-brand">
+                  主库 ·{' '}
+                  {health.databaseDialect === 'mysql'
+                    ? 'MySQL'
+                    : health.databaseDialect === 'sqlite'
+                      ? 'SQLite'
+                      : health.databaseDialect.toUpperCase()}
+                </span>
+              )}
+              {health.workerMode && (
+                <span className="wb-badge">
+                  {health.workerMode === 'process_pool'
+                    ? `独立子进程池 · ${health.concurrency ?? 2} 并发 · ${health.itemTimeoutSeconds ?? 300}s 超时隔离`
+                    : `线程池执行器 · ${health.concurrency ?? 2} 并发`}
+                </span>
+              )}
+            </div>
+            {onGoToSettings ? (
+              <CtaArrowButton label="配置调度策略" onClick={onGoToSettings} />
+            ) : (
+              <span className="wb-meta">请在「系统设置」中修改定时与扫描前缀</span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-border-subtle/75 pt-2.5 wb-meta text-[13px]">
+            <span>
+              扫描前缀：<span className="wb-mono text-ink-800">{health.scanPrefix?.trim() ? health.scanPrefix : '（按当天）'}</span>
             </span>
-            {health.scheduleEnabled && nextScheduledLabel && (
-              <span className="wb-badge wb-badge-brand wb-num">
-                下次自动触发 · {nextScheduledLabel}（到点生成任务）
-              </span>
-            )}
-            {health.databaseDialect && (
-              <span className="wb-badge wb-badge-brand">
-                主库 ·{' '}
-                {health.databaseDialect === 'mysql'
-                  ? 'MySQL'
-                  : health.databaseDialect === 'sqlite'
-                    ? 'SQLite'
-                    : health.databaseDialect.toUpperCase()}
-              </span>
-            )}
-            {health.workerMode && (
-              <span className="wb-badge">
-                {health.workerMode === 'process_pool'
-                  ? `独立子进程池 · ${health.concurrency ?? 2} 并发 · ${health.itemTimeoutSeconds ?? 300}s 超时隔离`
-                  : `线程池执行器 · ${health.concurrency ?? 2} 并发`}
-              </span>
-            )}
-            <span className="wb-meta">
-              扫描前缀 {health.scanPrefix?.trim() ? health.scanPrefix : '（按当天）'}
+            <span>
+              存储契约：源 PDF 原位只读（绝不移动或删除），比对结果 JSON 仅写入青云 <span className="wb-mono text-ink-800">pdf-verify/</span>
             </span>
           </div>
-          {onGoToSettings ? (
-            <button type="button" className="wb-btn-secondary" onClick={onGoToSettings}>
-              前往设置修改
-            </button>
-          ) : (
-            <span className="wb-meta">请在「系统设置」中修改定时与扫描前缀</span>
-          )}
         </section>
       )}
 
       {!batchReady && (
         <p className="wb-meta">
           {!health?.s3Configured
-            ? '青云对象存储未配置时，手动跑批保持禁用，点击不会创建空任务。'
+            ? '青云对象存储未配置时，立即执行跑批保持禁用，点击不会创建空任务。'
             : health?.oldContractDirReady === false
               ? `本地旧合同目录不可用（${health.oldContractDir || '未配置'}），请检查目录或改用青云旧件模式。`
-              : '批量任务尚未就绪，手动跑批保持禁用。'}
+              : '批量任务尚未就绪，立即执行跑批保持禁用。'}
         </p>
       )}
 
-      {/* 列表筛选、搜索与排序 */}
-      <div className="wb-glass-well p-5 space-y-4">
-        <GlassRadioGroup
-          ariaLabel="批量任务状态筛选"
-          value={statusFilter}
-          onChange={(value) => {
-            setStatusFilter(value);
-            setPage(0);
-          }}
-          options={JOB_FILTERS.map((value) => ({
-            value,
-            label: value ? JOB_FILTER_LABEL[value] || STATUS_LABEL[value] : '全部',
-          }))}
-        />
+      {/* Module 4: Filter Bar & Batch / Contract Queue Panel */}
+      <section aria-label="批量任务筛选与队列" className="glass-panel wb-sheet-pad space-y-6">
+        <div className="space-y-4">
+          <GlassRadioGroup
+            ariaLabel="批量任务状态筛选"
+            value={statusFilter}
+            onChange={(value) => {
+              setStatusFilter(value);
+              setPage(0);
+            }}
+            options={JOB_FILTERS.map((value) => ({
+              value,
+              label: value ? JOB_FILTER_LABEL[value] || STATUS_LABEL[value] : '全部',
+            }))}
+          />
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-          <div className="lg:col-span-2">
-            <input
-              className="wb-input w-full"
-              value={query}
-              placeholder="搜索任务ID、保单号"
-              onChange={(event) => {
-                setQuery(event.target.value);
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+            <div className="lg:col-span-2">
+              <input
+                className="wb-input w-full"
+                value={query}
+                placeholder="搜索任务ID、保单号"
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setPage(0);
+                }}
+                aria-label="搜索批量任务"
+              />
+            </div>
+            <select
+              className="wb-input"
+              aria-label="筛选触发方式"
+              value={triggerFilter}
+              onChange={(e) => {
+                setTriggerFilter(e.target.value);
                 setPage(0);
               }}
-              aria-label="搜索批量任务"
-            />
-          </div>
-          <select
-            className="wb-input"
-            aria-label="筛选触发方式"
-            value={triggerFilter}
-            onChange={(e) => {
-              setTriggerFilter(e.target.value);
-              setPage(0);
-            }}
-          >
-            <option value="">全部方式</option>
-            <option value="MANUAL">手动触发</option>
-            <option value="SCHEDULE">定时调度</option>
-          </select>
-          <input
-            type="date"
-            className="wb-input"
-            aria-label="开始日期"
-            value={dateFrom}
-            onChange={(e) => {
-              setDateFrom(e.target.value);
-              setPage(0);
-            }}
-          />
-          <div className="flex items-center gap-1.5">
-            <select
-              className="wb-input flex-1 min-w-0"
-              aria-label="任务排序字段"
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
             >
-              <option value="createdAt">按创建时间</option>
-              <option value="durationMs">按执行耗时</option>
-              <option value="totalItems">按合同总数</option>
-              <option value="diffCount">按差异数量</option>
-              <option value="issueCount">按问题数量</option>
+              <option value="">全部方式</option>
+              <option value="MANUAL">手动触发</option>
+              <option value="SCHEDULE">定时调度</option>
             </select>
-            <button
-              type="button"
-              className="wb-btn-secondary px-2.5"
-              title={sortOrder === 'desc' ? '当前降序，点击切换升序' : '当前升序，点击切换降序'}
-              onClick={() => setSortOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'))}
-            >
-              <ArrowDownUp className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-        {dateFrom && (
-          <div className="flex items-center gap-2">
-            <span className="wb-meta">结束日期</span>
             <input
               type="date"
               className="wb-input"
-              aria-label="结束日期"
-              value={dateTo}
+              aria-label="开始日期"
+              value={dateFrom}
               onChange={(e) => {
-                setDateTo(e.target.value);
+                setDateFrom(e.target.value);
                 setPage(0);
               }}
             />
-            <button
-              type="button"
-              className="wb-btn-ghost"
-              onClick={() => {
-                setDateFrom('');
-                setDateTo('');
-                setPage(0);
-              }}
-            >
-              清除日期
-            </button>
+            <div className="flex items-center gap-1.5">
+              <select
+                className="wb-input flex-1 min-w-0"
+                aria-label="任务排序字段"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+              >
+                <option value="createdAt">按创建时间</option>
+                <option value="durationMs">按执行耗时</option>
+                <option value="totalItems">按合同总数</option>
+                <option value="diffCount">按差异数量</option>
+                <option value="issueCount">按问题数量</option>
+              </select>
+              <button
+                type="button"
+                className="wb-btn-secondary px-2.5"
+                title={sortOrder === 'desc' ? '当前降序，点击切换升序' : '当前升序，点击切换降序'}
+                onClick={() => setSortOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'))}
+              >
+                <ArrowDownUp className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
-        )}
-      </div>
+          {dateFrom && (
+            <div className="flex items-center gap-2">
+              <span className="wb-meta">结束日期</span>
+              <input
+                type="date"
+                className="wb-input"
+                aria-label="结束日期"
+                value={dateTo}
+                onChange={(e) => {
+                  setDateTo(e.target.value);
+                  setPage(0);
+                }}
+              />
+              <button
+                type="button"
+                className="wb-btn-ghost"
+                onClick={() => {
+                  setDateFrom('');
+                  setDateTo('');
+                  setPage(0);
+                }}
+              >
+                清除日期
+              </button>
+            </div>
+          )}
+        </div>
 
       {error && (
         <div
           role="alert"
-          className="px-3.5 py-2.5 rounded-md bg-danger-soft border border-danger-line text-[13px] font-medium text-danger flex items-center gap-2"
+          className="px-3.5 py-2.5 rounded-[3px] bg-danger-soft border border-danger-line text-[13px] font-medium text-danger flex items-center gap-2"
         >
           <AlertTriangle className="w-4 h-4 shrink-0" />
           <span>{error}</span>
@@ -868,7 +880,7 @@ export function BatchJobsPanel({
                   {jobStatusBadge(job.status)}
 
                   <div className="flex items-center gap-2 min-w-[110px]">
-                    <div className="w-16 h-1.5 rounded-full bg-surface-3 overflow-hidden">
+                    <div className="w-16 h-1.5 rounded-none bg-surface-3 overflow-hidden">
                       <div className="wb-bar-grow-x h-full bg-brand-600" style={{ width: `${progress}%` }} />
                     </div>
                     <span className="wb-data">{progress}%</span>
@@ -1019,7 +1031,7 @@ export function BatchJobsPanel({
               </div>
             </div>
 
-            <dl className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+            <dl className="wb-hairline-grid grid-cols-2 sm:grid-cols-5">
               {[
                 ['合同总数', detail.totalItems],
                 ['成功', detail.successItems],
@@ -1032,7 +1044,7 @@ export function BatchJobsPanel({
                 ['问题总数', detail.issueCount ?? 0],
                 ['总体进度', `${detail.progress ?? 0}%`],
               ].map(([label, val]) => (
-                <div key={String(label)} className="wb-glass-well px-4 py-3">
+                <div key={String(label)} className="wb-hairline-cell px-4 py-3">
                   <dt className="wb-meta">{label}</dt>
                   <dd className="wb-data text-[16px] font-semibold text-ink-900 mt-1">{val}</dd>
                 </div>
@@ -1051,7 +1063,7 @@ export function BatchJobsPanel({
             </div>
 
             {detail.errorSummary && (
-              <div role="alert" className="rounded-md bg-danger-soft border border-danger-line px-3 py-2 text-[13px] font-medium text-danger">
+              <div role="alert" className="rounded-[3px] bg-danger-soft border border-danger-line px-3 py-2 text-[13px] font-medium text-danger">
                 整体异常摘要：{detail.errorSummary}
               </div>
             )}
@@ -1336,18 +1348,14 @@ export function BatchJobsPanel({
                     </div>
 
                     {itemDetail.item.verificationRecordId && onOpenRecord && (
-                      <div className="wb-glass-well px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                      <div className="wb-glass-well px-4 py-3 flex flex-wrap items-center justify-between gap-3">
                         <span className="wb-meta text-ink-800">
                           已归档至「验收台账」（<span className="wb-mono text-ink-900">{itemDetail.item.verificationRecordId}</span>）：完整 4 列核心字段矩阵、缺陷现场截图、白名单豁免、多轮复测对比及图文报告导出均在验收台账中统一处理。
                         </span>
-                        <button
-                          type="button"
-                          className="wb-btn-ghost h-8 px-2.5 text-[12px] text-brand-700 shrink-0"
+                        <CtaArrowButton
+                          label="下钻验收台账"
                           onClick={() => onOpenRecord(itemDetail.item.verificationRecordId!)}
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" />
-                          前往验收台账
-                        </button>
+                        />
                       </div>
                     )}
 
@@ -1367,7 +1375,7 @@ export function BatchJobsPanel({
                     </div>
 
                     {itemDetail.item.errorMessage && (
-                      <div role="alert" className="rounded-md bg-danger-soft border border-danger-line px-3 py-2 text-[13px] font-medium text-danger">
+                      <div role="alert" className="rounded-[3px] bg-danger-soft border border-danger-line px-3 py-2 text-[13px] font-medium text-danger">
                         处理异常 / 原因：{itemDetail.item.errorMessage}
                       </div>
                     )}
@@ -1674,6 +1682,7 @@ export function BatchJobsPanel({
           </section>
         </div>
       )}
+      </section>
     </div>
   );
 }

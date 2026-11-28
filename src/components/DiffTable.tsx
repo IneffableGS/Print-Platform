@@ -99,7 +99,7 @@ export const DiffTable: React.FC<DiffTableProps> = ({
   return (
     <div className="space-y-4">
       {/* Control bar */}
-      <div className="wb-card p-4 rounded-xl flex flex-wrap items-center justify-between gap-3">
+      <div className="wb-card p-4 rounded-none flex flex-wrap items-center justify-between gap-3">
         {/* Search */}
         <div className="relative flex-1 min-w-[220px]">
           <Search className="w-4 h-4 text-ink-400 absolute left-3 top-2.5" />
@@ -127,7 +127,7 @@ export const DiffTable: React.FC<DiffTableProps> = ({
           </button>
           <button
             onClick={() => setSeverityFilter('blocker')}
-            className={`px-2 py-1 rounded-lg text-xs transition-colors border ${
+            className={`px-2 py-1 rounded-[3px] text-xs transition-colors border ${
               severityFilter === 'blocker'
                 ? 'bg-danger text-white font-bold border-danger'
                 : 'bg-danger-soft text-danger border-danger/20 hover:bg-danger-soft'
@@ -137,7 +137,7 @@ export const DiffTable: React.FC<DiffTableProps> = ({
           </button>
           <button
             onClick={() => setSeverityFilter('major')}
-            className={`px-2 py-1 rounded-lg text-xs transition-colors border ${
+            className={`px-2 py-1 rounded-[3px] text-xs transition-colors border ${
               severityFilter === 'major'
                 ? 'bg-warning text-white font-bold border-warning'
                 : 'bg-warning-soft text-warning border-warning/20 hover:bg-warning-soft'
@@ -166,7 +166,7 @@ export const DiffTable: React.FC<DiffTableProps> = ({
       </div>
 
       {/* Reconciliation Table */}
-      <div className="wb-card rounded-xl overflow-hidden">
+      <div className="wb-card rounded-none overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse">
             <thead>

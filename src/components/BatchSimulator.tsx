@@ -161,14 +161,14 @@ export const BatchSimulator: React.FC = () => {
     <div className="space-y-6">
       <div
         role="note"
-        className="rounded-xl border border-warning/30 bg-warning-soft px-4 py-3 text-xs text-ink-900"
+        className="rounded-none border border-warning/30 bg-warning-soft px-4 py-3 text-xs text-ink-900"
       >
         <p className="font-bold">这是历史缺陷场景演练，不是正在执行的回归任务。</p>
         <p className="mt-1 text-ink-700">
           表格里的 6 份保单是预置的典型缺陷，用来向业务和厂商说明「补丁前 / 补丁后」的预期变化。它不读取当前工作台里的 XML 或 PDF，也不连接打印平台。真实比对请使用「对比验证」并保存验证记录。
         </p>
       </div>
-      <div className="wb-card rounded-xl p-5 space-y-4">
+      <div className="wb-card rounded-none p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-base sm:text-lg font-bold text-ink-900 flex items-center gap-2">
@@ -219,21 +219,21 @@ export const BatchSimulator: React.FC = () => {
         </div>
 
         {uploadStatus && (
-          <div className="px-3 py-2 bg-surface-2 border border-border-subtle rounded-lg text-xs text-ink-800">
+          <div className="px-3 py-2 bg-surface-2 border border-border-subtle rounded-none text-xs text-ink-800">
             {uploadStatus}
           </div>
         )}
 
         {/* KPI Stats */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
-          <div className="bg-brand-50/60 p-3 rounded-xl border border-border-subtle text-center">
+          <div className="bg-brand-50/60 p-3 rounded-none border border-border-subtle text-center">
             <span className="text-[11px] text-ink-500 block">测试样本保单总数</span>
             <span className="text-xl font-black text-brand-900 block mt-1">
               {testCases.length} 份
             </span>
           </div>
 
-          <div className="bg-brand-50/60 p-3 rounded-xl border border-border-subtle text-center">
+          <div className="bg-brand-50/60 p-3 rounded-none border border-border-subtle text-center">
             <span className="text-[11px] text-ink-500 block">新旧内容一致率</span>
             <span
               className={`text-xl font-black block mt-1 ${
@@ -244,10 +244,10 @@ export const BatchSimulator: React.FC = () => {
             </span>
           </div>
 
-          <div className="bg-brand-50/60 p-3 rounded-xl border border-border-subtle text-center">
+          <div className="bg-brand-50/60 p-3 rounded-none border border-border-subtle text-center">
             <span className="text-[11px] text-ink-500 block">当前状态判定</span>
             <span
-              className={`text-xs font-bold inline-block px-2 py-0.5 rounded mt-2 uppercase ${
+              className={`text-xs font-bold inline-block px-2 py-0.5 rounded-[2px] mt-2 uppercase ${
                 passRate === 100
                   ? 'bg-success-soft text-success border border-success-line'
                   : 'bg-danger-soft text-danger border border-danger-line'
@@ -257,7 +257,7 @@ export const BatchSimulator: React.FC = () => {
             </span>
           </div>
 
-          <div className="bg-brand-50/60 p-3 rounded-xl border border-border-subtle text-center">
+          <div className="bg-brand-50/60 p-3 rounded-none border border-border-subtle text-center">
             <span className="text-[11px] text-ink-500 block">模板补丁状态</span>
             <span className="text-xs font-bold text-brand-900 block mt-2">
               {isPatchApplied ? '✅ 已注入 VTS 补丁' : '⚠️ 原生未修复版 (V2)'}
@@ -267,7 +267,7 @@ export const BatchSimulator: React.FC = () => {
       </div>
 
       {/* Batch Test Case Table */}
-      <div className="wb-card rounded-xl overflow-hidden">
+      <div className="wb-card rounded-none overflow-hidden">
         <div className="px-4 py-3 bg-surface-2 border-b border-border-strong text-ink-900 flex items-center justify-between text-xs font-bold">
           <span>批量保单对账样本列表</span>
           <span className="text-ink-500 font-normal">

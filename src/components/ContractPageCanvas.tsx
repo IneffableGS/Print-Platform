@@ -74,7 +74,7 @@ export const ContractPageCanvas: React.FC<ContractPageCanvasProps> = ({
   };
 
   return (
-    <div className="w-full bg-surface-0 text-ink-900 shadow-sm rounded-xl border border-border-subtle min-h-[750px] p-6 sm:p-8 font-sans text-xs sm:text-[13px] leading-relaxed relative flex flex-col justify-between select-none">
+    <div className="w-full bg-surface-0 text-ink-900 shadow-sm rounded-none border border-border-subtle min-h-[750px] p-6 sm:p-8 font-sans text-xs sm:text-[13px] leading-relaxed relative flex flex-col justify-between select-none">
       {/* Top watermark background */}
       <div className="absolute inset-0 flex items-center justify-center opacity-[0.03] pointer-events-none select-none">
         <span className="text-7xl font-black rotate-[-25deg] tracking-widest text-ink-900">
@@ -119,7 +119,7 @@ export const ContractPageCanvas: React.FC<ContractPageCanvasProps> = ({
         {pageNumber === 1 && (
           <div className="space-y-4">
             <div className="text-center my-3">
-              <span className="inline-block px-3 py-1 bg-brand-50 text-brand-900 text-sm font-bold border border-brand-100 rounded-lg tracking-widest">
+              <span className="inline-block px-3 py-1 bg-brand-50 text-brand-900 text-sm font-bold border border-brand-100 rounded-[2px] tracking-widest">
                 人身保险合同正本凭证
               </span>
               <p className="text-[11px] text-ink-500 mt-1">

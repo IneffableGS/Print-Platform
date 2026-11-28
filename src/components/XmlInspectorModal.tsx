@@ -32,7 +32,7 @@ export const XmlInspectorModal: React.FC<XmlInspectorModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-      <div className="bg-surface-0 text-ink-800 rounded-xl shadow-lg w-full max-w-4xl max-h-[85vh] flex flex-col overflow-hidden">
+      <div className="bg-surface-0 text-ink-800 rounded-[4px] shadow-lg w-full max-w-4xl max-h-[85vh] flex flex-col overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 bg-surface-0 border-b border-border-strong">
           <div className="flex items-center gap-2">
@@ -66,7 +66,7 @@ export const XmlInspectorModal: React.FC<XmlInspectorModalProps> = ({
             </button>
             <button
               onClick={onClose}
-              className="p-1.5 hover:bg-brand-50 rounded-lg text-ink-500 hover:text-brand-700 transition-colors"
+              className="p-1.5 hover:bg-brand-50 rounded-[3px] text-ink-500 hover:text-brand-700 transition-colors"
               aria-label="Close"
             >
               <X className="w-5 h-5" />

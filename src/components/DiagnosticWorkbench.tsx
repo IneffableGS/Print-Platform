@@ -34,7 +34,7 @@ export const DiagnosticWorkbench: React.FC<DiagnosticWorkbenchProps> = ({
 
   if (!activeDiff) {
     return (
-      <div className="bg-success-soft border border-success-line rounded-xl p-8 text-center space-y-3">
+      <div className="bg-success-soft border border-success-line rounded-none p-8 text-center space-y-3">
         <CheckCircle className="w-10 h-10 text-success mx-auto" />
         <h2 className="text-lg font-bold text-success">
           三方对比全部一致（0 差异）
@@ -119,7 +119,7 @@ ${d.vtsPatch}
   return (
     <div className="space-y-6">
       {/* Top Banner */}
-      <div className="wb-card rounded-xl p-5 border-brand-100">
+      <div className="wb-card rounded-none p-5 border-brand-100">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-[15px] font-medium leading-[22.5px] text-ink-900">
@@ -190,7 +190,7 @@ ${d.vtsPatch}
         {/* Right: Detailed Diagnostic & Code Patch View */}
         <div className="lg:col-span-8 space-y-4">
           {/* Header Card */}
-          <div className="wb-card rounded-xl p-5 space-y-4">
+          <div className="wb-card rounded-none p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-3">
               <div>
                 <div className="flex items-center gap-2">
@@ -217,7 +217,7 @@ ${d.vtsPatch}
 
             {/* Three-way Data Comparison Box */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-              <div className="bg-surface-2 p-3 rounded-lg border border-border-subtle">
+              <div className="bg-surface-2 p-3 rounded-none border border-border-subtle">
                 <span className="text-[10px] font-mono text-ink-500 block">
                   承保中心XML数据真实值
                 </span>
@@ -247,7 +247,7 @@ ${d.vtsPatch}
 
             {/* Diagnostic Details */}
             <div className="space-y-3 pt-2">
-              <div className="bg-surface-2 p-3 rounded-lg border border-border-subtle space-y-1 text-xs">
+              <div className="bg-surface-2 p-3 rounded-none border border-border-subtle space-y-1 text-xs">
                 <div className="flex items-center gap-1.5 font-bold text-ink-800">
                   <AlertTriangle className="w-4 h-4 text-warning" />
                   <span>为什么会出现此缺陷？(根本原因剖析)</span>

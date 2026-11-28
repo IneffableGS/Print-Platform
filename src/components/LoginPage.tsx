@@ -183,7 +183,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       <main className="relative z-10 flex min-h-screen w-full items-center justify-center px-4 pt-20 pb-12">
         <section
           aria-label="登录表单卡片"
-          className="wb-studio-frame wb-login-card wb-enter-card w-full max-w-[448px] rounded-[22px] p-7 sm:p-9 space-y-6"
+          className="wb-studio-frame wb-login-card wb-enter-card w-full max-w-[448px] p-7 sm:p-9 space-y-6"
         >
           <header className="text-center">
             <h1 className="wb-display text-[28px] sm:text-[31px] leading-[1.24] text-ink-900">
@@ -207,7 +207,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             {ssoNotice && (
               <div
                 role="status"
-                className="flex items-start gap-2.5 rounded-xl border border-warning-line/70 bg-warning-soft/65 backdrop-blur-sm px-3.5 py-3 text-warning wb-meta text-[13.5px] leading-relaxed"
+                className="flex items-start gap-2.5 rounded-[3px] border border-warning-line/70 bg-warning-soft/65 backdrop-blur-sm px-3.5 py-3 text-warning wb-meta text-[13.5px] leading-relaxed"
               >
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{ssoNotice}</span>
@@ -232,7 +232,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             {submitError && (
               <div
                 role="alert"
-                className="flex items-start gap-2.5 rounded-xl border border-danger-line/75 bg-danger-soft/68 backdrop-blur-sm px-4 py-3 text-danger wb-meta text-[13.5px] leading-relaxed"
+                className="flex items-start gap-2.5 rounded-[3px] border border-danger-line/75 bg-danger-soft/68 backdrop-blur-sm px-4 py-3 text-danger wb-meta text-[13.5px] leading-relaxed"
               >
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{submitError}</span>
@@ -313,7 +313,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   disabled={isBusy}
                   aria-label={showPassword ? '隐藏密码' : '显示密码'}
                   title={showPassword ? '隐藏密码' : '显示密码'}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 grid size-8 place-items-center rounded-lg text-ink-600 transition-colors duration-150 hover:bg-surface-0/45 hover:text-ink-900 focus-visible:shadow-[var(--wb-focus)] outline-none disabled:opacity-50"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 grid size-8 place-items-center rounded-[3px] text-ink-600 transition-colors duration-150 hover:bg-surface-0/45 hover:text-ink-900 focus-visible:shadow-[var(--wb-focus)] outline-none disabled:opacity-50"
                 >
                   {showPassword ? (
                     <EyeOff className="w-4 h-4" />

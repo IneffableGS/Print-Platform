@@ -385,7 +385,7 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
       {ocrError && (
         <div
           role="alert"
-          className="px-3.5 py-2.5 rounded-lg bg-danger-soft border border-danger-line text-[13px] text-danger flex items-center gap-2"
+          className="px-3.5 py-2.5 rounded-[3px] bg-danger-soft border border-danger-line text-[13px] text-danger flex items-center gap-2"
         >
           <AlertTriangle className="w-4 h-4 text-danger shrink-0" />
           <span>{ocrError}</span>
@@ -425,7 +425,7 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
               ))}
             </ul>
           )}
-          <div className="text-[13px] text-brand-900 bg-surface-0/38 backdrop-blur-sm rounded-lg p-3 border border-brand-100/80">
+          <div className="text-[13px] text-brand-900 bg-surface-0/38 backdrop-blur-sm rounded-none p-3 border border-brand-100/80">
             <strong>模板建议：</strong>
             {aiAudit.result.templateFixSuggestion}
           </div>
@@ -482,15 +482,15 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
         {/* Group 1: Overview & Diffs */}
         {activeGroup === 'overview' && (
           <div className="p-4 sm:p-5 space-y-4">
-            {/* Summary metric cards */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
-              <div className="wb-glass-kpi">
+            {/* Summary metric cards (hairline-divided cut-glass strip) */}
+            <div className="wb-hairline-grid grid-cols-2 sm:grid-cols-4">
+              <div className="wb-hairline-cell p-4 sm:p-5">
                 <div className="wb-meta">本页结构化字段</div>
                 <div className="wb-kpi-value mt-1">
                   {kvLabels.length} <span className="text-[14px] font-medium text-ink-600">项</span>
                 </div>
               </div>
-              <div className="wb-glass-kpi">
+              <div className="wb-hairline-cell p-4 sm:p-5">
                 <div className="wb-meta">表格提取</div>
                 <div className="wb-kpi-value mt-1">
                   {Math.max(
@@ -500,7 +500,7 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
                   <span className="text-[14px] font-medium text-ink-600">张</span>
                 </div>
               </div>
-              <div className="wb-glass-kpi">
+              <div className="wb-hairline-cell p-4 sm:p-5">
                 <div className="wb-meta">视觉/表单控件</div>
                 <div className="wb-kpi-value mt-1">
                   {Math.max(
@@ -511,8 +511,8 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
                 </div>
               </div>
               <div
-                className={`wb-glass-kpi ${
-                  comparison.diffCount > 0 ? 'wb-glass-kpi-danger' : 'wb-glass-kpi-success'
+                className={`wb-hairline-cell p-4 sm:p-5 ${
+                  comparison.diffCount > 0 ? 'wb-hairline-cell-danger' : 'wb-hairline-cell-success'
                 }`}
               >
                 <div className="wb-meta">本页要素差异</div>
@@ -528,7 +528,7 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
 
             {/* Image page prompt if pending OCR */}
             {activeSingle?.needsVisionOcr && (
-              <div className="p-4 rounded-xl bg-warning-soft/90 border border-warning-line flex flex-wrap items-center justify-between gap-3 text-[13.5px] leading-relaxed text-warning">
+              <div className="p-4 rounded-none bg-warning-soft/90 border border-warning-line flex flex-wrap items-center justify-between gap-3 text-[13.5px] leading-relaxed text-warning">
                 <div className="flex items-center gap-2.5 flex-1 min-w-[240px]">
                   <ScanText className="w-4 h-4 text-warning shrink-0" />
                   <span>
@@ -561,7 +561,7 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
             {/* Seal page prompt if vector text exists + critical seal/QR/signature images */}
             {(activeSingle?.recognitionMode === 'SEAL_PAGE' ||
               activeSingle?.recognitionMode === 'HYBRID_PENDING') && (
-              <div className="p-4 rounded-xl bg-warning-soft/90 border border-warning-line flex flex-wrap items-center justify-between gap-3 text-[13.5px] leading-relaxed text-ink-900">
+              <div className="p-4 rounded-none bg-warning-soft/90 border border-warning-line flex flex-wrap items-center justify-between gap-3 text-[13.5px] leading-relaxed text-ink-900">
                 <div className="flex items-center gap-2.5 flex-1 min-w-[240px]">
                   <Stamp className="w-4 h-4 text-warning shrink-0" />
                   <span>
@@ -605,10 +605,10 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
                         </span>
                       </div>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 wb-data">
-                        <div className="p-3 rounded-xl bg-surface-2/36 backdrop-blur-sm border border-border-subtle text-ink-900 break-all">
+                        <div className="p-3 rounded-none bg-surface-2/36 backdrop-blur-sm border border-border-subtle text-ink-900 break-all">
                           旧版: {d.oldValue}
                         </div>
-                        <div className="p-3 rounded-xl bg-danger-soft/54 backdrop-blur-sm border border-danger-line text-danger break-all">
+                        <div className="p-3 rounded-none bg-danger-soft/54 backdrop-blur-sm border border-danger-line text-danger break-all">
                           新版: {d.newValue}
                         </div>
                       </div>
@@ -618,7 +618,7 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
                 </div>
               </div>
             ) : (
-              <div className="p-4 rounded-xl bg-success-soft/90 border border-success-line text-[14px] leading-relaxed text-success flex items-center gap-2.5">
+              <div className="p-4 rounded-none bg-success-soft/90 border border-success-line text-[14px] leading-relaxed text-success flex items-center gap-2.5">
                 <CheckCircle2 className="w-4 h-4 text-success shrink-0" />
                 <span>
                   {dualMode

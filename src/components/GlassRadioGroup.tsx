@@ -22,11 +22,14 @@ export interface GlassRadioGroupProps<T extends string = string> {
   fullWidth?: boolean;
   tall?: boolean;
   numeric?: boolean;
+  orientation?: 'horizontal' | 'vertical';
 }
 
 interface GliderMetrics {
   x: number;
+  y: number;
   w: number;
+  h: number;
   ready: boolean;
 }
 
@@ -39,12 +42,13 @@ export function GlassRadioGroup<T extends string = string>({
   fullWidth = false,
   tall = false,
   numeric = false,
+  orientation = 'horizontal',
 }: GlassRadioGroupProps<T>) {
   const reactId = useId();
   const groupName = `wb-radio-${reactId}`;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const labelRefs = useRef<Array<HTMLLabelElement | null>>([]);
-  const [glider, setGlider] = useState<GliderMetrics>({ x: 0, w: 0, ready: false });
+  const [glider, setGlider] = useState<GliderMetrics>({ x: 0, y: 0, w: 0, h: 0, ready: false });
   const [animated, setAnimated] = useState(false);
 
   const selectedIndex = Math.max(
@@ -54,22 +58,30 @@ export function GlassRadioGroup<T extends string = string>({
 
   const measureGlider = useCallback(() => {
     const activeLabel = labelRefs.current[selectedIndex];
-    if (!activeLabel || activeLabel.offsetWidth <= 0) {
+    if (!activeLabel || activeLabel.offsetWidth <= 0 || activeLabel.offsetHeight <= 0) {
       return;
     }
     const nextX = activeLabel.offsetLeft;
+    const nextY = activeLabel.offsetTop;
     const nextW = activeLabel.offsetWidth;
+    const nextH = activeLabel.offsetHeight;
     setGlider((prev) => {
-      if (prev.ready && prev.x === nextX && prev.w === nextW) {
+      if (
+        prev.ready &&
+        prev.x === nextX &&
+        prev.y === nextY &&
+        prev.w === nextW &&
+        prev.h === nextH
+      ) {
         return prev;
       }
-      return { x: nextX, w: nextW, ready: true };
+      return { x: nextX, y: nextY, w: nextW, h: nextH, ready: true };
     });
   }, [selectedIndex]);
 
   useLayoutEffect(() => {
     measureGlider();
-  }, [measureGlider, options]);
+  }, [measureGlider, options, orientation]);
 
   useEffect(() => {
     const rafId = window.requestAnimationFrame(() => {
@@ -106,7 +118,7 @@ export function GlassRadioGroup<T extends string = string>({
       ro?.disconnect();
       window.removeEventListener('resize', onWindowResize);
     };
-  }, [measureGlider, options.length]);
+  }, [measureGlider, options.length, orientation]);
 
   const inlineVars: React.CSSProperties = {
     '--wb-radio-count': Math.max(1, options.length),
@@ -114,13 +126,16 @@ export function GlassRadioGroup<T extends string = string>({
     ...(glider.ready
       ? {
           '--wb-glider-x': `${glider.x}px`,
+          '--wb-glider-y': `${glider.y}px`,
           '--wb-glider-w': `${glider.w}px`,
+          '--wb-glider-h': `${glider.h}px`,
         }
       : {}),
   } as React.CSSProperties;
 
   const rootClasses = [
     'wb-radio-group',
+    orientation === 'vertical' ? 'wb-radio-group-vertical' : '',
     animated ? 'is-animated' : '',
     fullWidth ? 'wb-radio-group-full' : '',
     tall ? 'wb-radio-group-tall' : '',

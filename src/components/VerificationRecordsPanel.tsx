@@ -43,6 +43,7 @@ import {
   CORE_FIELD_OPTIONS,
   defaultCoreFieldKeys,
 } from '../utils/coreFields';
+import { CtaArrowButton } from './CtaArrowButton';
 import { QuickExemptControl } from './QuickExemptControl';
 import { GlassIconBadge } from './DirectoryPrimitives';
 import { GlassRadioGroup } from './GlassRadioGroup';
@@ -739,10 +740,10 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
   const armedVisionCount = visionProviders.filter((p) => p.configured).length;
 
   return (
-    <div className="space-y-6">
-      {/* Unified Header & Scope Controls */}
-      <div className="space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-4">
+    <div className="space-y-8 sm:space-y-9">
+      {/* Module 1: Frameless Top Title & Unified Scope Control Bar directly on optical canvas */}
+      <header className="space-y-4 pt-1">
+        <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="space-y-2">
             <h2 className="wb-title flex items-center gap-3">
               <GlassIconBadge tone="brand" size="md">
@@ -816,7 +817,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
             />
           </div>
         )}
-      </div>
+      </header>
 
       {/* Save Current Comparison Form Drawer */}
       {saveFormOpen && (
@@ -843,7 +844,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
           {currentSnapshotPreview.hasLocalOcrPreview && (
             <div
               role="status"
-              className="flex items-start gap-2.5 rounded-xl border border-warning-line bg-warning-soft/90 px-4 py-3 text-[13.5px] font-medium leading-relaxed text-warning"
+              className="flex items-start gap-2.5 rounded-[3px] border border-warning-line bg-warning-soft/90 px-4 py-3 text-[13.5px] font-medium leading-relaxed text-warning"
             >
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>
@@ -1000,7 +1001,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
       {error && (
         <div
           role="alert"
-          className="px-3.5 py-2.5 rounded-md bg-danger-soft border border-danger-line text-xs text-danger flex items-center gap-2"
+          className="px-3.5 py-2.5 rounded-[3px] bg-danger-soft border border-danger-line text-xs text-danger flex items-center gap-2"
         >
           <AlertTriangle className="w-4 h-4 text-danger shrink-0" />
           <span>{error}</span>
@@ -1028,7 +1029,8 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
         />
       )}
 
-      {/* Layer 3: Core Ledger Search & Filter Bar */}
+      {/* Module 3: Independent Cut-Glass Core Ledger Workspace */}
+      <section aria-label="验收台账主工作区" className="glass-panel wb-sheet-pad space-y-5">
       <div
         ref={ledgerToolbarRef}
         className="flex flex-wrap items-center justify-between gap-3 scroll-mt-24"
@@ -1511,7 +1513,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                     )}
                   </div>
                   {!showAllRounds && isExpanded && olderRounds.length > 0 && (
-                    <div className="ml-8 mr-2 mb-1.5 rounded-lg border border-border-subtle bg-surface-0/36 backdrop-blur-sm divide-y divide-border-subtle">
+                    <div className="ml-8 mr-2 mb-1.5 rounded-none border border-border-subtle bg-surface-0/36 backdrop-blur-sm divide-y divide-border-subtle">
                       {olderRounds.map((hist) => (
                         <button
                           key={hist.id}
@@ -1538,6 +1540,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
           </div>
         </div>
       )}
+      </section>
 
       {selectedRecord &&
         typeof document !== 'undefined' &&
@@ -1649,7 +1652,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
             {selectedRecord.verifyEngine === 'local_ocr_preview' && (
               <div
                 role="alert"
-                className="mx-5 sm:mx-6 mt-4 flex items-start gap-2 rounded-lg border border-warning-line bg-warning-soft px-3.5 py-2.5 text-[13px] font-medium text-warning"
+                className="mx-5 sm:mx-6 mt-4 flex items-start gap-2 rounded-[3px] border border-warning-line bg-warning-soft px-3.5 py-2.5 text-[13px] font-medium text-warning"
               >
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>
@@ -1750,7 +1753,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                   )}
                 </div>
                 {selectedRecord.notes && (
-                  <div className="sm:col-span-2 rounded-md bg-surface-0/36 backdrop-blur-sm border border-border-subtle p-2.5 text-ink-700">
+                  <div className="sm:col-span-2 rounded-none bg-surface-0/36 backdrop-blur-sm border border-border-subtle p-2.5 text-ink-700">
                     <strong className="text-ink-900">备注说明：</strong>
                     {selectedRecord.notes}
                   </div>
@@ -2027,7 +2030,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                                       <span className="wb-meta text-[12.5px] block mb-0.5">旧版内容</span>
                                       <span className="wb-data">{ed.oldText || '—'}</span>
                                     </div>
-                                    <div className="rounded-xl border border-danger-line bg-danger-soft/80 px-3.5 py-2.5 break-all text-danger">
+                                    <div className="rounded-none border border-danger-line bg-danger-soft/80 px-3.5 py-2.5 break-all text-danger">
                                       <span className="text-[12.5px] block mb-0.5">新版内容</span>
                                       <span className="wb-data">{ed.newText || '—'}</span>
                                     </div>
@@ -2046,7 +2049,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                                               title: `${selectedRecord.policyNo} · 旧版局部截图 (P.${ed.oldPage ?? '-'})`,
                                             })
                                           }
-                                          className="block w-full rounded-lg border border-border-strong overflow-hidden hover:ring-2 hover:ring-brand-600 bg-surface-0"
+                                          className="block w-full rounded-none border border-border-strong overflow-hidden hover:ring-2 hover:ring-brand-600 bg-surface-0"
                                         >
                                           <img src={oldUrl} alt="旧版局部缺陷截图" className="w-full max-h-44 object-contain" />
                                         </button>
@@ -2065,7 +2068,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                                               title: `${selectedRecord.policyNo} · 新版局部截图 (P.${ed.newPage ?? '-'})`,
                                             })
                                           }
-                                          className="block w-full rounded-lg border border-danger-line overflow-hidden hover:ring-2 hover:ring-brand-600 bg-surface-0"
+                                          className="block w-full rounded-none border border-danger-line overflow-hidden hover:ring-2 hover:ring-brand-600 bg-surface-0"
                                         >
                                           <img src={newUrl} alt="新版局部缺陷截图" className="w-full max-h-44 object-contain" />
                                         </button>
@@ -2113,6 +2116,16 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                 );
               })()}
             </div>
+
+            <div className="px-6 sm:px-7 py-3.5 border-t border-border-strong/75 flex flex-wrap items-center justify-between gap-3 bg-surface-0/22">
+              <span className="wb-meta wb-num text-[12.5px]">
+                记录 ID：{selectedRecord.id} · 可导出带内嵌截图的离线 HTML 报告归档
+              </span>
+              <CtaArrowButton
+                label="导出离线报告"
+                onClick={() => void downloadRecordsExport([selectedRecord.id], 'html')}
+              />
+            </div>
           </div>
         </div>,
           document.body
@@ -2143,7 +2156,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                   <X className="w-4 h-4" />
                 </button>
               </div>
-              <div className="rounded-lg border border-border-subtle bg-surface-0 p-2 max-h-[75vh] overflow-auto">
+              <div className="rounded-none border border-border-subtle bg-surface-0 p-2 max-h-[75vh] overflow-auto">
                 <img
                   src={lightboxImage.src}
                   alt={lightboxImage.title}

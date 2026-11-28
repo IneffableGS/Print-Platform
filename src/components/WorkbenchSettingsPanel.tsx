@@ -6,6 +6,7 @@ import { CORE_FIELD_OPTIONS, defaultCoreFieldKeys } from '../utils/coreFields';
 import { AuditLogsModal } from './AuditLogsModal';
 import { GlassIconBadge } from './DirectoryPrimitives';
 import { GlassRadioGroup } from './GlassRadioGroup';
+import { CtaArrowButton } from './CtaArrowButton';
 
 export interface AlertEvents {
   batchJobErrors: boolean;
@@ -350,8 +351,8 @@ export function WorkbenchSettingsPanel({
   }
 
   return (
-    <div className="space-y-7 sm:space-y-8">
-      <header className="flex flex-wrap items-start justify-between gap-4">
+    <div className="space-y-8 sm:space-y-9">
+      <header className="flex flex-wrap items-end justify-between gap-4 pt-1">
         <div className="space-y-2">
           <h2 className="wb-title">系统设置</h2>
           <p className="wb-body text-ink-600">
@@ -368,7 +369,7 @@ export function WorkbenchSettingsPanel({
         </button>
       </header>
 
-      <section className="wb-glass-well p-5 sm:p-6 space-y-4" aria-label="默认关注字段">
+      <section className="glass-panel wb-sheet-pad space-y-4" aria-label="默认关注字段">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="wb-subtitle">默认关注字段</h3>
           <span className="wb-badge wb-badge-brand wb-num">
@@ -394,7 +395,7 @@ export function WorkbenchSettingsPanel({
         <p className="wb-meta">单次归档仍可临时改勾选。</p>
       </section>
 
-      <section className="wb-glass-well p-5 sm:p-6 space-y-5" aria-label="批量任务">
+      <section className="glass-panel wb-sheet-pad space-y-5" aria-label="批量任务">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="wb-subtitle">批量任务</h3>
           <span className={`wb-badge ${scheduleEnabled ? 'wb-badge-brand' : ''}`}>
@@ -462,7 +463,7 @@ export function WorkbenchSettingsPanel({
         <p className="wb-meta">对象存储访问密钥仍只从 API 环境变量读取，绝不在设置页存储或暴露。</p>
       </section>
 
-      <section className="wb-glass-well p-5 sm:p-6 space-y-5" aria-label="容差与忽略白名单">
+      <section className="glass-panel wb-sheet-pad space-y-5" aria-label="容差与忽略白名单">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1.5">
             <h3 className="wb-subtitle flex items-center gap-2.5">
@@ -664,13 +665,13 @@ export function WorkbenchSettingsPanel({
         )}
       </section>
 
-      <section className="wb-glass-well p-5 sm:p-6" aria-label="告警与推送">
+      <section className="glass-panel wb-sheet-pad" aria-label="告警与推送">
         <button
           type="button"
           onClick={() => setAlertsExpanded((prev) => !prev)}
           aria-expanded={alertsExpanded}
           aria-controls="settings-alerts-panel"
-          className="w-full flex flex-wrap items-start justify-between gap-3 text-left rounded-xl p-1 -m-1 transition-colors hover:bg-surface-0/24 outline-none focus-visible:shadow-[var(--wb-focus)]"
+          className="w-full flex flex-wrap items-start justify-between gap-3 text-left rounded-none p-1 -m-1 transition-colors hover:bg-surface-0/24 outline-none focus-visible:shadow-[var(--wb-focus)]"
         >
           <div className="flex items-start gap-3 min-w-0 flex-1">
             <GlassIconBadge tone={alerts.enabled ? 'brand' : 'neutral'} size="sm">
@@ -859,7 +860,7 @@ export function WorkbenchSettingsPanel({
           </p>
         )}
 
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
           <button
             type="button"
             className="wb-btn-secondary"
@@ -868,6 +869,10 @@ export function WorkbenchSettingsPanel({
           >
             {testing ? '发送中…' : '发送测试邮件'}
           </button>
+          <CtaArrowButton
+            label="查看投递审计"
+            onClick={() => (onOpenAuditLogs ? onOpenAuditLogs() : setLocalAuditOpen(true))}
+          />
         </div>
           </div>
         </div>

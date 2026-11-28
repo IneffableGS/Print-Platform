@@ -213,7 +213,7 @@ export const AuditLogsModal: React.FC<{
           {error && (
             <div
               role="alert"
-              className="mb-3 rounded-lg border border-danger-line bg-danger-soft px-3.5 py-2.5 text-[13px] font-medium text-danger"
+              className="mb-3 rounded-[3px] border border-danger-line bg-danger-soft px-3.5 py-2.5 text-[13px] font-medium text-danger"
             >
               {error}
             </div>
