@@ -14,7 +14,13 @@ interface OperatorIdentityBarProps {
   onOpenLogin?: () => void;
   authUsername?: string | null;
   authRole?: string | null;
+  /** When embedded inside the unified fixed topbar, stays docked without scroll-away hiding */
+  embedded?: boolean;
 }
+
+const EMPLOYEE_DISPLAY_NAMES: Record<string, string> = {
+  '17018690': 'Lyn',
+};
 
 function roleLabel(role?: string | null): string {
   if (role === 'admin') return '管理员';
@@ -29,6 +35,7 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
   onOpenLogin,
   authUsername,
   authRole,
+  embedded = false,
 }) => {
   const [open, setOpen] = useState(false);
   const [tokenDraft, setTokenDraft] = useState(() => getStoredAdminToken());
@@ -39,6 +46,10 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
   const loggedIn = Boolean(authUsername);
 
   useEffect(() => {
+    if (embedded) {
+      setScrolledAway(false);
+      return;
+    }
     const onScroll = () => {
       const threshold = window.innerWidth < 640 ? 20 : 44;
       const away = window.scrollY > threshold;
@@ -52,7 +63,7 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
       window.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', onScroll);
     };
-  }, []);
+  }, [embedded]);
 
   useEffect(() => {
     const onRequired = () => {
@@ -91,6 +102,7 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
 
   const hasAdminToken = Boolean(getStoredAdminToken());
   const accountLabel = authUsername || identity.employeeId || '已登录';
+  const accountDisplayName = EMPLOYEE_DISPLAY_NAMES[accountLabel] || '';
 
   const menu = open ? (
     <div
@@ -108,7 +120,7 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
               {accountLabel}
             </div>
             <p className="wb-meta truncate text-[13px]">
-              当前工号 · {roleLabel(authRole)}
+              {accountDisplayName || `当前工号 · ${roleLabel(authRole)}`}
             </p>
           </div>
         </div>
@@ -235,10 +247,10 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
         aria-label={`账号 ${accountLabel}`}
         title="账号菜单"
         tabIndex={scrolledAway ? -1 : undefined}
-        className="wb-account-chip inline-flex h-11 items-center gap-2.5 py-1.5 pl-1.5 pr-3.5 text-[14px] font-medium text-ink-900 outline-none transition-all focus-visible:shadow-[var(--wb-focus)]"
+        className="wb-account-chip inline-flex h-10 items-center gap-2 py-1 pl-1.5 pr-3 text-[13.5px] font-medium text-ink-900 outline-none transition-all focus-visible:shadow-[var(--wb-focus)]"
       >
-        <span className="grid size-8 shrink-0 place-items-center rounded-[2px] bg-gradient-to-b from-brand-400 to-brand-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.42),0_2px_6px_-1px_rgba(37,99,235,0.38)]">
-          <User className="size-4" strokeWidth={1.8} />
+        <span className="grid size-7 shrink-0 place-items-center rounded-[2px] bg-gradient-to-b from-brand-400 to-brand-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.42),0_2px_6px_-1px_rgba(37,99,235,0.38)]">
+          <User className="size-3.5" strokeWidth={1.8} />
         </span>
         <span className="max-w-[5.5rem] truncate">{accountLabel}</span>
         {(adminTokenRequired || hasAdminToken) && (

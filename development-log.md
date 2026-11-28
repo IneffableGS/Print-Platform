@@ -18,9 +18,47 @@
 
 ---
 
-## 2026-11-28（周六 · 规划中）
+## 2026-11-29（周日）
 
-### 功能迭代
+### 界面与交互
+- **全站统一三段式单行顶栏、导航字体强化与账号姓名映射**（`已完成` · 模块：工作台壳层 / 导航与身份 · 登记人：研发团队）
+  - 概述：将原先独立占位的品牌大标题移入固定顶栏左列，与 5 项主导航和右侧工号芯片合并为单一水平顶栏，提升首屏空间利用率与导航层级识别度，并完善工号姓名展示。
+  - 具体改动：
+    - `App.tsx`、`DirectoryPrimitives.tsx`、`src/index.css` 新增 `.wb-topbar` 固定顶栏（`fixed top-0 inset-x-0 z-40`、`max-w-[1440px]`）：桌面端（`≥ 1024px`）采用 `grid-cols-[1fr_auto_1fr] items-center h-16`，左列紧凑品牌锁区 `.wb-topbar-brand`（Logo 视觉高约 `26px` + `16px` 竖线 + 汇文明朝体 `18px` 不换行，点击返回 `/`），中列保持方案 01 悬空发丝轨道与蓝光游标，右列常驻 `OperatorIdentityBar`（`embedded` 模式、`h-10`）；静息态完全透明、向下滚动超 `24px` 平滑切换轻透磨砂玻璃底；`< 1024px` 自动折为紧凑两行（上行品牌+工号、下行 5 列等分导航）确保 `390px` 零裁切；正文顶部移除独立品牌行并将 `<main>` 上内边距收紧为 `pt-28 lg:pt-24`
+    - 顶部主导航 `.wb-nav-tab` 升级为源云明体（`--font-serif`）`16px / 500`（激活态 `600`）+ `0.06em` 字距、高 `44px`，与无衬线正文及按钮形成清晰视觉区分
+    - `OperatorIdentityBar.tsx` 新增工号姓名映射（`17018690 → Lyn`），登录后工号下方直接展示对应姓名
+  - 涉及路径：`src/App.tsx`, `src/components/DirectoryPrimitives.tsx`, `src/components/OperatorIdentityBar.tsx`, `src/index.css`, `DESIGN.md`
+
+- **验收台账（`/verification-records`）系统级 UI/UX 重构**（`已完成` · 模块：验收台账 / 质量分析 · 登记人：研发团队）
+  - 概述：在不改变后端 API 契约、权限校验与 `/analytics`、`/contracts` 路由兼容的前提下，全面重构验收台账 4 大模块，消除多组准星框扎堆与 0% 进度条误导显示，并统一次级玻璃按钮体系。
+  - 具体改动：
+    - `AcceptanceAnalyticsSection.tsx` 与 `VerificationRecordsPanel.tsx` 将「操作审计」「前往批量任务」「展开/收起深度分析」统一更换为微倒角高通透次级玻璃按钮 `.wb-btn-secondary`（展开态新增 `.wb-btn-secondary.is-active` 轻品牌蓝激活态 + `180deg` Chevron），并清理验收台账页所有大小标题前置图标符号
+    - 4 格 KPI 摘要带新增激活态顶部 `2px` 品牌蓝联动指示条（`.wb-kpi-cell.is-active`），第 4 格取消嵌套白底小盒改用 `1px` 竖向发丝线并排呈现「严重 / 轻微」数值；修复双轨 `0%` 进度条误导性蓝色短块，严格渲染纯空轨道；深度分析区接入 `.wb-collapse-panel` CSS Grid 平滑展开
+    - 主工作区重构为「方案 03 主视图准星切换（核验明细 | 归档文件）+ 轻量 `.wb-seg` 回收站开关 + 单行搜索与 4 枚带前缀标签玻璃下拉框（`.wb-filter-select-wrap`：来源 / 风险等级 / 核验结论 / 终验引擎）+ 动态重置筛选按钮」；明细列表升级为 `.wb-ledger-grid-row` CSS Grid 6 列严格对齐，表头内置全选/半选复选框与「导出图文 ZIP / 导出离线 HTML」，保留 `local_ocr_preview` 警告、行内平滑展开 `历史(N)`、软删除/恢复及 `z-50` 详情弹窗与 `z-[60]` 灯箱
+  - 涉及路径：`src/components/VerificationRecordsPanel.tsx`, `src/components/AcceptanceAnalyticsSection.tsx`, `src/index.css`, `DESIGN.md`
+
+- **系统设置（`/settings`）系统级 UI/UX 重构**（`已完成` · 模块：系统设置 · 登记人：研发团队）
+  - 概述：在严守安全底线（不暴露服务端环境变量密钥、不提供本地原件 TTL 清理）与后端契约不变的前提下，重构系统设置 4 大分区与全局脏状态保存交互。
+  - 具体改动：
+    - `WorkbenchSettingsPanel.tsx` 与 `src/index.css` 新增底部常驻直角切割玻璃脏状态保存条（`.wb-settings-savebar`，实时对比服务端快照统计变更项、提供「放弃更改」一键还原与 `Ctrl+S / ⌘+S` 快捷保存）
+    - 「默认关注字段」重构为 2×2 发丝线语义网格（基础单证 / 人名与证件 / 险种与保费 / 银行与受益人）+ 纯文本搜索 + 快捷预设与至少保留 1 项保护；新增严格无对勾符号的 `.wb-field-chip`（已选实线蓝框浅蓝底、未选虚线透明底）
+    - 「批量任务」精简为定时开关联动与下次自动触发时刻预览；「容差与忽略白名单」改为已生效规则前置 + 按需展开新增表单 + 两步确认防误删；「告警与推送」增加关闭态视觉降噪、`.wb-input-with-action` SMTP 密码明暗文显隐、「待配对积压阈值」与「值班收件人」同行水平并排、邮箱校验标签及 `.wb-collapse-inner` 安全留白防裁切
+  - 涉及路径：`src/components/WorkbenchSettingsPanel.tsx`, `src/index.css`, `DESIGN.md`
+
+---
+
+## 2026-11-28（周六）
+
+### 界面与交互
+- **全站建筑级切割玻璃（Cut-Glass）、三层光学景深网格与纵向舒展工作台重构**（`已完成` · 模块：全局设计系统 / 对比验证 / 批量任务 · 登记人：研发团队）
+  - 概述：确立「建筑级高通透切割玻璃 × 严格直角主模块 × 局部微倒角控件」视觉体系，引入三层光学景深虚实网格衬底，并完成对比验证主页面与批量任务页面的系统级重构，全站清除编号大写英文装饰眉标并同步更新 `DESIGN.md`。
+  - 具体改动：
+    - `src/index.css` 与 `DirectoryPrimitives.tsx` 新增 `OpticalDepthBackdrop` 三层光学景深折射衬底（冷白柔光底 + 2 处弥散蓝光斑 + `2%` 噪点 + `80px` 清晰焦点十字准星网格 + `blur(3.2px)` 失焦散景网格）；所有主模块强制 `border-radius: 0` + `135deg` 高通透切割玻璃 + 四角 `8×8px` `1px` 品牌蓝 L 型建筑刻度线，仅局部按钮/输入框/徽章/浮层保留 `2px–4px` 微倒角
+    - 顶部主导航升级为方案 01 无外框悬空发丝轨道 + Uiverse `june7011/kind-donkey-56`（MIT）纯蓝弹性光束游标；`GlassRadioGroup` 升级为方案 03 无外框四角 `7×7px` 纯蓝准星聚焦框并支持垂直轨道（`orientation="vertical"`）；新增无底框下划线右滑箭头 `CtaArrowButton`（Uiverse `alexmaracinaru/empty-moose-12` MIT）
+    - 对比验证主页面（`/`）重构为纵向 5 大模块（无外框实时结论页头、单层发丝双栏上传面板、4 格核验遥测摘要带、带垂直页码索引轨的双屏 PDF 画布、独立直角逐页要素检查器与 4 列核心字段矩阵及底部 `Geist Mono` 终端审计条）；批量任务页（`/batch-jobs`）重构为 4 大直角模块并明确「源 PDF 原位只读、结果写入青云 `pdf-verify/`」契约提示
+  - 涉及路径：`DESIGN.md`, `src/index.css`, `src/App.tsx`, `src/components/DirectoryPrimitives.tsx`, `src/components/CtaArrowButton.tsx`, `src/components/GlassRadioGroup.tsx`, `src/components/ThreeWayUploadPanel.tsx`, `src/components/RealPdfDualViewer.tsx`, `src/components/PageElementsInspector.tsx`, `src/components/BatchJobsPanel.tsx`, `src/components/StudioAnalytics.tsx`, `src/components/LoginPage.tsx`, `src/components/MethodologyGuide.tsx`, `src/components/AuditLogsModal.tsx`
+
+### 规划中
 - **多险种回归基线库与模板版本对比**（`规划中` · 模块：验收台账 · 登记人：研发团队）
   - 概述：规划按险种模板维度沉淀历史回归基线，支持新旧模板迭代前后的差异回归率横向对照。
   - 具体改动：

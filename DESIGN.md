@@ -174,7 +174,11 @@
 | `.wb-table` / `.wb-matrix` | `15px 18px` / `16px 18px` | `15px 18px` | `12px 14px`（table） | 表格与核心字段矩阵单元格内边距 |
 
 布局约定：
-- **顶部主导航（方案 01：无外框悬空发丝轨道 + Uiverse 蓝光游标）**：`DirectoryFloatingPillNav` 居中悬浮于 `z-40` 顶栏（桌面 `top-14`，移动端 `top-4`），去掉外层胶囊与底盒包裹，5 项主导航（`对比验证` / `批量任务` / `验收台账` / `系统设置` / `更新日志`）直接悬浮于光学网格之上，底部仅保留两端渐隐 `1px` 发丝基线；激活态由 `ResizeObserver` 实测驱动 Uiverse `june7011/kind-donkey-56`（MIT）弹性纯蓝游标（`cubic-bezier(0.37, 1.95, 0.66, 0.56)`、`2px` 品牌蓝亮线 + 光晕核 + 向上渐隐淡蓝光束）。移动端（`< 640px`）保持 `grid-cols-5` 五列等分网格（高 `36px`、`12px`），在 `390px` 视口零裁切。`实施指南`（`/guides`）通过页脚 `CtaArrowButton`（「查阅实施指南」）及配置文档列进入。
+- **统一三段式单行顶栏（`.wb-topbar` + 方案 01 无外框发丝轨道导航）**：固定于顶部 `fixed top-0 inset-x-0 z-40`（内容区 `max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10`），静息态完全透明让底层景深网格透出，向下滚动超 `24px` 时平滑切换为轻透磨砂玻璃底（`.wb-topbar.is-scrolled`，`blur(18px) saturate(165%)` + 底部 `1px` 发丝线）。桌面端（`≥ 1024px`）采用 `grid-cols-[1fr_auto_1fr] items-center h-16` 三列布局：
+  - 左列（`justify-self-start`）：紧凑品牌锁区 `.wb-topbar-brand`（瑞众保险 Logo 视觉高约 `26px` + `16px` `1px` 竖线分隔 + 汇文明朝体 `18px` `whitespace-nowrap`「瑞智核芯•电子保单核验」），点击回到 `/` 对比验证页；正文顶部不再重复渲染独立品牌大标题，`<main>` 顶部内边距收紧至 `pt-28 lg:pt-24`。
+  - 中列（`justify-self-center`）：`DirectoryFloatingPillNav` 5 项主导航（`对比验证` / `批量任务` / `验收台账` / `系统设置` / `更新日志`），底部仅保留两端渐隐 `1px` 发丝基线；导航文字采用**源云明体（`--font-serif`）`16px / 500`（激活态 `600`）+ `0.06em` 字距、高 `44px`**；激活态由 `ResizeObserver` 实测驱动 Uiverse `june7011/kind-donkey-56`（MIT）弹性纯蓝游标（`cubic-bezier(0.37, 1.95, 0.66, 0.56)`、`2px` 品牌蓝亮线 + 光晕核 + 向上渐隐淡蓝光束）。
+  - 右列（`justify-self-end`）：`OperatorIdentityBar`（`embedded` 模式常驻顶栏不随滚动隐藏），高 `40px`（`h-10`）微倒角 `.wb-account-chip`，点击展开 `4px` 微倒角 `.wb-glass-modal` 账号菜单（支持工号姓名映射如 `17018690 → Lyn`）。
+  - 平板与移动端（`< 1024px`）：自动切换为紧凑两行布局（第一行左缩小品牌 + 右工号芯片，第二行 5 项导航 `grid-cols-5` 等分完整展示），确保 `390px` 视口零横向溢出、零文字裁切。`实施指南`（`/guides`）通过页脚 `CtaArrowButton`（「查阅实施指南」）及配置文档列进入。
 - **路由切换回顶与防遮挡**：通过 SPA `go()` 切换路由时自动滚动至顶部（`window.scrollTo({ top: 0, behavior: 'auto' })`），`ScrollReveal` 采用 `threshold: 0` + `120px` 预视口判定与 `360ms` 兜底。
 - **双屏 PDF 契约不变**：双屏 PDF 在 `.dir-sheet` 内部滚动包装层横向滚动（不裁切外层四角建筑刻度），画布缩放公式与 BBox 点击定位完全保持不变。
 
@@ -182,25 +186,23 @@
 
 ### 壳层与页脚（`DirectoryPrimitives.tsx`、`CtaArrowButton.tsx`、`OperatorIdentityBar.tsx`、`App.tsx`）
 - **三层景深背景 `OpticalDepthBackdrop`**：挂载于工作台根容器内（`z-[-1]`、`pointer-events: none`），承载漂移双光斑、清晰焦点网格、失焦散景网格与 `2%` 噪点层。
-- **品牌锁区 `.wb-brand-lockup`**：瑞众保险 Logo（桌面 `86px`、移动 `74px`）+ 竖线分隔 + 汇文明朝体 `.wb-display`「瑞智核芯•电子保单核验」。
-- **账号入口 `OperatorIdentityBar`**：右侧高 `44px` `.wb-account-chip`（微倒角 `3px`、内部 `2px` 蓝标），点击展开 `4px` 微倒角 `.wb-glass-modal` 账号菜单（仅当前工号、角色、可选访问口令与退出登录），滚动超阈值淡出上移（`.is-away`）。
+- **统一顶栏品牌锁区 `.wb-topbar-brand`**：位于 `fixed top-0` 顶栏左列（瑞众保险 Logo 视觉高约 `26px` + `16px` 竖线分隔 + 汇文明朝体 `18px`「瑞智核芯•电子保单核验」），点击返回 `/`。
+- **账号入口 `OperatorIdentityBar`**：常驻顶栏右列（`embedded` 模式不随滚动隐藏），高 `40px` `.wb-account-chip`（微倒角 `3px`、内部 `2px` 蓝标），点击展开 `4px` 微倒角 `.wb-glass-modal` 账号菜单（工号、姓名映射、可选访问口令与退出登录）。
 - **首屏 5 卡扇形状态览 `DirectoryCollage`**：严格 `0px` 直角 `.wb-collage-card`（`228px` 宽，移动端 `--scale: 0.56`），内部直角纸面、直角进度轨与 `2px` 微倒角标签。
 - **数据源上传 `ThreeWayUploadPanel`**：单层直角 `.glass-panel` 内嵌 `.wb-hairline-grid`（`grid-cols-1 md:grid-cols-2` 发丝切分双槽，取消卡片套卡片），每槽配 `GlassIconBadge`、`01 · Baseline PDF` / `02 · Candidate PDF` 双语眉标、直角进度条 `.wb-upload-track` 与 `3px` 微倒角 `.wb-drop`（严格保留绝对定位 `<input type="file">` 遮罩）。
 - **对比验证空态与底部终端条**：未上传 PDF 的空态页内居中提供 `CtaArrowButton`（「前往批量任务」）；对比验证页底部设发丝分隔终端条，右侧提供 `CtaArrowButton`（「查看操作审计」）。
 - **多栏页脚 `DirectoryFooter`**：左侧品牌简介下方提供 `CtaArrowButton`（「查阅实施指南」），右侧 3 列提供工作台模块、配置与文档及核验体系摘要。
 
 ### 无底框下划线箭头 CTA 按钮（`src/components/CtaArrowButton.tsx`）
-源自 Uiverse `alexmaracinaru/empty-moose-12`（保留 MIT 许可证署名注释），无背景、无边框，默认 `#0b1220`、悬停转 `#2563eb`，中文 `letter-spacing: 0.12em`；悬停时底部 `1.5px` 纯蓝下划线自左向右展开（`scaleX(0→1)`，移出向右收回），长箭头 SVG 平滑滑移（`translateX(-8px→0)`，按下 `scale(0.9)`），支持 `direction?: 'right' | 'down' | 'up'` 与 `ariaExpanded`。仅用于非主按钮的跨页跳转、下钻与深度展开操作，全站精确落位于以下 10 处：
+源自 Uiverse `alexmaracinaru/empty-moose-12`（保留 MIT 许可证署名注释），无背景、无边框，默认 `#0b1220`、悬停转 `#2563eb`，中文 `letter-spacing: 0.12em`；悬停时底部 `1.5px` 纯蓝下划线自左向右展开（`scaleX(0→1)`，移出向右收回），长箭头 SVG 平滑滑移（`translateX(-8px→0)`，按下 `scale(0.9)`），支持 `direction?: 'right' | 'down' | 'up'` 与 `ariaExpanded`。仅用于非主按钮的跨页跳转、下钻与深度展开操作，全站精确落位于以下 8 处（验收台账的「操作审计」「前往批量任务」「展开/收起深度分析」统一使用微倒角次级玻璃按钮 `.wb-btn-secondary`）：
 1. 对比验证空态（`App.tsx`）：「前往批量任务」
 2. 核心字段矩阵右上角（`RealPdfDualViewer.tsx`）：「前往验收台账」
 3. 批量任务调度信息井右侧（`BatchJobsPanel.tsx`）：「配置调度策略」
 4. 批量任务单合同详情归档提示条（`BatchJobsPanel.tsx`）：「下钻验收台账」
-5. 验收台账双轨摘要条右侧（`AcceptanceAnalyticsSection.tsx`）：「前往批量任务」
-6. 验收台账双轨摘要条展开控制（`AcceptanceAnalyticsSection.tsx`）：「展开深度分析 / 收起深度分析」
-7. 对比验证页底部终端条（`App.tsx`）：「查看操作审计」
-8. 系统设置「告警与推送」面板底部（`WorkbenchSettingsPanel.tsx`）：「查看投递审计」
-9. 站点页脚（`DirectoryPrimitives.tsx` `DirectoryFooter`）：「查阅实施指南」
-10. 验收台账详情弹窗底栏（`VerificationRecordsPanel.tsx`）：「导出离线报告」
+5. 对比验证页底部终端条（`App.tsx`）：「查看操作审计」
+6. 系统设置「告警与推送」面板底部（`WorkbenchSettingsPanel.tsx`）：「查看投递审计」
+7. 站点页脚（`DirectoryPrimitives.tsx` `DirectoryFooter`）：「查阅实施指南」
+8. 验收台账详情弹窗底栏（`VerificationRecordsPanel.tsx`）：「导出离线报告」
 
 ### 登录页 `LoginPage.tsx`（`.wb-login-stage` + `.wb-login-topbar` + `.wb-login-card`）
 - 默认入口 `/login`，全屏瑞众山水主题壁纸叠加轻柔冰蓝透景面纱；顶栏右侧仅保留 `Contact support`（`.wb-btn-secondary`）与 `.wb-glass-modal` 技术支持浮层。
@@ -218,17 +220,26 @@
 
 ### 验收台账、批量任务、审计弹窗、设置、实施指南与更新日志
 - **验收台账（`/verification-records`，兼容 `/analytics` 与 `/contracts`，纵向 4 大模块）**：
-  - 模块 1（无外框，直接呼吸于光学画布）：左侧源云明体主标「验收台账」与中文说明，右侧为方案 03 `GlassRadioGroup` 统一口径切换（「最新合同口径（去重）/ 全部流水」与「近 7 天 / 近 30 天 / 全部」）及操作按钮。
-  - 模块 2（`AcceptanceAnalyticsSection.tsx`）：单层直角 `.glass-panel` 4 枚放行 KPI（`1px` 发丝切分，桌面 4 列 / 平板 2×2 / 移动单列）+ 独立直角 `.glass-panel` 双轨健康摘要条（右侧配置 `CtaArrowButton`「前往批量任务」与「展开/收起深度分析」）+ 可折叠深度分析区。
-  - 模块 3（独立直角 `.glass-panel` 主工作区）：方案 03 `GlassRadioGroup` 承载「核验明细 | 归档文件」、「正常台账 | 回收站」、来源/风险/结论/引擎筛选；保留「操作审计」与勾选保单批量导出（ZIP / HTML）、多轮历史展开、软删除/恢复及归档文件宽表。
-  - 模块 4（`z-50` 详情弹窗与 `z-[60]` 放大灯箱）：`4px` 微倒角 `.wb-glass-modal`，底栏集成 `CtaArrowButton`（「导出离线报告」），关闭时重置聚焦 ID。
+  - **模块 1 · 无外框页头与统一口径控制栏**：左侧源云明体主标「验收台账」（全页大小标题均无前置装饰图标符号）与中文说明，右侧同行并排「操作审计」（`.wb-btn-secondary` + 时钟/审计图标）、「刷新」（`.wb-btn-secondary`）与「+ 保存当前对比为验证记录」（`.wb-btn-primary`）；次行左侧方案 03 `GlassRadioGroup` 切换「最新合同口径（去重）/ 全部流水」，中间轻量联动提示，右侧方案 03 `GlassRadioGroup` 切换「近 7 天 / 近 30 天 / 全部」。
+  - **模块 2 · 4 格放行 KPI 摘要带（`AcceptanceAnalyticsSection.tsx`）**：单层直角 `.glass-panel` 均分 4 格（`1px` 发丝切分，桌面 4 列 / 平板 2×2 / 移动单列）；第 4 格「严重 / 轻微缺陷」以 `1px` 竖向发丝线并排呈现数值（无嵌套白底子盒）；激活筛选态顶部点亮 `2px` `#2563eb` 指示条与极淡蓝晕（`.wb-kpi-cell.is-active`）。
+  - **模块 3 · 双轨健康摘要条 + 可折叠深度分析区**：直角 `.glass-panel` 左侧并排呈现手工与批量轨道通过率及 `h-2` 进度条（`0%` 或 `0/0` 时严格渲染 `0%` 纯空轨道，无误导性蓝色短块）；右侧并排放置次级玻璃按钮 `.wb-btn-secondary`「前往批量任务」（右箭头）与「展开深度分析 / 收起深度分析」（可旋转 `180deg` Chevron，展开态应用 `.wb-btn-secondary.is-active` 轻品牌蓝玻璃激活态）；下方通过 `.wb-collapse-panel`（CSS Grid `0fr → 1fr`）平滑展开双轨 4 格矩阵、终验引擎占比、Top 8 缺陷排行与每日双轨趋势。
+  - **模块 4 · 主工作区（独立直角 `.glass-panel`）与详情弹窗**：
+    - 顶栏左为方案 03 `GlassRadioGroup` 主视图切换（「核验明细 | 归档文件」），右为轻量 `.wb-seg`「正常台账 | 回收站 (N)」分段开关。
+    - 筛选条收敛为单行「搜索输入框 + 4 枚带前缀标签的高通透玻璃下拉框（`.wb-filter-select-wrap`：来源 / 风险等级 / 核验结论 / 终验引擎）+ 动态「重置筛选」按钮」，彻底消除多组准星框扎堆。
+    - 「核验明细」采用 `.wb-ledger-grid-head` / `.wb-ledger-grid-row` CSS Grid 严格 6 列对齐（表头左标准全选/半选复选框 + 已选计数，右「导出图文 ZIP (N)」与「导出离线 HTML」；行内保留 `local_ocr_preview` 琥珀色警告、`.wb-collapse-panel` 平滑展开 `历史(N)` 与软删除/恢复）；「归档文件」复用同筛选口径与同详情弹窗。
+    - 详情弹窗（`z-50` `.wb-glass-modal`）与放大灯箱（`z-[60]`）保留多轮复测演化、BBox 截图证据与 `QuickExemptControl`，关闭时重置聚焦 ID。
 - **批量任务（`/batch-jobs`，纵向 4 大模块）**：
   - 模块 1（无外框，直接呼吸于光学画布）：左侧源云明体主标「批量任务」与中文说明，右侧「刷新」与纯蓝主按钮「立即执行跑批」（青云未配置时禁用不创建任务）。
   - 模块 2：单层直角 `.glass-panel` 4 枚运行 KPI 摘要带（带 `StudioSparkline`，`1px` 发丝切分）+ 下方 `1.75fr / 1fr` `.glass-panel` `StudioDualTrendChart` 与 `StudioDistributionBars`（`≤ 820px` 自动折叠单列；批次层仅展示 `执行中`，合同队列展示 `排队中`）。
   - 模块 3：独立直角 `.glass-panel` 定时调度与执行底座信息井（定时状态、下次自动触发徽章、主库方言、独立子进程池隔离、「源 PDF 原位只读、结果 JSON 写入青云 `pdf-verify/`」契约提示），右侧配置 `CtaArrowButton`（「配置调度策略」）。
   - 模块 4：独立直角 `.glass-panel` 任务筛选条与批次/合同队列列表，保留方案 03 状态筛选、「断点续跑 / 重试失败项」、「仅看异常/差异」、配对状态标识与 `CtaArrowButton`（「下钻验收台账」）。
 - **操作审计弹窗（`AuditLogsModal.tsx`）**：`z-50` `4px` 微倒角 `.wb-glass-modal`，筛选区接入方案 03 无外框准星 `GlassRadioGroup`。
-- **系统设置（`/settings`）**：无外框顶部标题 + 四大独立直角 `.glass-panel` 分区（默认关注字段 / 批量任务 / 容差与忽略白名单 / 告警与推送）；「告警与推送」保持默认展开与 `.wb-collapse-panel` 平滑折叠，底部配置 `CtaArrowButton`（「查看投递审计」）；绝不暴露服务端密钥，不提供本地 TTL 清理。
+- **系统设置（`/settings`，`WorkbenchSettingsPanel.tsx`）**：
+  - **顶部与全局交互**：极简无外框中文主标题（无副标题长段与编号英文眉标），右侧 `CtaArrowButton`（「查看操作审计日志」）；不设分区快捷导航栏；底部常驻直角切割玻璃脏状态保存条 `.wb-settings-savebar`（静息态低干扰显示「当前配置已同步」，有变更时高亮显示 `有 N 项未保存更改`、提供「放弃更改」一键还原与纯蓝「保存设置」按钮，支持 `Ctrl+S / ⌘+S` 快捷键）。
+  - **分区 1 · 默认关注字段**：顶部内置纯文本关键词搜索框（无内嵌图标与冗余符号）、已选计数与「全选 / 仅选核心 (6) / 恢复默认」，主体采用 2×2 `1px` 发丝线语义网格（基础单证 / 人名与证件 / 险种与保费 / 银行与受益人，每组配单组全选/取消与至少保留 1 项保护）；字段芯片 `.wb-field-chip` **严禁展示任何对勾图标（`✓` / Check SVG）**，已选态以 `1px solid rgba(37,99,235,0.45)` 实线蓝框 + `rgba(239,246,255,0.55)` 浅蓝玻璃底 + 顶部 `1px` 镜面高光 + `brand-700 (500)` 表达，未选态以 `1px dashed rgba(15,23,42,0.16)` 虚线浅框 + `rgba(255,255,255,0.16)` 通透底 + `ink-600 (400)` 表达。
+  - **分区 2 · 批量任务**：方案 03 `GlassRadioGroup` 控制定时开关（关闭时时刻选择器置灰禁用并示「已暂停自动触发」，开启时实时示 `下次自动触发 · 今日/明日 HH:MM` 徽章）；移除前端新旧合同源配置块，由后端保留原字段透传兼容。
+  - **分区 3 · 容差与忽略白名单**：无标题装饰图标徽标；已生效规则前置展示，右上角「新增白名单规则」按需展开凹陷玻璃表单（方案 03 切换字段级/坐标区容差，提交后自动收起）；规则行支持一键启停与「删除 → 确认删除?」两步防误删确认。
+  - **分区 4 · 告警与推送**：无标题装饰图标徽标，默认展开且支持 `.wb-collapse-panel` CSS Grid 平滑折叠（`.wb-collapse-inner` 预留 `px-2 pb-2` 安全留白避免输入框外环与焦点环被裁切）；自动告警关闭时对 SMTP 参数区施加轻度降噪并展示「自动告警已关闭，仍可预先配置 SMTP 参数」提示（保持可编辑）；SMTP 密码框内置 `.wb-input-with-action` 明文显隐眼睛按钮；「待配对积压阈值」与「值班收件人」采用 `md:grid-cols-[240px_minmax(0,1fr)]` 同行水平并排；收件人支持回车添加、邮箱格式校验与标签式一键移除；收件人为 0 时「发送测试邮件」自动禁用；底部右侧配置 `CtaArrowButton`（「查看投递审计」）。绝不暴露服务端环境变量密钥，不提供本地原件 TTL 清理配置。
 - **实施指南（`MethodologyGuide.tsx`）**：正误对比卡与三阶段井统一 `0px` 直角，步骤序号徽标为 `2px` 微倒角。
 - **更新日志（`RoadmapPanel.tsx` + `RoadmapFileTree.tsx`）**：严格保持纯粹透明无玻璃态只读目录树（`.wb-filetree`），顶部切换接入方案 03 无外框准星 `GlassRadioGroup`。
 
@@ -273,6 +284,13 @@
 
 ### 2026-11-28 (Architectural Cut-Glass, Optical Depth Grid, Frameless Nav/Radio & CtaArrowButton)
 
+- **验收台账（`/verification-records`）系统级 UI/UX 重构（`VerificationRecordsPanel.tsx`、`AcceptanceAnalyticsSection.tsx`、`src/index.css`）**：
+  - 将「操作审计」「前往批量任务」「展开/收起深度分析」统一更换为微倒角次级玻璃按钮 `.wb-btn-secondary`（展开态新增 `.wb-btn-secondary.is-active` 轻品牌蓝激活态 + `180deg` Chevron），不再使用无框下划线箭头样式。
+  - 4 格 KPI 摘要带新增顶部 `2px` `#2563eb` 联动指示条（`.wb-kpi-cell.is-active`），第 4 格取消嵌套白底小盒改用 `1px` 竖向发丝线并排；双轨进度条修复 `0%` 误导性蓝色短块，严格渲染纯空轨道；深度分析区接入 `.wb-collapse-panel` 平滑展开。
+  - 主工作区重构为「主视图准星切换（核验明细 | 归档文件）+ 轻量回收站分段开关（`.wb-seg`）+ 单行搜索框与带前缀标签玻璃下拉筛选条（`.wb-filter-select-wrap`）」，彻底消除多组准星框扎堆；明细列表改用 `.wb-ledger-grid-row` CSS Grid 6 列严格对齐，表头内置全选/半选复选框，移除冗余「全选/清空/点行开详情」文案。
+- **系统设置（`/settings`）深度交互重构（`WorkbenchSettingsPanel.tsx`、`src/index.css`）**：
+  - 新增底部实时脏状态保存条（`.wb-settings-savebar`，跨分区精准计数、一键放弃更改与 `Ctrl+S / ⌘+S` 快捷保存），并移除分区快捷导航栏。
+  - 「默认关注字段」重构为 2×2 发丝线语义网格（基础单证 / 人名与证件 / 险种与保费 / 银行与受益人）+ 搜索与快捷预设，新增严格无对勾符号的 `.wb-field-chip` 实线纯蓝/虚线通透状态区分；「批量任务」升级为定时联动 + 双列发丝源配对；「容差与忽略白名单」改为已生效规则前置 + 按需展开新增表单 + 两步确认防误删；「告警与推送」补充关闭态视觉降噪、SMTP 密码显隐眼睛按钮、收件人邮箱校验标签及空收件人智能禁用测试发送。
 - **对比验证主页面（`/`）纵向 5 大模块重构（`App.tsx`、`ThreeWayUploadPanel.tsx`、`RealPdfDualViewer.tsx`）**：
   - 模块 1 顶部标题与实时结论条直接悬浮于光学景深画布之上（无外框），聚合实时裁定/终验引擎徽标与「本页核对 / 全部页核对 / 归档至验收台账」快捷入口；模块 2 双版数据源上传面板收敛为单层直角切割玻璃 + 内部 `1px` 竖向发丝分栏，并显式呈现单边预核对 `local_ocr_preview` 琥珀色警告条；模块 3 新增单层 4 格发丝遥测摘要带（裁定风险 / 差异与豁免实时重算 / 一致率与页覆盖 / 引擎与耗时）；模块 4 双屏画布左侧接入垂直版方案 03 `GlassRadioGroup` 页码章节快速索引轨；模块 5A 逐页要素检查器与模块 5B 核心字段矩阵拆分为独立直角切割玻璃面板，矩阵新增方案 03 状态筛选与归档前关注字段复选框；模块 5C 底部终端审计条以 Geist Mono 实时回显最近操作日志并衔接 `z-50` `AuditLogsModal`。
 - **三层光学景深虚实网格衬底（`src/index.css`、`src/components/DirectoryPrimitives.tsx`、`src/App.tsx`）**：

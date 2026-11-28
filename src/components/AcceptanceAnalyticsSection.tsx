@@ -1,13 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   ArrowUpRight,
   CheckCircle2,
-  Cpu,
-  FolderSync,
+  ChevronDown,
   Layers,
-  ShieldAlert,
-  Upload,
   XCircle,
 } from 'lucide-react';
 import {
@@ -18,9 +16,7 @@ import {
   VerifyEngineSource,
 } from '../types/contract';
 import { apiJson } from '../utils/api';
-import { GlassIconBadge } from './DirectoryPrimitives';
 import { StudioDualTrendChart } from './StudioAnalytics';
-import { CtaArrowButton } from './CtaArrowButton';
 
 export interface LedgerInPlaceFilterPatch {
   source?: 'ALL' | VerificationSource;
@@ -179,7 +175,6 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
     source: VerificationSource,
     title: string,
     subtitle: string,
-    icon: React.ReactNode,
     track: AnalyticsTrackSummary
   ) => {
     const engine = track.engineBreakdown ?? EMPTY_TRACK.engineBreakdown!;
@@ -269,9 +264,6 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 flex-1 space-y-1">
               <div className="flex items-center gap-2.5 flex-wrap">
-                <GlassIconBadge tone="brand" size="sm">
-                  {icon}
-                </GlassIconBadge>
                 <h3 className="wb-subtitle text-ink-900">{title}</h3>
                 <span className="wb-badge wb-num">
                   {track.totalCount} {scopeUnit}
@@ -325,7 +317,10 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
               <div
                 className="wb-bar-fill h-full rounded-none"
                 style={{
-                  width: hasData ? `${Math.max(3, Math.min(100, track.passRate))}%` : '0%',
+                  width:
+                    hasData && track.passRate > 0
+                      ? `${Math.min(100, track.passRate)}%`
+                      : '0%',
                   background:
                     track.passRate >= 90
                       ? 'linear-gradient(90deg, var(--color-success), color-mix(in srgb, var(--color-success) 72%, #ffffff))'
@@ -381,10 +376,7 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
         {/* Verify Engine Breakdown */}
         <div className="space-y-2 pt-3 border-t border-border-subtle/75">
           <div className="flex items-center justify-between text-[13px] text-ink-600">
-            <span className="inline-flex items-center gap-1.5 font-medium">
-              <Cpu className="w-4 h-4 text-brand-600" />
-              <span>终验引擎构成（点击就地过滤）</span>
-            </span>
+            <span className="font-medium">终验引擎构成（点击就地过滤）</span>
             <span className="wb-meta wb-num text-[13px]">
               AI 占比 {formatRate(track.totalCount, engine.aiFinalRate)}
             </span>
@@ -441,12 +433,12 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
 
       {/* Layer 1A: 4 Gatekeeper KPI Strip (Single-Layer Cut-Glass Panel with 1px Hairline Dividers) */}
       <div className="glass-panel">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-border-strong/75">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-border-strong/75 sm:max-lg:[&>*:nth-child(n+3)]:border-t sm:max-lg:[&>*:nth-child(n+3)]:border-border-strong/75">
           <button
             type="button"
             onClick={() => onApplyFilter({ resetOthers: true })}
-            className={`p-5 sm:p-6 text-left flex flex-col justify-between gap-3 group outline-none transition-colors hover:bg-surface-0/30 focus-visible:shadow-[var(--wb-focus)] ${
-              isNoFilterActive ? 'bg-brand-50/32 ring-1 ring-inset ring-brand-600/35' : ''
+            className={`wb-kpi-cell p-5 sm:p-6 text-left flex flex-col justify-between gap-3 group outline-none hover:bg-surface-0/30 focus-visible:shadow-[var(--wb-focus)] ${
+              isNoFilterActive ? 'is-active' : ''
             }`}
             title="显示当前口径下的全部记录"
           >
@@ -476,8 +468,8 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
                 isPassActive ? { resetOthers: true } : { severityTier: 'PASS', resetOthers: true }
               )
             }
-            className={`p-5 sm:p-6 text-left flex flex-col justify-between gap-3 group outline-none transition-colors hover:bg-surface-0/30 focus-visible:shadow-[var(--wb-focus)] ${
-              isPassActive ? 'bg-success-soft/38 ring-1 ring-inset ring-success/50' : ''
+            className={`wb-kpi-cell p-5 sm:p-6 text-left flex flex-col justify-between gap-3 group outline-none hover:bg-surface-0/30 focus-visible:shadow-[var(--wb-focus)] ${
+              isPassActive ? 'is-active' : ''
             }`}
             title="点击筛选验收通过合同"
           >
@@ -507,8 +499,8 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
                   : { severityTier: 'BLOCKER', resetOthers: true }
               )
             }
-            className={`p-5 sm:p-6 text-left flex flex-col justify-between gap-3 group outline-none transition-colors hover:bg-surface-0/30 focus-visible:shadow-[var(--wb-focus)] ${
-              isBlockerActive ? 'bg-danger-soft/38 ring-1 ring-inset ring-danger/50' : ''
+            className={`wb-kpi-cell p-5 sm:p-6 text-left flex flex-col justify-between gap-3 group outline-none hover:bg-surface-0/30 focus-visible:shadow-[var(--wb-focus)] ${
+              isBlockerActive ? 'is-active' : ''
             }`}
             title="点击筛选严禁上线（致命阻断）合同"
           >
@@ -530,7 +522,11 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
             </div>
           </button>
 
-          <div className="p-5 sm:p-6 flex flex-col justify-between gap-3">
+          <div
+            className={`wb-kpi-cell p-5 sm:p-6 flex flex-col justify-between gap-3 ${
+              isMajorActive || isMinorActive || isPendingActive ? 'is-active' : ''
+            }`}
+          >
             <div className="flex items-center justify-between gap-2 w-full">
               <span className="wb-meta font-medium text-ink-700">严重 / 轻微缺陷</span>
               <button
@@ -550,7 +546,7 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
                 待复测 {overall.pendingRetestCount}
               </button>
             </div>
-            <div className="grid grid-cols-2 gap-2 pt-0.5">
+            <div className="grid grid-cols-2 divide-x divide-border-strong/75 pt-0.5">
               <button
                 type="button"
                 onClick={() =>
@@ -560,16 +556,15 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
                       : { severityTier: 'MAJOR', resetOthers: true }
                   )
                 }
-                className={`text-left rounded-none border px-3 py-2 transition-colors backdrop-blur-sm outline-none focus-visible:shadow-[var(--wb-focus)] ${
-                  isMajorActive
-                    ? 'bg-warning-soft/56 border-warning-line'
-                    : 'bg-surface-0/34 hover:bg-warning-soft/52 border-border-subtle'
+                className={`text-left pr-3 py-1 transition-colors outline-none focus-visible:shadow-[var(--wb-focus)] ${
+                  isMajorActive ? 'text-brand-700' : 'hover:text-brand-700'
                 }`}
                 title="点击筛选严重缺陷合同"
               >
                 <span className="wb-meta block text-[12px]">严重</span>
-                <span className="wb-data text-[17px] font-semibold text-warning">
-                  {overall.majorCount} {scopeUnit}
+                <span className="wb-kpi-value text-[22px] text-warning block mt-0.5">
+                  {overall.majorCount}
+                  <span className="wb-meta font-normal ml-1">{scopeUnit}</span>
                 </span>
               </button>
               <button
@@ -581,21 +576,22 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
                       : { severityTier: 'MINOR', resetOthers: true }
                   )
                 }
-                className={`text-left rounded-none border px-3 py-2 transition-colors backdrop-blur-sm outline-none focus-visible:shadow-[var(--wb-focus)] ${
-                  isMinorActive
-                    ? 'bg-brand-50/56 border-brand-200'
-                    : 'bg-surface-0/34 hover:bg-brand-50/52 border-border-subtle'
+                className={`text-left pl-3 py-1 transition-colors outline-none focus-visible:shadow-[var(--wb-focus)] ${
+                  isMinorActive ? 'text-brand-700' : 'hover:text-brand-700'
                 }`}
                 title="点击筛选轻微缺陷合同"
               >
                 <span className="wb-meta block text-[12px]">轻微</span>
-                <span className="wb-data text-[17px] font-semibold text-ink-900">
-                  {overall.minorCount} {scopeUnit}
+                <span className="wb-kpi-value text-[22px] text-ink-900 block mt-0.5">
+                  {overall.minorCount}
+                  <span className="wb-meta font-normal ml-1">{scopeUnit}</span>
                 </span>
               </button>
             </div>
-            <div className="wb-meta text-[12.5px]">
-              点击卡片或数值就地筛选台账
+            <div className="wb-meta wb-num text-[13px] flex items-center justify-between">
+              <span>严重差异 {overall.defectItems?.major ?? 0}</span>
+              <span>·</span>
+              <span>轻微 {overall.defectItems?.minor ?? 0}</span>
             </div>
           </div>
         </div>
@@ -626,7 +622,6 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
           >
             <div className="flex items-center justify-between gap-2 text-[13px]">
               <span className="inline-flex items-center gap-2 font-medium text-ink-900">
-                <Upload className="w-3.5 h-3.5 text-brand-600 shrink-0" />
                 <span>手工上传轨道</span>
                 <span className="wb-meta wb-num text-[12.5px]">
                   {manualTrack.passCount}/{manualTrack.totalCount} {scopeUnit}
@@ -656,8 +651,8 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
                 className="wb-bar-fill h-full rounded-none"
                 style={{
                   width:
-                    manualTrack.totalCount > 0
-                      ? `${Math.max(3, Math.min(100, manualTrack.passRate))}%`
+                    manualTrack.totalCount > 0 && manualTrack.passRate > 0
+                      ? `${Math.min(100, manualTrack.passRate)}%`
                       : '0%',
                   background:
                     manualTrack.passRate >= 90
@@ -687,7 +682,6 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
           >
             <div className="flex items-center justify-between gap-2 text-[13px]">
               <span className="inline-flex items-center gap-2 font-medium text-ink-900">
-                <FolderSync className="w-3.5 h-3.5 text-brand-600 shrink-0" />
                 <span>批量对象存储轨道</span>
                 <span className="wb-meta wb-num text-[12.5px]">
                   {batchTrack.passCount}/{batchTrack.totalCount} {scopeUnit}
@@ -722,8 +716,8 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
                 className="wb-bar-fill h-full rounded-none"
                 style={{
                   width:
-                    batchTrack.totalCount > 0
-                      ? `${Math.max(3, Math.min(100, batchTrack.passRate))}%`
+                    batchTrack.totalCount > 0 && batchTrack.passRate > 0
+                      ? `${Math.min(100, batchTrack.passRate)}%`
                       : '0%',
                   background:
                     batchTrack.passRate >= 90
@@ -735,36 +729,54 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between lg:justify-end gap-5 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 lg:border-l border-border-subtle/75 lg:pl-5">
+        <div className="flex flex-wrap items-center justify-end gap-2.5 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 lg:border-l border-border-subtle/75 lg:pl-4">
           {onGoToBatchJobs && (
-            <CtaArrowButton label="前往批量任务" onClick={onGoToBatchJobs} />
+            <button
+              type="button"
+              onClick={onGoToBatchJobs}
+              className="wb-btn-secondary"
+            >
+              <span>前往批量任务</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
           )}
-          <CtaArrowButton
-            label={expanded ? '收起深度分析' : '展开深度分析'}
+          <button
+            type="button"
             onClick={onToggleExpanded}
-            ariaExpanded={expanded}
-            direction={expanded ? 'up' : 'down'}
-          />
+            aria-expanded={expanded}
+            aria-controls="ledger-deep-analytics-panel"
+            className={`wb-btn-secondary ${expanded ? 'is-active' : ''}`}
+          >
+            <span>{expanded ? '收起深度分析' : '展开深度分析'}</span>
+            <ChevronDown
+              className={`w-4 h-4 transition-transform duration-200 ${
+                expanded ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
         </div>
       </div>
 
-      {/* Layer 2: Collapsible Deep Analytics Area */}
-      {expanded && (
-        <div className="space-y-5 pt-1" aria-label="深度质量分析区">
+      {/* Layer 2: Smooth CSS Grid Collapsible Deep Analytics Area */}
+      <div
+        id="ledger-deep-analytics-panel"
+        aria-label="深度质量分析区"
+        aria-hidden={!expanded}
+        className={`wb-collapse-panel ${expanded ? 'is-open' : ''}`}
+      >
+        <div className="wb-collapse-inner space-y-5 pt-1">
           {/* Row A: Left Manual Track vs Right Batch object-storage Track */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
             {renderTrackCard(
               'MANUAL',
               '手工上传轨道',
               '工作台双屏比对确认后归档记录（source = MANUAL）',
-              <Upload className="w-4 h-4 shrink-0" />,
               manualTrack
             )}
             {renderTrackCard(
               'BATCH_S3',
               '批量对象存储轨道',
               '青云对象存储 / 本地旧件自动配对跑批记录（source = BATCH_S3）',
-              <FolderSync className="w-4 h-4 shrink-0" />,
               batchTrack
             )}
           </div>
@@ -778,11 +790,8 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
             >
               <div className="flex flex-wrap items-start justify-between gap-2.5">
                 <div>
-                  <h3 className="wb-card-title text-ink-900 flex items-center gap-2">
-                    <GlassIconBadge tone="brand" size="sm">
-                      <ShieldAlert className="w-4 h-4" />
-                    </GlassIconBadge>
-                    <span>高频缺陷字段排行（Top 8 · 分轨分布）</span>
+                  <h3 className="wb-card-title text-ink-900">
+                    高频缺陷字段排行（Top 8 · 分轨分布）
                   </h3>
                   <p className="wb-meta mt-1">
                     统计未豁免差异命中频次最高的 8 个字段；点击字段或轨道计数就地筛选下方台账。
@@ -1009,13 +1018,20 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
                       </span>
                     )}
                   </div>
-                  <CtaArrowButton label="前往批量任务" onClick={onGoToBatchJobs} />
+                  <button
+                    type="button"
+                    onClick={onGoToBatchJobs}
+                    className="wb-btn-secondary h-8 px-3 text-[13px]"
+                  >
+                    <span>前往批量任务</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               )}
             </div>
           </div>
         </div>
-      )}
+      </div>
     </div>
   );
 };

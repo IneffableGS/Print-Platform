@@ -196,7 +196,7 @@ export function DirectoryFloatingPillNav<T extends string>({
   return (
     <nav
       aria-label="工作台视图切换"
-      className="pointer-events-auto max-w-full max-sm:w-full sm:max-w-[calc(100%-22rem)]"
+      className="pointer-events-auto max-w-full max-lg:w-full"
     >
       <div
         ref={railRef}

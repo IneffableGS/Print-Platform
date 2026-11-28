@@ -204,6 +204,14 @@ export default function App() {
   const [recordsError, setRecordsError] = useState<string | null>(null);
   const [savingRecord, setSavingRecord] = useState<boolean>(false);
   const [saveRecordFormOpen, setSaveRecordFormOpen] = useState<boolean>(false);
+  const [topbarScrolled, setTopbarScrolled] = useState<boolean>(false);
+
+  useEffect(() => {
+    const onScroll = () => setTopbarScrolled(window.scrollY > 24);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   const [oldPdf, setOldPdf] = useState<UploadedPdfDoc | null>(null);
   const [newPdf, setNewPdf] = useState<UploadedPdfDoc | null>(null);
@@ -1987,53 +1995,56 @@ export default function App() {
     <div className="min-h-screen bg-transparent relative text-ink-700 font-sans antialiased overflow-x-clip">
       <OpticalDepthBackdrop />
       <DirectoryEdgeScrims />
-      <div className="pointer-events-none fixed inset-x-0 top-14 z-40 max-sm:top-4">
-        <div className="relative mx-auto flex h-12 w-full max-w-[var(--layout-max-w)] items-center justify-center px-4 sm:px-8 lg:px-10 max-sm:h-auto max-sm:flex-col max-sm:items-stretch max-sm:gap-2">
-          <DirectoryFloatingPillNav
-            items={navItems}
-            activeId={activeTab}
-            onSelect={(tab) => {
-              if (tab === 'reconciliation') openLedger('records');
-              else setActiveTab(tab);
-            }}
-          />
-          <div className="pointer-events-auto absolute right-4 top-1/2 -translate-y-1/2 sm:right-8 lg:right-10 max-sm:static max-sm:flex max-sm:translate-y-0 max-sm:justify-end">
-            <OperatorIdentityBar
-              identity={operatorIdentity}
-              onChangeIdentity={setOperatorIdentity}
-              adminTokenRequired={adminTokenRequired}
-              onLogout={handleLogout}
-              authUsername={authSession?.username}
-              authRole={authSession?.role}
-            />
+      <header className={`wb-topbar ${topbarScrolled ? 'is-scrolled' : ''}`}>
+        <div className="mx-auto w-full max-w-[1440px] px-4 sm:px-6 lg:px-10">
+          <div className="grid grid-cols-[1fr_auto] lg:grid-cols-[1fr_auto_1fr] items-center gap-x-3 gap-y-1.5 py-2.5 lg:py-0 lg:h-16">
+            <button
+              type="button"
+              onClick={() => setActiveTab('visual')}
+              className="wb-topbar-brand justify-self-start min-w-0 lg:col-start-1 lg:row-start-1"
+              title="返回对比验证"
+            >
+              <img
+                src="/assets/rui-insurance-logo.jpg"
+                alt="瑞众保险 RUI INSURANCE"
+                className="wb-topbar-logo"
+              />
+              <span aria-hidden="true" className="wb-topbar-sep" />
+              <span className="wb-topbar-title">瑞智核芯•电子保单核验</span>
+            </button>
+
+            <div className="col-span-2 row-start-2 w-full lg:col-span-1 lg:col-start-2 lg:row-start-1 lg:w-auto lg:justify-self-center">
+              <DirectoryFloatingPillNav
+                items={navItems}
+                activeId={activeTab}
+                onSelect={(tab) => {
+                  if (tab === 'reconciliation') openLedger('records');
+                  else setActiveTab(tab);
+                }}
+              />
+            </div>
+
+            <div className="justify-self-end col-start-2 row-start-1 lg:col-start-3 lg:row-start-1">
+              <OperatorIdentityBar
+                embedded
+                identity={operatorIdentity}
+                onChangeIdentity={setOperatorIdentity}
+                adminTokenRequired={adminTokenRequired}
+                onLogout={handleLogout}
+                authUsername={authSession?.username}
+                authRole={authSession?.role}
+              />
+            </div>
           </div>
         </div>
-      </div>
+      </header>
 
-      <main className="relative mx-auto w-full max-w-[var(--layout-max-w)] px-4 sm:px-8 lg:px-10 pt-36 sm:pt-36 max-sm:pt-32 pb-24 space-y-8 sm:space-y-9">
-        <header className="space-y-7">
-          <div className="wb-brand-lockup">
-            <img
-              src="/assets/rui-insurance-logo.jpg"
-              alt="瑞众保险 RUI INSURANCE"
-              className="wb-brand-logo"
-            />
-            <span
-              aria-hidden="true"
-              className="hidden sm:block h-8 w-px bg-border-strong/80 shrink-0"
-            />
-            <div className="min-w-0">
-              <div className="wb-line-mask">
-                <h1 className="wb-display wb-enter-line">瑞智核芯•电子保单核验</h1>
-              </div>
-            </div>
+      <main className="relative mx-auto w-full max-w-[var(--layout-max-w)] px-4 sm:px-8 lg:px-10 pt-28 lg:pt-24 pb-24 space-y-8 sm:space-y-9">
+        {activeTab === 'visual' && (
+          <div className="pt-1">
+            <DirectoryCollage cards={collageCards} />
           </div>
-          {activeTab === 'visual' && (
-            <div className="pt-2">
-              <DirectoryCollage cards={collageCards} />
-            </div>
-          )}
-        </header>
+        )}
 
         {activeTab === 'visual' && (() => {
           const isDualReady = Boolean(oldPdf && newPdf);

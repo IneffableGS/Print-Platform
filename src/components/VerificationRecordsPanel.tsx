@@ -19,7 +19,6 @@ import {
   ChevronRight,
   Clock,
   Download,
-  FileCheck2,
   History,
   Image as ImageIcon,
   Loader2,
@@ -45,7 +44,6 @@ import {
 } from '../utils/coreFields';
 import { CtaArrowButton } from './CtaArrowButton';
 import { QuickExemptControl } from './QuickExemptControl';
-import { GlassIconBadge } from './DirectoryPrimitives';
 import { GlassRadioGroup } from './GlassRadioGroup';
 import {
   AcceptanceAnalyticsSection,
@@ -743,20 +741,15 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
     <div className="space-y-8 sm:space-y-9">
       {/* Module 1: Frameless Top Title & Unified Scope Control Bar directly on optical canvas */}
       <header className="space-y-4 pt-1">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div className="space-y-2">
-            <h2 className="wb-title flex items-center gap-3">
-              <GlassIconBadge tone="brand" size="md">
-                <BookmarkCheck className="w-4 h-4" strokeWidth={1.65} />
-              </GlassIconBadge>
-              <span>验收台账</span>
-            </h2>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1.5 min-w-0">
+            <h2 className="wb-title">验收台账</h2>
             <p className="wb-body text-ink-600">
-              双轨质量核算、核验明细与归档文件溯源；点击上方指标或缺陷字段可就地筛选，点击行查看详情与截图证据。
+              双轨质量核算、核验明细与归档文件溯源，点击保单行可查看完整核对详情与固化截图证据。
             </p>
           </div>
 
-          <div className="flex items-center gap-2.5 flex-wrap">
+          <div className="flex items-center gap-2.5 flex-wrap shrink-0">
             {onOpenAuditLogs && (
               <button
                 type="button"
@@ -792,7 +785,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
         </div>
 
         {recordsScope === 'exclude' && (
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <GlassRadioGroup
               ariaLabel="统计与列表去重口径切换"
               value={dedupByContract ? 'dedup' : 'all'}
@@ -802,6 +795,10 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
               ]}
               onChange={(val) => setDedupByContract(val === 'dedup')}
             />
+
+            <span className="hidden xl:inline wb-meta text-[12.5px] text-ink-500">
+              点击下方指标卡或缺陷字段可就地筛选台账
+            </span>
 
             <GlassRadioGroup
               ariaLabel="统计与列表时间范围切换"
@@ -826,12 +823,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
           className="wb-glass-panel p-6 space-y-5 text-[14px]"
         >
           <div className="flex items-center justify-between gap-2">
-            <div className="wb-subtitle flex items-center gap-2.5 text-ink-900">
-              <GlassIconBadge tone="brand" size="sm">
-                <FileCheck2 className="w-4 h-4" />
-              </GlassIconBadge>
-              <span>归档当前合同对比快照</span>
-            </div>
+            <div className="wb-subtitle text-ink-900">归档当前合同对比快照</div>
             <span
               className={`wb-badge ${
                 getModeLabel(currentSnapshotPreview.mode).className
@@ -1029,226 +1021,13 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
         />
       )}
 
-      {/* Module 3: Independent Cut-Glass Core Ledger Workspace */}
+      {/* Module 4: Independent Cut-Glass Core Ledger Workspace */}
       <section aria-label="验收台账主工作区" className="glass-panel wb-sheet-pad space-y-5">
+      {/* Panel Top Bar: Primary View (Scheme 03) Left + Recycle Bin Segmented Switch Right */}
       <div
         ref={ledgerToolbarRef}
-        className="flex flex-wrap items-center justify-between gap-3 scroll-mt-24"
+        className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-border-strong/75 scroll-mt-24"
       >
-        <div className="flex-1 min-w-[200px]">
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="按保单合同号、文件名、审核人或备注检索..."
-            className="wb-input w-full"
-          />
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5">
-          {onChangeRecordsScope && (
-            <GlassRadioGroup
-              ariaLabel="台账与回收站切换"
-              value={recordsScope}
-              options={[
-                { value: 'exclude', label: '正常台账' },
-                {
-                  value: 'only',
-                  label: (
-                    <>
-                      <span>回收站</span>
-                      <span className="wb-num text-[12px] text-ink-500">({trashedCount})</span>
-                    </>
-                  ),
-                },
-              ]}
-              onChange={(scope) => onChangeRecordsScope(scope)}
-            />
-          )}
-
-          <GlassRadioGroup
-            ariaLabel="来源轨道筛选"
-            value={sourceFilter}
-            options={[
-              { value: 'ALL', label: '全部来源' },
-              { value: 'MANUAL', label: '手工' },
-              { value: 'BATCH_S3', label: '批量对象存储' },
-            ]}
-            onChange={(val) => setSourceFilter(val)}
-          />
-
-          <GlassRadioGroup
-            ariaLabel="风险等级筛选"
-            value={severityTierFilter}
-            options={[
-              { value: 'ALL', label: '全部等级' },
-              { value: 'PASS', label: '通过' },
-              { value: 'BLOCKER', label: '严禁上线' },
-              { value: 'MAJOR', label: '严重' },
-              { value: 'MINOR', label: '轻微' },
-            ]}
-            onChange={(val) => {
-              setSeverityTierFilter(val);
-              setVerdictFilter('ALL');
-            }}
-          />
-
-          <GlassRadioGroup
-            ariaLabel="结论筛选"
-            value={verdictFilter}
-            options={[
-              { value: 'ALL', label: '全部结论' },
-              { value: 'PASS', label: '通过' },
-              { value: 'FAIL', label: '差异' },
-              { value: 'PENDING_RETEST', label: '待复测' },
-            ]}
-            onChange={(val) => {
-              setVerdictFilter(val);
-              setSeverityTierFilter('ALL');
-            }}
-          />
-        </div>
-      </div>
-
-      {(sourceFilter !== 'ALL' ||
-        severityTierFilter !== 'ALL' ||
-        verdictFilter !== 'ALL' ||
-        engineFilter !== 'ALL' ||
-        topFieldFilter !== null ||
-        days !== null ||
-        searchQuery.trim() !== '') && (
-        <div
-          aria-label="当前生效的筛选条件"
-          className="wb-glass-well px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[12px]"
-        >
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="wb-meta font-medium text-ink-700">当前筛选：</span>
-            {days !== null && (
-              <button
-                type="button"
-                onClick={() => setDays(null)}
-                className="wb-badge wb-badge-brand wb-num cursor-pointer"
-                title="点击清除时间范围限制"
-              >
-                近 {days} 天 ×
-              </button>
-            )}
-            {sourceFilter !== 'ALL' && (
-              <button
-                type="button"
-                onClick={() => setSourceFilter('ALL')}
-                className="wb-badge wb-badge-brand cursor-pointer"
-                title="点击清除来源筛选"
-              >
-                来源：{sourceFilter === 'BATCH_S3' ? '批量对象存储' : '手工'} ×
-              </button>
-            )}
-            {severityTierFilter !== 'ALL' && (
-              <button
-                type="button"
-                onClick={() => setSeverityTierFilter('ALL')}
-                className="wb-badge wb-badge-brand cursor-pointer"
-                title="点击清除等级筛选"
-              >
-                等级：
-                {severityTierFilter === 'PASS'
-                  ? '通过'
-                  : severityTierFilter === 'BLOCKER'
-                    ? '严禁上线 (致命)'
-                    : severityTierFilter === 'MAJOR'
-                      ? '严重'
-                      : '轻微'}{' '}
-                ×
-              </button>
-            )}
-            {verdictFilter !== 'ALL' && (
-              <button
-                type="button"
-                onClick={() => setVerdictFilter('ALL')}
-                className="wb-badge wb-badge-brand cursor-pointer"
-                title="点击清除结论筛选"
-              >
-                结论：
-                {verdictFilter === 'PASS'
-                  ? '通过'
-                  : verdictFilter === 'FAIL'
-                    ? '差异'
-                    : '待复测'}{' '}
-                ×
-              </button>
-            )}
-            {engineFilter !== 'ALL' && (
-              <button
-                type="button"
-                onClick={() => setEngineFilter('ALL')}
-                className="wb-badge wb-badge-brand cursor-pointer"
-                title="点击清除引擎筛选"
-              >
-                引擎：
-                {engineFilter === 'ai_final'
-                  ? 'AI 终验'
-                  : engineFilter === 'local_ocr_preview'
-                    ? '本地 OCR 预览'
-                    : '规则降级终验'}{' '}
-                ×
-              </button>
-            )}
-            {topFieldFilter && (
-              <button
-                type="button"
-                onClick={() => setTopFieldFilter(null)}
-                className="wb-badge wb-badge-brand cursor-pointer"
-                title="点击清除缺陷字段筛选"
-              >
-                缺陷字段：{topFieldFilter} ×
-              </button>
-            )}
-            {searchQuery.trim() !== '' && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                className="wb-badge cursor-pointer"
-                title="点击清除关键字"
-              >
-                关键字：{searchQuery.trim()} ×
-              </button>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setSourceFilter('ALL');
-              setSeverityTierFilter('ALL');
-              setVerdictFilter('ALL');
-              setEngineFilter('ALL');
-              setTopFieldFilter(null);
-              setDays(null);
-              setSearchQuery('');
-            }}
-            className="wb-btn-ghost h-7 px-2 text-[12px] text-brand-700"
-          >
-            重置全部筛选 ×
-          </button>
-        </div>
-      )}
-
-      {recordsScope === 'only' && (
-        <div className="wb-glass-well px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[12px] text-ink-700">
-          <span>
-            当前处于<strong>回收站</strong>视图，展示已软删除的验证记录；点击「恢复记录」可放回正常台账。
-          </span>
-          <button
-            type="button"
-            onClick={() => onChangeRecordsScope?.('exclude')}
-            className="wb-btn-ghost h-7 px-2 text-[12px] text-brand-700"
-          >
-            返回正常台账
-          </button>
-        </div>
-      )}
-
-      {/* Main workspace: 核验明细 | 归档文件 */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
         <GlassRadioGroup
           ariaLabel="验收台账主工作区切换"
           value={ledgerView}
@@ -1258,16 +1037,214 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
           ]}
           onChange={(view) => setLedgerView(view)}
         />
-        <p className="wb-meta">
-          {ledgerView === 'files'
-            ? '文件优先溯源；点击行打开同一详情抽屉'
-            : '裁决与证据优先；列表含双端文件摘要'}
-        </p>
+
+        {onChangeRecordsScope && (
+          <div className="wb-seg" role="group" aria-label="台账与回收站切换">
+            <button
+              type="button"
+              onClick={() => onChangeRecordsScope('exclude')}
+              aria-pressed={recordsScope === 'exclude'}
+              className={`wb-chip h-7 px-3 text-[12.5px] ${
+                recordsScope === 'exclude' ? 'wb-chip-active' : ''
+              }`}
+            >
+              正常台账
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeRecordsScope('only')}
+              aria-pressed={recordsScope === 'only'}
+              className={`wb-chip h-7 px-3 text-[12.5px] ${
+                recordsScope === 'only' ? 'wb-chip-active' : ''
+              }`}
+            >
+              <span>回收站</span>
+              <span className="wb-num text-[12px] opacity-80">({trashedCount})</span>
+            </button>
+          </div>
+        )}
       </div>
+
+      {/* Compact Single-Row Search & Glass Dropdown Filter Bar */}
+      {(() => {
+        const hasAnyFilter =
+          sourceFilter !== 'ALL' ||
+          severityTierFilter !== 'ALL' ||
+          verdictFilter !== 'ALL' ||
+          engineFilter !== 'ALL' ||
+          topFieldFilter !== null ||
+          days !== null ||
+          searchQuery.trim() !== '';
+        const resetAllFilters = () => {
+          setSourceFilter('ALL');
+          setSeverityTierFilter('ALL');
+          setVerdictFilter('ALL');
+          setEngineFilter('ALL');
+          setTopFieldFilter(null);
+          setDays(null);
+          setSearchQuery('');
+        };
+        return (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex-1 min-w-[200px]">
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="按保单合同号、文件名、审核人或备注检索..."
+                  aria-label="检索验收台账记录"
+                  className="wb-input h-[38px] w-full box-border text-[13px]"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <label
+                  className={`wb-filter-select-wrap ${
+                    sourceFilter !== 'ALL' ? 'is-filtered' : ''
+                  }`}
+                >
+                  <span className="wb-filter-select-label">来源</span>
+                  <select
+                    aria-label="来源轨道筛选"
+                    value={sourceFilter}
+                    onChange={(e) =>
+                      setSourceFilter(e.target.value as 'ALL' | VerificationSource)
+                    }
+                    className="wb-filter-select"
+                  >
+                    <option value="ALL">全部</option>
+                    <option value="MANUAL">手工</option>
+                    <option value="BATCH_S3">批量对象存储</option>
+                  </select>
+                </label>
+
+                <label
+                  className={`wb-filter-select-wrap ${
+                    severityTierFilter !== 'ALL' ? 'is-filtered' : ''
+                  }`}
+                >
+                  <span className="wb-filter-select-label">风险等级</span>
+                  <select
+                    aria-label="风险等级筛选"
+                    value={severityTierFilter}
+                    onChange={(e) => {
+                      setSeverityTierFilter(e.target.value as 'ALL' | RecordSeverityTier);
+                      setVerdictFilter('ALL');
+                    }}
+                    className="wb-filter-select"
+                  >
+                    <option value="ALL">全部</option>
+                    <option value="PASS">通过</option>
+                    <option value="BLOCKER">严禁上线</option>
+                    <option value="MAJOR">严重</option>
+                    <option value="MINOR">轻微</option>
+                  </select>
+                </label>
+
+                <label
+                  className={`wb-filter-select-wrap ${
+                    verdictFilter !== 'ALL' ? 'is-filtered' : ''
+                  }`}
+                >
+                  <span className="wb-filter-select-label">核验结论</span>
+                  <select
+                    aria-label="核验结论筛选"
+                    value={verdictFilter}
+                    onChange={(e) => {
+                      setVerdictFilter(e.target.value);
+                      setSeverityTierFilter('ALL');
+                    }}
+                    className="wb-filter-select"
+                  >
+                    <option value="ALL">全部</option>
+                    <option value="PASS">通过</option>
+                    <option value="FAIL">存在差异</option>
+                    <option value="PENDING_RETEST">待复测</option>
+                  </select>
+                </label>
+
+                <label
+                  className={`wb-filter-select-wrap ${
+                    engineFilter !== 'ALL' ? 'is-filtered' : ''
+                  }`}
+                >
+                  <span className="wb-filter-select-label">终验引擎</span>
+                  <select
+                    aria-label="终验引擎筛选"
+                    value={engineFilter}
+                    onChange={(e) =>
+                      setEngineFilter(e.target.value as 'ALL' | VerifyEngineSource)
+                    }
+                    className="wb-filter-select"
+                  >
+                    <option value="ALL">全部</option>
+                    <option value="ai_final">AI 终验</option>
+                    <option value="rule_fallback">规则降级终验</option>
+                    <option value="local_ocr_preview">本地 OCR 预览</option>
+                  </select>
+                </label>
+
+                {hasAnyFilter && (
+                  <button
+                    type="button"
+                    onClick={resetAllFilters}
+                    className="wb-btn-ghost h-[38px] px-3 text-[13px] text-brand-700"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>重置筛选</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {topFieldFilter && (
+              <div
+                aria-label="当前生效的缺陷字段筛选"
+                className="wb-glass-well px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[12px]"
+              >
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="wb-meta font-medium text-ink-700">缺陷字段联动筛选：</span>
+                  <button
+                    type="button"
+                    onClick={() => setTopFieldFilter(null)}
+                    className="wb-badge wb-badge-brand cursor-pointer"
+                    title="点击清除缺陷字段筛选"
+                  >
+                    {topFieldFilter} ×
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTopFieldFilter(null)}
+                  className="wb-btn-ghost h-7 px-2 text-[12px] text-brand-700"
+                >
+                  清除字段筛选
+                </button>
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
+      {recordsScope === 'only' && (
+        <div className="wb-glass-well px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-ink-700">
+          <span>
+            当前处于<strong>回收站</strong>视图，展示已软删除的验证记录；点击「恢复记录」可放回正常台账。
+          </span>
+          <button
+            type="button"
+            onClick={() => onChangeRecordsScope?.('exclude')}
+            className="wb-btn-ghost h-7 px-2 text-[12.5px] text-brand-700"
+          >
+            返回正常台账
+          </button>
+        </div>
+      )}
 
       {/* Main Master-Detail Area */}
       {loading ? (
-        <div className="wb-glass-card p-10 text-center wb-meta flex items-center justify-center gap-2">
+        <div className="wb-glass-well p-10 text-center wb-meta flex items-center justify-center gap-2">
           <Loader2 className="w-4 h-4 animate-spin text-brand-600" />
           <span>正在从后端持久化台账加载验证记录...</span>
         </div>
@@ -1282,10 +1259,10 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
           </p>
         </div>
       ) : ledgerView === 'files' ? (
-        <section className="glass-panel overflow-hidden">
-          <div className="px-6 py-4 border-b border-border-strong/75 flex flex-wrap items-center justify-between gap-2">
-            <h3 className="wb-subtitle">归档文件</h3>
-            <span className="wb-badge wb-num">{filteredRecords.length}</span>
+        <div className="border border-border-strong/75 overflow-hidden">
+          <div className="px-4 py-3 border-b border-border-strong/75 bg-surface-0/26 flex flex-wrap items-center justify-between gap-2">
+            <span className="wb-card-title text-[14px] text-ink-900">归档文件溯源</span>
+            <span className="wb-badge wb-num">共 {filteredRecords.length} 条</span>
           </div>
           <div className="overflow-x-auto max-h-[540px] overflow-y-auto">
             <table className="wb-table">
@@ -1327,30 +1304,54 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
               </tbody>
             </table>
           </div>
-        </section>
-      ) : (
-        <div className="wb-glass-well p-2 overflow-hidden">
-          <div className="px-3.5 py-2.5 wb-meta flex flex-wrap items-center justify-between gap-2 text-ink-900">
-            <span className="wb-num font-medium">保单合同号 ({filteredRecords.length})</span>
-            <div className="flex items-center gap-2 flex-wrap">
-              <button
-                type="button"
-                className="wb-btn-ghost h-8 px-2.5 text-[13px]"
-                onClick={() =>
-                  onChangeSelectedExportIds(filteredRecords.map((r) => r.id))
-                }
-              >
-                全选
-              </button>
-              <button
-                type="button"
-                className="wb-btn-ghost h-8 px-2.5 text-[13px]"
-                onClick={() => onChangeSelectedExportIds([])}
-              >
-                清空
-              </button>
+        </div>
+      ) : (() => {
+        const visibleIds = filteredRecords.map((r) => r.id);
+        const selectedVisibleCount = visibleIds.filter((id) =>
+          selectedExportIds.includes(id)
+        ).length;
+        const allVisibleSelected =
+          visibleIds.length > 0 && selectedVisibleCount === visibleIds.length;
+        const someVisibleSelected =
+          selectedVisibleCount > 0 && selectedVisibleCount < visibleIds.length;
+        const toggleSelectAllVisible = () => {
+          if (allVisibleSelected) {
+            onChangeSelectedExportIds(
+              selectedExportIds.filter((id) => !visibleIds.includes(id))
+            );
+          } else {
+            onChangeSelectedExportIds(
+              Array.from(new Set([...selectedExportIds, ...visibleIds]))
+            );
+          }
+        };
+        return (
+          <div className="border border-border-strong/75 overflow-hidden">
+            {/* List Action Bar: Standard Select-All Checkbox Left + Export Buttons Right */}
+            <div className="px-4 py-3 border-b border-border-strong/75 bg-surface-0/26 flex flex-wrap items-center justify-between gap-3">
+              <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={allVisibleSelected}
+                  ref={(el) => {
+                    if (el) el.indeterminate = someVisibleSelected;
+                  }}
+                  onChange={toggleSelectAllVisible}
+                  aria-label="全选当前列表保单"
+                  className="h-4 w-4 shrink-0 accent-[var(--color-brand-600)]"
+                />
+                <span className="wb-num text-[13.5px] font-medium text-ink-900">
+                  共 {filteredRecords.length} 条核验明细
+                </span>
+                {selectedExportIds.length > 0 && (
+                  <span className="wb-badge wb-badge-brand wb-num">
+                    已选 {selectedExportIds.length} 份
+                  </span>
+                )}
+              </label>
+
               {onExportSelected && (
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-2 flex-wrap">
                   <button
                     type="button"
                     disabled={selectedExportIds.length === 0 || exportingFormat !== null}
@@ -1360,7 +1361,9 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                         setExportingFormat(null)
                       );
                     }}
-                    className="wb-btn-secondary h-8 px-3 text-[13px]"
+                    className={`wb-btn-secondary h-8 px-3 text-[13px] ${
+                      selectedExportIds.length > 0 ? 'is-active' : ''
+                    }`}
                     title={
                       selectedExportIds.length === 0
                         ? '请先勾选保单合同号'
@@ -1383,71 +1386,106 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                         setExportingFormat(null)
                       );
                     }}
-                    className="wb-btn-ghost h-8 px-2.5 text-[13px]"
+                    className="wb-btn-secondary h-8 px-3 text-[13px]"
                     title="导出可离线浏览的带图 HTML 报告"
                   >
-                    {exportingFormat === 'html' ? '生成中…' : 'HTML 报告'}
+                    {exportingFormat === 'html' ? '生成中…' : '导出离线 HTML'}
                   </button>
                 </div>
               )}
-              <span className="wb-num text-[13px] text-ink-500">点行开详情</span>
             </div>
-          </div>
-          <div className="dir-list max-h-[540px] overflow-y-auto">
-            {filteredRecords.map((rec) => {
-              const checked = selectedExportIds.includes(rec.id);
-              const policyRounds = roundsByPolicy.get((rec.policyNo || rec.id).trim()) || [rec];
-              const hasMultiRound = policyRounds.length > 1 || (rec.roundNo ?? 1) > 1;
-              const isExpanded = Boolean(expandedPolicies[rec.policyNo]);
-              const olderRounds = policyRounds.filter((item) => item.id !== rec.id);
-              return (
-                <React.Fragment key={rec.id}>
-                  <div className="dir-list-row w-full items-center gap-3.5">
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      aria-label={`选择保单合同号 ${rec.policyNo}`}
-                      className="h-4 w-4 shrink-0 accent-[var(--color-brand-600)]"
-                      onChange={(e) => {
-                        if (e.target.checked) {
-                          onChangeSelectedExportIds([
-                            ...selectedExportIds,
-                            rec.id,
-                          ]);
-                        } else {
-                          onChangeSelectedExportIds(
-                            selectedExportIds.filter((id) => id !== rec.id)
-                          );
-                        }
-                      }}
-                    />
-                    <button
-                      type="button"
+
+            {/* Strict CSS Grid Column Header (Desktop lg+) */}
+            <div className="hidden lg:grid wb-ledger-grid-head px-4 py-2.5 border-b border-border-subtle bg-surface-0/18 text-[12px] font-medium text-ink-500">
+              <span />
+              <span>保单号与双端 PDF</span>
+              <span>轮次与来源</span>
+              <span>终验引擎与结论</span>
+              <span>一致与差异</span>
+              <span className="text-right">时间与操作</span>
+            </div>
+
+            <div className="divide-y divide-border-subtle max-h-[540px] overflow-y-auto">
+              {filteredRecords.map((rec) => {
+                const checked = selectedExportIds.includes(rec.id);
+                const policyRounds = roundsByPolicy.get((rec.policyNo || rec.id).trim()) || [rec];
+                const hasMultiRound = policyRounds.length > 1 || (rec.roundNo ?? 1) > 1;
+                const isExpanded = Boolean(expandedPolicies[rec.policyNo]);
+                const olderRounds = policyRounds.filter((item) => item.id !== rec.id);
+                const isLocalOcr = resolveRecordEngine(rec) === 'local_ocr_preview';
+
+                return (
+                  <React.Fragment key={rec.id}>
+                    <div
                       onClick={() => setSelectedId(rec.id)}
-                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                      className="wb-ledger-grid-row px-4 py-3 cursor-pointer bg-surface-0/20 hover:bg-brand-50/42 transition-colors"
                     >
-                      <span className="min-w-0 flex-1 truncate">
-                        <span className="dir-list-title wb-data">{rec.policyNo}</span>
-                        <span
-                          className="mt-1 block truncate wb-meta text-[12.5px] leading-snug"
+                      {/* Col 1: Checkbox */}
+                      <div
+                        className="flex items-center"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          aria-label={`选择保单合同号 ${rec.policyNo}`}
+                          className="h-4 w-4 shrink-0 accent-[var(--color-brand-600)]"
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              onChangeSelectedExportIds([
+                                ...selectedExportIds,
+                                rec.id,
+                              ]);
+                            } else {
+                              onChangeSelectedExportIds(
+                                selectedExportIds.filter((id) => id !== rec.id)
+                              );
+                            }
+                          }}
+                        />
+                      </div>
+
+                      {/* Col 2: Policy No + Dual PDF Summary + Local OCR Warning */}
+                      <div className="min-w-0">
+                        <div className="wb-data font-semibold text-[14px] text-ink-900 truncate">
+                          {rec.policyNo}
+                        </div>
+                        <div
+                          className="mt-0.5 truncate wb-meta text-[12.5px] leading-snug"
                           title={`${rec.oldPdfFileName || '—'} / ${rec.newPdfFileName || '—'}`}
                         >
                           {briefPdfName(rec.oldPdfFileName, rec.oldPdfPageCount)}
                           <span className="text-ink-400"> · </span>
                           {briefPdfName(rec.newPdfFileName, rec.newPdfPageCount)}
+                        </div>
+                        {isLocalOcr && (
+                          <div className="mt-1 inline-flex items-center gap-1 text-[12px] font-medium text-warning">
+                            <AlertTriangle className="w-3 h-3 shrink-0" />
+                            <span>仅本地 OCR 预览，不作为双版本一致结论</span>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Col 3: Round + Source */}
+                      <div className="flex flex-wrap items-center gap-1.5 max-lg:col-start-2">
+                        <span
+                          className={`wb-badge wb-num ${
+                            (rec.roundNo ?? 1) > 1 ? 'wb-badge-brand' : ''
+                          }`}
+                        >
+                          第 {rec.roundNo ?? 1} 轮
                         </span>
-                      </span>
-                      <span
-                        className={`wb-badge wb-num ${
-                          (rec.roundNo ?? 1) > 1 ? 'wb-badge-brand' : ''
-                        }`}
-                      >
-                        第 {rec.roundNo ?? 1} 轮
-                      </span>
-                      {getSourceBadge(rec.source)}
-                      {getVerifyEngineBadge(rec.verifyEngine)}
-                      {getVerdictBadge(rec.verdict)}
-                      <span className="wb-data shrink-0 text-ink-600 hidden md:inline">
+                        {getSourceBadge(rec.source)}
+                      </div>
+
+                      {/* Col 4: Verify Engine + Verdict */}
+                      <div className="flex flex-wrap items-center gap-1.5 max-lg:col-start-2">
+                        {getVerifyEngineBadge(rec.verifyEngine)}
+                        {getVerdictBadge(rec.verdict)}
+                      </div>
+
+                      {/* Col 5: Matched / Diff / Exempted */}
+                      <div className="wb-data text-[13px] text-ink-600 whitespace-nowrap max-lg:col-start-2">
                         一致{' '}
                         <strong className="text-success">
                           {rec.stats.matchedCount}
@@ -1462,84 +1500,123 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                             (豁免 {rec.stats.exemptedCount})
                           </span>
                         )}
-                      </span>
-                      {recordsScope === 'only' && rec.deletedBy && (
-                        <span className="wb-meta shrink-0 hidden sm:inline">
-                          删除人：{rec.deletedBy}
-                        </span>
-                      )}
-                      <span className="wb-meta shrink-0 hidden sm:inline">
-                        {new Date(rec.deletedAt || rec.createdAt).toLocaleString('zh-CN', {
-                          month: '2-digit',
-                          day: '2-digit',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </span>
-                    </button>
-                    {!showAllRounds && recordsScope === 'exclude' && hasMultiRound && olderRounds.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExpandedPolicies((prev) => ({
-                            ...prev,
-                            [rec.policyNo]: !prev[rec.policyNo],
-                          }))
-                        }
-                        className="wb-btn-ghost h-7 px-2 text-[12px] text-brand-700 shrink-0"
-                        title="展开该合同全部历史复测轮次"
+                      </div>
+
+                      {/* Col 6: Time + Inline History Expand + Soft Delete / Restore */}
+                      <div
+                        className="flex flex-wrap items-center lg:justify-end gap-2 max-lg:col-start-2"
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        {isExpanded ? (
-                          <ChevronDown className="w-3.5 h-3.5" />
-                        ) : (
-                          <ChevronRight className="w-3.5 h-3.5" />
+                        {recordsScope === 'only' && rec.deletedBy && (
+                          <span className="wb-meta text-[12px]">
+                            {rec.deletedBy}
+                          </span>
                         )}
-                        <span className="wb-num">历史({policyRounds.length})</span>
-                      </button>
-                    )}
-                    {recordsScope === 'only' && onRestoreRecord && (
-                      <button
-                        type="button"
-                        disabled={restoringId === rec.id}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void handleRestore(rec.id);
-                        }}
-                        className="wb-btn-secondary h-7 px-2.5 text-[12px] shrink-0"
-                      >
-                        <RotateCcw className="w-3 h-3" />
-                        <span>{restoringId === rec.id ? '恢复中…' : '恢复记录'}</span>
-                      </button>
-                    )}
-                  </div>
-                  {!showAllRounds && isExpanded && olderRounds.length > 0 && (
-                    <div className="ml-8 mr-2 mb-1.5 rounded-none border border-border-subtle bg-surface-0/36 backdrop-blur-sm divide-y divide-border-subtle">
-                      {olderRounds.map((hist) => (
-                        <button
-                          key={hist.id}
-                          type="button"
-                          onClick={() => setSelectedId(hist.id)}
-                          className="w-full px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-left hover:bg-brand-50/60 text-[12px]"
-                        >
-                          <div className="flex items-center gap-2">
-                            <span className="wb-badge wb-num">第 {hist.roundNo ?? 1} 轮</span>
-                            {getVerdictBadge(hist.verdict)}
-                            <span className="wb-data text-ink-600">{hist.id}</span>
-                          </div>
-                          <div className="flex items-center gap-3 wb-meta wb-num">
-                            <span>一致 {hist.stats.matchedCount} / 差异 {hist.stats.diffCount}</span>
-                            <span>{new Date(hist.createdAt).toLocaleString('zh-CN')}</span>
-                          </div>
-                        </button>
-                      ))}
+                        <span className="wb-meta wb-num text-[12.5px] whitespace-nowrap">
+                          {new Date(rec.deletedAt || rec.createdAt).toLocaleString('zh-CN', {
+                            month: '2-digit',
+                            day: '2-digit',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+
+                        {!showAllRounds &&
+                          recordsScope === 'exclude' &&
+                          hasMultiRound &&
+                          olderRounds.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedPolicies((prev) => ({
+                                  ...prev,
+                                  [rec.policyNo]: !prev[rec.policyNo],
+                                }))
+                              }
+                              aria-expanded={isExpanded}
+                              className="wb-btn-ghost h-7 px-2 text-[12px] text-brand-700 shrink-0"
+                              title="展开该合同全部历史复测轮次"
+                            >
+                              {isExpanded ? (
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              ) : (
+                                <ChevronRight className="w-3.5 h-3.5" />
+                              )}
+                              <span className="wb-num">历史({policyRounds.length})</span>
+                            </button>
+                          )}
+
+                        {recordsScope === 'exclude' ? (
+                          <button
+                            type="button"
+                            disabled={deletingId === rec.id}
+                            onClick={() => void handleDelete(rec.id)}
+                            className="wb-btn-danger-ghost h-7 px-2 text-[12px] shrink-0"
+                            title="移入回收站"
+                            aria-label={`移入回收站 ${rec.policyNo}`}
+                          >
+                            {deletingId === rec.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Trash2 className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        ) : (
+                          onRestoreRecord && (
+                            <button
+                              type="button"
+                              disabled={restoringId === rec.id}
+                              onClick={() => void handleRestore(rec.id)}
+                              className="wb-btn-secondary h-7 px-2.5 text-[12px] shrink-0"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span>{restoringId === rec.id ? '恢复中…' : '恢复记录'}</span>
+                            </button>
+                          )
+                        )}
+                      </div>
                     </div>
-                  )}
-                </React.Fragment>
-              );
-            })}
+
+                    {!showAllRounds && olderRounds.length > 0 && (
+                      <div
+                        className={`wb-collapse-panel ${isExpanded ? 'is-open' : ''}`}
+                        aria-hidden={!isExpanded}
+                      >
+                        <div className="wb-collapse-inner">
+                          <div className="ml-8 mr-4 mb-2 border border-border-subtle bg-surface-0/36 backdrop-blur-sm divide-y divide-border-subtle">
+                            {olderRounds.map((hist) => (
+                              <button
+                                key={hist.id}
+                                type="button"
+                                onClick={() => setSelectedId(hist.id)}
+                                className="w-full px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-left hover:bg-brand-50/60 text-[12.5px] transition-colors"
+                              >
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="wb-badge wb-num">
+                                    第 {hist.roundNo ?? 1} 轮
+                                  </span>
+                                  {getVerdictBadge(hist.verdict)}
+                                  <span className="wb-mono text-ink-600">{hist.id}</span>
+                                </div>
+                                <div className="flex items-center gap-3 wb-meta wb-num">
+                                  <span>
+                                    一致 {hist.stats.matchedCount} / 差异 {hist.stats.diffCount}
+                                  </span>
+                                  <span>{new Date(hist.createdAt).toLocaleString('zh-CN')}</span>
+                                </div>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </React.Fragment>
+                );
+              })}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
       </section>
 
       {selectedRecord &&
