@@ -18,7 +18,6 @@ interface ThreeWayUploadPanelProps {
   parseError: string | null;
   oldProgress?: PdfSlotProgress | null;
   newProgress?: PdfSlotProgress | null;
-  engineNote?: string | null;
   onUploadOldPdf: (file: File) => void;
   onUploadNewPdf: (file: File) => void;
   onRetryOldPdf?: () => void;
@@ -88,7 +87,6 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
   parseError,
   oldProgress,
   newProgress,
-  engineNote,
   onUploadOldPdf,
   onUploadNewPdf,
   onRetryOldPdf,
@@ -159,11 +157,6 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
                   ? '目前只有一侧 PDF，已进入单边预核对态；上传另一侧 PDF 后可判定双版本是否一致。'
                   : '请分别拖入或选择打印服务商 PDF 与打印平台 PDF。未上传前不载入样例。'}
             </p>
-            {engineNote && (
-              <div className="wb-glass-well inline-flex items-center gap-2 px-3.5 py-1.5 wb-meta font-medium text-ink-900">
-                {engineNote}
-              </div>
-            )}
           </div>
 
           <div className="flex items-center gap-2.5 flex-wrap">

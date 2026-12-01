@@ -259,6 +259,8 @@ export function BatchJobsPanel({
   const itemDetailRef = useRef<HTMLDivElement | null>(null);
 
   const [loading, setLoading] = useState(false);
+  const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
+  const loadSeqRef = useRef(0);
   const [running, setRunning] = useState(false);
   const [resumingId, setResumingId] = useState<string | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
@@ -266,6 +268,7 @@ export function BatchJobsPanel({
 
 
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setError(null);
     try {
       const params = new URLSearchParams();
@@ -287,6 +290,7 @@ export function BatchJobsPanel({
           error?: { message?: string };
         }>(`/api/v1/batch/jobs?${params.toString()}`),
       ]);
+      if (seq !== loadSeqRef.current) return;
       if (!healthRes.response.ok) {
         throw new Error(healthRes.data?.error?.message || '读取批量健康状态失败');
       }
@@ -297,8 +301,11 @@ export function BatchJobsPanel({
       setHealth(healthData);
       setJobs(jobsRes.data?.data?.jobs ?? []);
       setTotal(jobsRes.data?.data?.total ?? 0);
+      setHasLoadedOnce(true);
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
       setError(err instanceof Error ? err.message : '加载批量任务失败');
+      setHasLoadedOnce(true);
     }
   }, [dateFrom, dateTo, page, query, sortBy, sortOrder, sourceFilter, statusFilter, triggerFilter]);
 
@@ -682,16 +689,6 @@ export function BatchJobsPanel({
                   下次自动触发 · {nextScheduledLabel}（到点生成任务）
                 </span>
               )}
-              {health.databaseDialect && (
-                <span className="wb-badge wb-badge-brand">
-                  主库 ·{' '}
-                  {health.databaseDialect === 'mysql'
-                    ? 'MySQL'
-                    : health.databaseDialect === 'sqlite'
-                      ? 'SQLite'
-                      : health.databaseDialect.toUpperCase()}
-                </span>
-              )}
               {health.workerMode && (
                 <span className="wb-badge">
                   {health.workerMode === 'process_pool'
@@ -710,9 +707,7 @@ export function BatchJobsPanel({
             <span>
               扫描前缀：<span className="wb-mono text-ink-800">{health.scanPrefix?.trim() ? health.scanPrefix : '（按当天）'}</span>
             </span>
-            <span>
-              存储契约：源 PDF 原位只读（绝不移动或删除），比对结果 JSON 仅写入青云 <span className="wb-mono text-ink-800">pdf-verify/</span>
-            </span>
+            <span>存储契约：比对结果 JSON 仅写入 Qingstore</span>
           </div>
         </section>
       )}
@@ -842,9 +837,17 @@ export function BatchJobsPanel({
 
       {/* 任务列表 */}
       <div className="space-y-3">
-        {jobs.length === 0 && !loading ? (
+        {!hasLoadedOnce && loading ? (
+          <div className="wb-glass-well px-6 py-14 text-center wb-meta">
+            正在加载批量任务...
+          </div>
+        ) : jobs.length === 0 ? (
           <div className="wb-glass-well px-6 py-14 text-center space-y-2.5">
-            <p className="wb-subtitle">还没有启动过批量任务</p>
+            <p className="wb-subtitle">
+              {statusFilter || triggerFilter || dateFrom || query.trim()
+                ? '当前筛选条件下暂无批量任务'
+                : '还没有启动过批量任务'}
+            </p>
             <p className="wb-body text-ink-600">
               任务在点击「手动跑批」或到达设定定时时刻后自动生成并持久化（未到触发时刻前不会预生成任务记录）。
             </p>

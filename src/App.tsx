@@ -1948,11 +1948,6 @@ export default function App() {
             : modelPlatformConfigured
               ? 'AI 终验'
               : '规则降级终验';
-          const compareEngineBadgeCls = currentSnapshotPreview.hasLocalOcrPreview
-            ? 'wb-badge wb-badge-warning'
-            : modelPlatformConfigured
-              ? 'wb-badge wb-badge-brand'
-              : 'wb-badge';
 
           const blockerTotal =
             enginePhase === 'succeeded' && effectiveEngineTask
@@ -2015,8 +2010,6 @@ export default function App() {
             >
               <div className="flex flex-wrap items-center gap-2.5 min-w-0">
                 <h2 className="wb-title">双版电子保单核验</h2>
-                <span className={verdictBadge.cls}>{verdictBadge.label}</span>
-                <span className={compareEngineBadgeCls}>{compareEngineLabel}</span>
                 {currentSnapshotPreview.policyNo && (
                   <span className="wb-mono text-ink-600">
                     保单号 {currentSnapshotPreview.policyNo}
@@ -2033,13 +2026,6 @@ export default function App() {
                 parseError={parseError}
                 oldProgress={oldUpload}
                 newProgress={newUpload}
-                engineNote={
-                  enginePhase === 'failed'
-                      ? `后端比对失败，结论为无法判定。${engineError || ''}`
-                      : enginePhase === 'succeeded' && effectiveEngineTask
-                        ? `后端结论：${effectiveEngineTask.verdict}。有效差异 ${effectiveEngineTask.summary.diffCount} 项，高风险 ${effectiveEngineTask.summary.highRiskCount} 项，待复核 ${effectiveEngineTask.summary.reviewCount} 项${exemptApplied.exemptedCount > 0 ? `（已白名单豁免 ${exemptApplied.exemptedCount} 项）` : ''}。`
-                        : null
-                }
                 onUploadOldPdf={handleUploadOldPdf}
                 onUploadNewPdf={handleUploadNewPdf}
                 onRetryOldPdf={() => {
@@ -2117,10 +2103,7 @@ export default function App() {
                     <div className="px-5 sm:px-6 py-5 space-y-1.5">
                       <div className="wb-meta">终验引擎与核对耗时</div>
                       <div className="wb-card-title text-ink-900 truncate">{compareEngineLabel}</div>
-                      <div className="wb-meta wb-num text-ink-600">
-                        {durationLabel}
-                        {modelPlatformConfigured ? ` · ${modelPlatformModel}` : ''}
-                      </div>
+                      <div className="wb-meta wb-num text-ink-600">{durationLabel}</div>
                     </div>
                   </div>
                 </section>

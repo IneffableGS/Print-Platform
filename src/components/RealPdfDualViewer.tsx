@@ -25,6 +25,7 @@ import {
   AlertTriangle,
   Sparkles,
   BookmarkCheck,
+  ChevronDown,
 } from 'lucide-react';
 
 interface PdfHighlight {
@@ -38,9 +39,9 @@ interface PdfHighlight {
 interface PdfCanvasViewProps {
   doc: UploadedPdfDoc;
   pageNumber: number;
+  /** 相对「整页适配」的百分比：100 = 视口内完整显示一页 */
   zoom: number;
   label: string;
-  compact?: boolean;
   bare?: boolean;
   highlights?: PdfHighlight[];
   highlightsVisible?: boolean;
@@ -49,6 +50,8 @@ interface PdfCanvasViewProps {
   pulseKey?: number;
   scrollRef?: React.RefObject<HTMLDivElement | null>;
   onScroll?: () => void;
+  /** 滚轮在页缘继续滑动时翻页：-1 上一页 / +1 下一页 */
+  onPageFlip?: (delta: -1 | 1) => void;
 }
 
 const PdfCanvasView: React.FC<PdfCanvasViewProps> = ({
@@ -56,7 +59,6 @@ const PdfCanvasView: React.FC<PdfCanvasViewProps> = ({
   pageNumber,
   zoom,
   label,
-  compact = false,
   bare = false,
   highlights = [],
   highlightsVisible = true,
@@ -65,17 +67,49 @@ const PdfCanvasView: React.FC<PdfCanvasViewProps> = ({
   pulseKey = 0,
   scrollRef,
   onScroll,
+  onPageFlip,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const localScrollRef = useRef<HTMLDivElement | null>(null);
+  const wheelLock = useRef(0);
   const [renderError, setRenderError] = useState<string | null>(null);
   const [rendering, setRendering] = useState<boolean>(false);
+  const [viewport, setViewport] = useState({ w: 0, h: 0 });
 
   const clampedPage = Math.min(Math.max(1, pageNumber), doc.pageCount);
+  const pageMeta = doc.pages.find((p) => p.pageNumber === clampedPage);
+  const pageW = Math.max(1, pageMeta?.pageWidth || 595);
+  const pageH = Math.max(1, pageMeta?.pageHeight || 842);
+
+  const setScrollNode = (node: HTMLDivElement | null) => {
+    localScrollRef.current = node;
+    if (scrollRef) {
+      (scrollRef as React.MutableRefObject<HTMLDivElement | null>).current = node;
+    }
+  };
+
+  useEffect(() => {
+    const node = localScrollRef.current;
+    if (!node || typeof ResizeObserver === 'undefined') return;
+    const sync = () => {
+      setViewport({ w: node.clientWidth, h: node.clientHeight });
+    };
+    sync();
+    const observer = new ResizeObserver(sync);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [doc.fileName, clampedPage]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas || viewport.w <= 0 || viewport.h <= 0) return;
     const controller = new AbortController();
+    const pad = 20;
+    const availW = Math.max(120, viewport.w - pad);
+    const availH = Math.max(120, viewport.h - pad);
+    // 100% = 视口内完整显示一页（contain）；缩放在此基线上乘以 zoom/100
+    const fitScale = Math.min(availW / pageW, availH / pageH);
+    const renderScale = Math.max(0.2, fitScale * (zoom / 100));
 
     setRendering(true);
     setRenderError(null);
@@ -86,7 +120,7 @@ const PdfCanvasView: React.FC<PdfCanvasViewProps> = ({
           doc.arrayBuffer,
           clampedPage,
           canvas,
-          (compact ? 1.15 : 1.35) * (zoom / 100),
+          renderScale,
           controller.signal
         ).then(
           () => {
@@ -108,7 +142,33 @@ const PdfCanvasView: React.FC<PdfCanvasViewProps> = ({
     return () => {
       controller.abort();
     };
-  }, [doc, clampedPage, zoom, compact]);
+  }, [doc, clampedPage, zoom, pageW, pageH, viewport.w, viewport.h]);
+
+  useEffect(() => {
+    const node = localScrollRef.current;
+    if (!node || !onPageFlip) return;
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey || event.metaKey) return;
+      const atTop = node.scrollTop <= 1;
+      const atBottom = node.scrollTop + node.clientHeight >= node.scrollHeight - 1;
+      const noOverflow = node.scrollHeight <= node.clientHeight + 2;
+      const goingUp = event.deltaY < 0;
+      const goingDown = event.deltaY > 0;
+      const shouldFlip =
+        (goingUp && (atTop || noOverflow)) || (goingDown && (atBottom || noOverflow));
+      if (!shouldFlip) return;
+      const now = Date.now();
+      if (now - wheelLock.current < 320) {
+        event.preventDefault();
+        return;
+      }
+      wheelLock.current = now;
+      event.preventDefault();
+      onPageFlip(goingUp ? -1 : 1);
+    };
+    node.addEventListener('wheel', onWheel, { passive: false });
+    return () => node.removeEventListener('wheel', onWheel);
+  }, [onPageFlip, clampedPage, zoom]);
 
   return (
     <div className={`relative flex min-h-0 flex-1 flex-col ${bare ? '' : 'wb-glass-card overflow-hidden'}`}>
@@ -121,10 +181,10 @@ const PdfCanvasView: React.FC<PdfCanvasViewProps> = ({
         <div className="p-8 text-center text-[13px] text-danger">{renderError}</div>
       ) : (
         <div
-          ref={scrollRef}
+          ref={setScrollNode}
           onScroll={onScroll}
           onMouseDown={onFocus}
-          className="relative flex-1 min-h-0 bg-surface-2/60 flex items-start justify-center p-2.5 overflow-auto"
+          className="relative flex-1 min-h-0 bg-surface-2/60 flex items-center justify-center p-1.5 overflow-auto"
         >
           {rendering && (
             <div className="absolute inset-0 bg-white/55 backdrop-blur-xs flex items-center justify-center text-[13px] text-ink-600 z-10 wb-num">
@@ -146,15 +206,15 @@ const PdfCanvasView: React.FC<PdfCanvasViewProps> = ({
                     <button
                       key={`${item.id}-${item.pulse ? pulseKey : 'still'}`}
                       type="button"
-                      className={`wb-diff-box absolute pointer-events-auto rounded-[2px] ${
+                      className={`wb-diff-box absolute pointer-events-auto rounded-[2px] border-2 border-danger ${
                         item.selected ? 'ring-2 ring-brand-600' : ''
-                      } ${item.pulse ? 'is-pulse' : ''} border border-danger`}
+                      } ${item.pulse ? 'is-pulse' : ''}`}
                       style={{
                         left: `${item.box.x}%`,
                         top: `${item.box.y}%`,
                         width: `${width}%`,
                         height: `${height}%`,
-                        background: 'color-mix(in srgb, var(--color-danger) 18%, transparent)',
+                        background: 'color-mix(in srgb, var(--color-danger) 28%, transparent)',
                       }}
                       aria-label={`${label} 差异 ${item.id}`}
                       onClick={(event) => {
@@ -342,8 +402,8 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
   enginePhase = 'idle',
   engineError = null,
   visionConfigured,
-  modelPlatformConfigured,
-  modelPlatformModel,
+  modelPlatformConfigured: _modelPlatformConfigured,
+  modelPlatformModel: _modelPlatformModel,
   visionProviders: _visionProviders,
   ocrInProgress,
   ocrError,
@@ -377,10 +437,14 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
   const [pulseId, setPulseId] = useState<string | null>(null);
   const [pulseNonce, setPulseNonce] = useState(0);
   const [openExempted, setOpenExempted] = useState<Record<string, boolean>>({});
+  const [pageMenuOpen, setPageMenuOpen] = useState(false);
   const leftScrollRef = useRef<HTMLDivElement | null>(null);
   const rightScrollRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const pageMenuRef = useRef<HTMLDivElement | null>(null);
   const scrollLock = useRef(false);
+  const syncScrollOnRef = useRef(syncScrollOn);
+  syncScrollOnRef.current = syncScrollOn;
   const heatmapReady = Boolean(engineTask?.visualPages?.length);
 
   useEffect(() => {
@@ -423,18 +487,26 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
 
   const fitPane = (side: 'old' | 'new') => {
     const root = side === 'old' ? leftScrollRef.current : rightScrollRef.current;
-    const canvas = root?.querySelector('canvas');
-    if (!root || !canvas || canvas.offsetWidth <= 0) {
+    const doc = side === 'old' ? oldPdf : newPdf;
+    const pageNo = side === 'old' ? currentPage : shownRightPage;
+    const pageMeta = doc?.pages.find((p) => p.pageNumber === pageNo);
+    const pageW = Math.max(1, pageMeta?.pageWidth || 595);
+    const pageH = Math.max(1, pageMeta?.pageHeight || 842);
+    if (!root || root.clientWidth <= 0) {
       setPaneZoom(side, 100);
       return;
     }
-    const current = side === 'old' ? leftZoom : rightZoom;
-    const available = Math.max(120, root.clientWidth - 20);
-    setPaneZoom(side, (available / canvas.offsetWidth) * current);
+    const availW = Math.max(120, root.clientWidth - 20);
+    const availH = Math.max(120, root.clientHeight - 20);
+    const contain = Math.min(availW / pageW, availH / pageH);
+    const widthOnly = availW / pageW;
+    // 「适应宽度」= 相对整页适配基线的宽度铺满百分比
+    setPaneZoom(side, contain > 0 ? (widthOnly / contain) * 100 : 100);
   };
 
   const syncScroll = (source: 'left' | 'right') => {
-    if (!syncScrollOn || scrollLock.current) return;
+    // 用 ref 读取开关，避免滚动事件闭包仍拿着旧的 true
+    if (!syncScrollOnRef.current || scrollLock.current) return;
     const from = source === 'left' ? leftScrollRef.current : rightScrollRef.current;
     const to = source === 'left' ? rightScrollRef.current : leftScrollRef.current;
     if (!from || !to) return;
@@ -445,10 +517,20 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
     const maxFromX = from.scrollWidth - from.clientWidth;
     const maxToX = to.scrollWidth - to.clientWidth;
     to.scrollLeft = maxFromX > 0 ? (from.scrollLeft / maxFromX) * maxToX : 0;
-    requestAnimationFrame(() => {
+    window.requestAnimationFrame(() => {
       scrollLock.current = false;
     });
   };
+
+  useEffect(() => {
+    const onDocClick = (event: MouseEvent) => {
+      if (!pageMenuRef.current?.contains(event.target as Node)) {
+        setPageMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, []);
 
   const highlightsFor = (side: 'old' | 'new', pageNumber: number): PdfHighlight[] => {
     if (!engineTask) return [];
@@ -472,6 +554,10 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
   const goToPage = (page: number) => {
     setCurrentPage(page);
     setRightPage(null);
+  };
+
+  const flipPage = (delta: -1 | 1) => {
+    goToPage(Math.min(maxPages, Math.max(1, currentPage + delta)));
   };
 
   const engineDiffsByPage = useMemo(() => {
@@ -632,14 +718,10 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
 
   const currentOldPage = oldPdf?.pages.find((p) => p.pageNumber === currentPage);
   const currentNewPage = newPdf?.pages.find((p) => p.pageNumber === shownRightPage);
-  const pageNeedsRecognize = Boolean(
-    currentOldPage?.elements?.needsVisionOcr ||
-      currentNewPage?.elements?.needsVisionOcr ||
-      currentOldPage?.elements?.recognitionMode === 'SEAL_PAGE' ||
-      currentOldPage?.elements?.recognitionMode === 'HYBRID_PENDING' ||
-      currentNewPage?.elements?.recognitionMode === 'SEAL_PAGE' ||
-      currentNewPage?.elements?.recognitionMode === 'HYBRID_PENDING'
+  const pageNeedsImageOcr = Boolean(
+    currentOldPage?.elements?.needsVisionOcr || currentNewPage?.elements?.needsVisionOcr
   );
+  const currentPageMeta = allPageComparisons.find((cmp) => cmp.pageNumber === currentPage);
 
   const isFieldDiff = (chk: ThreeWayFieldCheck) => {
     if (chk.exempted) return false;
@@ -776,6 +858,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
             onFocus={() => setFocusSide(side)}
             scrollRef={side === 'old' ? leftScrollRef : rightScrollRef}
             onScroll={() => syncScroll(side === 'old' ? 'left' : 'right')}
+            onPageFlip={flipPage}
           />
         ) : (
           <div className="flex flex-1 items-center justify-center px-4 text-center wb-meta">
@@ -837,20 +920,52 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
           />
 
           <div className="flex flex-wrap items-center justify-center gap-2 min-w-0">
-            <select
-              aria-label="选择PDF页码"
-              value={currentPage}
-              onChange={(e) => goToPage(Number(e.target.value))}
-              className="wb-input h-10 min-w-[188px] max-w-[280px] wb-num text-[13.5px]"
-            >
-              {allPageComparisons.map((cmp) => (
-                <option key={cmp.pageNumber} value={cmp.pageNumber}>
-                  P.{cmp.pageNumber} / {maxPages}
-                  {cmp.sectionName ? ` · ${cmp.sectionName}` : ''}
-                  {cmp.diffCount > 0 ? ` · ${cmp.diffCount} 项差异` : ''}
-                </option>
-              ))}
-            </select>
+            <div ref={pageMenuRef} className="relative min-w-[188px] max-w-[280px]">
+              <button
+                type="button"
+                aria-label="选择PDF页码"
+                aria-haspopup="listbox"
+                aria-expanded={pageMenuOpen}
+                className="wb-input inline-flex h-10 w-full items-center justify-between gap-2 px-3 text-left wb-num text-[13.5px]"
+                onClick={() => setPageMenuOpen((open) => !open)}
+              >
+                <span className="truncate">
+                  P.{currentPage} / {maxPages}
+                  {currentPageMeta?.sectionName ? ` · ${currentPageMeta.sectionName}` : ''}
+                </span>
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ink-500" />
+              </button>
+              {pageMenuOpen && (
+                <ul
+                  role="listbox"
+                  aria-label="PDF 页码列表"
+                  className="wb-glass-modal absolute left-0 right-0 top-full z-30 mt-1.5 max-h-72 overflow-auto py-1"
+                >
+                  {allPageComparisons.map((cmp) => (
+                    <li key={cmp.pageNumber}>
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={cmp.pageNumber === currentPage}
+                        className={`flex w-full items-center px-3 py-2 text-left wb-num text-[13px] ${
+                          cmp.pageNumber === currentPage
+                            ? 'bg-brand-50 text-brand-800'
+                            : 'text-ink-800 hover:bg-brand-50/70'
+                        }`}
+                        onClick={() => {
+                          goToPage(cmp.pageNumber);
+                          setPageMenuOpen(false);
+                        }}
+                      >
+                        P.{cmp.pageNumber} / {maxPages}
+                        {cmp.sectionName ? ` · ${cmp.sectionName}` : ''}
+                        {cmp.diffCount > 0 ? ` · ${cmp.diffCount} 项差异` : ''}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
@@ -909,8 +1024,11 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
             <GlassSwitch
               label="同步滚动"
               checked={syncScrollOn}
-              title="开启后两侧画布滚动位置按比例联动"
-              onChange={setSyncScrollOn}
+              title="开启后两侧画布滚动位置按比例联动；关闭后互不影响"
+              onChange={(next) => {
+                syncScrollOnRef.current = next;
+                setSyncScrollOn(next);
+              }}
             />
           </div>
         </div>
@@ -965,9 +1083,14 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                     { value: 'seal', label: '印章' },
                   ]}
                 />
-                <GlassSwitch label="高亮差异" checked={highlightOn} onChange={setHighlightOn} />
+                <GlassSwitch
+                  label="高亮差异"
+                  checked={highlightOn}
+                  title="在左右 PDF 画布上显示/隐藏语义差异定位框"
+                  onChange={setHighlightOn}
+                />
               </div>
-              {pageNeedsRecognize && (
+              {pageNeedsImageOcr && (
                 <button
                   type="button"
                   className="wb-btn-secondary h-8 w-full"
@@ -975,15 +1098,8 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                   onClick={() => onRecognizeSinglePage(currentPage)}
                 >
                   {ocrInProgress.active ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ScanText className="w-3.5 h-3.5" />}
-                  <span>
-                    {currentOldPage?.elements?.needsVisionOcr || currentNewPage?.elements?.needsVisionOcr
-                      ? `识别本页图像${visionConfigured ? '' : '（本地 OCR）'}`
-                      : '核验本页印章图像'}
-                  </span>
+                  <span>{`识别本页图像${visionConfigured ? '' : '（本地 OCR）'}`}</span>
                 </button>
-              )}
-              {modelPlatformConfigured && (
-                <p className="wb-meta text-ink-600">终验模型 {modelPlatformModel}</p>
               )}
             </div>
             <div ref={listRef} className="wb-bench-list-body">

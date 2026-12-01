@@ -21,7 +21,9 @@ backend/vendor/wheels/
 backend/vendor/paddleocr/
 backend/vendor/paddleocr-src/
 
-# 手工放入的旧合同原件不入库。
+# 手工放入的新旧合同原件不入库。
 oldContracts/
 old-contracts/**
+newContracts/
+new-contracts/**
 

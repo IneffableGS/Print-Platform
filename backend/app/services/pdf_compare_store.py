@@ -81,27 +81,31 @@ def run_task(
         reviews_json={},
     )
     session.add(row)
-    session.flush()
+    # Commit before the long compare so SQLite does not hold a write lock
+    # for the whole OCR/diff run (that blocks login and other writes).
+    session.commit()
+    old_file_name = row.old_file_name
+    new_file_name = row.new_file_name
 
     try:
         result = compare_pdf_bytes(
             old_bytes,
             new_bytes,
             task_id=task_id,
-            old_name=row.old_file_name,
-            new_name=row.new_file_name,
+            old_name=old_file_name,
+            new_name=new_file_name,
             heatmap_dir=folder / "heatmaps",
         )
-        row.status = "succeeded"
-        row.error_message = ""
+        next_status = "succeeded"
+        err_msg = ""
     except Exception as exc:
         result = {
             "id": task_id,
             "status": "failed",
             "verdict": "无法判定",
             "statement": "比对过程失败。不能把失败当成两份 PDF 一致。",
-            "oldFile": {"name": row.old_file_name, "size": len(old_bytes), "sha256": "", "pageCount": 0, "pdfVersion": ""},
-            "newFile": {"name": row.new_file_name, "size": len(new_bytes), "sha256": "", "pageCount": 0, "pdfVersion": ""},
+            "oldFile": {"name": old_file_name, "size": len(old_bytes), "sha256": "", "pageCount": 0, "pdfVersion": ""},
+            "newFile": {"name": new_file_name, "size": len(new_bytes), "sha256": "", "pageCount": 0, "pdfVersion": ""},
             "summary": {
                 "oldPageCount": 0,
                 "newPageCount": 0,
@@ -132,13 +136,19 @@ def run_task(
             "limitations": [],
             "error": type(exc).__name__,
         }
-        row.status = "failed"
-        row.error_message = type(exc).__name__
+        next_status = "failed"
+        err_msg = type(exc).__name__
+
     finished = _now()
-    result["status"] = row.status
+    row = session.get(PdfCompareTaskRow, task_id)
+    if row is None:
+        raise ApiError(500, "internal_error", "比对任务记录丢失")
+    result["status"] = next_status
     result["createdAt"] = now.isoformat()
     result["finishedAt"] = finished.isoformat()
-    result["reviews"] = {}
+    result["reviews"] = row.reviews_json or {}
+    row.status = next_status
+    row.error_message = err_msg
     row.finished_at = finished
     row.updated_at = finished
     row.verdict = str(result.get("verdict") or "无法判定")

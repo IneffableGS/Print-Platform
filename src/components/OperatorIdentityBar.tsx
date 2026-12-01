@@ -108,7 +108,7 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
     <div
       role="menu"
       aria-label={loggedIn ? '账号菜单' : '访问口令'}
-      className="wb-glass-modal absolute right-0 top-full z-50 mt-2.5 w-[304px] space-y-4 p-4 sm:w-[324px] sm:p-5"
+      className="wb-glass-modal absolute right-0 top-full z-50 mt-2.5 w-[240px] space-y-3.5 p-3.5 sm:w-[256px] sm:p-4"
     >
       {loggedIn && (
         <div className="flex items-center gap-3 px-0.5 py-0.5">
