@@ -2,7 +2,7 @@
 
 唯一的前端视觉规范。模式是 **Operate**：瑞智核芯•电子保单核验工作台（打印服务商 PDF × 打印平台 PDF）。
 
-最后更新：2026-11-28。在严格保留冷白纯蓝 `@theme` 品牌色板（`#2563eb`）、六字体协同体系（汇文明朝体 / Adobe Jenson Pro / 源云明体 / 思源黑体 / Inter / Geist Mono）及全部底层业务契约的前提下，全站升级为**建筑级高通透切割玻璃（Cut-Glass）× 光学景深虚实网格衬底**系统：所有主模块容器强制直角（`border-radius: 0`）并点缀四角 `8×8px` `1px` 品牌蓝 L 型建筑刻度角标；仅非主模块的局部控件保留 `2px–4px` 极克制微倒角；顶部主导航升级为**无外框悬空发丝轨道 + Uiverse 蓝光游标（方案 01）**，页内单选与筛选组升级为**无外框四角准星框（方案 03，支持横向与纵向）**，并全站定点引入源自 Uiverse `alexmaracinaru/empty-moose-12`（MIT）的无底框下划线箭头 CTA 组件 `CtaArrowButton`（10 处精确落点）。
+最后更新：2026-12-01（对比工作台工具条微调）。在严格保留冷白纯蓝 `@theme` 品牌色板（`#2563eb`）、六字体协同体系（汇文明朝体 / Adobe Jenson Pro / 源云明体 / 思源黑体 / Inter / Geist Mono）及全部底层业务契约的前提下，全站升级为**建筑级高通透切割玻璃（Cut-Glass）× 光学景深虚实网格衬底**系统：所有主模块容器强制直角（`border-radius: 0`）并点缀四角 `8×8px` `1px` 品牌蓝 L 型建筑刻度角标；仅非主模块的局部控件保留 `2px–4px` 极克制微倒角；顶部主导航升级为**无外框悬空发丝轨道 + Uiverse 蓝光游标（方案 01）**，页内单选与筛选组升级为**无外框四角准星框（方案 03，支持横向与纵向）**，并全站定点引入源自 Uiverse `alexmaracinaru/empty-moose-12`（MIT）的无底框下划线箭头 CTA 组件 `CtaArrowButton`（6 处精确落点）。对比验证工作态使用三栏语义对比工作台，不再挂载首屏扇形卡。
 
 视觉系统以 `src/index.css` 的冷白与纯蓝 `@theme` 色板为核心（品牌强调色 `#2563eb` / `--color-brand-600`）。页面底由三层光学景深衬底（`OpticalDepthBackdrop`）构成：`#eef5fe → #f6faff → #f2f7fe` 冷白柔光基底 + 两处缓慢漂移的钴蓝/天蓝弥散光斑（`blur(95px–110px)`）+ `2%` 极细 SVG `fractalNoise` 颗粒层 + `80px` 清晰焦点网格（`#2563eb` 13% 发丝线与 `7px` 交点十字准星）+ `80px` 失焦散景模糊网格（`blur(3.2px)`），在画面局部自然形成「清晰 → 模糊 → 消失」的景深层次；主面板采用 `135deg` `rgba(255,255,255,0.34) → rgba(235,244,255,0.16)`、`blur(22px) saturate(185%)` 切割玻璃与 `@supports not (backdrop-filter)` 降级方案，令底层景深网格清晰穿透产生折射。
 
@@ -11,7 +11,7 @@
 复核人要在一屏里完成登录、上传、双版比对、定位和归档。界面保持明亮、通透、有建筑精密感、可长时间无疲劳扫读。
 
 - **冷白纯蓝与克制语义**：冰白底（`#eef5fe`–`#f6faff` + 三层光学景深虚实网格）承担全局折射衬底，纯蓝（`#2563eb`）只承担品牌标记、主按钮、当前步骤、准星游标、建筑刻度角标、焦点环与链接。
-- **中性双端对比原则**：打印服务商与打印平台信息统一使用默认文本色（`ink-900` / `ink-700`）与中性玻璃底色，不以绿/红区分新旧渠道；绿、琥珀、红仅表达通过、警告/印章页、以及真实存在的差异或错误。
+- **中性双端对比原则**：打印服务商与打印平台信息统一使用默认文本色（`ink-900` / `ink-700`）与中性玻璃底色，不以绿/红区分新旧渠道；绿表达通过，樱桃红（`#D2042D`）表达警告、严重、印章页提示、失败与真实差异。
 - **建筑级高通透切割玻璃（Cut-Glass）、直角硬约束与无编号英文眉标**：主模块容器（`.glass-panel` / `.dir-sheet` / `.wb-glass-panel` / `.wb-glass-card` / `.wb-glass-well` / `.wb-glass-kpi` / `.wb-matrix-wrap` / `.wb-card` / `.wb-code` / `.wb-login-card` / `.wb-collage-card` / 双屏画布容器与表格外框）四角严格 `border-radius: 0`，辅以顶部与左侧 `1px` 镜面亮边、`rgba(15,23,42,0.075)` 发丝外环及四角 `8×8px` `1px` 品牌蓝 L 型刻度线（`rgba(37,99,235,0.42)`）；仅非主模块的局部元素（按钮、输入、徽章、芯片、图标徽标、弹窗/下拉浮层）允许 `2px–4px` 克制微倒角。**全站严禁使用「编号 + 全大写英文」装饰眉标**，各页面与模块直接使用简洁清晰的中文主标题与必要的中文业务说明。
 - **纵向舒展与去嵌套化（Hairline Grid）**：主内容柱放宽至 `1280px`，模块纵向间距收敛于 `28px–36px`（`space-y-8 sm:space-y-9`）；数据源上传槽位与 KPI 区块统一采用 `1px` 发丝线内部切分（`.wb-hairline-grid` / `.wb-hairline-cell`），大幅减少「卡片套卡片」冗余嵌套。
 - **磨砂玻璃图标原语**：保留 `GlassIconBadge`（`.wb-glass-icon`），收敛为 `3px–4px` 微倒角四层光学磨砂容器，统一应用于上传卡、区块标题、空态引导、方法论卡片、弹窗页头与视觉元素标签。
@@ -34,7 +34,7 @@
 | 子卡片与发丝网格 | `.wb-glass-card` / `.wb-card` / `.wb-matrix-wrap` 严格 `0px` 直角；KPI 与双侧上传槽采用 `.wb-hairline-grid`（`gap: 1px` 发丝切分）避免卡片套卡片 | 嵌套数据区、KPI 指标带、双端上传槽位 |
 | 顶栏主导航（方案 01） | 无外框无底盒 `.wb-nav-rail`，底部两端渐隐 `1px` 发丝轨道基线；选中项通过 `ResizeObserver` 驱动 `.wb-nav-glider`（`cubic-bezier(0.37, 1.95, 0.66, 0.56)`、`2px` 品牌蓝亮条 + 光晕核 + 向上渐隐淡蓝光束） | `DirectoryFloatingPillNav`（5 项主导航，移动端 `grid-cols-5`） |
 | 页内单选组（方案 03） | 无外框无底槽 `.wb-radio-group`（支持 `horizontal` / `vertical`）；选中态为 `ResizeObserver` 驱动的弹性准星聚焦框（四角 `7×7px` `1.5px` `#2563eb` L 括号 + `5.5%` 淡纯蓝内光，未选 `ink-600` / 悬停 `ink-900` / 选中 `brand-700 (600)`） | `GlassRadioGroup`（`.wb-radio-group` / `.wb-glider`） |
-| 无底框箭头 CTA | 无底色无边框 `.wb-cta-arrow`，字距 `0.12em`，悬停文字转 `#2563eb`、底部 `1.5px` 纯蓝下划线自左向右展开（`scaleX(0→1)`）、长箭头 SVG 滑移（`translateX(-8px→0)`，按下 `scale(0.9)`） | `CtaArrowButton`（源自 Uiverse `alexmaracinaru/empty-moose-12` MIT，10 处定点跳转/展开操作） |
+| 无底框箭头 CTA | 无底色无边框 `.wb-cta-arrow`，字距 `0.12em`，悬停文字转 `#2563eb`、底部 `1.5px` 纯蓝下划线自左向右展开（`scaleX(0→1)`）、长箭头 SVG 滑移（`translateX(-8px→0)`，按下 `scale(0.9)`） | `CtaArrowButton`（源自 Uiverse `alexmaracinaru/empty-moose-12` MIT，6 处定点跳转/展开操作） |
 | 微倒角局部控件 | 按钮/输入/芯片/图标 `3px`、状态徽章/实时芯片/kbd `2px`、弹窗与下拉浮层 `4px` | `.wb-btn-*`、`.wb-input`、`.wb-badge`、`.wb-chip`、`.wb-glass-icon`、`.wb-glass-modal` |
 | 数字与指标 | `Inter` `--font-num` `12.5–28px`，`tabular-nums lining-nums` | `.wb-kpi-value`、`.wb-count`、`.wb-num`、`.wb-data`、SVG 图表 |
 | 缓动 | `cubic-bezier(0.37,1.95,0.66,0.56)`（游标/准星弹性）/ `cubic-bezier(.22,1,.36,1)` / `cubic-bezier(.2,.7,.2,1)` | 导航游标、准星聚焦框、显隐与图表绘制 |
@@ -85,8 +85,8 @@
 | 语义 Token | HEX | 软底 | 分隔 | 用途 |
 |---|---|---|---|---|
 | `--color-success` | `#0a7d32` | `#eef8f2` | `#c5e4d0` | 通过、一致 |
-| `--color-warning` | `#9a3412` | `#fbf6ee` | `#ead4b4` | 严重、待复测、印章页（非蓝色） |
-| `--color-danger` | `#c42323` | `#fdf2f2` | `#f0c8c8` | 失败、致命、实际比对差异与不一致 |
+| `--color-warning` | `#D2042D` | `#fdf2f4` | `#f0c4cc` | 警告、严重、待复测、单边预核对、印章页提示（樱桃红） |
+| `--color-danger` | `#D2042D` | `#fdf2f4` | `#f0c4cc` | 失败、致命、实际比对差异与不一致（与 warning 同色樱桃红） |
 | `--color-orange-bright` | `#f97316` | — | — | 更新日志「架构调整」分类标题亮橙强调色 |
 | `--color-roadmap-ui` | `#0d9488` | — | — | 更新日志「界面与交互」分类标题明亮冷青绿 |
 | `--color-roadmap-engine` | `#0ea5e9` | — | — | 更新日志「比对引擎」分类标题明亮天蓝 |
@@ -127,7 +127,7 @@
 | 字体 | 核心定位与适用场景 | 对应 Token / 类名 | 严格约束与禁用范围 |
 |---|---|---|---|
 | **汇文明朝体 (`Huiwen-mincho`)** | 品牌视觉表达与文化质感主标题：Hero 品牌展示名、登录页主品牌标题、页脚品牌名 | `--font-display` / `.wb-display` | `font-weight: 400; font-synthesis: none`，禁止合成假粗体；严禁用于导航、按钮、正文、表单或表格 |
-| **Adobe Jenson Pro**（未本机安装时由 **`EB Garamond`** 无缝承接） | 英文衬线标题、品牌标语、双语卡片眉标与重点编辑展示（如 `01 · Stack`、`01 · Baseline PDF`、`or`、更新日志 L1 日期） | `--font-serif-en` / `.wb-serif-en`、`.wb-tagline`、`.wb-filetree-date`；并置于 `--font-display` 与 `--font-serif` 首位 | 仅用于英文标题、标语、更新日志日期及克制强调，不用于表格数据、KPI 数值或常规控件 |
+| **Adobe Jenson Pro**（未本机安装时由 **`EB Garamond`** 无缝承接） | 英文衬线标题、品牌标语与重点编辑展示（如 `or`、更新日志 L1 日期） | `--font-serif-en` / `.wb-serif-en`、`.wb-tagline`、`.wb-filetree-date`；并置于 `--font-display` 与 `--font-serif` 首位 | 仅用于英文标题、标语、更新日志日期及克制强调，不用于表格数据、KPI 数值或常规控件，也不做编号英文装饰眉标 |
 | **源云明体 (`GenWanMin2`)** | 全站中文标题与重点文字：页面主标题（`h2`）、子分区与弹窗标题（`h3`）、重点强调语句、更新日志 L2 分类标题 | `--font-serif` / `.wb-title`、`.wb-subtitle`、`.wb-emphasis`、`.wb-filetree-category` | 与正文黑体形成明确温润的衬线层级锚点；不铺设到常规按钮、输入框或长段说明 |
 | **思源黑体 (`Source Han Sans SC` / `Noto Sans SC`)** | 中文界面、正文段落、顶部导航、卡片常规标题、表单控件、表格内容及次要元信息 | `--font-sans` / `.wb-body`、`.wb-card-title`、`.wb-meta`、全局 `body` | 排在 `Inter` 之后作为全站中文主力阅读字，优先保障长时间高密度审阅的可读性与低视觉疲劳 |
 | **Inter** | 英文正文、数字、核心 KPI 指标、百分比、图表刻度、保单号、日期时间及核对值 | `--font-num` / `.wb-kpi-value`、`.wb-num`、`.wb-data`、`.wb-count`、`.wb-matrix-value`；并置于 `--font-sans` 首位 | 全局启用 `tabular-nums lining-nums` 及 `"tnum" 1, "cv05" 1, "cv11" 1` |
@@ -180,7 +180,7 @@
   - 右列（`justify-self-end`）：`OperatorIdentityBar`（`embedded` 模式常驻顶栏不随滚动隐藏），高 `40px`（`h-10`）微倒角 `.wb-account-chip`，点击展开 `4px` 微倒角 `.wb-glass-modal` 账号菜单（支持工号姓名映射如 `17018690 → Lyn`）。
   - 平板与移动端（`< 1024px`）：自动切换为紧凑两行布局（第一行左缩小品牌 + 右工号芯片，第二行 5 项导航 `grid-cols-5` 等分完整展示），确保 `390px` 视口零横向溢出、零文字裁切。`实施指南`（`/guides`）通过页脚 `CtaArrowButton`（「查阅实施指南」）及配置文档列进入。
 - **路由切换回顶与防遮挡**：通过 SPA `go()` 切换路由时自动滚动至顶部（`window.scrollTo({ top: 0, behavior: 'auto' })`），`ScrollReveal` 采用 `threshold: 0` + `120px` 预视口判定与 `360ms` 兜底。
-- **双屏 PDF 契约不变**：双屏 PDF 在 `.dir-sheet` 内部滚动包装层横向滚动（不裁切外层四角建筑刻度），画布缩放公式与 BBox 点击定位完全保持不变。
+- **双屏 PDF 契约不变**：三栏语义对比工作台放在 `.dir-sheet` 内部，左右 PDF 画布在各自滚动层内缩放与滚动（不裁切外层四角建筑刻度）。`RealPdfDualViewer` 的画布缩放公式仍为 `(compact ? 1.15 : 1.35) * (zoom / 100)`，BBox 点击定位保持不变。窄于 `1024px` 时三栏改为纵向堆叠。
 
 ## Component Design
 
@@ -188,35 +188,32 @@
 - **三层景深背景 `OpticalDepthBackdrop`**：挂载于工作台根容器内（`z-[-1]`、`pointer-events: none`），承载漂移双光斑、清晰焦点网格、失焦散景网格与 `2%` 噪点层。
 - **统一顶栏品牌锁区 `.wb-topbar-brand`**：位于 `fixed top-0` 顶栏左列（瑞众保险 Logo 视觉高约 `26px` + `16px` 竖线分隔 + 汇文明朝体 `18px`「瑞智核芯•电子保单核验」），点击返回 `/`。
 - **账号入口 `OperatorIdentityBar`**：常驻顶栏右列（`embedded` 模式不随滚动隐藏），高 `40px` `.wb-account-chip`（微倒角 `3px`、内部 `2px` 蓝标），点击展开 `4px` 微倒角 `.wb-glass-modal` 账号菜单（工号、姓名映射、可选访问口令与退出登录）。
-- **首屏 5 卡扇形状态览 `DirectoryCollage`**：严格 `0px` 直角 `.wb-collage-card`（`228px` 宽，移动端 `--scale: 0.56`），内部直角纸面、直角进度轨与 `2px` 微倒角标签。
-- **数据源上传 `ThreeWayUploadPanel`**：单层直角 `.glass-panel` 内嵌 `.wb-hairline-grid`（`grid-cols-1 md:grid-cols-2` 发丝切分双槽，取消卡片套卡片），每槽配 `GlassIconBadge`、`01 · Baseline PDF` / `02 · Candidate PDF` 双语眉标、直角进度条 `.wb-upload-track` 与 `3px` 微倒角 `.wb-drop`（严格保留绝对定位 `<input type="file">` 遮罩）。
-- **对比验证空态与底部终端条**：未上传 PDF 的空态页内居中提供 `CtaArrowButton`（「前往批量任务」）；对比验证页底部设发丝分隔终端条，右侧提供 `CtaArrowButton`（「查看操作审计」）。
+- **首屏扇形状态览 `DirectoryCollage`**：组件仍保留（严格 `0px` 直角 `.wb-collage-card`，`228px` 宽，移动端 `--scale: 0.56`）。对比验证工作态不再挂载。
+- **数据源上传 `ThreeWayUploadPanel`**：单层直角 `.glass-panel`。未上传或仅单边时展开 `.wb-hairline` 式双栏拖拽区（`1px` 竖线切分，`h-2` 直角进度条，`.wb-drop` 严格保留绝对定位 `<input type="file">` 遮罩），不载入样例 PDF。双侧标题不前置图标。不展示「正在解析 PDF 第 N 页」文案，也不展示单边 `local_ocr_preview` 长文风险提示条；单边态仅保留页头徽标与说明句。双版都就绪后自动收成一行文件条：两侧文件名、页数、大小对称排列，页数不一致时居中警示（如 `43 页 vs 44 页 · 页数差 +1`），右侧为次级按钮「更换 / 展开上传区」与「清空」。
+- **对比验证空态与底部终端条**：未上传 PDF 的空态页内居中提供 `CtaArrowButton`（「前往批量任务」）；对比验证页底部设直角玻璃终端条，右侧为次级玻璃按钮 `.wb-btn-secondary`（「查看操作审计」），打开 `z-50` `AuditLogsModal`。
 - **多栏页脚 `DirectoryFooter`**：左侧品牌简介下方提供 `CtaArrowButton`（「查阅实施指南」），右侧 3 列提供工作台模块、配置与文档及核验体系摘要。
 
 ### 无底框下划线箭头 CTA 按钮（`src/components/CtaArrowButton.tsx`）
-源自 Uiverse `alexmaracinaru/empty-moose-12`（保留 MIT 许可证署名注释），无背景、无边框，默认 `#0b1220`、悬停转 `#2563eb`，中文 `letter-spacing: 0.12em`；悬停时底部 `1.5px` 纯蓝下划线自左向右展开（`scaleX(0→1)`，移出向右收回），长箭头 SVG 平滑滑移（`translateX(-8px→0)`，按下 `scale(0.9)`），支持 `direction?: 'right' | 'down' | 'up'` 与 `ariaExpanded`。仅用于非主按钮的跨页跳转、下钻与深度展开操作，全站精确落位于以下 8 处（验收台账的「操作审计」「前往批量任务」「展开/收起深度分析」统一使用微倒角次级玻璃按钮 `.wb-btn-secondary`）：
+源自 Uiverse `alexmaracinaru/empty-moose-12`（保留 MIT 许可证署名注释），无背景、无边框，默认 `#0b1220`、悬停转 `#2563eb`，中文 `letter-spacing: 0.12em`；悬停时底部 `1.5px` 纯蓝下划线自左向右展开（`scaleX(0→1)`，移出向右收回），长箭头 SVG 平滑滑移（`translateX(-8px→0)`，按下 `scale(0.9)`），支持 `direction?: 'right' | 'down' | 'up'` 与 `ariaExpanded`。仅用于非主按钮的跨页跳转、下钻与深度展开操作，全站精确落位于以下 6 处（对比验证的「前往验收台账」「查看操作审计」，以及验收台账的「操作审计」「前往批量任务」「展开/收起深度分析」统一使用微倒角次级玻璃按钮 `.wb-btn-secondary`）：
 1. 对比验证空态（`App.tsx`）：「前往批量任务」
-2. 核心字段矩阵右上角（`RealPdfDualViewer.tsx`）：「前往验收台账」
-3. 批量任务调度信息井右侧（`BatchJobsPanel.tsx`）：「配置调度策略」
-4. 批量任务单合同详情归档提示条（`BatchJobsPanel.tsx`）：「下钻验收台账」
-5. 对比验证页底部终端条（`App.tsx`）：「查看操作审计」
-6. 系统设置「告警与推送」面板底部（`WorkbenchSettingsPanel.tsx`）：「查看投递审计」
-7. 站点页脚（`DirectoryPrimitives.tsx` `DirectoryFooter`）：「查阅实施指南」
-8. 验收台账详情弹窗底栏（`VerificationRecordsPanel.tsx`）：「导出离线报告」
+2. 批量任务调度信息井右侧（`BatchJobsPanel.tsx`）：「配置调度策略」
+3. 批量任务单合同详情归档提示条（`BatchJobsPanel.tsx`）：「下钻验收台账」
+4. 系统设置「告警与推送」面板底部（`WorkbenchSettingsPanel.tsx`）：「查看投递审计」
+5. 站点页脚（`DirectoryPrimitives.tsx` `DirectoryFooter`）：「查阅实施指南」
+6. 验收台账详情弹窗底栏（`VerificationRecordsPanel.tsx`）：「导出离线报告」
 
 ### 登录页 `LoginPage.tsx`（`.wb-login-stage` + `.wb-login-topbar` + `.wb-login-card`）
 - 默认入口 `/login`，全屏瑞众山水主题壁纸叠加轻柔冰蓝透景面纱；顶栏右侧仅保留 `Contact support`（`.wb-btn-secondary`）与 `.wb-glass-modal` 技术支持浮层。
 - 居中切割玻璃登录卡 `.wb-login-card`：最大宽度 `448px`，**严格直角 `0px` + 四角 `8×8px` 建筑刻度线**，内边距 `p-7 sm:p-9`；仅保留「统一认证平台登录」、正体 `or` 分割线、「工号」与「密码」两个 `h-12` 输入框（`3px` 微倒角）及 `h-12` 品牌蓝主登录按钮，认证 API 契约不变。
 
-### 对比验证主页面（`/`）纵向 5 大模块（`App.tsx`、`ThreeWayUploadPanel.tsx`、`RealPdfDualViewer.tsx`、`PageElementsInspector.tsx`、`QuickExemptControl.tsx`）
-主内容柱 `1280px`，纵向模块间距 `28px–36px`（`space-y-8 sm:space-y-9`），严格自上而下组织为 5 大模块：
-- **模块 1 · 顶部标题与实时结论条（无外框，直接呼吸在光学画布上）**：左侧展示源云明体主标「双版电子保单核验」+ 中文业务说明 + 实时裁定徽标（`通过` / `严禁上线` / `单边预核对` / `待上传`）与终验引擎徽章（`AI 终验` / `规则降级终验` / `本地 OCR 预览`）；右侧固定为精简双核对操作按钮「本页核对」（次级微浮雕按钮）与「全部页核对」（纯蓝主按钮）以及「归档至验收台账」入口（双版核对就绪后高亮）。
-- **模块 2 · 双版数据源上传面板（`ThreeWayUploadPanel`）**：单层直角 `.glass-panel`（`0px` 直角 + 四角 `8×8px` 品牌蓝刻度线），内部以 `1px` 竖向发丝线切分为左右两栏（不套双层子卡）：左栏「打印服务商 PDF（基准版）」与右栏「打印平台 PDF（待验版）」，均配 `GlassIconBadge`、文件摘要、`h-2` 直角进度条 `.wb-upload-track` 与 `.wb-drop`（严格保留绝对定位 `<input type="file">` 遮罩）。未上传保持洁净直角空态并居中提供 `CtaArrowButton`（「前往批量任务」）；仅上传单侧 PDF 或命中本地 OCR 时展示 `local_ocr_preview` 琥珀色语义警告条，明示「仅单边预核对，不作为双版本一致结论」。
-- **模块 3 · 4 格核验遥测摘要带（上传后展示）**：单层直角 `.glass-panel`，内部以 `1px` 竖向发丝线均分 4 格（移动端自动 `2×2`），实时呈现：① 最终裁定与风险等级；② 差异统计（致命 / 严重·印章 / 轻微 / 已豁免，白名单豁免后实时重算）；③ 核心字段一致率与页码覆盖进度；④ 当前终验引擎与核对耗时（Inter `tabular-nums` 等宽数字）。
-- **模块 4 · 全宽双屏 PDF 原件画布（`RealPdfDualViewer`）**：单层直角 `.dir-sheet`；顶部工具栏以方案 03 无外框准星 `GlassRadioGroup` 控制「视图模式切换」「画布叠加对比模式（不支持热力图时保持禁用态）」「页码状态筛选」，翻页器与缩放步进器保持 `.wb-seg`；主体左侧配置**垂直版方案 03 `GlassRadioGroup`（`orientation="vertical"`）**作为页码/章节快速索引轨，右侧展示双屏 PDF 原件画布、差异热力图或逐行文本 Diff，100% 保持画布缩放公式与 BBox 点击定位联动契约。
-- **模块 5A · 逐页要素检查器（`PageElementsInspector`）**：独立直角 `.glass-panel`，顶部要素分类使用方案 03 `GlassRadioGroup`，本页 4 项概览指标采用 `.wb-hairline-grid` 发丝切分，复用 `.wb-table` 与 `.wb-badge`（不展示已退役的「完整识别文本与段落」与冗余引擎说明）。
-- **模块 5B · 4 列核心字段对照矩阵（`.wb-matrix`）与白名单豁免（`QuickExemptControl`）**：独立直角 `.glass-panel`；右上角提供 `CtaArrowButton`（「前往验收台账」）与「归档至验收台账」主按钮；上方以方案 03 `GlassRadioGroup` 按 `全部 / 致命 / 严重·印章 / 已通过 / 已豁免` 筛选；首列集成**归档前重点关注核心字段勾选框**（与台账归档表单实时同步）；每行右侧保留 `QuickExemptControl`（`w-[340px]` `.wb-glass-modal`，规则类型使用方案 03 `GlassRadioGroup`），豁免后实时折叠差异并刷新顶部结论与 4 格遥测摘要。
-- **模块 5C · 底部终端遥测与审计条**：紧贴页面底部的紧凑直角 `.glass-panel`（`Geist Mono`），实时回显最近一条核对/豁免/归档操作审计日志（`AUDIT://LAST`），右侧放置 `CtaArrowButton`（「查看操作审计」），点击唤起 `z-50` 的 `AuditLogsModal`（放大灯箱继续保持 `z-[60]`）。
+### 对比验证主页面（`/`）纵向 6 大模块（`App.tsx`、`ThreeWayUploadPanel.tsx`、`RealPdfDualViewer.tsx`、`QuickExemptControl.tsx`）
+主内容柱 `1280px`，纵向模块间距 `28px–36px`（`space-y-8 sm:space-y-9`）。工作态不挂载首屏扇形卡。严格自上而下：
+- **模块 1 · 页头（无外框，直接呼吸在光学画布上）**：单行展示源云明体主标「双版电子保单核验」+ 实时裁定徽标（`通过` / `严禁上线` / `待复核` / `单边预核对` / `待上传`）+ 终验引擎徽章（`AI 终验` / `规则降级终验` / `本地 OCR 预览`）与保单号。核对 / 归档主操作不放在页头。
+- **模块 2 · 双版数据源（`ThreeWayUploadPanel`）**：见壳层说明。未上传与单边上传保持展开拖拽区；双版就绪后自动收成紧凑文件条，可再展开。双侧标题「打印服务商 PDF（基准版）」「打印平台 PDF（待验版）」不前置图标。上传后不自动跑本地 OCR；图片页识别仅由「本页核对 / 全部页核对 / 识别本页图像」显式触发。
+- **模块 3 · 4 格核验遥测摘要带（上传后展示）**：单层直角 `.glass-panel`，内部 `1px` 竖线均分 4 格（移动端 `2×2`）。四格统一 `px-5 sm:px-6 py-5` 内边距与左对齐结构：① 最终裁定与风险等级，副标「全页版式/内容裁定」；② 全页差异统计（致命 / 严重·印章 / 轻微 / 已豁免，点击平滑滚到三栏工作台）；③ 核心结构化字段一致率，副标「核心字段口径」，点击平滑滚到核心字段矩阵；④ 终验引擎与核对耗时，超过 60 秒显示为 `Xm Ys`，耗时用中性文字降权。可点击格 `.wb-kpi-hit` 不得清零内边距。
+- **模块 4 · 三栏语义对比工作台（`RealPdfDualViewer`）**：单层直角 `.dir-sheet`。顶栏一行：左侧方案 03 `GlassRadioGroup`（`双屏并排 | 热力叠加`，无热力图时热力项保持禁用）；中间为可见页码下拉框（`select.wb-input`），右侧紧挨「本页核对 / 全部页核对 / 归档至验收台账」（未核对时「全部页核对」为唯一纯蓝主按钮，核对完成后「归档至验收台账」升为唯一纯蓝主按钮）；最右为「同步缩放」「同步滚动」独立开关（默认同步缩放关闭，两侧可独立缩放）。不再提供「上一差异页 / 下一差异页」。主体桌面端 `grid-template-columns: minmax(0,1fr) 22px minmax(0,1fr) 22px 340px`，栏间为 `||` 分隔；`< 1024px` 纵向堆叠。左栏为打印服务商基准 PDF，中栏为打印平台候选 PDF，各自有缩放步进、适应宽度与文件名；点击画布外框变为 `1.5px solid #2563eb`。右栏固定差异清单，含搜索、`全部 | 文本 | 表格 | 印章` 快筛与「高亮差异」开关。差异以「基准 / 候选」上下对照卡片呈现（不写 Old/New），带类型与严重度、页码、AI 建议（如有）和行内 `QuickExemptControl`。点击卡片会跳到对应页、滚到 BBox 并脉冲高亮；点击画布 BBox 会滚到并选中对应卡片。豁免后卡片标记为 `exempted` 并重算顶栏结论与 KPI。画布缩放公式 `(compact ? 1.15 : 1.35) * (zoom / 100)` 不变，但 canvas 必须以 CSS 像素宽高呈现（禁止 `style.width: 100%`），否则缩放无效。纯图片页 / 印章页仍可在差异清单里发起本页图像识别。
+- **模块 5 · 核心字段对照矩阵（`.wb-matrix`）**：独立直角 `.glass-panel`。表头单行：左侧标题「核心字段对照矩阵」与一致 / 差异 / 已豁免徽标；右侧搜索框、方案 03 `GlassRadioGroup`（`全部 | 仅看差异 | 已豁免`）与次级按钮「前往验收台账」。每行保留归档前核心字段勾选，点击行定位到三栏对应页，差异行右侧保留 `QuickExemptControl`。
+- **模块 6 · 底部终端遥测与审计条**：紧贴页面底部的直角 `.glass-panel`（`Geist Mono`），回显最近一条核对 / 豁免 / 归档日志；右侧 `.wb-btn-secondary`「查看操作审计」打开 `z-50` `AuditLogsModal`（放大灯箱仍为 `z-[60]`）。
 
 ### 验收台账、批量任务、审计弹窗、设置、实施指南与更新日志
 - **验收台账（`/verification-records`，兼容 `/analytics` 与 `/contracts`，纵向 4 大模块）**：
@@ -231,7 +228,7 @@
 - **批量任务（`/batch-jobs`，纵向 4 大模块）**：
   - 模块 1（无外框，直接呼吸于光学画布）：左侧源云明体主标「批量任务」与中文说明，右侧「刷新」与纯蓝主按钮「立即执行跑批」（青云未配置时禁用不创建任务）。
   - 模块 2：单层直角 `.glass-panel` 4 枚运行 KPI 摘要带（带 `StudioSparkline`，`1px` 发丝切分）+ 下方 `1.75fr / 1fr` `.glass-panel` `StudioDualTrendChart` 与 `StudioDistributionBars`（`≤ 820px` 自动折叠单列；批次层仅展示 `执行中`，合同队列展示 `排队中`）。
-  - 模块 3：独立直角 `.glass-panel` 定时调度与执行底座信息井（定时状态、下次自动触发徽章、主库方言、独立子进程池隔离、「源 PDF 原位只读、结果 JSON 写入青云 `pdf-verify/`」契约提示），右侧配置 `CtaArrowButton`（「配置调度策略」）。
+  - 模块 3：独立直角 `.glass-panel` 定时调度与执行底座信息井（定时状态、下次自动触发徽章、独立子进程池隔离、「存储契约：比对结果 JSON 仅写入 Qingstore」提示），右侧配置 `CtaArrowButton`（「配置调度策略」）。
   - 模块 4：独立直角 `.glass-panel` 任务筛选条与批次/合同队列列表，保留方案 03 状态筛选、「断点续跑 / 重试失败项」、「仅看异常/差异」、配对状态标识与 `CtaArrowButton`（「下钻验收台账」）。
 - **操作审计弹窗（`AuditLogsModal.tsx`）**：`z-50` `4px` 微倒角 `.wb-glass-modal`，筛选区接入方案 03 无外框准星 `GlassRadioGroup`。
 - **系统设置（`/settings`，`WorkbenchSettingsPanel.tsx`）**：
@@ -258,7 +255,7 @@
 | `≤ 820px` | `.wb-kpi-value` 收敛至 `24px`，`.wb-steps-strip` 折叠为单列，`StudioDualTrendChart` 高度收敛至 `140px`，页脚链接网格切换 2 列且保持 `0px` 横向溢出 |
 | `640px–1023px` | `.wb-sheet-pad` 收敛至 `24px`，`.wb-card-pad` 收敛至 `20px`；验收台账 KPI 发丝网格为 2×2 |
 | `≥ 1024px` | 上传区发丝双列；内容柱 `max-w-[1280px]`；`.wb-sheet-pad` `32px`；KPI 发丝 4 列；图表行 `1.75fr / 1fr` 并排 |
-| 任意宽度 | 顶栏无外框发丝轨道导航保留；双屏 PDF 在 `.dir-sheet` 内层横向滚动 |
+| 任意宽度 | 顶栏无外框发丝轨道导航保留；三栏对比工作台在 `< 1024px` 改为纵向堆叠，PDF 画布只在栏内滚动 |
 
 ## Implementation Guidelines
 
@@ -274,13 +271,30 @@
 | 字体与控件类 | `.wb-display` `.wb-tagline` `.wb-serif-en` `.wb-title` `.wb-subtitle` `.wb-emphasis` `.wb-card-title` `.wb-body` `.wb-meta` `.wb-eyebrow` `.wb-kpi-value` `.wb-num` `.wb-data` `.wb-mono` `.wb-btn-*` `.wb-cta-arrow` `.wb-radio-group` `.wb-radio-group-vertical` `.wb-glider` `.wb-chip*` `.wb-seg` `.wb-collapse-panel` `.wb-input` `.wb-badge*` `.wb-code` `.wb-table` `.wb-matrix` `.wb-drop` `.wb-filetree*` |
 
 以下交互与功能契约不可破坏：
-- `pdfBrowser` / `RealPdfDualViewer` 的画布尺寸与缩放公式
+- `pdfBrowser` / `RealPdfDualViewer` 的画布缩放公式 `(compact ? 1.15 : 1.35) * (zoom / 100)`；canvas 必须以 viewport CSS 像素设置 `style.width/height`，禁止回退为 `width: 100%`
+- `pdfBrowser` 的 pdf.js worker 固定为 `/pdfjs/pdf.worker.min.mjs`（`public/pdfjs/`），不依赖 Vite 哈希 `/assets/` 路径
 - `ThreeWayUploadPanel` 里文件输入的绝对定位遮罩
 - `ContractViewer` 的 `transform: scale(...)`
 - 点击差异框或明细后定位到对应页码并选中诊断项
 - 详情弹窗的 `z-50` 层次（高于 `z-30` scrim 与 `z-40` 导航）与放大灯箱的 `z-[60]` 层次
 
 ## Change Log
+
+### 2026-12-01 (Compare Upload UX, PDF Worker Path & Cherry-Red Semantics)
+
+- **对比验证上传与 OCR 触发收敛（`App.tsx`、`ThreeWayUploadPanel.tsx`）**：移除「正在解析 PDF 第 N 页」文案与单边 `local_ocr_preview` 长文风险提示条；上传完成后不再自动调用本地/远端 OCR，图片页识别改由「本页核对 / 全部页核对 / 识别本页图像」显式触发；「全部页核对」按钮文案固定不改写。
+- **PDF.js worker 固定路径（`src/utils/pdfBrowser.ts`、`public/pdfjs/pdf.worker.min.mjs`）**：`GlobalWorkerOptions.workerSrc` 改为 `/pdfjs/pdf.worker.min.mjs`，避免在后端静态托管（`:8001`）下动态导入哈希 `/assets/pdf.worker.min-*.mjs` 失败。
+- **警告 / 严重语义色统一为樱桃红（`src/index.css`）**：`--color-warning` 与 `--color-danger` 均改为 `#D2042D`，软底 `#fdf2f4`、分隔 `#f0c4cc`；「单边预核对」「严重」等徽标与文案跟随该色。
+- **对比工作台工具条与缩放修复（`App.tsx`、`RealPdfDualViewer.tsx`、`ThreeWayUploadPanel.tsx`、`pdfBrowser.ts`、`src/index.css`）**：核对/归档按钮移到三栏工作台页码下拉框右侧；删除「上一/下一差异页」；页码改为可见 `select.wb-input`；上传区双侧标题去掉前置图标；差异卡文案改为「基准」「候选」；KPI 可点击格恢复与邻格一致的内边距；默认同步缩放关闭，canvas 以 CSS 像素宽高呈现以修复缩放无效。
+
+### 2026-11-30 (Compare Workbench — Three-Column Semantic Bench)
+
+- **对比验证（`/`）改为三栏语义对比工作台（`App.tsx`、`ThreeWayUploadPanel.tsx`、`RealPdfDualViewer.tsx`、`src/index.css`）**：
+  - 工作态移除首屏扇形卡。页头只留一组操作：未核对时「全部页核对」是唯一纯蓝主按钮；核对完成后「归档至验收台账」升为唯一纯蓝主按钮，页内不再重复核对按钮。
+  - 双版 PDF 就绪后上传区收成单行文件条，页数不一致时居中警示；未上传与单边仍展开拖拽区，并保留文件输入遮罩。
+  - 4 格遥测改为裁定、全页差异、核心字段一致率、终验引擎与耗时；差异格与字段格可滚到对应模块，超过 60 秒的耗时写成 `Xm Ys`。
+  - 原双屏画布与逐页检查器并入同一直角玻璃工作台：左基准 PDF、中候选 PDF、右 340px 差异清单。支持独立或同步的缩放与滚动、热力叠加、高亮开关、Old/New 对照卡片，以及画布 BBox 与清单的双向定位。快捷豁免仍走原白名单接口并重算结论。
+  - 核心字段矩阵改为「全部 / 仅看差异 / 已豁免」加搜索，保留归档前勾选与行内豁免；「前往验收台账」和底部「查看操作审计」改为次级玻璃按钮。主模块保持 `0px` 直角与四角建筑刻度，不使用编号英文眉标。画布缩放公式、`ContractViewer` 的 `transform: scale(...)`、`z-50` 弹窗与 `z-[60]` 灯箱未改。
 
 ### 2026-11-28 (Architectural Cut-Glass, Optical Depth Grid, Frameless Nav/Radio & CtaArrowButton)
 

@@ -11,12 +11,10 @@ import { groupPdfItemsIntoLines } from './pdfReconciler';
 import { extractPageElementsFromVector } from './pageElements';
 import { collectPlacedImages, refineSquareMark } from './pdfImagePlacement';
 
-// Configure PDF.js legacy worker for broad browser compatibility
+// 固定从 public/pdfjs 加载 worker，避免 Vite 哈希资源在后端静态托管（:8001）或
+// 跨源动态 import 时落到错误的 /assets/pdf.worker.min-*.mjs 路径。
 if (typeof window !== 'undefined' && pdfjsLib.GlobalWorkerOptions) {
-  pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-    'pdfjs-dist/legacy/build/pdf.worker.min.mjs',
-    import.meta.url
-  ).toString();
+  pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdfjs/pdf.worker.min.mjs';
 }
 
 function getDocumentParams(data: Uint8Array) {
@@ -227,46 +225,103 @@ export async function parsePdfFile(
   return parsePdfArrayBuffer(arrayBuffer, file.name, file.size, onProgress);
 }
 
+type PdfCanvasRenderTask = {
+  cancel: () => void;
+  promise: Promise<void>;
+};
+
+type CanvasRenderJob = {
+  promise: Promise<unknown>;
+  cancel: () => void;
+};
+
+/** 同一 canvas 同一时刻只允许一个 pdf.js render()。后一次调用会取消前一次。 */
+const canvasRenderJobs = new WeakMap<HTMLCanvasElement, CanvasRenderJob>();
+
+export function isPdfRenderCancelled(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const name = 'name' in error ? String(error.name) : '';
+  if (name === 'AbortError' || name === 'RenderingCancelledException') return true;
+  const message = 'message' in error ? String(error.message) : '';
+  return message.includes('Rendering cancelled');
+}
+
+function abortRender(message = 'PDF render superseded'): DOMException {
+  return new DOMException(message, 'AbortError');
+}
+
 /**
- * Renders a specific page of a stored PDF ArrayBuffer onto an HTMLCanvasElement
+ * Renders a specific page of a stored PDF ArrayBuffer onto an HTMLCanvasElement.
+ * 同一 canvas 上的调用会串行执行：新的绘制先取消仍在进行的 RenderTask，
+ * 并等它释放 canvas 后再调用下一次 render()。
  */
-export async function renderPdfPageToCanvas(
+export function renderPdfPageToCanvas(
   arrayBuffer: ArrayBuffer,
   pageNumber: number,
   canvas: HTMLCanvasElement,
-  scale = 1.4
+  scale = 1.4,
+  signal?: AbortSignal
 ): Promise<{ width: number; height: number }> {
-  const loadingTask = pdfjsLib.getDocument(
-    getDocumentParams(new Uint8Array(arrayBuffer.slice(0)))
-  );
-  const pdf = await loadingTask.promise;
+  const previous = canvasRenderJobs.get(canvas);
+  previous?.cancel();
 
-  const safePage = Math.min(Math.max(1, pageNumber), pdf.numPages);
-  const page = await pdf.getPage(safePage);
-  const viewport = page.getViewport({ scale });
+  let renderTask: PdfCanvasRenderTask | null = null;
+  let cancelled = signal?.aborted ?? false;
+  const cancel = () => {
+    cancelled = true;
+    renderTask?.cancel();
+  };
+  const onAbort = () => cancel();
+  signal?.addEventListener('abort', onAbort);
 
-  const context = canvas.getContext('2d');
-  if (!context) {
-    await loadingTask.destroy();
-    throw new Error('无法获取 Canvas 2D 渲染上下文');
-  }
+  const promise = (previous?.promise ?? Promise.resolve())
+    .catch(() => undefined)
+    .then(async () => {
+      if (cancelled) throw abortRender();
 
-  const dpr = window.devicePixelRatio || 1;
-  canvas.width = Math.floor(viewport.width * dpr);
-  canvas.height = Math.floor(viewport.height * dpr);
-  canvas.style.width = '100%';
-  canvas.style.height = 'auto';
+      const loadingTask = pdfjsLib.getDocument(
+        getDocumentParams(new Uint8Array(arrayBuffer.slice(0)))
+      );
+      try {
+        const pdf = await loadingTask.promise;
+        if (cancelled) throw abortRender();
 
-  context.setTransform(dpr, 0, 0, dpr, 0, 0);
+        const safePage = Math.min(Math.max(1, pageNumber), pdf.numPages);
+        const page = await pdf.getPage(safePage);
+        if (cancelled) throw abortRender();
 
-  await page.render({
-    canvasContext: context,
-    viewport,
-  }).promise;
+        const viewport = page.getViewport({ scale });
+        const context = canvas.getContext('2d');
+        if (!context) {
+          throw new Error('无法获取 Canvas 2D 渲染上下文');
+        }
 
-  await loadingTask.destroy();
+        const dpr = window.devicePixelRatio || 1;
+        const cssWidth = Math.max(1, Math.floor(viewport.width));
+        const cssHeight = Math.max(1, Math.floor(viewport.height));
+        canvas.width = Math.floor(cssWidth * dpr);
+        canvas.height = Math.floor(cssHeight * dpr);
+        // 必须用 CSS 像素宽高，不能写 width:100%；否则缩放只改位图密度，可视尺寸不变。
+        canvas.style.width = `${cssWidth}px`;
+        canvas.style.height = `${cssHeight}px`;
+        context.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-  return { width: viewport.width, height: viewport.height };
+        if (cancelled) throw abortRender();
+        const task = page.render({ canvasContext: context, viewport });
+        renderTask = task;
+        if (cancelled) task.cancel();
+        await task.promise;
+        return { width: viewport.width, height: viewport.height };
+      } finally {
+        await loadingTask.destroy().catch(() => undefined);
+      }
+    })
+    .finally(() => {
+      signal?.removeEventListener('abort', onAbort);
+    });
+
+  canvasRenderJobs.set(canvas, { promise, cancel });
+  return promise;
 }
 
 /** pdf.js scale=1 ≈ 72 DPI；3 ≈ 216 DPI，兼顾细字可读与浏览器 Canvas 上限。 */

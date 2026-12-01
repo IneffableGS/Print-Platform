@@ -18,6 +18,30 @@
 
 ---
 
+## 2026-11-30（周一）
+
+### 界面与交互
+- **对比验证（`/`）升级为三栏语义对比工作台**（`已完成` · 模块：对比验证 · 登记人：研发团队）
+  - 概述：在不破坏后端 API 契约、`X-Admin-Token`、`audit_logs`、画布缩放公式与上传文件遮罩的前提下，将原「双屏 PDF + 下方逐页检查器」重构为「左基准 PDF | 中候选 PDF | 右差异清单」三栏语义工作台；工作态移除顶部扇形卡，全页贯彻单一主操作原则，并同步更新 `DESIGN.md`。
+  - 具体改动：
+    - 页头改为无外框单行：左侧源云明体「双版电子保单核验」+ 实时裁定 / 终验引擎徽标与合同号；右侧未核对时仅「全部页核对」为纯蓝主按钮，「本页核对」为次级；核对完成后两者降为 `.wb-btn-secondary`，「归档至验收台账」升为唯一主按钮；删除页内重复核对按钮
+    - `ThreeWayUploadPanel.tsx` 双态自适应：未上传 / 单边展开直角双栏拖拽区（保留 `h-2` 进度条与绝对定位 `<input type="file">`）；双版就绪自动收拢为紧凑文件条（文件名 / 页数 / 大小，页数差居中警示），可随时「更换 / 展开上传区」
+    - 4 格 KPI 摘要带：最终裁定（副标「全页版式/内容裁定」）、全页差异统计（可滚动至工作台）、核心字段一致率（副标「核心字段口径」，可滚动至矩阵）、终验引擎与耗时（`Xm Ys` 中性降权）
+    - `RealPdfDualViewer.tsx` 重写为三栏工作台（`.wb-bench`：`1fr | 22px | 1fr | 22px | 340px`，`<1024px` 自动折叠）：顶栏 `GlassRadioGroup`（双屏并排 | 热力叠加）、页码步进与上一/下一差异页、独立「同步缩放 / 同步滚动」开关；左右栏独立缩放工具条与聚焦态边框；右栏 340px 差异清单含搜索、分类快筛、全局「高亮差异」开关、Old/New 上下对照 Diff 卡片、行内 `QuickExemptControl`，以及 BBox ↔ 卡片双向定位脉冲
+    - 核心字段对照矩阵保留归档前勾选、行点击定位画布、行内快捷豁免与 `GlassRadioGroup` 快筛；底部终端审计条回显最近操作并以次级玻璃按钮打开既有 `z-50` `AuditLogsModal`
+    - 完整保留：单边 `local_ocr_preview`、热力叠加、快捷豁免、操作审计、画布 `(compact ? 1.15 : 1.35) * (zoom / 100)` 与 `ContractViewer` `transform: scale(...)` 契约；`PageElementsInspector` 组件文件保留（导出 `AiPageAuditState`），工作态不再挂载；主模块严格 `border-radius: 0` + L 型建筑刻度，禁止编号英文装饰眉标
+  - 涉及路径：`src/App.tsx`, `src/components/RealPdfDualViewer.tsx`, `src/components/ThreeWayUploadPanel.tsx`, `src/index.css`, `DESIGN.md`
+
+### 缺陷修复
+- **对比验证 PDF 画布并发 `render()` 冲突修复**（`已完成` · 模块：对比验证 / PDF 画布 · 登记人：研发团队）
+  - 概述：修复翻页、缩放或组件重绘时，同一张 HTMLCanvas 上多次叠加 `pdf.js page.render()` 抛出 `Cannot use the same canvas during multiple render() operations` 的问题；缩放与画布尺寸公式保持不变。
+  - 具体改动：
+    - `pdfBrowser.ts` 的 `renderPdfPageToCanvas` 按 canvas 串行：新绘制先取消上一笔 `RenderTask`，等其释放 `#canvasInUse` 后再调用下一次 `render()`；支持可选 `AbortSignal`，并导出 `isPdfRenderCancelled` 识别取消态
+    - `RealPdfDualViewer.tsx` 的 `PdfCanvasView` 在 effect 清理时通过 `AbortController` 取消进行中的绘制，被取消的渲染不再写入错误态
+  - 涉及路径：`src/utils/pdfBrowser.ts`, `src/components/RealPdfDualViewer.tsx`
+
+---
+
 ## 2026-11-29（周日）
 
 ### 界面与交互

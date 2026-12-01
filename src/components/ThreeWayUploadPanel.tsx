@@ -1,15 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { UploadedPdfDoc } from '../types/contract';
-import { GlassIconBadge } from './DirectoryPrimitives';
 import {
   Upload,
   AlertCircle,
   Trash2,
-  RotateCcw,
-  Loader2,
-  ChevronDown,
-  ChevronUp,
-  FileText,
 } from 'lucide-react';
 
 export type PdfSlotProgress = {
@@ -21,13 +15,10 @@ export type PdfSlotProgress = {
 interface ThreeWayUploadPanelProps {
   oldPdf: UploadedPdfDoc | null;
   newPdf: UploadedPdfDoc | null;
-  isParsing: boolean;
-  parseProgress?: { current: number; total: number } | null;
   parseError: string | null;
   oldProgress?: PdfSlotProgress | null;
   newProgress?: PdfSlotProgress | null;
   engineNote?: string | null;
-  hasLocalOcrPreview?: boolean;
   onUploadOldPdf: (file: File) => void;
   onUploadNewPdf: (file: File) => void;
   onRetryOldPdf?: () => void;
@@ -94,13 +85,10 @@ function formatFileSize(bytes: number): string {
 export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
   oldPdf,
   newPdf,
-  isParsing,
-  parseProgress,
   parseError,
   oldProgress,
   newProgress,
   engineNote,
-  hasLocalOcrPreview = false,
   onUploadOldPdf,
   onUploadNewPdf,
   onRetryOldPdf,
@@ -109,12 +97,17 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
   onClearNewPdf,
   onResetWorkspace,
 }) => {
-  const [collapsed, setCollapsed] = useState(false);
+  const [expanded, setExpanded] = useState(true);
   const [dragTarget, setDragTarget] = useState<'old' | 'new' | null>(null);
 
   const isDualReady = Boolean(oldPdf && newPdf);
   const isSingleSide = Boolean(oldPdf) !== Boolean(newPdf);
   const hasAnyCustomPdf = Boolean(oldPdf || newPdf);
+  const pageDelta = isDualReady && oldPdf && newPdf ? newPdf.pageCount - oldPdf.pageCount : 0;
+
+  useEffect(() => {
+    setExpanded(!isDualReady);
+  }, [isDualReady, oldPdf?.fileName, oldPdf?.pageCount, newPdf?.fileName, newPdf?.pageCount]);
 
   const handleDrop = (
     e: React.DragEvent<HTMLLabelElement>,
@@ -131,75 +124,61 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
   return (
     <section aria-label="数据源上传">
       <div className="glass-panel">
+        {!expanded && isDualReady && oldPdf && newPdf ? (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 sm:px-5 py-3">
+            <p className="min-w-0 flex-1 truncate wb-data text-ink-900" title={oldPdf.fileName}>
+              <span className="wb-meta mr-2">打印服务商</span>
+              {oldPdf.fileName} · {oldPdf.pageCount} 页 · {formatFileSize(oldPdf.fileSize)}
+            </p>
+            {pageDelta !== 0 && (
+              <span className="wb-badge wb-badge-warning shrink-0">
+                {oldPdf.pageCount} 页 vs {newPdf.pageCount} 页 · 页数差 {pageDelta > 0 ? `+${pageDelta}` : pageDelta}
+              </span>
+            )}
+            <p className="min-w-0 flex-1 truncate wb-data text-ink-900" title={newPdf.fileName}>
+              <span className="wb-meta mr-2">打印平台</span>
+              {newPdf.fileName} · {newPdf.pageCount} 页 · {formatFileSize(newPdf.fileSize)}
+            </p>
+            <div className="flex items-center gap-2 shrink-0">
+              <button type="button" className="wb-btn-secondary" onClick={() => setExpanded(true)}>
+                更换 / 展开上传区
+              </button>
+              <button type="button" className="wb-btn-secondary" onClick={onResetWorkspace}>
+                清空
+              </button>
+            </div>
+          </div>
+        ) : (
         <div className="px-6 sm:px-8 py-5 flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0 space-y-1.5">
-            <h2 className="wb-subtitle">双版数据源上传</h2>
+            <h2 className="wb-subtitle">双版数据源</h2>
             <p className="wb-meta text-ink-600">
               {isDualReady
-                ? '打印服务商与打印平台 PDF 都已就绪，可执行双版本全量比对与核心字段终验。'
+                ? '两版 PDF 已就绪。可收起为文件条，或在此更换文件。'
                 : hasAnyCustomPdf
                   ? '目前只有一侧 PDF，已进入单边预核对态；上传另一侧 PDF 后可判定双版本是否一致。'
-                  : '请分别拖入或选择打印服务商 PDF 与打印平台 PDF，未上传前保持洁净空态。'}
+                  : '请分别拖入或选择打印服务商 PDF 与打印平台 PDF。未上传前不载入样例。'}
             </p>
             {engineNote && (
               <div className="wb-glass-well inline-flex items-center gap-2 px-3.5 py-1.5 wb-meta font-medium text-ink-900">
                 {engineNote}
               </div>
             )}
-            {isParsing && (
-              <p className="inline-flex items-center gap-2 text-[14px] font-medium text-brand-700 wb-num">
-                <Loader2 className="w-4 h-4 animate-spin" />
-                {parseProgress
-                  ? `正在解析 PDF 第 ${parseProgress.current} / ${parseProgress.total} 页`
-                  : '正在解析 PDF 页面、图像指令与文本坐标'}
-              </p>
-            )}
           </div>
 
           <div className="flex items-center gap-2.5 flex-wrap">
             {hasAnyCustomPdf && (
-              <button
-                type="button"
-                onClick={onResetWorkspace}
-                className="wb-btn-ghost"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>清空工作台</span>
+              <button type="button" onClick={onResetWorkspace} className="wb-btn-secondary">
+                清空
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setCollapsed((c) => !c)}
-              className="wb-btn-ghost"
-              aria-expanded={!collapsed}
-            >
-              {collapsed ? (
-                <>
-                  <span>展开上传区</span>
-                  <ChevronDown className="w-3.5 h-3.5" />
-                </>
-              ) : (
-                <>
-                  <span>收起上传区</span>
-                  <ChevronUp className="w-3.5 h-3.5" />
-                </>
-              )}
-            </button>
+            {isDualReady && (
+              <button type="button" onClick={() => setExpanded(false)} className="wb-btn-secondary">
+                收起为文件条
+              </button>
+            )}
           </div>
         </div>
-
-        {(isSingleSide || hasLocalOcrPreview) && (
-          <div
-            role="status"
-            className="mx-6 sm:mx-8 mb-5 px-4 py-3 border border-warning-line bg-warning-soft/85 text-[13.5px] font-medium leading-relaxed text-warning flex items-start gap-2.5"
-          >
-            <AlertCircle className="w-4 h-4 text-warning shrink-0 mt-0.5" />
-            <span>
-              {isSingleSide
-                ? '仅单边预核对，不作为双版本一致结论（local_ocr_preview 风险提示：请补齐对侧 PDF 后再执行双版本上线裁定）。'
-                : '检测到纯图片页使用了浏览器本地 Tesseract OCR（local_ocr_preview）：仅作本地 OCR 预览，不作为双版本一致结论。'}
-            </span>
-          </div>
         )}
 
         {parseError && (
@@ -212,16 +191,13 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
           </div>
         )}
 
-        {!collapsed && (
+        {expanded && (
           <div className="grid grid-cols-1 md:grid-cols-2 border-t border-border-strong/75 max-md:divide-y md:divide-x divide-border-strong/75">
             <div className={`px-6 sm:px-8 py-6 flex flex-col justify-between gap-6 min-h-[188px] transition-colors ${dragTarget === 'old' ? 'bg-brand-50/48' : ''}`}>
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2.5">
-                  <div className="flex items-center gap-2.5 min-w-0 wb-card-title text-ink-900">
-                    <GlassIconBadge tone={oldPdf ? 'brand' : 'neutral'} size="sm">
-                      <FileText className="w-4 h-4" strokeWidth={1.6} />
-                    </GlassIconBadge>
-                    <span className="truncate">打印服务商 PDF（基准版）</span>
+                  <div className="min-w-0 wb-card-title text-ink-900 truncate">
+                    打印服务商 PDF（基准版）
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     {oldPdf ? (
@@ -282,11 +258,8 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
             <div className={`px-6 sm:px-8 py-6 flex flex-col justify-between gap-6 min-h-[188px] transition-colors ${dragTarget === 'new' ? 'bg-brand-50/48' : ''}`}>
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2.5">
-                  <div className="flex items-center gap-2.5 min-w-0 wb-card-title text-ink-900">
-                    <GlassIconBadge tone={newPdf ? 'brand' : 'neutral'} size="sm">
-                      <FileText className="w-4 h-4" strokeWidth={1.6} />
-                    </GlassIconBadge>
-                    <span className="truncate">打印平台 PDF（待验版）</span>
+                  <div className="min-w-0 wb-card-title text-ink-900 truncate">
+                    打印平台 PDF（待验版）
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     {newPdf ? (

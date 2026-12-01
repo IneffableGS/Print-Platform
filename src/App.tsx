@@ -62,9 +62,8 @@ import { defaultCoreFieldKeys } from './utils/coreFields';
 import { LoginPage } from './components/LoginPage';
 import { OperatorIdentityBar } from './components/OperatorIdentityBar';
 import { AuditLogsModal } from './components/AuditLogsModal';
-import { BookmarkCheck, Layers, Loader2, ScanText, Sparkles, Terminal } from 'lucide-react';
+import { Layers, Loader2, ScrollText, Terminal } from 'lucide-react';
 import {
-  DirectoryCollage,
   DirectoryEdgeScrims,
   DirectoryFloatingPillNav,
   DirectoryFooter,
@@ -72,7 +71,6 @@ import {
   OpticalDepthBackdrop,
   ScrollReveal,
   WorkbenchStepsStrip,
-  buildCollageCards,
 } from './components/DirectoryPrimitives';
 import { CtaArrowButton } from './components/CtaArrowButton';
 
@@ -196,7 +194,7 @@ export default function App() {
   >([]);
   const [recordsScope, setRecordsScope] = useState<'exclude' | 'only'>('exclude');
   const [trashedCount, setTrashedCount] = useState<number>(0);
-  const [activeSummary, setActiveSummary] = useState<{ total: number; pass: number }>({
+  const [, setActiveSummary] = useState<{ total: number; pass: number }>({
     total: 0,
     pass: 0,
   });
@@ -221,11 +219,6 @@ export default function App() {
   const [enginePhase, setEnginePhase] = useState<'idle' | 'running' | 'succeeded' | 'failed'>('idle');
   const [engineError, setEngineError] = useState<string | null>(null);
   const engineToken = useRef(0);
-  const [isParsing, setIsParsing] = useState<boolean>(false);
-  const [parseProgress, setParseProgress] = useState<{
-    current: number;
-    total: number;
-  } | null>(null);
   const [parseError, setParseError] = useState<string | null>(null);
   const [oldUpload, setOldUpload] = useState<PdfSlotProgress | null>(null);
   const [newUpload, setNewUpload] = useState<PdfSlotProgress | null>(null);
@@ -246,6 +239,7 @@ export default function App() {
   const [selectedExportIds, setSelectedExportIds] = useState<string[]>([]);
   const [activeComparePage, setActiveComparePage] = useState<number>(1);
   const [compareDurationMs, setCompareDurationMs] = useState<number | null>(null);
+  const [verifySettled, setVerifySettled] = useState(false);
   const [latestAuditLog, setLatestAuditLog] = useState<{
     action: string;
     actor: string;
@@ -543,8 +537,10 @@ export default function App() {
       setEngineTask(null);
       setEnginePhase('idle');
       setEngineError(null);
+      setVerifySettled(false);
       return;
     }
+    setVerifySettled(false);
     const token = engineToken.current + 1;
     engineToken.current = token;
     setEnginePhase('running');
@@ -586,84 +582,6 @@ export default function App() {
     };
   }, [oldFile, newFile]);
 
-  const autoRecognizePendingPages = async (
-    side: 'old' | 'new',
-    parsedDoc: UploadedPdfDoc
-  ) => {
-    const pendingPages = parsedDoc.pages.filter((p) => p.elements?.needsVisionOcr);
-    if (pendingPages.length === 0) return;
-
-    const sideLabel = side === 'old' ? '打印服务商' : '打印平台';
-    setOcrInProgress({
-      active: true,
-      current: 0,
-      total: pendingPages.length,
-      label: `自动 OCR 识别${sideLabel}图片页 (0/${pendingPages.length})`,
-    });
-
-    try {
-      for (let i = 0; i < pendingPages.length; i++) {
-        const pageNo = pendingPages[i].pageNumber;
-        setOcrInProgress((st) => ({
-          ...st,
-          label: `自动 OCR 识别${sideLabel}第 ${pageNo} 页 (${i + 1}/${pendingPages.length})`,
-        }));
-        let ocrRes: VisionPageRecognitionResult | null = null;
-        if (visionConfigured || modelPlatformConfigured) {
-          try {
-            ocrRes = await callBackendRecognizePage(
-              parsedDoc,
-              pageNo,
-              modelPlatformConfigured ? 'model_scene' : undefined
-            );
-          } catch {
-            ocrRes = null;
-          }
-        }
-        if (!ocrRes) {
-          try {
-            ocrRes = await recognizePdfPageLocally(parsedDoc, pageNo);
-          } catch {
-            ocrRes = {
-              pageNumber: pageNo,
-              sectionName:
-                pendingPages[i].elements?.sectionName || `第 ${pageNo} 页`,
-              headings: [],
-              keyValues: [],
-              tables: [],
-              visualElements: [],
-              paragraphs: [],
-              fullText: pendingPages[i].fullText || '',
-              ocrNote: '已完成图像页解析与版面提取',
-              providerUsed: 'local',
-              modelUsed: 'image-layout',
-              ocrEngineType: 'local-tesseract',
-            };
-          }
-        }
-        const finalOcrRes: VisionPageRecognitionResult = ocrRes;
-
-        if (finalOcrRes.modelUsed && finalOcrRes.modelUsed !== 'image-layout') {
-          const tag = finalOcrRes.providerUsed
-            ? `${finalOcrRes.providerUsed} (${finalOcrRes.modelUsed})`
-            : finalOcrRes.modelUsed;
-          setUsedVisionModels((prev) => (prev.includes(tag) ? prev : [...prev, tag]));
-        }
-
-        const updater = (prev: UploadedPdfDoc | null) =>
-          prev ? applyVisionResultToDoc(prev, pageNo, finalOcrRes) : prev;
-        if (side === 'old') {
-          setOldPdf(updater);
-        } else {
-          setNewPdf(updater);
-        }
-        setOcrInProgress((st) => ({ ...st, current: i + 1 }));
-      }
-    } finally {
-      setOcrInProgress({ active: false, current: 0, total: 0, label: '' });
-    }
-  };
-
   const ingestPdf = async (side: 'old' | 'new', file: File) => {
     const setFile = side === 'old' ? setOldFile : setNewFile;
     const setDoc = side === 'old' ? setOldPdf : setNewPdf;
@@ -674,8 +592,6 @@ export default function App() {
     setFile(file);
     setParseError(null);
     setOcrError(null);
-    setIsParsing(true);
-    setParseProgress({ current: 0, total: 1 });
     setSlot({ phase: 'uploading', percent: 4 });
     try {
       const { parsePdfArrayBuffer, readFileWithProgress } = await import('./utils/pdfBrowser');
@@ -694,14 +610,12 @@ export default function App() {
             phase: 'uploading',
             percent: Math.min(99, 35 + Math.round(ratio * 64)),
           });
-          setParseProgress({ current, total });
         }
       );
       setDoc(parsed);
       setSlot({ phase: 'done', percent: 100 });
-      setIsParsing(false);
-      setParseProgress(null);
-      await autoRecognizePendingPages(side, parsed);
+      // 上传后不做自动 OCR：PRODUCT.md 仅允许纯图片页“可走”浏览器 Tesseract，
+      // 识别由「本页核对 / 全部页核对 / 识别本页图像」显式触发。
     } catch (err) {
       const message =
         err instanceof Error ? `${failureLabel}: ${err.message}` : failureLabel;
@@ -711,9 +625,6 @@ export default function App() {
         percent: prev?.percent ?? 0,
         message,
       }));
-    } finally {
-      setIsParsing(false);
-      setParseProgress(null);
     }
   };
 
@@ -1378,6 +1289,7 @@ export default function App() {
     const newEl = newPdfRef.current?.pages.find((p) => p.pageNumber === pageNumber)?.elements;
     if (!oldEl || !newEl) return;
     await runAiPageAuditWithElements(pageNumber, oldEl, newEl);
+    setVerifySettled(true);
   };
 
   const handleOneClickVerify = async () => {
@@ -1417,6 +1329,7 @@ export default function App() {
             await runAiPageAuditWithElements(page, oldEl, newEl);
           }
         }
+        setVerifySettled(true);
       } finally {
         setOcrInProgress({ active: false, current: 0, total: 0, label: '' });
       }
@@ -1543,6 +1456,7 @@ export default function App() {
           );
         }
       }
+      setVerifySettled(true);
     } catch (err) {
       setOcrError(err instanceof Error ? err.message : '一键核对失败');
     } finally {
@@ -1955,19 +1869,6 @@ export default function App() {
         ? '请先勾选保单合同号'
         : `导出已选 ${selectedExportIds.length} 份记录`;
 
-  const collageCards = buildCollageCards({
-    contNo: currentSnapshotPreview.policyNo,
-    oldPdf,
-    newPdf,
-    checksCount: threeWayResult.checks.length,
-    diffCount: headlineDiffCount,
-    recordsCount: activeSummary.total,
-    onGoVisual: () => setActiveTab('visual'),
-    onGoRecords: () => openLedger('records'),
-    onGoArchivedFiles: () => openLedger('files'),
-    onGoBatch: () => setActiveTab('batch'),
-  });
-
   const handleLogout = () => {
     void apiJson('/api/v1/sessions/current', { method: 'DELETE' }).catch(() => {});
     clearAuthSession();
@@ -2040,12 +1941,6 @@ export default function App() {
       </header>
 
       <main className="relative mx-auto w-full max-w-[var(--layout-max-w)] px-4 sm:px-8 lg:px-10 pt-28 lg:pt-24 pb-24 space-y-8 sm:space-y-9">
-        {activeTab === 'visual' && (
-          <div className="pt-1">
-            <DirectoryCollage cards={collageCards} />
-          </div>
-        )}
-
         {activeTab === 'visual' && (() => {
           const isDualReady = Boolean(oldPdf && newPdf);
           const compareEngineLabel = currentSnapshotPreview.hasLocalOcrPreview
@@ -2094,85 +1989,39 @@ export default function App() {
                 )
               : 0;
 
-          const durationLabel =
-            compareDurationMs != null
-              ? compareDurationMs >= 1000
-                ? `${(compareDurationMs / 1000).toFixed(2)}s`
-                : `${compareDurationMs}ms`
-              : enginePhase === 'running'
-                ? '比对中…'
-                : '—';
+          const durationLabel = (() => {
+            if (compareDurationMs == null) return enginePhase === 'running' ? '比对中…' : '—';
+            if (compareDurationMs >= 60000) {
+              const total = Math.round(compareDurationMs / 1000);
+              const minutes = Math.floor(total / 60);
+              const seconds = total % 60;
+              return `${minutes}m ${seconds}s`;
+            }
+            return compareDurationMs >= 1000
+              ? `${(compareDurationMs / 1000).toFixed(1)}s`
+              : `${compareDurationMs}ms`;
+          })();
+          const verifyDone = verifySettled && !ocrInProgress.active;
+          const scrollTo = (id: string) => {
+            document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          };
 
           return (
           <div className="space-y-8 sm:space-y-9">
             {/* Module 1: Frameless Top Title & Real-Time Verdict Bar directly on optical canvas */}
             <section
-              aria-label="双版电子保单核验状态与操作栏"
-              className="flex flex-wrap items-end justify-between gap-5 pt-1"
+              aria-label="双版电子保单核验状态栏"
+              className="flex flex-wrap items-center gap-x-5 gap-y-3"
             >
-              <div className="space-y-2 min-w-0">
-                <div className="flex flex-wrap items-center gap-3">
-                  <h2 className="wb-title">双版电子保单核验</h2>
-                  <span className={verdictBadge.cls}>{verdictBadge.label}</span>
-                  <span className={compareEngineBadgeCls}>{compareEngineLabel}</span>
-                  {currentSnapshotPreview.policyNo && (
-                    <span className="wb-mono text-ink-600">
-                      保单号 {currentSnapshotPreview.policyNo}
-                    </span>
-                  )}
-                </div>
-                <p className="wb-meta text-ink-600">
-                  打印服务商与打印平台电子保单双版本坐标级差异核验、核心字段终验与台账归档。
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2.5">
-                <button
-                  type="button"
-                  disabled={!hasUploadedPdf || ocrInProgress.active || Boolean(aiAuditMap[activeComparePage]?.loading)}
-                  onClick={() => void handleVerifySinglePage(activeComparePage)}
-                  className="wb-btn-secondary"
-                  title={
-                    hasUploadedPdf
-                      ? `对当前第 ${activeComparePage} 页执行识别与核对`
-                      : '请先上传合同 PDF'
-                  }
-                >
-                  {aiAuditMap[activeComparePage]?.loading ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <ScanText className="w-3.5 h-3.5" />
-                  )}
-                  <span>本页核对</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={!hasUploadedPdf || ocrInProgress.active}
-                  onClick={() => void handleOneClickVerify()}
-                  className="wb-btn-primary"
-                  title={hasUploadedPdf ? '对整份合同逐页识别并核对' : '请先上传合同 PDF'}
-                >
-                  {ocrInProgress.active ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Sparkles className="w-3.5 h-3.5" />
-                  )}
-                  <span>
-                    {ocrInProgress.active
-                      ? `${ocrInProgress.label || '核对中'}${ocrInProgress.total > 0 ? ` (${ocrInProgress.current}/${ocrInProgress.total})` : ''}`
-                      : '全部页核对'}
+              <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+                <h2 className="wb-title">双版电子保单核验</h2>
+                <span className={verdictBadge.cls}>{verdictBadge.label}</span>
+                <span className={compareEngineBadgeCls}>{compareEngineLabel}</span>
+                {currentSnapshotPreview.policyNo && (
+                  <span className="wb-mono text-ink-600">
+                    保单号 {currentSnapshotPreview.policyNo}
                   </span>
-                </button>
-                <button
-                  type="button"
-                  disabled={!hasUploadedPdf}
-                  onClick={handleQuickSaveRecordClick}
-                  className={isDualReady && enginePhase !== 'running' ? 'wb-btn-primary' : 'wb-btn-secondary'}
-                  title={isDualReady ? '归档当前双版核对结果至验收台账' : '上传合同 PDF 后可归档至验收台账'}
-                >
-                  <BookmarkCheck className="w-3.5 h-3.5" />
-                  <span>归档至验收台账</span>
-                </button>
+                )}
               </div>
             </section>
 
@@ -2181,12 +2030,9 @@ export default function App() {
               <ThreeWayUploadPanel
                 oldPdf={oldPdf}
                 newPdf={newPdf}
-                isParsing={isParsing}
-                parseProgress={parseProgress}
                 parseError={parseError}
                 oldProgress={oldUpload}
                 newProgress={newUpload}
-                hasLocalOcrPreview={currentSnapshotPreview.hasLocalOcrPreview}
                 engineNote={
                   enginePhase === 'failed'
                       ? `后端比对失败，结论为无法判定。${engineError || ''}`
@@ -2230,13 +2076,15 @@ export default function App() {
                       <div className={`wb-kpi-value text-[22px] sm:text-[24px] ${verdictBadge.toneText}`}>
                         {verdictBadge.label}
                       </div>
-                      <div className="wb-meta wb-num text-[12.5px]">
-                        {isDualReady ? '双版本全量核验' : '单边预核对（待补齐）'}
-                      </div>
+                      <div className="wb-meta text-[12.5px]">全页版式/内容裁定</div>
                     </div>
 
-                    <div className="px-5 sm:px-6 py-5 space-y-1.5">
-                      <div className="wb-meta">差异统计（豁免实时重算）</div>
+                    <button
+                      type="button"
+                      className="wb-kpi-hit px-5 sm:px-6 py-5 space-y-1.5"
+                      onClick={() => scrollTo('compare-workbench')}
+                    >
+                      <div className="wb-meta">全页差异统计</div>
                       <div className="wb-kpi-value text-[22px] sm:text-[24px] text-ink-900">
                         {headlineDiffCount}
                         <span className="wb-meta font-normal ml-1.5">项有效</span>
@@ -2244,31 +2092,33 @@ export default function App() {
                       <div className="wb-meta wb-num text-[12.5px] flex flex-wrap gap-x-2 gap-y-0.5">
                         <span className={blockerTotal > 0 ? 'text-danger font-medium' : ''}>致命 {blockerTotal}</span>
                         <span>·</span>
-                        <span className={majorAndSealCount > 0 ? 'text-warning font-medium' : ''}>严重/印章 {majorAndSealCount}</span>
+                        <span className={majorAndSealCount > 0 ? 'text-warning font-medium' : ''}>严重·印章 {majorAndSealCount}</span>
                         <span>·</span>
                         <span>轻微 {stats.minor}</span>
                         <span>·</span>
                         <span className="text-brand-700 font-medium">已豁免 {exemptApplied.exemptedCount}</span>
                       </div>
-                    </div>
+                    </button>
 
-                    <div className="px-5 sm:px-6 py-5 space-y-1.5">
-                      <div className="wb-meta">核心字段一致率与页覆盖</div>
+                    <button
+                      type="button"
+                      className="wb-kpi-hit px-5 sm:px-6 py-5 space-y-1.5"
+                      onClick={() => scrollTo('core-field-matrix')}
+                    >
+                      <div className="wb-meta">核心结构化字段一致率</div>
                       <div className="wb-kpi-value text-[22px] sm:text-[24px] text-ink-900">
                         {coreMatchRate}%
                       </div>
                       <div className="wb-meta wb-num text-[12.5px]">
-                        一致 {currentSnapshotPreview.stats.matchedCount}/{currentSnapshotPreview.stats.totalChecks} 项 · 页覆盖 {currentSnapshotPreview.stats.recognizedPages}/{currentSnapshotPreview.stats.totalPages} 页
+                        核心字段口径 · 一致 {currentSnapshotPreview.stats.matchedCount}/{currentSnapshotPreview.stats.totalChecks} 项
                       </div>
-                    </div>
+                    </button>
 
                     <div className="px-5 sm:px-6 py-5 space-y-1.5">
                       <div className="wb-meta">终验引擎与核对耗时</div>
-                      <div className="wb-kpi-value text-[22px] sm:text-[24px] text-brand-700">
+                      <div className="wb-card-title text-ink-900 truncate">{compareEngineLabel}</div>
+                      <div className="wb-meta wb-num text-ink-600">
                         {durationLabel}
-                      </div>
-                      <div className="wb-meta wb-num text-[12.5px] truncate">
-                        {compareEngineLabel}
                         {modelPlatformConfigured ? ` · ${modelPlatformModel}` : ''}
                       </div>
                     </div>
@@ -2307,6 +2157,7 @@ export default function App() {
                   onSaveVerificationRecord={handleQuickSaveRecordClick}
                   onGoToRecords={() => openLedger('records')}
                   onQuickExempt={handleQuickExempt}
+                  verifyDone={verifyDone}
                 />
               </ScrollReveal>
             ) : (
@@ -2320,7 +2171,7 @@ export default function App() {
                       <div className="space-y-2 max-w-2xl mx-auto">
                         <p className="wb-subtitle">尚未上传合同 PDF</p>
                         <p className="wb-body text-ink-600">
-                          请先在上方载入打印服务商与打印平台 PDF，工作台将自动渲染 4 格遥测摘要、双屏原件画布、逐页要素检查器与核心字段核对矩阵。
+                          请先在上方载入打印服务商与打印平台 PDF。双版就绪后，工作台会收起上传区，并展开三栏语义对比、核心字段矩阵与终端审计条。
                         </p>
                       </div>
                       <div className="pt-2 flex justify-center">
@@ -2379,10 +2230,10 @@ export default function App() {
                   </span>
                 )}
               </div>
-              <CtaArrowButton
-                label="查看操作审计"
-                onClick={() => setAuditModalOpen(true)}
-              />
+              <button type="button" className="wb-btn-secondary" onClick={() => setAuditModalOpen(true)}>
+                <ScrollText className="w-3.5 h-3.5" />
+                <span>查看操作审计</span>
+              </button>
             </section>
           </div>
           );
