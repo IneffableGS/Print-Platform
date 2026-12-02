@@ -15,6 +15,12 @@ class VerificationRecordRow(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     policy_no: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
+    document_type: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="policy_contract", index=True
+    )
+    document_key: Mapped[str] = mapped_column(
+        String(255), nullable=False, default="", index=True
+    )
     prt_no: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     product_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     applicant_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")

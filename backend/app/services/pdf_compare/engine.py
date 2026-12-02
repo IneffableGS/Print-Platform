@@ -5,6 +5,11 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
+from app.services.doc_policies import (
+    DocumentIdentity,
+    PolicyDiffContext,
+    resolve_policy,
+)
 from app.services.pdf_compare.evidence import EvidenceLedger
 from app.services.pdf_compare.extract import (
     PdfReadError,
@@ -557,6 +562,8 @@ def compare_pdf_bytes(
     enable_semantic_verify: bool = False,
     semantic_verifier: Any = None,
     include_page_texts: bool = False,
+    document_type: str | None = None,
+    include_core_checks: bool = False,
 ) -> dict[str, Any]:
     with ExitStack() as stack:
         identical_bytes = (
@@ -594,6 +601,24 @@ def compare_pdf_bytes(
         }
         old_view = preflight_view(old_doc) if old_doc.get("ok") else {**empty_view, "error": old_doc.get("error") or "预检失败", "sha256": old_doc.get("sha256") or "", "size": old_doc.get("size") or 0}
         new_view = preflight_view(new_doc) if new_doc.get("ok") else {**empty_view, "error": new_doc.get("error") or "预检失败", "sha256": new_doc.get("sha256") or "", "size": new_doc.get("size") or 0}
+
+        active_policy, policy_info = resolve_policy(
+            document_type,
+            old_doc,
+            new_doc,
+            old_name,
+            new_name,
+        )
+        doc_identity = (
+            active_policy.extract_document_identity(old_doc, new_doc, old_name, new_name)
+            if (old_doc.get("ok") and new_doc.get("ok"))
+            else DocumentIdentity(document_type=active_policy.policy_id, document_key="")
+        )
+        policy_context = PolicyDiffContext(
+            old_doc=old_doc,
+            new_doc=new_doc,
+            identity=doc_identity,
+        )
 
         pairs: list[dict[str, Any]] = []
         diffs: list[dict[str, Any]] = []
@@ -738,6 +763,10 @@ def compare_pdf_bytes(
             apply_calibrated_confidence(diffs, old_doc["pages"], new_doc["pages"], pairs)
             if enable_semantic_verify or semantic_verifier is not None:
                 run_semantic_verification(diffs, verifier=semantic_verifier)
+            for diff in diffs:
+                adjusted = active_policy.adjust_diff_risk(diff, policy_context)
+                if adjusted:
+                    diff.update(adjusted)
 
         for index, diff in enumerate(diffs, start=1):
             diff["id"] = f"DIFF-{index:04d}"
@@ -825,9 +854,30 @@ def compare_pdf_bytes(
             "windows": reflow_audits,
         }
 
+        core_checks: list[dict[str, Any]] = []
+        core_checks_meta: dict[str, str] = {}
+        if include_core_checks and old_doc.get("ok") and new_doc.get("ok"):
+            old_line_pages = [
+                (int(p["pageNumber"]), str(p.get("lineText") or p.get("rawText") or ""))
+                for p in (old_doc.get("pages") or [])
+            ]
+            new_line_pages = [
+                (int(p["pageNumber"]), str(p.get("lineText") or p.get("rawText") or ""))
+                for p in (new_doc.get("pages") or [])
+            ]
+            core_checks, core_checks_meta = active_policy.extract_structured_checks(
+                old_line_pages,
+                new_line_pages,
+                policy_no=doc_identity.policy_no,
+                allow_both_absent_match=is_coverage_complete_for_pass(coverage, uninspected_regions) and verdict != "无法判定",
+            )
+
         result: dict[str, Any] = {
             "id": task_id,
-            "engineVersion": "engine-v2.0-a3",
+            "engineVersion": "engine-v2.0-b1",
+            "documentType": active_policy.policy_id,
+            "policyInfo": policy_info.to_dict(),
+            "documentIdentity": doc_identity.to_dict(),
             "status": "succeeded",
             "verdict": verdict,
             "verdictCode": verdict_code,
@@ -865,6 +915,7 @@ def compare_pdf_bytes(
                 "puaNormalizations": pua_summary,
                 "logicalTables": logical_tables_summary,
                 "globalReflow": global_reflow_summary,
+                "policy": policy_info.to_dict(),
                 "comparisonScopes": {
                     "contentAndVisual": {
                         "text": coverage["text"],
@@ -892,6 +943,10 @@ def compare_pdf_bytes(
             "limitations": list(LIMITATIONS),
             "error": "",
         }
+        if include_core_checks:
+            result["coreChecks"] = core_checks
+            if core_checks_meta:
+                result["coreChecksMeta"] = core_checks_meta
         if include_page_texts:
             result["_pageLineTexts"] = {
                 "old": [

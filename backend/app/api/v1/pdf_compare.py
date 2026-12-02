@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Body, Depends, File, Query, Request, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy.orm import Session
 
@@ -23,10 +23,14 @@ def create_compare_task(
     old_pdf: UploadFile = File(...),
     new_pdf: UploadFile = File(...),
     async_mode: bool = Query(default=False, alias="async"),
+    document_type_query: str | None = Query(default=None, alias="documentType"),
+    document_type_form: str | None = Form(default=None, alias="documentType"),
+    document_type_snake: str | None = Form(default=None, alias="document_type"),
     session: Session = Depends(get_session),
 ) -> JSONResponse:
     old_bytes = old_pdf.file.read()
     new_bytes = new_pdf.file.read()
+    resolved_doc_type = document_type_form or document_type_snake or document_type_query
     if async_mode:
         task = enqueue_task(
             session,
@@ -36,6 +40,7 @@ def create_compare_task(
             new_name=new_pdf.filename or "new.pdf",
             old_bytes=old_bytes,
             new_bytes=new_bytes,
+            document_type=resolved_doc_type,
         )
         return JSONResponse(status_code=202, content={"data": {"task": task}})
     task = run_task(
@@ -45,6 +50,7 @@ def create_compare_task(
         new_name=new_pdf.filename or "new.pdf",
         old_bytes=old_bytes,
         new_bytes=new_bytes,
+        document_type=resolved_doc_type,
     )
     return JSONResponse(status_code=201, content={"data": {"task": task}})
 

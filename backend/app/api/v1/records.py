@@ -48,6 +48,8 @@ def list_verification_records(
     deleted: str = Query(default="exclude"),
     latest_only: bool = Query(default=False, alias="latestOnly"),
     policy_no: str | None = Query(default=None, alias="policyNo", max_length=200),
+    document_type: str | None = Query(default=None, alias="documentType", max_length=64),
+    document_key: str | None = Query(default=None, alias="documentKey", max_length=255),
     limit: int = Query(default=100, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     session: Session = Depends(get_session),
@@ -61,6 +63,8 @@ def list_verification_records(
         deleted=deleted,
         latest_only=latest_only,
         policy_no=policy_no,
+        document_type=document_type,
+        document_key=document_key,
     )
     return {
         "data": {

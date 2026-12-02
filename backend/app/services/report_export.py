@@ -186,11 +186,13 @@ def _render_html_report(
                 "</div>"
             )
 
+        doc_type = str(rec.get("documentType") or "policy_contract")
+        doc_key = str(rec.get("documentKey") or rec.get("policyNo") or "")
         sections.append(
             f"<section class='card'>"
             f"<div class='card-head'>"
-            f"<div><h2>{_escape(rec.get('policyNo'))} · 第 {_escape(rec.get('roundNo') or 1)} 轮</h2>"
-            f"<div class='sub'>{_escape(rid)} · 审核人：{_escape(rec.get('reviewer'))} · 终验：{_escape(_ENGINE_TEXT.get(str(rec.get('verifyEngine')), str(rec.get('verifyEngine'))))}</div></div>"
+            f"<div><h2>{_escape(doc_key)} · 第 {_escape(rec.get('roundNo') or 1)} 轮</h2>"
+            f"<div class='sub'>{_escape(rid)} · 类型：{_escape(doc_type)} · 审核人：{_escape(rec.get('reviewer'))} · 终验：{_escape(_ENGINE_TEXT.get(str(rec.get('verifyEngine')), str(rec.get('verifyEngine'))))}</div></div>"
             f"<span class='badge {verdict_cls}'>{_escape(_VERDICT_TEXT.get(verdict, verdict))}</span>"
             f"</div>"
             f"<div class='kpis'>"
@@ -252,10 +254,12 @@ def build_export_markdown(records: list[dict[str, Any]]) -> bytes:
     for rec in records:
         verdict = str(rec.get("verdict") or "")
         engine = _ENGINE_TEXT.get(str(rec.get("verifyEngine")), str(rec.get("verifyEngine") or ""))
+        doc_type = str(rec.get("documentType") or "policy_contract")
+        doc_key = str(rec.get("documentKey") or rec.get("policyNo") or "")
         lines = [
-            f"# 电子保单对比验证归档记录 ({rec.get('id')})",
+            f"# 对比验证归档记录 ({rec.get('id')})",
             "",
-            f"- **保单合同号**: {rec.get('policyNo')} | **复测轮次**: 第 {rec.get('roundNo') or 1} 轮",
+            f"- **文档类型**: {doc_type} | **文档标识**: {doc_key} | **保单合同号**: {rec.get('policyNo')} | **复测轮次**: 第 {rec.get('roundNo') or 1} 轮",
             f"- **验证时间**: {rec.get('createdAt')} | **终验引擎**: {engine}",
             f"- **最终结论**: {_VERDICT_TEXT.get(verdict, verdict)} | **审核人**: {rec.get('reviewer')}",
             f"- **审核备注**: {rec.get('notes') or '无'}",
@@ -327,6 +331,8 @@ def build_export_zip(settings: Settings, records: list[dict[str, Any]]) -> bytes
             "白名单豁免项",
             "局部截图数量",
             "审核备注",
+            "文档类型",
+            "文档身份标识",
         ]
     )
     for rec in records:
@@ -356,6 +362,8 @@ def build_export_zip(settings: Settings, records: list[dict[str, Any]]) -> bytes
                 stats.get("exemptedCount", 0),
                 len(crop_paths),
                 (rec.get("notes") or "").replace("\n", " "),
+                rec.get("documentType") or "policy_contract",
+                rec.get("documentKey") or rec.get("policyNo") or "",
             ]
         )
     csv_bytes = ("\ufeff" + csv_buf.getvalue()).encode("utf-8")

@@ -200,9 +200,13 @@ def normalize_create(payload: object) -> dict:
     if not isinstance(payload, dict):
         raise ApiError(400, "validation_error", "请求参数不合法", ["请求体必须为 JSON 对象"])
     errors: list[str] = []
-    policy_no = _clip(payload.get("policyNo"), SHORT).strip()
-    if not policy_no:
-        errors.append("policyNo 不能为空")
+    document_type = _clip(payload.get("documentType") or "policy_contract", 64).strip() or "policy_contract"
+    raw_policy_no = _clip(payload.get("policyNo"), SHORT).strip()
+    raw_doc_key = _clip(payload.get("documentKey"), 255).strip()
+    document_key = raw_doc_key or raw_policy_no
+    policy_no = raw_policy_no or raw_doc_key[:SHORT]
+    if not policy_no and not document_key:
+        errors.append("policyNo 或 documentKey 不能同时为空")
     verdict = payload.get("verdict")
     if verdict not in VERDICTS:
         errors.append(f"verdict 必须为 {' / '.join(VERDICTS)} 之一")
@@ -233,6 +237,8 @@ def normalize_create(payload: object) -> dict:
         verify_engine = "ai_final" if "AI 基座终验" in vision_models else "rule_fallback"
     return {
         "policy_no": policy_no,
+        "document_type": document_type,
+        "document_key": document_key,
         "prt_no": _clip(payload.get("prtNo"), SHORT),
         "product_name": _clip(payload.get("productName"), SHORT),
         "applicant_name": _clip(payload.get("applicantName"), SHORT),
@@ -316,6 +322,8 @@ def to_api(row: VerificationRecordRow) -> dict:
         "createdAt": _iso(row.created_at),
         "updatedAt": _iso(row.updated_at),
         "policyNo": row.policy_no,
+        "documentType": getattr(row, "document_type", None) or "policy_contract",
+        "documentKey": getattr(row, "document_key", None) or row.policy_no,
         "prtNo": row.prt_no,
         "productName": row.product_name,
         "applicantName": row.applicant_name,
@@ -356,10 +364,22 @@ def create_record(session: Session, payload: dict) -> dict:
     now = datetime.now(timezone.utc)
     existing = set(session.scalars(select(VerificationRecordRow.id)).all())
     policy_no = str(payload.get("policy_no") or "").strip()
+    doc_type = str(payload.get("document_type") or "policy_contract").strip() or "policy_contract"
+    doc_key = str(payload.get("document_key") or policy_no).strip()
+    if doc_type == "policy_contract":
+        chain_cond = or_(
+            VerificationRecordRow.document_key == doc_key,
+            VerificationRecordRow.policy_no == policy_no,
+        )
+    else:
+        chain_cond = (
+            (VerificationRecordRow.document_type == doc_type)
+            & (VerificationRecordRow.document_key == doc_key)
+        )
     prev_row = session.scalar(
         select(VerificationRecordRow)
         .where(
-            VerificationRecordRow.policy_no == policy_no,
+            chain_cond,
             VerificationRecordRow.deleted_at.is_(None),
         )
         .order_by(
@@ -422,6 +442,8 @@ def list_records(
     deleted: str = "exclude",
     latest_only: bool = False,
     policy_no: str | None = None,
+    document_type: str | None = None,
+    document_key: str | None = None,
 ) -> tuple[list[dict], int]:
     if verdict and verdict != "ALL" and verdict not in VERDICTS:
         raise ApiError(400, "validation_error", f"verdict 筛选必须为 ALL 或 {' / '.join(VERDICTS)}")
@@ -434,12 +456,23 @@ def list_records(
         stmt = stmt.where(VerificationRecordRow.deleted_at.is_not(None))
     if policy_no and policy_no.strip():
         stmt = stmt.where(VerificationRecordRow.policy_no == policy_no.strip())
+    if document_type and document_type != "ALL" and document_type.strip():
+        stmt = stmt.where(VerificationRecordRow.document_type == document_type.strip())
+    if document_key and document_key.strip():
+        dk = document_key.strip()
+        stmt = stmt.where(or_(VerificationRecordRow.document_key == dk, VerificationRecordRow.policy_no == dk))
     if latest_only:
         scope_stmt = select(
             VerificationRecordRow.id.label("rid"),
             func.row_number()
             .over(
-                partition_by=VerificationRecordRow.policy_no,
+                partition_by=(
+                    VerificationRecordRow.document_type,
+                    func.coalesce(
+                        func.nullif(VerificationRecordRow.document_key, ""),
+                        VerificationRecordRow.policy_no,
+                    ),
+                ),
                 order_by=(
                     VerificationRecordRow.round_no.desc(),
                     VerificationRecordRow.created_at.desc(),
@@ -454,6 +487,13 @@ def list_records(
             scope_stmt = scope_stmt.where(VerificationRecordRow.deleted_at.is_not(None))
         if policy_no and policy_no.strip():
             scope_stmt = scope_stmt.where(VerificationRecordRow.policy_no == policy_no.strip())
+        if document_type and document_type != "ALL" and document_type.strip():
+            scope_stmt = scope_stmt.where(VerificationRecordRow.document_type == document_type.strip())
+        if document_key and document_key.strip():
+            dk = document_key.strip()
+            scope_stmt = scope_stmt.where(
+                or_(VerificationRecordRow.document_key == dk, VerificationRecordRow.policy_no == dk)
+            )
         ranked = scope_stmt.subquery()
         latest_ids = select(ranked.c.rid).where(ranked.c.rn == 1)
         stmt = stmt.where(VerificationRecordRow.id.in_(latest_ids))
@@ -465,6 +505,8 @@ def list_records(
             or_(
                 VerificationRecordRow.id.ilike(needle),
                 VerificationRecordRow.policy_no.ilike(needle),
+                VerificationRecordRow.document_key.ilike(needle),
+                VerificationRecordRow.document_type.ilike(needle),
                 VerificationRecordRow.prt_no.ilike(needle),
                 VerificationRecordRow.product_name.ilike(needle),
                 VerificationRecordRow.applicant_name.ilike(needle),
@@ -544,11 +586,23 @@ def get_record_round_comparison(session: Session, record_id: str) -> dict | None
     row = session.get(VerificationRecordRow, record_id)
     if row is None or getattr(row, "deleted_at", None) is not None:
         return None
+    doc_type = getattr(row, "document_type", None) or "policy_contract"
+    doc_key = getattr(row, "document_key", None) or row.policy_no
+    if doc_type == "policy_contract":
+        chain_cond = or_(
+            VerificationRecordRow.document_key == doc_key,
+            VerificationRecordRow.policy_no == row.policy_no,
+        )
+    else:
+        chain_cond = (
+            (VerificationRecordRow.document_type == doc_type)
+            & (VerificationRecordRow.document_key == doc_key)
+        )
     history_rows = list(
         session.scalars(
             select(VerificationRecordRow)
             .where(
-                VerificationRecordRow.policy_no == row.policy_no,
+                chain_cond,
                 VerificationRecordRow.deleted_at.is_(None),
             )
             .order_by(
@@ -591,6 +645,8 @@ def get_record_round_comparison(session: Session, record_id: str) -> dict | None
         return {
             "recordId": row.id,
             "policyNo": row.policy_no,
+            "documentType": doc_type,
+            "documentKey": doc_key,
             "roundNo": int(getattr(row, "round_no", None) or 1),
             "previousRecordId": None,
             "previousRoundNo": None,
@@ -614,6 +670,8 @@ def get_record_round_comparison(session: Session, record_id: str) -> dict | None
     return {
         "recordId": row.id,
         "policyNo": row.policy_no,
+        "documentType": doc_type,
+        "documentKey": doc_key,
         "roundNo": int(getattr(row, "round_no", None) or 1),
         "previousRecordId": prev_row.id,
         "previousRoundNo": int(getattr(prev_row, "round_no", None) or 1),

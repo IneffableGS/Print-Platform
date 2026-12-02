@@ -45,6 +45,7 @@ def run_task(
     new_name: str,
     old_bytes: bytes,
     new_bytes: bytes,
+    document_type: str | None = None,
 ) -> dict:
     if len(old_bytes) > MAX_BYTES or len(new_bytes) > MAX_BYTES:
         raise ApiError(413, "payload_too_large", "单个 PDF 不能超过 40MB")
@@ -95,6 +96,8 @@ def run_task(
             old_name=old_file_name,
             new_name=new_file_name,
             heatmap_dir=folder / "heatmaps",
+            document_type=document_type,
+            include_core_checks=True,
         )
         next_status = "succeeded"
         err_msg = ""
@@ -271,6 +274,7 @@ def _execute_queued_task(engine: Any, settings: Settings, task_id: str) -> None:
         new_bytes = Path(row.new_path).read_bytes()
         old_name = row.old_file_name
         new_name = row.new_file_name
+        queued_doc_type = (row.result_json or {}).get("requestedDocumentType")
 
     if _is_cancelled(task_id):
         with factory() as session:
@@ -292,6 +296,8 @@ def _execute_queued_task(engine: Any, settings: Settings, task_id: str) -> None:
             old_name=old_name,
             new_name=new_name,
             heatmap_dir=folder / "heatmaps",
+            document_type=queued_doc_type,
+            include_core_checks=True,
         )
         next_status = "succeeded"
         err_msg = ""
@@ -380,6 +386,7 @@ def enqueue_task(
     new_name: str,
     old_bytes: bytes,
     new_bytes: bytes,
+    document_type: str | None = None,
 ) -> dict:
     if len(old_bytes) > MAX_BYTES or len(new_bytes) > MAX_BYTES:
         raise ApiError(413, "payload_too_large", "单个 PDF 不能超过 40MB")
@@ -401,6 +408,7 @@ def enqueue_task(
     queued_payload = {
         "id": task_id,
         "status": "queued",
+        "requestedDocumentType": document_type,
         "verdict": "无法判定",
         "statement": "比对任务排队执行中...",
         "oldFile": {"name": safe_old, "size": len(old_bytes), "sha256": "", "pageCount": 0, "pdfVersion": ""},

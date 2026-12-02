@@ -68,6 +68,8 @@ _SQLITE_COLUMNS: list[tuple[str, str, str]] = [
     ("batch_job_items", "pairing_state", "VARCHAR(32) NOT NULL DEFAULT 'PAIRED'"),
     ("batch_job_items", "repaired_by_job_id", "VARCHAR(32)"),
     ("batch_job_items", "source_fingerprint", "VARCHAR(64) NOT NULL DEFAULT ''"),
+    ("verification_records", "document_type", "VARCHAR(64) NOT NULL DEFAULT 'policy_contract'"),
+    ("verification_records", "document_key", "VARCHAR(255) NOT NULL DEFAULT ''"),
 ]
 
 _MYSQL_COLUMNS: list[tuple[str, str, str]] = [
@@ -128,7 +130,27 @@ _MYSQL_COLUMNS: list[tuple[str, str, str]] = [
     ("batch_job_items", "pairing_state", "VARCHAR(32) NOT NULL DEFAULT 'PAIRED'"),
     ("batch_job_items", "repaired_by_job_id", "VARCHAR(32) NULL"),
     ("batch_job_items", "source_fingerprint", "VARCHAR(64) NOT NULL DEFAULT ''"),
+    ("verification_records", "document_type", "VARCHAR(64) NOT NULL DEFAULT 'policy_contract'"),
+    ("verification_records", "document_key", "VARCHAR(255) NOT NULL DEFAULT ''"),
 ]
+
+
+def _backfill_document_identity(conn) -> None:  # noqa: ANN001
+    """Idempotently populate document_type and document_key for legacy verification_records rows."""
+    conn.execute(
+        text(
+            "UPDATE verification_records "
+            "SET document_type = 'policy_contract' "
+            "WHERE document_type IS NULL OR document_type = ''"
+        )
+    )
+    conn.execute(
+        text(
+            "UPDATE verification_records "
+            "SET document_key = policy_no "
+            "WHERE (document_key IS NULL OR document_key = '') AND policy_no IS NOT NULL AND policy_no != ''"
+        )
+    )
 
 
 def _backfill_round_chains(conn) -> None:  # noqa: ANN001
@@ -221,6 +243,19 @@ def ensure_schema(engine: Engine) -> None:
                         "ON verification_records (previous_record_id)"
                     )
                 )
+                conn.execute(
+                    text(
+                        "CREATE INDEX IF NOT EXISTS ix_verification_records_document_type "
+                        "ON verification_records (document_type)"
+                    )
+                )
+                conn.execute(
+                    text(
+                        "CREATE INDEX IF NOT EXISTS ix_verification_records_document_key "
+                        "ON verification_records (document_key)"
+                    )
+                )
+                _backfill_document_identity(conn)
                 _backfill_round_chains(conn)
             if "batch_job_items" in tables:
                 conn.execute(
