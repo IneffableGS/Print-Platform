@@ -1,0 +1,172 @@
+{
+  "schema_version": "1.0.0",
+  "dataset_version": "gt-v1.0.0",
+  "document_pair_id": "CTL-BLIND-001",
+  "dataset_tier": "controlled",
+  "split": "blind_test",
+  "template_family_id": "TPL-BLIND-CI-LETTER",
+  "source_lineage_id": "LIN-CTL-BLIND-001",
+  "scenario_tags": [
+    "modify_amount"
+  ],
+  "old_pdf": {
+    "path": "backend/tests/ground_truth/pdfs/controlled/CTL-BLIND-001/old.pdf",
+    "sha256": "68ce6aa03b97dc811c91a6bbd4066b33e98982507c6eaaa3f202abea88110706",
+    "page_count": 3,
+    "external_gitignored": false,
+    "source_type": "synthetic_desensitized_template",
+    "desensitization_status": "synthetic_no_pii"
+  },
+  "new_pdf": {
+    "path": "backend/tests/ground_truth/pdfs/controlled/CTL-BLIND-001/new.pdf",
+    "sha256": "9149cfd9e126f2d8db65053b6c31905a5b60d4d5e374447dc37b7396076046aa",
+    "page_count": 3,
+    "external_gitignored": false,
+    "source_type": "synthetic_desensitized_template",
+    "desensitization_status": "synthetic_no_pii"
+  },
+  "old_pdf_hash": "68ce6aa03b97dc811c91a6bbd4066b33e98982507c6eaaa3f202abea88110706",
+  "new_pdf_hash": "9149cfd9e126f2d8db65053b6c31905a5b60d4d5e374447dc37b7396076046aa",
+  "generation_or_modification_process": "Modified critical illness sum insured (500,000.00 -> 300,000.00) and ID last digit on Letter Page 1.",
+  "expected_verdict": "HAS_DIFFERENCES",
+  "comparison_scope": "content_and_visual",
+  "page_mapping_ground_truth": [
+    {
+      "relation_id": "PM-001",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        1
+      ],
+      "new_pages": [
+        1
+      ],
+      "old_page": 1,
+      "new_page": 1,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    },
+    {
+      "relation_id": "PM-002",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        2
+      ],
+      "new_pages": [
+        2
+      ],
+      "old_page": 2,
+      "new_page": 2,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    },
+    {
+      "relation_id": "PM-003",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        3
+      ],
+      "new_pages": [
+        3
+      ],
+      "old_page": 3,
+      "new_page": 3,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    }
+  ],
+  "differences": [
+    {
+      "difference_id": "D-001",
+      "old_page": 1,
+      "new_page": 1,
+      "difference_type": "identifier",
+      "severity": "critical",
+      "old_value": "110101198805051234",
+      "new_value": "110101198805051239",
+      "old_bbox": {
+        "x0": 111.0,
+        "y0": 111.0,
+        "x1": 309.0,
+        "y1": 124.2,
+        "page_width": 612.0,
+        "page_height": 792.0,
+        "coord_space": "pdf_pt"
+      },
+      "new_bbox": {
+        "x0": 111.0,
+        "y0": 111.0,
+        "x1": 309.0,
+        "y1": 124.2,
+        "page_width": 612.0,
+        "page_height": 792.0,
+        "coord_space": "pdf_pt"
+      },
+      "is_material": true,
+      "is_expected_difference": true,
+      "is_in_scope": true,
+      "is_visible": true,
+      "related_object_type": "text_run",
+      "semantic_change_summary": "ID card number modified on Page 1.",
+      "annotation_status": "confirmed",
+      "reviewer": "deterministic-ground-truth-audit",
+      "review_timestamp": "2026-11-30T14:00:00+08:00"
+    },
+    {
+      "difference_id": "D-002",
+      "old_page": 1,
+      "new_page": 1,
+      "difference_type": "amount",
+      "severity": "critical",
+      "old_value": "500,000.00元",
+      "new_value": "300,000.00元",
+      "old_bbox": {
+        "x0": 111.0,
+        "y0": 163.0,
+        "x1": 221.0,
+        "y1": 176.2,
+        "page_width": 612.0,
+        "page_height": 792.0,
+        "coord_space": "pdf_pt"
+      },
+      "new_bbox": {
+        "x0": 111.0,
+        "y0": 163.0,
+        "x1": 221.0,
+        "y1": 176.2,
+        "page_width": 612.0,
+        "page_height": 792.0,
+        "coord_space": "pdf_pt"
+      },
+      "is_material": true,
+      "is_expected_difference": true,
+      "is_in_scope": true,
+      "is_visible": true,
+      "related_object_type": "text_run",
+      "semantic_change_summary": "Critical illness sum insured modified from 500,000.00 to 300,000.00.",
+      "annotation_status": "confirmed",
+      "reviewer": "deterministic-ground-truth-audit",
+      "review_timestamp": "2026-11-30T14:00:00+08:00"
+    }
+  ],
+  "quality_control": {
+    "annotation_mode": "deterministic_construction_verified",
+    "raw_annotations": [
+      {
+        "annotator": "deterministic-recipe-builder",
+        "timestamp": "2026-11-30T14:00:00+08:00",
+        "status": "submitted"
+      },
+      {
+        "annotator": "independent-pymupdf-audit",
+        "timestamp": "2026-11-30T14:00:00+08:00",
+        "status": "submitted"
+      }
+    ],
+    "arbitration_record": {
+      "arbitrator": "deterministic-ground-truth-audit",
+      "timestamp": "2026-11-30T14:00:00+08:00",
+      "resolution": "confirmed_by_recipe_and_inspection"
+    },
+    "known_uncertainties": []
+  }
+}

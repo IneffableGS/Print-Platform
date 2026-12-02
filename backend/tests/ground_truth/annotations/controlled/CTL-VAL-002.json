@@ -1,0 +1,150 @@
+{
+  "schema_version": "1.0.0",
+  "dataset_version": "gt-v1.0.0",
+  "document_pair_id": "CTL-VAL-002",
+  "dataset_tier": "controlled",
+  "split": "val",
+  "template_family_id": "TPL-VAL-GROUP-A4",
+  "source_lineage_id": "LIN-CTL-VAL-002",
+  "scenario_tags": [
+    "delete_char"
+  ],
+  "old_pdf": {
+    "path": "backend/tests/ground_truth/pdfs/controlled/CTL-VAL-002/old.pdf",
+    "sha256": "cd9db3a4f55cd25bc540de2a2d49f5830d1ee1a62da3691d77935311d80e8552",
+    "page_count": 4,
+    "external_gitignored": false,
+    "source_type": "synthetic_desensitized_template",
+    "desensitization_status": "synthetic_no_pii"
+  },
+  "new_pdf": {
+    "path": "backend/tests/ground_truth/pdfs/controlled/CTL-VAL-002/new.pdf",
+    "sha256": "a49a2a5417c9c5df404c06acae6d76607ffdf97111041319d5c3f628d0acb786",
+    "page_count": 4,
+    "external_gitignored": false,
+    "source_type": "synthetic_desensitized_template",
+    "desensitization_status": "synthetic_no_pii"
+  },
+  "old_pdf_hash": "cd9db3a4f55cd25bc540de2a2d49f5830d1ee1a62da3691d77935311d80e8552",
+  "new_pdf_hash": "a49a2a5417c9c5df404c06acae6d76607ffdf97111041319d5c3f628d0acb786",
+  "generation_or_modification_process": "Deleted single negation character '不' in exclusion clause on Page 1, inverting legal liability.",
+  "expected_verdict": "HAS_DIFFERENCES",
+  "comparison_scope": "content_and_visual",
+  "page_mapping_ground_truth": [
+    {
+      "relation_id": "PM-001",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        1
+      ],
+      "new_pages": [
+        1
+      ],
+      "old_page": 1,
+      "new_page": 1,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    },
+    {
+      "relation_id": "PM-002",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        2
+      ],
+      "new_pages": [
+        2
+      ],
+      "old_page": 2,
+      "new_page": 2,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    },
+    {
+      "relation_id": "PM-003",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        3
+      ],
+      "new_pages": [
+        3
+      ],
+      "old_page": 3,
+      "new_page": 3,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    },
+    {
+      "relation_id": "PM-004",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        4
+      ],
+      "new_pages": [
+        4
+      ],
+      "old_page": 4,
+      "new_page": 4,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    }
+  ],
+  "differences": [
+    {
+      "difference_id": "D-001",
+      "old_page": 1,
+      "new_page": 1,
+      "difference_type": "clause_critical",
+      "severity": "critical",
+      "old_value": "责任免除：因酒后驾驶导致事故本公司不承担保险责任。",
+      "new_value": "责任免除：因酒后驾驶导致事故本公司承担保险责任。",
+      "old_bbox": {
+        "x0": 247.0,
+        "y0": 134.0,
+        "x1": 324.0,
+        "y1": 147.2,
+        "page_width": 595.0,
+        "page_height": 842.0,
+        "coord_space": "pdf_pt"
+      },
+      "new_bbox": {
+        "x0": 214.0,
+        "y0": 134.0,
+        "x1": 313.0,
+        "y1": 147.2,
+        "page_width": 595.0,
+        "page_height": 842.0,
+        "coord_space": "pdf_pt"
+      },
+      "is_material": true,
+      "is_expected_difference": true,
+      "is_in_scope": true,
+      "is_visible": true,
+      "related_object_type": "text_run",
+      "semantic_change_summary": "Single negation character '不' deleted in exclusion clause.",
+      "annotation_status": "confirmed",
+      "reviewer": "deterministic-ground-truth-audit",
+      "review_timestamp": "2026-11-30T14:00:00+08:00"
+    }
+  ],
+  "quality_control": {
+    "annotation_mode": "deterministic_construction_verified",
+    "raw_annotations": [
+      {
+        "annotator": "deterministic-recipe-builder",
+        "timestamp": "2026-11-30T14:00:00+08:00",
+        "status": "submitted"
+      },
+      {
+        "annotator": "independent-pymupdf-audit",
+        "timestamp": "2026-11-30T14:00:00+08:00",
+        "status": "submitted"
+      }
+    ],
+    "arbitration_record": {
+      "arbitrator": "deterministic-ground-truth-audit",
+      "timestamp": "2026-11-30T14:00:00+08:00",
+      "resolution": "confirmed_by_recipe_and_inspection"
+    },
+    "known_uncertainties": []
+  }
+}

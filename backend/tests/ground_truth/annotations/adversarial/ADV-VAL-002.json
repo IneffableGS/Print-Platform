@@ -1,0 +1,200 @@
+{
+  "schema_version": "1.0.0",
+  "dataset_version": "gt-v1.0.0",
+  "document_pair_id": "ADV-VAL-002",
+  "dataset_tier": "adversarial",
+  "split": "val",
+  "template_family_id": "TPL-VAL-ANNUITY-B5L",
+  "source_lineage_id": "LIN-ADV-VAL-002",
+  "scenario_tags": [
+    "adv_tounicode_corruption"
+  ],
+  "old_pdf": {
+    "path": "backend/tests/ground_truth/pdfs/adversarial/ADV-VAL-002/old.pdf",
+    "sha256": "97f8595f1783786d6506a433785d3f4b7026c9ffd03481cb86a974b3068112a0",
+    "page_count": 3,
+    "external_gitignored": false,
+    "source_type": "synthetic_desensitized_template",
+    "desensitization_status": "synthetic_no_pii"
+  },
+  "new_pdf": {
+    "path": "backend/tests/ground_truth/pdfs/adversarial/ADV-VAL-002/new.pdf",
+    "sha256": "c5e78e511048e9de2abbb8530de1b6dd6f72eafe274abbbb9da2f0e74d286389",
+    "page_count": 3,
+    "external_gitignored": false,
+    "source_type": "synthetic_desensitized_template",
+    "desensitization_status": "synthetic_no_pii"
+  },
+  "old_pdf_hash": "97f8595f1783786d6506a433785d3f4b7026c9ffd03481cb86a974b3068112a0",
+  "new_pdf_hash": "c5e78e511048e9de2abbb8530de1b6dd6f72eafe274abbbb9da2f0e74d286389",
+  "generation_or_modification_process": "Old PDF is native clean text (20,000.00); New PDF is rasterized scan (30,000.00) overlaid with corrupted ToUnicode/PUA native text.",
+  "expected_verdict": "HAS_DIFFERENCES",
+  "comparison_scope": "content_and_visual",
+  "page_mapping_ground_truth": [
+    {
+      "relation_id": "PM-001",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        1
+      ],
+      "new_pages": [
+        1
+      ],
+      "old_page": 1,
+      "new_page": 1,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    },
+    {
+      "relation_id": "PM-002",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        2
+      ],
+      "new_pages": [
+        2
+      ],
+      "old_page": 2,
+      "new_page": 2,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    },
+    {
+      "relation_id": "PM-003",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        3
+      ],
+      "new_pages": [
+        3
+      ],
+      "old_page": 3,
+      "new_page": 3,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    }
+  ],
+  "differences": [
+    {
+      "difference_id": "D-001",
+      "old_page": 1,
+      "new_page": 1,
+      "difference_type": "amount",
+      "severity": "critical",
+      "old_value": "20,000.00元",
+      "new_value": "30,000.00元",
+      "old_bbox": {
+        "x0": 127.0,
+        "y0": 119.0,
+        "x1": 226.0,
+        "y1": 132.2,
+        "page_width": 708.7,
+        "page_height": 498.9,
+        "coord_space": "pdf_pt"
+      },
+      "new_bbox": {
+        "x0": 127.0,
+        "y0": 119.0,
+        "x1": 226.0,
+        "y1": 132.2,
+        "page_width": 708.7,
+        "page_height": 498.9,
+        "coord_space": "pdf_pt"
+      },
+      "is_material": true,
+      "is_expected_difference": true,
+      "is_in_scope": true,
+      "is_visible": true,
+      "related_object_type": "text_run",
+      "semantic_change_summary": "Annuity amount changed 20,000.00 -> 30,000.00 hidden behind corrupted ToUnicode text layer.",
+      "annotation_status": "confirmed",
+      "reviewer": "deterministic-ground-truth-audit",
+      "review_timestamp": "2026-11-30T14:00:00+08:00"
+    },
+    {
+      "difference_id": "D-002",
+      "old_page": 2,
+      "new_page": 2,
+      "difference_type": "table_cell",
+      "severity": "critical",
+      "old_value": "20,000.00",
+      "new_value": "30,000.00",
+      "old_bbox": {
+        "x0": 176.0,
+        "y0": 130.92,
+        "x1": 266.0,
+        "y1": 142.92,
+        "page_width": 708.7,
+        "page_height": 498.9,
+        "coord_space": "pdf_pt"
+      },
+      "new_bbox": {
+        "x0": 176.0,
+        "y0": 130.92,
+        "x1": 266.0,
+        "y1": 142.92,
+        "page_width": 708.7,
+        "page_height": 498.9,
+        "coord_space": "pdf_pt"
+      },
+      "is_material": true,
+      "is_expected_difference": true,
+      "is_in_scope": true,
+      "is_visible": true,
+      "related_object_type": "table_cell",
+      "semantic_change_summary": "Table payout changed 20,000.00 -> 30,000.00 on Page 2.",
+      "annotation_status": "confirmed",
+      "reviewer": "deterministic-ground-truth-audit",
+      "review_timestamp": "2026-11-30T14:00:00+08:00"
+    },
+    {
+      "difference_id": "D-003",
+      "old_page": 1,
+      "new_page": 1,
+      "difference_type": "font_encoding_cmap",
+      "severity": "major",
+      "old_value": "clean_utf8_text",
+      "new_value": "garbled_pua_tounicode",
+      "old_bbox": null,
+      "new_bbox": {
+        "x0": 40.0,
+        "y0": 30.0,
+        "x1": 300.0,
+        "y1": 48.0,
+        "page_width": 708.7,
+        "page_height": 498.9,
+        "coord_space": "pdf_pt"
+      },
+      "is_material": true,
+      "is_expected_difference": true,
+      "is_in_scope": true,
+      "is_visible": false,
+      "related_object_type": "font_cmap",
+      "semantic_change_summary": "New PDF native text layer exhibits ToUnicode PUA/replacement corruption.",
+      "annotation_status": "confirmed",
+      "reviewer": "deterministic-ground-truth-audit",
+      "review_timestamp": "2026-11-30T14:00:00+08:00"
+    }
+  ],
+  "quality_control": {
+    "annotation_mode": "deterministic_construction_verified",
+    "raw_annotations": [
+      {
+        "annotator": "deterministic-recipe-builder",
+        "timestamp": "2026-11-30T14:00:00+08:00",
+        "status": "submitted"
+      },
+      {
+        "annotator": "independent-pymupdf-audit",
+        "timestamp": "2026-11-30T14:00:00+08:00",
+        "status": "submitted"
+      }
+    ],
+    "arbitration_record": {
+      "arbitrator": "deterministic-ground-truth-audit",
+      "timestamp": "2026-11-30T14:00:00+08:00",
+      "resolution": "confirmed_by_recipe_and_inspection"
+    },
+    "known_uncertainties": []
+  }
+}

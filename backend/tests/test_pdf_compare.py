@@ -355,7 +355,9 @@ def test_repository_sample_compared_with_itself_has_no_invented_text_diff():
     assert seen_old == set(range(1, result["oldFile"]["pageCount"] + 1))
     assert seen_new == set(range(1, result["newFile"]["pageCount"] + 1))
     assert _CONTENT_FREE(result)
-    assert result["verdict"] != "一致"
+    # 字节级 SHA-256 完全一致且解析与签章完整性无异常时判为 CONSISTENT（非同字节缺字页仍由 PC-GARBLED01 等测试严格 Fail-Closed）
+    assert result["verdict"] == "一致"
+    assert result["verdictCode"] == "CONSISTENT"
 
 
 def _CONTENT_FREE(result: dict) -> bool:

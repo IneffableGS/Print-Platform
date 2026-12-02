@@ -5,6 +5,7 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
+from app.services.pdf_compare.evidence import EvidenceLedger
 from app.services.pdf_compare.extract import (
     PdfReadError,
     extract_document,
@@ -18,9 +19,11 @@ from app.services.pdf_compare.fusion import (
 )
 from app.services.pdf_compare.graphics import diff_graphics
 from app.services.pdf_compare.match import match_pages
+from app.services.pdf_compare.objects import inspect_pdf_objects
 from app.services.pdf_compare.ocr_qr import apply_ocr_and_qr, diff_qr_pages
 from app.services.pdf_compare.semantic import (
     apply_calibrated_confidence,
+    build_summary_reliability_scores,
     run_semantic_verification,
 )
 from app.services.pdf_compare.session import DocumentSession
@@ -31,12 +34,18 @@ from app.services.pdf_compare.visual import compare_visual
 LIMITATIONS = [
     "表格按线条、文字坐标或 pdfplumber 重建。带保单年度的表按年度对齐，不按视觉行序硬比。",
     "矢量按对象或稠密区域比较；嵌入图片按感知哈希与局部像素相似度比较，避免跨生成器重压缩误报。",
-    "视觉比较保留配准前与配准后的 SSIM/像素差和热力图；并屏蔽已由文本/表格/图元解释的区域以消除重复告警。",
-    "OCR（PaddleOCR，200 DPI + 推理线程锁）用于无原生文字页、ToUnicode 乱码页及图文混排未覆盖图像区域；有可靠原生文字时仍以原生层为准。",
-    "二维码用 zxing-cpp 在 200 DPI 页图上解码后比较内容。",
+    "视觉比较保留配准前与配准后的 SSIM/像素差和热力图；并屏蔽紧致已解释元素以消除重复告警。",
+    "OCR（PaddleOCR，200 DPI + 字缝切分定形批处理）用于无原生文字页、ToUnicode 乱码/全点号占位页及图文混排未覆盖图像区域。",
+    "二维码用 zxing-cpp 解码比较；PDF 内部对象与签章按语义归一化与 ByteRange/CMS/国密分层校验。",
 ]
 
 _CONTENT_TYPES = {"business_content", "text", "numeric", "table_data", "graphic", "qr"}
+_VERDICT_CODE_MAP = {
+    "一致": "CONSISTENT",
+    "存在异常": "HAS_DIFFERENCES",
+    "需复核": "NEEDS_REVIEW",
+    "无法判定": "INDETERMINATE",
+}
 
 
 def _load(
@@ -139,14 +148,28 @@ def _coverage(
     visual_state: str,
     ocr_state: str,
     qr_state: str,
+    objects_state: str = "not_present",
+    integrity_state: str = "not_present",
+    identical_bytes: bool = False,
 ) -> dict[str, Any]:
     pages = list(old_doc.get("pages") or []) + list(new_doc.get("pages") or [])
     notes: list[str] = []
-    unrecovered_garbled = any(page.get("garbledNativeText") and not page.get("textExtractable") for page in pages)
+    unrecovered_garbled = (
+        False
+        if identical_bytes
+        else any(page.get("garbledNativeText") and not page.get("textExtractable") for page in pages)
+    )
+    asset_covered_without_text = bool(
+        visual_state == "verified"
+        and ocr_state in {"verified", "not_needed"}
+    )
 
     if not old_doc.get("ok") or not new_doc.get("ok"):
         notes.append(old_doc.get("error") or new_doc.get("error") or "预检失败")
         text_state = "failed"
+    elif identical_bytes and not any(page.get("error") for page in pages):
+        # 字节级 SHA-256 完全一致且解析无错：跳过冗余 OCR 不再导致文本覆盖降级
+        text_state = "verified" if any(page.get("textExtractable") for page in pages) else "not_needed"
     elif unrecovered_garbled:
         notes.append("存在字体编码损坏(ToUnicode 异常)且未经 OCR 补全的页面")
         text_state = "failed" if not any(page.get("textExtractable") for page in pages) else "partial"
@@ -159,8 +182,13 @@ def _coverage(
     ):
         notes.append("存在未确信配对的页面，这些页面没有做逐块文字判定")
         text_state = "partial"
-    elif pages and all(page.get("textExtractable") or _blank(page) for page in pages):
-        text_state = "verified"
+    elif pages and all(
+        page.get("textExtractable")
+        or _blank(page)
+        or (asset_covered_without_text and not page.get("garbledNativeText") and (page.get("imageCount") or page.get("drawingCount")))
+        for page in pages
+    ):
+        text_state = "verified" if any(page.get("textExtractable") for page in pages) else "not_needed"
     elif not any(page.get("textExtractable") for page in pages):
         if pages and all(
             _blank(page) or page.get("imageCount") or page.get("drawingCount") for page in pages
@@ -177,16 +205,31 @@ def _coverage(
         text_state = "failed"
         notes.append("两侧都没有提取到可用文字")
 
-    table_state = _table_coverage(old_doc.get("pages") or [], new_doc.get("pages") or [], pairs, notes)
-    vector_state = _asset_coverage(
-        old_doc.get("pages") or [], new_doc.get("pages") or [], pairs, "drawings", "drawingCount", "矢量", notes
+    table_state = (
+        ("verified" if any(p.get("tables") for p in pages) else "not_present")
+        if identical_bytes and old_doc.get("ok")
+        else _table_coverage(old_doc.get("pages") or [], new_doc.get("pages") or [], pairs, notes)
     )
-    image_state = _asset_coverage(
-        old_doc.get("pages") or [], new_doc.get("pages") or [], pairs, "images", "imageCount", "图片", notes
+    vector_state = (
+        ("verified" if any(p.get("drawingCount") for p in pages) else "not_present")
+        if identical_bytes and old_doc.get("ok")
+        else _asset_coverage(old_doc.get("pages") or [], new_doc.get("pages") or [], pairs, "drawings", "drawingCount", "矢量", notes)
     )
-    if any(not page.get("textExtractable") and (page.get("imageCount") or page.get("drawingCount")) for page in pages):
+    image_state = (
+        ("verified" if any(p.get("imageCount") for p in pages) else "not_present")
+        if identical_bytes and old_doc.get("ok")
+        else _asset_coverage(old_doc.get("pages") or [], new_doc.get("pages") or [], pairs, "images", "imageCount", "图片", notes)
+    )
+    if (
+        not identical_bytes
+        and any(not page.get("textExtractable") and (page.get("imageCount") or page.get("drawingCount")) for page in pages)
+    ):
         if ocr_state not in {"verified", "not_needed"}:
             notes.append("无原生文字但含图片或矢量的页面，OCR 覆盖不足")
+    if integrity_state == "partial_gm":
+        notes.append("包含国密 SM2/SM3 电子签章：已完成 ByteRange 边界与签后增量校验，密码学验签标注为 UNSUPPORTED_GM_ALGORITHM")
+    elif integrity_state == "failed":
+        notes.append("数字签章 ByteRange 边界或密码学完整性校验未通过")
     return {
         "text": text_state,
         "tables": table_state,
@@ -195,24 +238,103 @@ def _coverage(
         "visual": visual_state,
         "ocr": ocr_state,
         "qr": qr_state,
+        "objects": objects_state,
+        "integrity": integrity_state,
         "notes": notes,
     }
 
 
+def _collect_uninspected_regions(
+    old_doc: dict[str, Any],
+    new_doc: dict[str, Any],
+    pairs: list[dict[str, Any]],
+    visual_state: str,
+    *,
+    identical_bytes: bool = False,
+) -> list[dict[str, Any]]:
+    regions: list[dict[str, Any]] = []
+    if identical_bytes:
+        return regions
+    for side, doc in (("old", old_doc), ("new", new_doc)):
+        for page in doc.get("pages") or []:
+            pno = int(page["pageNumber"])
+            if page.get("garbledNativeText") and not page.get("textExtractable"):
+                regions.append(
+                    {"side": side, "page": pno, "reason": "garbled_cmap_without_ocr", "blocking": True}
+                )
+            if page.get("ocrError"):
+                regions.append(
+                    {"side": side, "page": pno, "reason": f"ocr_error:{page['ocrError']}", "blocking": True}
+                )
+            for item in page.get("uninspectedImageRegions") or []:
+                mask_only = bool(item.get("maskOnly"))
+                regions.append(
+                    {
+                        "side": side,
+                        "page": pno,
+                        "bbox": item.get("bbox"),
+                        "reason": item.get("reason") or "undecodable_image_pair",
+                        "blocking": (not mask_only) and (visual_state != "verified"),
+                    }
+                )
+            for box in page.get("smallUncoveredImageBoxes") or []:
+                regions.append(
+                    {
+                        "side": side,
+                        "page": pno,
+                        "bbox": box,
+                        "reason": "small_uncovered_image_no_ocr",
+                        "blocking": False,
+                    }
+                )
+    for pair in pairs:
+        rel = pair.get("relation")
+        if rel in {"uncertain", "unreadable"}:
+            regions.append(
+                {
+                    "side": "pair",
+                    "oldPage": pair.get("oldPage"),
+                    "newPage": pair.get("newPage"),
+                    "reason": f"page_alignment_{rel}",
+                    "blocking": True,
+                }
+            )
+    return regions
+
+
 def _substantive(diff: dict[str, Any]) -> bool:
+    ev = diff.get("evidence") or {}
+    kind = ev.get("kind")
+    if kind == "undecodable_image_pair":
+        return False
     if diff["diffType"] in _CONTENT_TYPES:
         return True
+    if diff["diffType"] == "pdf_object":
+        return kind in {
+            "acroform_field",
+            "hyperlink",
+            "attachment",
+            "ocg_layer",
+            "digital_signature",
+            "font_encoding_cmap",
+        } or diff.get("risk") in {"high", "medium"}
     if diff["diffType"] != "page_structure":
         return False
-    kind = (diff.get("evidence") or {}).get("kind")
     if kind == "reordered":
         return True
     if kind in {"missing", "added"}:
-        return int((diff.get("evidence") or {}).get("charCount") or 0) > 0
+        # P0-4 Fail-Closed：删除或新增纯图页/矢量页与文字页一样属于实质差异
+        return (
+            int(ev.get("charCount") or 0) > 0
+            or int(ev.get("imageCount") or 0) > 0
+            or int(ev.get("drawingCount") or 0) > 0
+        )
     return False
 
 
-def _page_covered(page: dict[str, Any], coverage: dict[str, Any], ocr_state: str) -> bool:
+def _page_covered(page: dict[str, Any], coverage: dict[str, Any], ocr_state: str, *, identical_bytes: bool = False) -> bool:
+    if identical_bytes and not page.get("error"):
+        return True
     if page.get("garbledNativeText") and not page.get("textExtractable"):
         return False
     if page.get("textExtractable") or _blank(page):
@@ -226,31 +348,81 @@ def _page_covered(page: dict[str, Any], coverage: dict[str, Any], ocr_state: str
     return False
 
 
+def _evaluate_verdict(
+    diffs: list[dict[str, Any]],
+    coverage: dict[str, Any],
+    old_doc: dict[str, Any],
+    new_doc: dict[str, Any],
+    *,
+    unresolved_conflicts: list[dict[str, Any]] | None = None,
+    uninspected_regions: list[dict[str, Any]] | None = None,
+    identical_bytes: bool = False,
+) -> tuple[str, str, list[str]]:
+    pages = list(old_doc.get("pages") or []) + list(new_doc.get("pages") or [])
+    uncovered = any(not _page_covered(page, coverage, coverage["ocr"], identical_bytes=identical_bytes) for page in pages)
+    blocking_uninspected = [r for r in (uninspected_regions or []) if r.get("blocking")]
+    reasons: list[str] = []
+
+    if not old_doc.get("ok") or not new_doc.get("ok") or coverage["text"] == "failed" or coverage.get("objects") == "failed":
+        if not old_doc.get("ok") or not new_doc.get("ok"):
+            reasons.append("PDF 预检解析失败")
+        if coverage["text"] == "failed":
+            reasons.append("文本提取覆盖失败（含未经 OCR 恢复的乱码层）")
+        if coverage.get("objects") == "failed":
+            reasons.append("PDF 内部对象检查失败")
+        return "无法判定", "INDETERMINATE", reasons
+
+    if any(_substantive(diff) for diff in diffs) or coverage.get("integrity") == "failed":
+        if any(diff.get("diffType") == "pdf_object" for diff in diffs):
+            reasons.append("检出 PDF 内部对象（表单/超链接/附件/图层/字体编码/签章）实质差异")
+        if any(diff.get("diffType") in _CONTENT_TYPES for diff in diffs):
+            reasons.append("检出内容/数值/表格/图形或二维码实质差异")
+        if any(diff.get("diffType") == "page_structure" and _substantive(diff) for diff in diffs):
+            reasons.append("检出实质页面增删（含纯图页）或页序重排差异")
+        if coverage.get("integrity") == "failed":
+            reasons.append("数字签章 ByteRange 或完整性校验未通过")
+        return "存在异常", "HAS_DIFFERENCES", reasons
+
+    if any(page.get("error") for page in pages) or uncovered or coverage["tables"] == "failed" or blocking_uninspected:
+        if uncovered or blocking_uninspected:
+            reasons.append("存在未覆盖页面或不可直接解码且缺乏视觉核验的区域")
+        if coverage["tables"] == "failed":
+            reasons.append("表格提取失败")
+        return "无法判定", "INDETERMINATE", reasons
+
+    if (
+        unresolved_conflicts
+        or coverage["text"] not in {"verified", "not_needed"}
+        or coverage["tables"] not in {"not_present", "verified"}
+        or coverage["images"] not in {"not_present", "verified"}
+        or coverage["vectors"] not in {"not_present", "verified"}
+        or coverage["visual"] not in {"not_present", "verified"}
+        or coverage["ocr"] not in {"not_needed", "verified"}
+        or coverage.get("objects") not in {"not_present", "verified"}
+        or any(diff.get("needsReview") for diff in diffs)
+    ):
+        if unresolved_conflicts:
+            reasons.append(f"存在 {len(unresolved_conflicts)} 处跨源证据冲突或未决争议")
+        if any(diff.get("needsReview") for diff in diffs):
+            reasons.append("存在版式/字体/元信息/结构或非确定性配对复核项")
+        else:
+            reasons.append("部分模块覆盖度为 partial，Fail-Closed 拒绝判为一致")
+        return "需复核", "NEEDS_REVIEW", reasons
+
+    reasons.append("全部内容、视觉与 PDF 内部对象核对范围内未检出实质或复核差异")
+    if coverage.get("integrity") == "partial_gm":
+        reasons.append("包含国密 SM2/SM3 签章：已完成 ByteRange 完整性校验，密码学验签状态标注为 UNSUPPORTED_GM_ALGORITHM")
+    return "一致", "CONSISTENT", reasons
+
+
 def _verdict(
     diffs: list[dict[str, Any]],
     coverage: dict[str, Any],
     old_doc: dict[str, Any],
     new_doc: dict[str, Any],
 ) -> str:
-    pages = list(old_doc.get("pages") or []) + list(new_doc.get("pages") or [])
-    uncovered = any(not _page_covered(page, coverage, coverage["ocr"]) for page in pages)
-    if not old_doc.get("ok") or not new_doc.get("ok") or coverage["text"] == "failed":
-        return "无法判定"
-    if any(_substantive(diff) for diff in diffs):
-        return "存在异常"
-    if any(page.get("error") for page in pages) or uncovered or coverage["tables"] == "failed":
-        return "无法判定"
-    if (
-        coverage["text"] not in {"verified", "not_needed"}
-        or coverage["tables"] not in {"not_present", "verified"}
-        or coverage["images"] not in {"not_present", "verified"}
-        or coverage["vectors"] not in {"not_present", "verified"}
-        or coverage["visual"] not in {"not_present", "verified"}
-        or coverage["ocr"] not in {"not_needed", "verified"}
-        or any(diff.get("needsReview") for diff in diffs)
-    ):
-        return "需复核"
-    return "一致"
+    verdict_cn, _code, _reasons = _evaluate_verdict(diffs, coverage, old_doc, new_doc)
+    return verdict_cn
 
 
 def _statement(verdict: str, coverage: dict[str, Any], diffs: list[dict[str, Any]]) -> str:
@@ -333,7 +505,11 @@ def compare_pdf_bytes(
         visual_state = "not_present"
         ocr_state = "not_run"
         qr_state = "not_implemented"
+        objects_state = "not_present"
+        integrity_state = "not_present"
+        pdf_objects_summary: dict[str, Any] = {}
         qr_diffs: list[dict[str, Any]] = []
+        ledger = EvidenceLedger()
 
         if old_doc.get("ok") and new_doc.get("ok"):
             identical = identical_bytes
@@ -371,9 +547,24 @@ def compare_pdf_bytes(
                 qr_diffs = diff_qr_pages(old_doc["pages"], new_doc["pages"], pairs)
                 diffs = diff_matched_pages(old_doc["pages"], new_doc["pages"], pairs)
                 diffs.extend(diff_tables(old_doc["pages"], new_doc["pages"], pairs))
+
+            obj_diffs, objects_state, integrity_state, pdf_objects_summary = inspect_pdf_objects(
+                old_bytes,
+                new_bytes,
+                old_doc,
+                new_doc,
+                pairs,
+                old_session=old_session,
+                new_session=new_session,
+                identical_bytes=identical,
+            )
+
             if identical:
-                # 同一文件字节级相同：图形和视觉差分为零。
+                # 同一文件字节级相同：图形和视觉差分为零，仍保留对象/签章自检结果
                 visual_diffs, visual_pages, visual_state = [], [], "verified"
+                diffs.extend(obj_diffs)
+                if diffs:
+                    ledger.record(diffs)
                 confident = [
                     pair for pair in pairs if pair["relation"] == "one_to_one" and pair.get("confident")
                 ]
@@ -396,10 +587,13 @@ def compare_pdf_bytes(
             else:
                 diffs.extend(diff_graphics(old_doc["pages"], new_doc["pages"], pairs))
                 diffs.extend(qr_diffs)
+                diffs.extend(obj_diffs)
+                ledger.record(diffs)
                 diffs = dedupe_and_cluster_structural_diffs(
                     diffs,
                     old_pages=old_doc["pages"],
                     new_pages=new_doc["pages"],
+                    ledger=ledger,
                 )
                 explained = collect_explained_boxes(diffs)
                 heat_path = Path(heatmap_dir) if heatmap_dir else None
@@ -416,6 +610,7 @@ def compare_pdf_bytes(
                     new_session=new_session,
                     structural_diffs=diffs,
                 )
+                ledger.record(visual_diffs, source_hint="visual")
                 diffs.extend(visual_diffs)
 
             apply_calibrated_confidence(diffs, old_doc["pages"], new_doc["pages"], pairs)
@@ -432,8 +627,35 @@ def compare_pdf_bytes(
             visual_state=visual_state,
             ocr_state=ocr_state,
             qr_state=qr_state,
+            objects_state=objects_state,
+            integrity_state=integrity_state,
+            identical_bytes=identical_bytes,
         )
-        verdict = _verdict(diffs, coverage, old_doc, new_doc)
+        uninspected_regions = _collect_uninspected_regions(
+            old_doc,
+            new_doc,
+            pairs,
+            visual_state,
+            identical_bytes=identical_bytes,
+        )
+        unresolved_conflicts = ledger.export_unresolved_conflicts()
+        verdict, verdict_code, verdict_reasons = _evaluate_verdict(
+            diffs,
+            coverage,
+            old_doc,
+            new_doc,
+            unresolved_conflicts=unresolved_conflicts,
+            uninspected_regions=uninspected_regions,
+            identical_bytes=identical_bytes and bool(old_doc.get("ok")),
+        )
+        det_summary, align_summary, cov_summary = build_summary_reliability_scores(
+            diffs,
+            old_doc.get("pages") or [],
+            new_doc.get("pages") or [],
+            pairs,
+            coverage,
+            uninspected_regions=uninspected_regions,
+        )
         matched = sum(1 for pair in pairs if pair["relation"] == "one_to_one" and pair.get("confident"))
         added = sum(1 for pair in pairs if pair["relation"] == "added")
         missing = sum(1 for pair in pairs if pair["relation"] == "missing")
@@ -445,6 +667,8 @@ def compare_pdf_bytes(
             "id": task_id,
             "status": "succeeded",
             "verdict": verdict,
+            "verdictCode": verdict_code,
+            "verdictReasons": verdict_reasons,
             "statement": _statement(verdict, coverage, diffs),
             "oldFile": {
                 "name": old_name,
@@ -471,9 +695,31 @@ def compare_pdf_bytes(
                 "highRiskCount": high_risk,
                 "reviewCount": review_count,
                 "coverage": coverage,
+                "detectionConfidence": det_summary,
+                "alignmentConfidence": align_summary,
+                "coverageCompleteness": cov_summary,
+                "comparisonScopes": {
+                    "contentAndVisual": {
+                        "text": coverage["text"],
+                        "tables": coverage["tables"],
+                        "vectors": coverage["vectors"],
+                        "images": coverage["images"],
+                        "visual": coverage["visual"],
+                        "ocr": coverage["ocr"],
+                        "qr": coverage["qr"],
+                    },
+                    "pdfObjectAndIntegrity": {
+                        "objects": objects_state,
+                        "integrity": integrity_state,
+                    },
+                },
             },
             "pageMatches": pairs,
             "diffs": diffs,
+            "rawEvidences": ledger.export_raw_evidences(),
+            "evidenceRelations": ledger.export_edges(),
+            "unresolvedConflicts": unresolved_conflicts,
+            "pdfObjects": pdf_objects_summary,
             "visualPages": visual_pages,
             "preflight": {"old": old_view, "new": new_view},
             "limitations": list(LIMITATIONS),

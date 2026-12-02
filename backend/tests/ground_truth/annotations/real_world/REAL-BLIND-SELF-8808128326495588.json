@@ -1,0 +1,1767 @@
+{
+  "schema_version": "1.0.0",
+  "dataset_version": "gt-v1.0.0",
+  "document_pair_id": "REAL-BLIND-SELF-8808128326495588",
+  "dataset_tier": "real_world",
+  "split": "blind_test",
+  "template_family_id": "TPL-REAL-CHANGQINGSHU-122P",
+  "source_lineage_id": "LIN-REAL-CHANGQINGSHU-OLD",
+  "scenario_tags": [
+    "real_old_changqingshu_122p",
+    "real_self_zero_diff",
+    "real_gm_signature"
+  ],
+  "old_pdf": {
+    "path": "oldContracts/8808128326495588.pdf",
+    "sha256": "e541c450158b03062f781836d00d2170be28c7476b41aed48d8d4f0d55998825",
+    "page_count": 122,
+    "external_gitignored": true,
+    "source_type": "real_business_policy_gitignored",
+    "desensitization_status": "raw_restricted_local_only_no_pii_in_gt"
+  },
+  "new_pdf": {
+    "path": "oldContracts/8808128326495588.pdf",
+    "sha256": "e541c450158b03062f781836d00d2170be28c7476b41aed48d8d4f0d55998825",
+    "page_count": 122,
+    "external_gitignored": true,
+    "source_type": "real_business_policy_gitignored",
+    "desensitization_status": "raw_restricted_local_only_no_pii_in_gt"
+  },
+  "old_pdf_hash": "e541c450158b03062f781836d00d2170be28c7476b41aed48d8d4f0d55998825",
+  "new_pdf_hash": "e541c450158b03062f781836d00d2170be28c7476b41aed48d8d4f0d55998825",
+  "generation_or_modification_process": "In-place self-comparison of real business PDF (122 pages); referenced externally without copying.",
+  "expected_verdict": "CONSISTENT",
+  "comparison_scope": "content_and_visual",
+  "page_mapping_ground_truth": [
+    {
+      "relation_id": "PM-001",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        1
+      ],
+      "new_pages": [
+        1
+      ],
+      "old_page": 1,
+      "new_page": 1,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-002",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        2
+      ],
+      "new_pages": [
+        2
+      ],
+      "old_page": 2,
+      "new_page": 2,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-003",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        3
+      ],
+      "new_pages": [
+        3
+      ],
+      "old_page": 3,
+      "new_page": 3,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-004",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        4
+      ],
+      "new_pages": [
+        4
+      ],
+      "old_page": 4,
+      "new_page": 4,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-005",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        5
+      ],
+      "new_pages": [
+        5
+      ],
+      "old_page": 5,
+      "new_page": 5,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-006",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        6
+      ],
+      "new_pages": [
+        6
+      ],
+      "old_page": 6,
+      "new_page": 6,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-007",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        7
+      ],
+      "new_pages": [
+        7
+      ],
+      "old_page": 7,
+      "new_page": 7,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-008",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        8
+      ],
+      "new_pages": [
+        8
+      ],
+      "old_page": 8,
+      "new_page": 8,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-009",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        9
+      ],
+      "new_pages": [
+        9
+      ],
+      "old_page": 9,
+      "new_page": 9,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-010",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        10
+      ],
+      "new_pages": [
+        10
+      ],
+      "old_page": 10,
+      "new_page": 10,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-011",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        11
+      ],
+      "new_pages": [
+        11
+      ],
+      "old_page": 11,
+      "new_page": 11,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-012",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        12
+      ],
+      "new_pages": [
+        12
+      ],
+      "old_page": 12,
+      "new_page": 12,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-013",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        13
+      ],
+      "new_pages": [
+        13
+      ],
+      "old_page": 13,
+      "new_page": 13,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-014",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        14
+      ],
+      "new_pages": [
+        14
+      ],
+      "old_page": 14,
+      "new_page": 14,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-015",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        15
+      ],
+      "new_pages": [
+        15
+      ],
+      "old_page": 15,
+      "new_page": 15,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-016",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        16
+      ],
+      "new_pages": [
+        16
+      ],
+      "old_page": 16,
+      "new_page": 16,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-017",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        17
+      ],
+      "new_pages": [
+        17
+      ],
+      "old_page": 17,
+      "new_page": 17,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-018",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        18
+      ],
+      "new_pages": [
+        18
+      ],
+      "old_page": 18,
+      "new_page": 18,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-019",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        19
+      ],
+      "new_pages": [
+        19
+      ],
+      "old_page": 19,
+      "new_page": 19,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-020",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        20
+      ],
+      "new_pages": [
+        20
+      ],
+      "old_page": 20,
+      "new_page": 20,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-021",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        21
+      ],
+      "new_pages": [
+        21
+      ],
+      "old_page": 21,
+      "new_page": 21,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-022",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        22
+      ],
+      "new_pages": [
+        22
+      ],
+      "old_page": 22,
+      "new_page": 22,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-023",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        23
+      ],
+      "new_pages": [
+        23
+      ],
+      "old_page": 23,
+      "new_page": 23,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-024",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        24
+      ],
+      "new_pages": [
+        24
+      ],
+      "old_page": 24,
+      "new_page": 24,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-025",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        25
+      ],
+      "new_pages": [
+        25
+      ],
+      "old_page": 25,
+      "new_page": 25,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-026",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        26
+      ],
+      "new_pages": [
+        26
+      ],
+      "old_page": 26,
+      "new_page": 26,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-027",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        27
+      ],
+      "new_pages": [
+        27
+      ],
+      "old_page": 27,
+      "new_page": 27,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-028",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        28
+      ],
+      "new_pages": [
+        28
+      ],
+      "old_page": 28,
+      "new_page": 28,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-029",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        29
+      ],
+      "new_pages": [
+        29
+      ],
+      "old_page": 29,
+      "new_page": 29,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-030",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        30
+      ],
+      "new_pages": [
+        30
+      ],
+      "old_page": 30,
+      "new_page": 30,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-031",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        31
+      ],
+      "new_pages": [
+        31
+      ],
+      "old_page": 31,
+      "new_page": 31,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-032",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        32
+      ],
+      "new_pages": [
+        32
+      ],
+      "old_page": 32,
+      "new_page": 32,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-033",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        33
+      ],
+      "new_pages": [
+        33
+      ],
+      "old_page": 33,
+      "new_page": 33,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-034",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        34
+      ],
+      "new_pages": [
+        34
+      ],
+      "old_page": 34,
+      "new_page": 34,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-035",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        35
+      ],
+      "new_pages": [
+        35
+      ],
+      "old_page": 35,
+      "new_page": 35,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-036",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        36
+      ],
+      "new_pages": [
+        36
+      ],
+      "old_page": 36,
+      "new_page": 36,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-037",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        37
+      ],
+      "new_pages": [
+        37
+      ],
+      "old_page": 37,
+      "new_page": 37,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-038",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        38
+      ],
+      "new_pages": [
+        38
+      ],
+      "old_page": 38,
+      "new_page": 38,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-039",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        39
+      ],
+      "new_pages": [
+        39
+      ],
+      "old_page": 39,
+      "new_page": 39,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-040",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        40
+      ],
+      "new_pages": [
+        40
+      ],
+      "old_page": 40,
+      "new_page": 40,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-041",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        41
+      ],
+      "new_pages": [
+        41
+      ],
+      "old_page": 41,
+      "new_page": 41,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-042",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        42
+      ],
+      "new_pages": [
+        42
+      ],
+      "old_page": 42,
+      "new_page": 42,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-043",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        43
+      ],
+      "new_pages": [
+        43
+      ],
+      "old_page": 43,
+      "new_page": 43,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-044",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        44
+      ],
+      "new_pages": [
+        44
+      ],
+      "old_page": 44,
+      "new_page": 44,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-045",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        45
+      ],
+      "new_pages": [
+        45
+      ],
+      "old_page": 45,
+      "new_page": 45,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-046",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        46
+      ],
+      "new_pages": [
+        46
+      ],
+      "old_page": 46,
+      "new_page": 46,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-047",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        47
+      ],
+      "new_pages": [
+        47
+      ],
+      "old_page": 47,
+      "new_page": 47,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-048",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        48
+      ],
+      "new_pages": [
+        48
+      ],
+      "old_page": 48,
+      "new_page": 48,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-049",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        49
+      ],
+      "new_pages": [
+        49
+      ],
+      "old_page": 49,
+      "new_page": 49,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-050",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        50
+      ],
+      "new_pages": [
+        50
+      ],
+      "old_page": 50,
+      "new_page": 50,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-051",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        51
+      ],
+      "new_pages": [
+        51
+      ],
+      "old_page": 51,
+      "new_page": 51,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-052",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        52
+      ],
+      "new_pages": [
+        52
+      ],
+      "old_page": 52,
+      "new_page": 52,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-053",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        53
+      ],
+      "new_pages": [
+        53
+      ],
+      "old_page": 53,
+      "new_page": 53,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-054",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        54
+      ],
+      "new_pages": [
+        54
+      ],
+      "old_page": 54,
+      "new_page": 54,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-055",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        55
+      ],
+      "new_pages": [
+        55
+      ],
+      "old_page": 55,
+      "new_page": 55,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-056",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        56
+      ],
+      "new_pages": [
+        56
+      ],
+      "old_page": 56,
+      "new_page": 56,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-057",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        57
+      ],
+      "new_pages": [
+        57
+      ],
+      "old_page": 57,
+      "new_page": 57,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-058",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        58
+      ],
+      "new_pages": [
+        58
+      ],
+      "old_page": 58,
+      "new_page": 58,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-059",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        59
+      ],
+      "new_pages": [
+        59
+      ],
+      "old_page": 59,
+      "new_page": 59,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-060",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        60
+      ],
+      "new_pages": [
+        60
+      ],
+      "old_page": 60,
+      "new_page": 60,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-061",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        61
+      ],
+      "new_pages": [
+        61
+      ],
+      "old_page": 61,
+      "new_page": 61,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-062",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        62
+      ],
+      "new_pages": [
+        62
+      ],
+      "old_page": 62,
+      "new_page": 62,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-063",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        63
+      ],
+      "new_pages": [
+        63
+      ],
+      "old_page": 63,
+      "new_page": 63,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-064",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        64
+      ],
+      "new_pages": [
+        64
+      ],
+      "old_page": 64,
+      "new_page": 64,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-065",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        65
+      ],
+      "new_pages": [
+        65
+      ],
+      "old_page": 65,
+      "new_page": 65,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-066",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        66
+      ],
+      "new_pages": [
+        66
+      ],
+      "old_page": 66,
+      "new_page": 66,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-067",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        67
+      ],
+      "new_pages": [
+        67
+      ],
+      "old_page": 67,
+      "new_page": 67,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-068",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        68
+      ],
+      "new_pages": [
+        68
+      ],
+      "old_page": 68,
+      "new_page": 68,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-069",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        69
+      ],
+      "new_pages": [
+        69
+      ],
+      "old_page": 69,
+      "new_page": 69,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-070",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        70
+      ],
+      "new_pages": [
+        70
+      ],
+      "old_page": 70,
+      "new_page": 70,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-071",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        71
+      ],
+      "new_pages": [
+        71
+      ],
+      "old_page": 71,
+      "new_page": 71,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-072",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        72
+      ],
+      "new_pages": [
+        72
+      ],
+      "old_page": 72,
+      "new_page": 72,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-073",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        73
+      ],
+      "new_pages": [
+        73
+      ],
+      "old_page": 73,
+      "new_page": 73,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-074",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        74
+      ],
+      "new_pages": [
+        74
+      ],
+      "old_page": 74,
+      "new_page": 74,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-075",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        75
+      ],
+      "new_pages": [
+        75
+      ],
+      "old_page": 75,
+      "new_page": 75,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-076",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        76
+      ],
+      "new_pages": [
+        76
+      ],
+      "old_page": 76,
+      "new_page": 76,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-077",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        77
+      ],
+      "new_pages": [
+        77
+      ],
+      "old_page": 77,
+      "new_page": 77,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-078",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        78
+      ],
+      "new_pages": [
+        78
+      ],
+      "old_page": 78,
+      "new_page": 78,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-079",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        79
+      ],
+      "new_pages": [
+        79
+      ],
+      "old_page": 79,
+      "new_page": 79,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-080",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        80
+      ],
+      "new_pages": [
+        80
+      ],
+      "old_page": 80,
+      "new_page": 80,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-081",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        81
+      ],
+      "new_pages": [
+        81
+      ],
+      "old_page": 81,
+      "new_page": 81,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-082",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        82
+      ],
+      "new_pages": [
+        82
+      ],
+      "old_page": 82,
+      "new_page": 82,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-083",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        83
+      ],
+      "new_pages": [
+        83
+      ],
+      "old_page": 83,
+      "new_page": 83,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-084",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        84
+      ],
+      "new_pages": [
+        84
+      ],
+      "old_page": 84,
+      "new_page": 84,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-085",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        85
+      ],
+      "new_pages": [
+        85
+      ],
+      "old_page": 85,
+      "new_page": 85,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-086",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        86
+      ],
+      "new_pages": [
+        86
+      ],
+      "old_page": 86,
+      "new_page": 86,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-087",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        87
+      ],
+      "new_pages": [
+        87
+      ],
+      "old_page": 87,
+      "new_page": 87,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-088",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        88
+      ],
+      "new_pages": [
+        88
+      ],
+      "old_page": 88,
+      "new_page": 88,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-089",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        89
+      ],
+      "new_pages": [
+        89
+      ],
+      "old_page": 89,
+      "new_page": 89,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-090",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        90
+      ],
+      "new_pages": [
+        90
+      ],
+      "old_page": 90,
+      "new_page": 90,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-091",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        91
+      ],
+      "new_pages": [
+        91
+      ],
+      "old_page": 91,
+      "new_page": 91,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-092",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        92
+      ],
+      "new_pages": [
+        92
+      ],
+      "old_page": 92,
+      "new_page": 92,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-093",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        93
+      ],
+      "new_pages": [
+        93
+      ],
+      "old_page": 93,
+      "new_page": 93,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-094",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        94
+      ],
+      "new_pages": [
+        94
+      ],
+      "old_page": 94,
+      "new_page": 94,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-095",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        95
+      ],
+      "new_pages": [
+        95
+      ],
+      "old_page": 95,
+      "new_page": 95,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-096",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        96
+      ],
+      "new_pages": [
+        96
+      ],
+      "old_page": 96,
+      "new_page": 96,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-097",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        97
+      ],
+      "new_pages": [
+        97
+      ],
+      "old_page": 97,
+      "new_page": 97,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-098",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        98
+      ],
+      "new_pages": [
+        98
+      ],
+      "old_page": 98,
+      "new_page": 98,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-099",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        99
+      ],
+      "new_pages": [
+        99
+      ],
+      "old_page": 99,
+      "new_page": 99,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-100",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        100
+      ],
+      "new_pages": [
+        100
+      ],
+      "old_page": 100,
+      "new_page": 100,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-101",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        101
+      ],
+      "new_pages": [
+        101
+      ],
+      "old_page": 101,
+      "new_page": 101,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-102",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        102
+      ],
+      "new_pages": [
+        102
+      ],
+      "old_page": 102,
+      "new_page": 102,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-103",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        103
+      ],
+      "new_pages": [
+        103
+      ],
+      "old_page": 103,
+      "new_page": 103,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-104",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        104
+      ],
+      "new_pages": [
+        104
+      ],
+      "old_page": 104,
+      "new_page": 104,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-105",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        105
+      ],
+      "new_pages": [
+        105
+      ],
+      "old_page": 105,
+      "new_page": 105,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-106",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        106
+      ],
+      "new_pages": [
+        106
+      ],
+      "old_page": 106,
+      "new_page": 106,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-107",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        107
+      ],
+      "new_pages": [
+        107
+      ],
+      "old_page": 107,
+      "new_page": 107,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-108",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        108
+      ],
+      "new_pages": [
+        108
+      ],
+      "old_page": 108,
+      "new_page": 108,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-109",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        109
+      ],
+      "new_pages": [
+        109
+      ],
+      "old_page": 109,
+      "new_page": 109,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-110",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        110
+      ],
+      "new_pages": [
+        110
+      ],
+      "old_page": 110,
+      "new_page": 110,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-111",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        111
+      ],
+      "new_pages": [
+        111
+      ],
+      "old_page": 111,
+      "new_page": 111,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-112",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        112
+      ],
+      "new_pages": [
+        112
+      ],
+      "old_page": 112,
+      "new_page": 112,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-113",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        113
+      ],
+      "new_pages": [
+        113
+      ],
+      "old_page": 113,
+      "new_page": 113,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-114",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        114
+      ],
+      "new_pages": [
+        114
+      ],
+      "old_page": 114,
+      "new_page": 114,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-115",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        115
+      ],
+      "new_pages": [
+        115
+      ],
+      "old_page": 115,
+      "new_page": 115,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-116",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        116
+      ],
+      "new_pages": [
+        116
+      ],
+      "old_page": 116,
+      "new_page": 116,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-117",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        117
+      ],
+      "new_pages": [
+        117
+      ],
+      "old_page": 117,
+      "new_page": 117,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-118",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        118
+      ],
+      "new_pages": [
+        118
+      ],
+      "old_page": 118,
+      "new_page": 118,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-119",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        119
+      ],
+      "new_pages": [
+        119
+      ],
+      "old_page": 119,
+      "new_page": 119,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-120",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        120
+      ],
+      "new_pages": [
+        120
+      ],
+      "old_page": 120,
+      "new_page": 120,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-121",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        121
+      ],
+      "new_pages": [
+        121
+      ],
+      "old_page": 121,
+      "new_page": 121,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    },
+    {
+      "relation_id": "PM-122",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        122
+      ],
+      "new_pages": [
+        122
+      ],
+      "old_page": 122,
+      "new_page": 122,
+      "annotation_status": "confirmed",
+      "notes": "Identical real contract self-pair"
+    }
+  ],
+  "differences": [],
+  "quality_control": {
+    "annotation_mode": "deterministic_construction_verified",
+    "raw_annotations": [
+      {
+        "annotator": "deterministic-recipe-builder",
+        "timestamp": "2026-11-30T14:00:00+08:00",
+        "status": "submitted"
+      },
+      {
+        "annotator": "independent-pymupdf-audit",
+        "timestamp": "2026-11-30T14:00:00+08:00",
+        "status": "submitted"
+      }
+    ],
+    "arbitration_record": {
+      "arbitrator": "deterministic-ground-truth-audit",
+      "timestamp": "2026-11-30T14:00:00+08:00",
+      "resolution": "confirmed_by_recipe_and_inspection"
+    },
+    "known_uncertainties": []
+  }
+}

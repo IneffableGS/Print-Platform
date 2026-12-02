@@ -6,6 +6,22 @@ import { RoadmapEntry } from '../types/roadmap';
  */
 export const ROADMAP_SEED_ENTRIES: RoadmapEntry[] = [
   {
+    id: 'RM-20261205-05',
+    entryDate: '2026-12-05',
+    title: '百页重型扫描保单多进程 OCR 加速与国密签章密码学校验演进',
+    summary:
+      '围绕结项封板沉淀的两项长期演进方向，规划百页级跨版本扫描件的多进程并行 OCR 加速及合规国密 SM2/SM3 证书链验签能力。',
+    category: 'engine',
+    status: 'planned',
+    module: 'PDF 引擎',
+    highlights: [
+      '针对 120 页级跨版本全扫描电子保单，在独立进程并行提取基础上推进多进程扫描识别加速，稳定控制百页耗时在批处理上限以内',
+      '在现有国密 OID 识别、字节范围边界与签后增量防篡改校验基础上，按需接入合规国密密码学模块完成 SM2/SM3 签名数学验签',
+    ],
+    affectedPaths: ['backend/app/services/pdf_compare/objects.py', 'backend/app/services/pdf_compare/ocr_qr.py'],
+    author: '研发团队',
+  },
+  {
     id: 'RM-20261205-04',
     entryDate: '2026-12-05',
     title: '内网连通后执行本地历史数据迁入 MySQL 生产库核验',
@@ -83,6 +99,89 @@ export const ROADMAP_SEED_ENTRIES: RoadmapEntry[] = [
       '支持导出版本发布前签核报告并关联历史复测轮次',
     ],
     affectedPaths: ['/analytics', 'backend/app/services/analytics.py'],
+    author: '研发团队',
+  },
+  {
+    id: 'RM-20261202-01',
+    entryDate: '2026-12-02',
+    title: '双 PDF 比对引擎可靠性系统升级正式封板验收',
+    summary:
+      '完成五大核心可靠性专项改造与两轮封板验证，54 页跨版本真实保单比对提速 2.22 倍、节省约 3 GB 内存，开发与验证集页面及四态裁定双达 100%，盲测实现零安全违规。',
+    category: 'engine',
+    status: 'done',
+    module: 'PDF 引擎',
+    highlights: [
+      '全局页面对齐与双通道安全配准：构建五维页面特征与全局动态规划匹配，并行输出原图位移与配准内容双通道并通过正逆仿射回映坐标',
+      '不可变证据账本与安全融合：废除无序表格洗白和大框误屏蔽，保护表格内部彩色印章并彻底清零平移动态碎片误报',
+      '零渲染 PDF 对象与国密签章全检：覆盖表单、链接、附件、批注、图层、元数据及国密电子签章签后增量防篡改校验，同步拆解检测、对齐与覆盖独立三维评分与保守兜底裁定',
+    ],
+    affectedPaths: [
+      'backend/app/services/pdf_compare/engine.py',
+      'backend/app/services/pdf_compare/evidence.py',
+      'backend/app/services/pdf_compare/objects.py',
+      'backend/app/services/pdf_compare/match.py',
+      'backend/app/services/pdf_compare/visual.py',
+    ],
+    author: '研发团队',
+  },
+  {
+    id: 'RM-20261201-02',
+    entryDate: '2026-12-01',
+    title: '建设标准化评测语料体系与系统技术架构演进文档',
+    summary:
+      '建立涵盖 43 对对照、对抗与真实保单样本的标准化基线评测体系并严格隔离盲测集，同步沉淀系统当前技术架构与分阶段演进路线图。',
+    category: 'infra',
+    status: 'done',
+    module: '评测与架构',
+    highlights: [
+      '构建开发、验证与盲测三层隔离语料规范与自动化评估脚本，支持逐项指标回归、盲测防泄漏扫描及性能内存水位跟踪',
+      '系统梳理前后端分层架构、关键技术决策、现有技术债清单及后续演进优先级，形成可追溯的项目架构基准文档',
+    ],
+    affectedPaths: [
+      'ARCHITECTURE.md',
+      'ROADMAP.md',
+      'backend/tests/ground_truth/SPECIFICATION.md',
+    ],
+    author: '研发团队',
+  },
+  {
+    id: 'RM-20261201-01',
+    entryDate: '2026-12-01',
+    title: '修复同步比对阻塞登录写锁并收口画布与页码交互',
+    summary:
+      '解决长文档同步比对期间长时间占用数据库写锁导致登录请求超时的问题，并进一步收口顶栏标题比例、整页 100% 缩放与页缘滚轮翻页体验。',
+    category: 'fix',
+    status: 'done',
+    module: '对比验证',
+    highlights: [
+      '比对任务落库创建运行记录后立即提交释放写锁，长耗时识别完成后再短事务回写结果，保障并发登录与页面切换瞬时响应',
+      '将画布 100% 统一定义为视口整页适配，支持页内无溢出时滚轮自动翻页及闭合态克制的自定义页码下拉选择器',
+    ],
+    affectedPaths: [
+      'backend/app/services/pdf_compare_store.py',
+      'src/components/RealPdfDualViewer.tsx',
+      'src/App.tsx',
+    ],
+    author: '研发团队',
+  },
+  {
+    id: 'RM-20261130-01',
+    entryDate: '2026-11-30',
+    title: '对比验证页升级为三栏语义对比工作台',
+    summary:
+      '将对比验证主界面重构为「左基准文档 | 中候选文档 | 右差异清单」三栏协同工作台，优化上传双态自适应并修复画布并发渲染冲突。',
+    category: 'ui',
+    status: 'done',
+    module: '对比验证',
+    highlights: [
+      '三栏协同支持双屏并排与热力叠加模式、独立同步缩放与滚动开关，以及差异高亮定位框与右侧差异卡片双向脉冲联动',
+      '支持在差异清单行内直接执行快捷白名单豁免，并串行化画布渲染队列彻底解决快速翻页缩放时的并发渲染冲突异常',
+    ],
+    affectedPaths: [
+      'src/components/RealPdfDualViewer.tsx',
+      'src/components/ThreeWayUploadPanel.tsx',
+      'src/App.tsx',
+    ],
     author: '研发团队',
   },
   {

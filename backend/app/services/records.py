@@ -158,6 +158,16 @@ def _compare_diffs(value: object) -> list[dict]:
             item["newBBoxPdf"] = entry["newBBoxPdf"]
         if isinstance(entry.get("evidence"), dict):
             item["evidence"] = entry["evidence"]
+        if isinstance(entry.get("evidenceIds"), list):
+            item["evidenceIds"] = [
+                _clip(eid, 64) for eid in entry["evidenceIds"][:24] if isinstance(eid, str) and eid
+            ]
+        if isinstance(entry.get("detectionConfidence"), dict):
+            item["detectionConfidence"] = entry["detectionConfidence"]
+        if isinstance(entry.get("alignmentConfidence"), dict):
+            item["alignmentConfidence"] = entry["alignmentConfidence"]
+        if isinstance(entry.get("semanticOverlay"), dict):
+            item["semanticOverlay"] = entry["semanticOverlay"]
         if bool(entry.get("exempted")):
             item["exempted"] = True
             if entry.get("exemptRuleId"):

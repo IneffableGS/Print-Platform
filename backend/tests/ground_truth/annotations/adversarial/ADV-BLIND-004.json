@@ -1,0 +1,71 @@
+{
+  "schema_version": "1.0.0",
+  "dataset_version": "gt-v1.0.0",
+  "document_pair_id": "ADV-BLIND-004",
+  "dataset_tier": "adversarial",
+  "split": "blind_test",
+  "template_family_id": "TPL-BLIND-SIG-A4",
+  "source_lineage_id": "LIN-ADV-BLIND-004",
+  "scenario_tags": [
+    "adv_object_renumber_no_diff"
+  ],
+  "old_pdf": {
+    "path": "backend/tests/ground_truth/pdfs/adversarial/ADV-BLIND-004/old.pdf",
+    "sha256": "d38fda16ad7962fbe184020168a2b28fa518f89c130fc0b408a11b5661f6e16e",
+    "page_count": 1,
+    "external_gitignored": false,
+    "source_type": "synthetic_desensitized_template",
+    "desensitization_status": "synthetic_no_pii"
+  },
+  "new_pdf": {
+    "path": "backend/tests/ground_truth/pdfs/adversarial/ADV-BLIND-004/new.pdf",
+    "sha256": "5854ad53124e677bd010a6e28382d1da9bfc4a94faf5b13c1af168334e8c17eb",
+    "page_count": 1,
+    "external_gitignored": false,
+    "source_type": "synthetic_desensitized_template",
+    "desensitization_status": "synthetic_no_pii"
+  },
+  "old_pdf_hash": "d38fda16ad7962fbe184020168a2b28fa518f89c130fc0b408a11b5661f6e16e",
+  "new_pdf_hash": "5854ad53124e677bd010a6e28382d1da9bfc4a94faf5b13c1af168334e8c17eb",
+  "generation_or_modification_process": "Identical visual and semantic content; new.pdf adds unreferenced null xrefs, shifts object numbers, and uses deflate=False vs True.",
+  "expected_verdict": "CONSISTENT",
+  "comparison_scope": "both",
+  "page_mapping_ground_truth": [
+    {
+      "relation_id": "PM-001",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        1
+      ],
+      "new_pages": [
+        1
+      ],
+      "old_page": 1,
+      "new_page": 1,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    }
+  ],
+  "differences": [],
+  "quality_control": {
+    "annotation_mode": "deterministic_construction_verified",
+    "raw_annotations": [
+      {
+        "annotator": "deterministic-recipe-builder",
+        "timestamp": "2026-11-30T14:00:00+08:00",
+        "status": "submitted"
+      },
+      {
+        "annotator": "independent-pymupdf-audit",
+        "timestamp": "2026-11-30T14:00:00+08:00",
+        "status": "submitted"
+      }
+    ],
+    "arbitration_record": {
+      "arbitrator": "deterministic-ground-truth-audit",
+      "timestamp": "2026-11-30T14:00:00+08:00",
+      "resolution": "confirmed_by_recipe_and_inspection"
+    },
+    "known_uncertainties": []
+  }
+}

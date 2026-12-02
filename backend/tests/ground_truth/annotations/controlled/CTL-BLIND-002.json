@@ -1,0 +1,173 @@
+{
+  "schema_version": "1.0.0",
+  "dataset_version": "gt-v1.0.0",
+  "document_pair_id": "CTL-BLIND-002",
+  "dataset_tier": "controlled",
+  "split": "blind_test",
+  "template_family_id": "TPL-BLIND-CI-LETTER",
+  "source_lineage_id": "LIN-CTL-BLIND-002",
+  "scenario_tags": [
+    "modify_date",
+    "replace_text"
+  ],
+  "old_pdf": {
+    "path": "backend/tests/ground_truth/pdfs/controlled/CTL-BLIND-002/old.pdf",
+    "sha256": "bf1bfadb05606cb244668bd61880482a8c8524db6666cdab407b54131ce57506",
+    "page_count": 3,
+    "external_gitignored": false,
+    "source_type": "synthetic_desensitized_template",
+    "desensitization_status": "synthetic_no_pii"
+  },
+  "new_pdf": {
+    "path": "backend/tests/ground_truth/pdfs/controlled/CTL-BLIND-002/new.pdf",
+    "sha256": "aa0ba66f45f564d688e7a2c78ec5149e0fdc5e087197d23b9050a43c0dfc3cbb",
+    "page_count": 3,
+    "external_gitignored": false,
+    "source_type": "synthetic_desensitized_template",
+    "desensitization_status": "synthetic_no_pii"
+  },
+  "old_pdf_hash": "bf1bfadb05606cb244668bd61880482a8c8524db6666cdab407b54131ce57506",
+  "new_pdf_hash": "aa0ba66f45f564d688e7a2c78ec5149e0fdc5e087197d23b9050a43c0dfc3cbb",
+  "generation_or_modification_process": "Modified effective date (2026-06-15 -> 2026-07-15) and waiting period clause on Page 1.",
+  "expected_verdict": "HAS_DIFFERENCES",
+  "comparison_scope": "content_and_visual",
+  "page_mapping_ground_truth": [
+    {
+      "relation_id": "PM-001",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        1
+      ],
+      "new_pages": [
+        1
+      ],
+      "old_page": 1,
+      "new_page": 1,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    },
+    {
+      "relation_id": "PM-002",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        2
+      ],
+      "new_pages": [
+        2
+      ],
+      "old_page": 2,
+      "new_page": 2,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    },
+    {
+      "relation_id": "PM-003",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        3
+      ],
+      "new_pages": [
+        3
+      ],
+      "old_page": 3,
+      "new_page": 3,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    }
+  ],
+  "differences": [
+    {
+      "difference_id": "D-001",
+      "old_page": 1,
+      "new_page": 1,
+      "difference_type": "date",
+      "severity": "critical",
+      "old_value": "2026-06-15",
+      "new_value": "2026-07-15",
+      "old_bbox": {
+        "x0": 111.0,
+        "y0": 137.0,
+        "x1": 221.0,
+        "y1": 150.2,
+        "page_width": 612.0,
+        "page_height": 792.0,
+        "coord_space": "pdf_pt"
+      },
+      "new_bbox": {
+        "x0": 111.0,
+        "y0": 137.0,
+        "x1": 221.0,
+        "y1": 150.2,
+        "page_width": 612.0,
+        "page_height": 792.0,
+        "coord_space": "pdf_pt"
+      },
+      "is_material": true,
+      "is_expected_difference": true,
+      "is_in_scope": true,
+      "is_visible": true,
+      "related_object_type": "text_run",
+      "semantic_change_summary": "Effective date changed from 2026-06-15 to 2026-07-15.",
+      "annotation_status": "confirmed",
+      "reviewer": "deterministic-ground-truth-audit",
+      "review_timestamp": "2026-11-30T14:00:00+08:00"
+    },
+    {
+      "difference_id": "D-002",
+      "old_page": 1,
+      "new_page": 1,
+      "difference_type": "text_replace",
+      "severity": "critical",
+      "old_value": "本合同重大疾病等待期为90日。",
+      "new_value": "本合同重大疾病等待期为180日。",
+      "old_bbox": {
+        "x0": 177.0,
+        "y0": 195.0,
+        "x1": 210.0,
+        "y1": 208.2,
+        "page_width": 612.0,
+        "page_height": 792.0,
+        "coord_space": "pdf_pt"
+      },
+      "new_bbox": {
+        "x0": 177.0,
+        "y0": 195.0,
+        "x1": 221.0,
+        "y1": 208.2,
+        "page_width": 612.0,
+        "page_height": 792.0,
+        "coord_space": "pdf_pt"
+      },
+      "is_material": true,
+      "is_expected_difference": true,
+      "is_in_scope": true,
+      "is_visible": true,
+      "related_object_type": "text_run",
+      "semantic_change_summary": "Waiting period clause changed from 90 days to 180 days.",
+      "annotation_status": "confirmed",
+      "reviewer": "deterministic-ground-truth-audit",
+      "review_timestamp": "2026-11-30T14:00:00+08:00"
+    }
+  ],
+  "quality_control": {
+    "annotation_mode": "deterministic_construction_verified",
+    "raw_annotations": [
+      {
+        "annotator": "deterministic-recipe-builder",
+        "timestamp": "2026-11-30T14:00:00+08:00",
+        "status": "submitted"
+      },
+      {
+        "annotator": "independent-pymupdf-audit",
+        "timestamp": "2026-11-30T14:00:00+08:00",
+        "status": "submitted"
+      }
+    ],
+    "arbitration_record": {
+      "arbitrator": "deterministic-ground-truth-audit",
+      "timestamp": "2026-11-30T14:00:00+08:00",
+      "resolution": "confirmed_by_recipe_and_inspection"
+    },
+    "known_uncertainties": []
+  }
+}

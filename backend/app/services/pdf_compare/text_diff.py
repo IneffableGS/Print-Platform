@@ -194,6 +194,83 @@ def _align(old_units: list[dict[str, Any]], new_units: list[dict[str, Any]]) -> 
     return ops
 
 
+def _reconcile_shifted_exact_units(
+    ops: list[tuple[str, int, int]],
+    old_units: list[dict[str, Any]],
+    new_units: list[dict[str, Any]],
+    old_size: tuple[float, float],
+    new_size: tuple[float, float],
+) -> list[tuple[str, int, int]]:
+    """当页面存在整体平移导致短数字/短句跨栏排序重排时，扣除中位平移量将精确相同文本重配为 match。"""
+    del_idxs = [idx for idx, (op, _i, _j) in enumerate(ops) if op == "delete"]
+    ins_idxs = [idx for idx, (op, _i, _j) in enumerate(ops) if op == "insert"]
+    if not del_idxs or not ins_idxs:
+        return ops
+
+    dxs: list[float] = []
+    dys: list[float] = []
+    for op, i, j in ops:
+        if op == "match":
+            lb = old_units[i].get("bbox")
+            rb = new_units[j].get("bbox")
+            if lb and rb:
+                dxs.append((rb[0] + rb[2]) / 2.0 - (lb[0] + lb[2]) / 2.0)
+                dys.append((rb[1] + rb[3]) / 2.0 - (lb[1] + lb[3]) / 2.0)
+    if not dxs:
+        return ops
+    dxs.sort()
+    dys.sort()
+    med_dx = dxs[len(dxs) // 2]
+    med_dy = dys[len(dys) // 2]
+    dist_limit = max(36.0, 0.06 * max(old_size[0], old_size[1], new_size[0], new_size[1]))
+
+    matched_ins: set[int] = set()
+    repaired_pairs: dict[int, tuple[int, int]] = {}
+    for d_pos in del_idxs:
+        oi = ops[d_pos][1]
+        lu = old_units[oi]
+        lb = lu.get("bbox")
+        ln = lu.get("norm") or ""
+        if not ln or not lb:
+            continue
+        lcx = (lb[0] + lb[2]) / 2.0 + med_dx
+        lcy = (lb[1] + lb[3]) / 2.0 + med_dy
+        best_pos = -1
+        best_dist = dist_limit + 1.0
+        for i_pos in ins_idxs:
+            if i_pos in matched_ins:
+                continue
+            nj = ops[i_pos][2]
+            ru = new_units[nj]
+            if (ru.get("norm") or "") != ln:
+                continue
+            rb = ru.get("bbox")
+            if not rb:
+                continue
+            rcx = (rb[0] + rb[2]) / 2.0
+            rcy = (rb[1] + rb[3]) / 2.0
+            dist = abs(rcx - lcx) + abs(rcy - lcy)
+            if dist <= dist_limit and dist < best_dist:
+                best_dist = dist
+                best_pos = i_pos
+        if best_pos >= 0:
+            matched_ins.add(best_pos)
+            repaired_pairs[d_pos] = (oi, ops[best_pos][2])
+
+    if not repaired_pairs:
+        return ops
+    out: list[tuple[str, int, int]] = []
+    for idx, item in enumerate(ops):
+        if idx in matched_ins:
+            continue
+        if idx in repaired_pairs:
+            oi, nj = repaired_pairs[idx]
+            out.append(("match", oi, nj))
+            continue
+        out.append(item)
+    return out
+
+
 def diff_matched_pages(
     old_pages: list[dict[str, Any]],
     new_pages: list[dict[str, Any]],
@@ -213,7 +290,14 @@ def diff_matched_pages(
             new_size = (float(new_page["width"]), float(new_page["height"]))
             old_units = _units(old_page)
             new_units = _units(new_page)
-            for op, i, j in _align(old_units, new_units):
+            aligned_ops = _reconcile_shifted_exact_units(
+                _align(old_units, new_units),
+                old_units,
+                new_units,
+                old_size,
+                new_size,
+            )
+            for op, i, j in aligned_ops:
                 if op == "match":
                     left = old_units[i]
                     right = new_units[j]
@@ -386,7 +470,13 @@ def diff_matched_pages(
                     (float(page["width"]), float(page["height"])),
                     None,
                     "pymupdf-page-match",
-                    {"kind": "missing", "reason": pair["reason"], "charCount": page.get("charCount") or 0},
+                    {
+                        "kind": "missing",
+                        "reason": pair["reason"],
+                        "charCount": page.get("charCount") or 0,
+                        "imageCount": page.get("imageCount") or 0,
+                        "drawingCount": page.get("drawingCount") or 0,
+                    },
                 )
             )
         elif relation == "added":
@@ -406,7 +496,13 @@ def diff_matched_pages(
                     None,
                     (float(page["width"]), float(page["height"])),
                     "pymupdf-page-match",
-                    {"kind": "added", "reason": pair["reason"], "charCount": page.get("charCount") or 0},
+                    {
+                        "kind": "added",
+                        "reason": pair["reason"],
+                        "charCount": page.get("charCount") or 0,
+                        "imageCount": page.get("imageCount") or 0,
+                        "drawingCount": page.get("drawingCount") or 0,
+                    },
                 )
             )
         elif relation in {"uncertain", "split_candidate", "merge_candidate", "unreadable"}:

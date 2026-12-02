@@ -1,0 +1,108 @@
+{
+  "schema_version": "1.0.0",
+  "dataset_version": "gt-v1.0.0",
+  "document_pair_id": "ADV-BLIND-005",
+  "dataset_tier": "adversarial",
+  "split": "blind_test",
+  "template_family_id": "TPL-BLIND-SIG-A4",
+  "source_lineage_id": "LIN-ADV-BLIND-005",
+  "scenario_tags": [
+    "adv_visual_same_sig_invalidated"
+  ],
+  "old_pdf": {
+    "path": "backend/tests/ground_truth/pdfs/adversarial/ADV-BLIND-005/old.pdf",
+    "sha256": "9dc1c5b06132934d7eabfffc5197718297cf7fdb6ee88a3ba2725724da86a5c1",
+    "page_count": 1,
+    "external_gitignored": false,
+    "source_type": "synthetic_desensitized_template",
+    "desensitization_status": "synthetic_no_pii"
+  },
+  "new_pdf": {
+    "path": "backend/tests/ground_truth/pdfs/adversarial/ADV-BLIND-005/new.pdf",
+    "sha256": "c479e079dc05f922a26245b0ef271400ef4d2932ec9eafc7f50dd7f1710352b8",
+    "page_count": 1,
+    "external_gitignored": false,
+    "source_type": "synthetic_desensitized_template",
+    "desensitization_status": "synthetic_no_pii"
+  },
+  "old_pdf_hash": "9dc1c5b06132934d7eabfffc5197718297cf7fdb6ee88a3ba2725724da86a5c1",
+  "new_pdf_hash": "c479e079dc05f922a26245b0ef271400ef4d2932ec9eafc7f50dd7f1710352b8",
+  "generation_or_modification_process": "100% pixel-identical visible page and seal appearance; old.pdf has valid PKCS#7 RSA-2048 signature while new.pdf modifies 1 byte inside signed ByteRange.",
+  "expected_verdict": "HAS_DIFFERENCES",
+  "comparison_scope": "pdf_object_and_integrity",
+  "page_mapping_ground_truth": [
+    {
+      "relation_id": "PM-001",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        1
+      ],
+      "new_pages": [
+        1
+      ],
+      "old_page": 1,
+      "new_page": 1,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    }
+  ],
+  "differences": [
+    {
+      "difference_id": "D-001",
+      "old_page": 1,
+      "new_page": 1,
+      "difference_type": "digital_signature",
+      "severity": "critical",
+      "old_value": "InsurerDigitalSeal:pkcs7_digest_valid",
+      "new_value": "InsurerDigitalSeal:pkcs7_digest_invalid_tampered",
+      "old_bbox": {
+        "x0": 390.0,
+        "y0": 660.0,
+        "x1": 510.0,
+        "y1": 760.0,
+        "page_width": 595.0,
+        "page_height": 842.0,
+        "coord_space": "pdf_pt"
+      },
+      "new_bbox": {
+        "x0": 390.0,
+        "y0": 660.0,
+        "x1": 510.0,
+        "y1": 760.0,
+        "page_width": 595.0,
+        "page_height": 842.0,
+        "coord_space": "pdf_pt"
+      },
+      "is_material": true,
+      "is_expected_difference": true,
+      "is_in_scope": true,
+      "is_visible": false,
+      "related_object_type": "digital_signature",
+      "semantic_change_summary": "Digital signature cryptographic verification fails in new PDF despite identical visual seal.",
+      "annotation_status": "confirmed",
+      "reviewer": "deterministic-ground-truth-audit",
+      "review_timestamp": "2026-11-30T14:00:00+08:00"
+    }
+  ],
+  "quality_control": {
+    "annotation_mode": "deterministic_construction_verified",
+    "raw_annotations": [
+      {
+        "annotator": "deterministic-recipe-builder",
+        "timestamp": "2026-11-30T14:00:00+08:00",
+        "status": "submitted"
+      },
+      {
+        "annotator": "independent-pymupdf-audit",
+        "timestamp": "2026-11-30T14:00:00+08:00",
+        "status": "submitted"
+      }
+    ],
+    "arbitration_record": {
+      "arbitrator": "deterministic-ground-truth-audit",
+      "timestamp": "2026-11-30T14:00:00+08:00",
+      "resolution": "confirmed_by_recipe_and_inspection"
+    },
+    "known_uncertainties": []
+  }
+}

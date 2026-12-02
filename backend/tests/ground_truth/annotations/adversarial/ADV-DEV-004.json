@@ -1,0 +1,172 @@
+{
+  "schema_version": "1.0.0",
+  "dataset_version": "gt-v1.0.0",
+  "document_pair_id": "ADV-DEV-004",
+  "dataset_tier": "adversarial",
+  "split": "dev",
+  "template_family_id": "TPL-DEV-LIFE-A4",
+  "source_lineage_id": "LIN-ADV-DEV-004",
+  "scenario_tags": [
+    "adv_bbox_mask_adjacent_diff"
+  ],
+  "old_pdf": {
+    "path": "backend/tests/ground_truth/pdfs/adversarial/ADV-DEV-004/old.pdf",
+    "sha256": "a4e637386300e47e210db249ff97a39a7660d6988ea4a3919b69774a7f5f19ce",
+    "page_count": 3,
+    "external_gitignored": false,
+    "source_type": "synthetic_desensitized_template",
+    "desensitization_status": "synthetic_no_pii"
+  },
+  "new_pdf": {
+    "path": "backend/tests/ground_truth/pdfs/adversarial/ADV-DEV-004/new.pdf",
+    "sha256": "a9d3107285909ebdfebbac1028878bb2cfd0f2008a8003fb1b360730c29869ec",
+    "page_count": 3,
+    "external_gitignored": false,
+    "source_type": "synthetic_desensitized_template",
+    "desensitization_status": "synthetic_no_pii"
+  },
+  "old_pdf_hash": "a4e637386300e47e210db249ff97a39a7660d6988ea4a3919b69774a7f5f19ce",
+  "new_pdf_hash": "a9d3107285909ebdfebbac1028878bb2cfd0f2008a8003fb1b360730c29869ec",
+  "generation_or_modification_process": "All 5 paragraphs on Page 3 shift down by +14pt (forming a union bounding box spanning y=110..425), while the red seal image inside that vertical span is altered.",
+  "expected_verdict": "HAS_DIFFERENCES",
+  "comparison_scope": "content_and_visual",
+  "page_mapping_ground_truth": [
+    {
+      "relation_id": "PM-001",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        1
+      ],
+      "new_pages": [
+        1
+      ],
+      "old_page": 1,
+      "new_page": 1,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    },
+    {
+      "relation_id": "PM-002",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        2
+      ],
+      "new_pages": [
+        2
+      ],
+      "old_page": 2,
+      "new_page": 2,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    },
+    {
+      "relation_id": "PM-003",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        3
+      ],
+      "new_pages": [
+        3
+      ],
+      "old_page": 3,
+      "new_page": 3,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    }
+  ],
+  "differences": [
+    {
+      "difference_id": "D-001",
+      "old_page": 3,
+      "new_page": 3,
+      "difference_type": "layout_shift",
+      "severity": "minor",
+      "old_value": "5 paragraphs y=110..410",
+      "new_value": "5 paragraphs shifted +14pt",
+      "old_bbox": {
+        "x0": 60.0,
+        "y0": 98.0,
+        "x1": 420.0,
+        "y1": 420.0,
+        "page_width": 595.0,
+        "page_height": 842.0,
+        "coord_space": "pdf_pt"
+      },
+      "new_bbox": {
+        "x0": 60.0,
+        "y0": 112.0,
+        "x1": 420.0,
+        "y1": 434.0,
+        "page_width": 595.0,
+        "page_height": 842.0,
+        "coord_space": "pdf_pt"
+      },
+      "is_material": false,
+      "is_expected_difference": true,
+      "is_in_scope": true,
+      "is_visible": true,
+      "related_object_type": "text_run",
+      "semantic_change_summary": "Uniform +14pt paragraph shift on Page 3.",
+      "annotation_status": "confirmed",
+      "reviewer": "deterministic-ground-truth-audit",
+      "review_timestamp": "2026-11-30T14:00:00+08:00"
+    },
+    {
+      "difference_id": "D-002",
+      "old_page": 3,
+      "new_page": 3,
+      "difference_type": "seal_stamp",
+      "severity": "critical",
+      "old_value": "seal_110101_star",
+      "new_value": "seal_110999_square",
+      "old_bbox": {
+        "x0": 420.0,
+        "y0": 200.0,
+        "x1": 495.0,
+        "y1": 275.0,
+        "page_width": 595.0,
+        "page_height": 842.0,
+        "coord_space": "pdf_pt"
+      },
+      "new_bbox": {
+        "x0": 420.0,
+        "y0": 200.0,
+        "x1": 495.0,
+        "y1": 275.0,
+        "page_width": 595.0,
+        "page_height": 842.0,
+        "coord_space": "pdf_pt"
+      },
+      "is_material": true,
+      "is_expected_difference": true,
+      "is_in_scope": true,
+      "is_visible": true,
+      "related_object_type": "seal_stamp",
+      "semantic_change_summary": "Red seal inside shifted paragraph vertical span modified.",
+      "annotation_status": "confirmed",
+      "reviewer": "deterministic-ground-truth-audit",
+      "review_timestamp": "2026-11-30T14:00:00+08:00"
+    }
+  ],
+  "quality_control": {
+    "annotation_mode": "deterministic_construction_verified",
+    "raw_annotations": [
+      {
+        "annotator": "deterministic-recipe-builder",
+        "timestamp": "2026-11-30T14:00:00+08:00",
+        "status": "submitted"
+      },
+      {
+        "annotator": "independent-pymupdf-audit",
+        "timestamp": "2026-11-30T14:00:00+08:00",
+        "status": "submitted"
+      }
+    ],
+    "arbitration_record": {
+      "arbitrator": "deterministic-ground-truth-audit",
+      "timestamp": "2026-11-30T14:00:00+08:00",
+      "resolution": "confirmed_by_recipe_and_inspection"
+    },
+    "known_uncertainties": []
+  }
+}

@@ -1,0 +1,99 @@
+{
+  "schema_version": "1.0.0",
+  "dataset_version": "gt-v1.0.0",
+  "document_pair_id": "CTL-DEV-000",
+  "dataset_tier": "controlled",
+  "split": "dev",
+  "template_family_id": "TPL-DEV-LIFE-A4",
+  "source_lineage_id": "LIN-CTL-DEV-000",
+  "scenario_tags": [
+    "zero_diff_recompression"
+  ],
+  "old_pdf": {
+    "path": "backend/tests/ground_truth/pdfs/controlled/CTL-DEV-000/old.pdf",
+    "sha256": "9bbb25666194e79e8571a5dd7588431024bd69dd234e766e5a05ab94e966e4d2",
+    "page_count": 3,
+    "external_gitignored": false,
+    "source_type": "synthetic_desensitized_template",
+    "desensitization_status": "synthetic_no_pii"
+  },
+  "new_pdf": {
+    "path": "backend/tests/ground_truth/pdfs/controlled/CTL-DEV-000/new.pdf",
+    "sha256": "db239d114a9e6c8d59d676b23a584297a19137bf0026455c981614b030ca3e36",
+    "page_count": 3,
+    "external_gitignored": false,
+    "source_type": "synthetic_desensitized_template",
+    "desensitization_status": "synthetic_no_pii"
+  },
+  "old_pdf_hash": "9bbb25666194e79e8571a5dd7588431024bd69dd234e766e5a05ab94e966e4d2",
+  "new_pdf_hash": "db239d114a9e6c8d59d676b23a584297a19137bf0026455c981614b030ca3e36",
+  "generation_or_modification_process": "Identical 3-page policy; embedded logo encoded as PNG in old.pdf vs JPEG Q92 in new.pdf.",
+  "expected_verdict": "CONSISTENT",
+  "comparison_scope": "content_and_visual",
+  "page_mapping_ground_truth": [
+    {
+      "relation_id": "PM-001",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        1
+      ],
+      "new_pages": [
+        1
+      ],
+      "old_page": 1,
+      "new_page": 1,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    },
+    {
+      "relation_id": "PM-002",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        2
+      ],
+      "new_pages": [
+        2
+      ],
+      "old_page": 2,
+      "new_page": 2,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    },
+    {
+      "relation_id": "PM-003",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        3
+      ],
+      "new_pages": [
+        3
+      ],
+      "old_page": 3,
+      "new_page": 3,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    }
+  ],
+  "differences": [],
+  "quality_control": {
+    "annotation_mode": "deterministic_construction_verified",
+    "raw_annotations": [
+      {
+        "annotator": "deterministic-recipe-builder",
+        "timestamp": "2026-11-30T14:00:00+08:00",
+        "status": "submitted"
+      },
+      {
+        "annotator": "independent-pymupdf-audit",
+        "timestamp": "2026-11-30T14:00:00+08:00",
+        "status": "submitted"
+      }
+    ],
+    "arbitration_record": {
+      "arbitrator": "deterministic-ground-truth-audit",
+      "timestamp": "2026-11-30T14:00:00+08:00",
+      "resolution": "confirmed_by_recipe_and_inspection"
+    },
+    "known_uncertainties": []
+  }
+}

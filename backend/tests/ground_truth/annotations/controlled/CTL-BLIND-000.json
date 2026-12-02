@@ -1,0 +1,99 @@
+{
+  "schema_version": "1.0.0",
+  "dataset_version": "gt-v1.0.0",
+  "document_pair_id": "CTL-BLIND-000",
+  "dataset_tier": "controlled",
+  "split": "blind_test",
+  "template_family_id": "TPL-BLIND-CI-LETTER",
+  "source_lineage_id": "LIN-CTL-BLIND-000",
+  "scenario_tags": [
+    "zero_diff_recompression"
+  ],
+  "old_pdf": {
+    "path": "backend/tests/ground_truth/pdfs/controlled/CTL-BLIND-000/old.pdf",
+    "sha256": "afd556f8d6ba8ff46aff52f75f330667c19b731534c6a00c114ccf6a16995b11",
+    "page_count": 3,
+    "external_gitignored": false,
+    "source_type": "synthetic_desensitized_template",
+    "desensitization_status": "synthetic_no_pii"
+  },
+  "new_pdf": {
+    "path": "backend/tests/ground_truth/pdfs/controlled/CTL-BLIND-000/new.pdf",
+    "sha256": "4228abef4d95c31c58c1cedce442cd0b49c73d502060b2785c57aad6ae47b6f9",
+    "page_count": 3,
+    "external_gitignored": false,
+    "source_type": "synthetic_desensitized_template",
+    "desensitization_status": "synthetic_no_pii"
+  },
+  "old_pdf_hash": "afd556f8d6ba8ff46aff52f75f330667c19b731534c6a00c114ccf6a16995b11",
+  "new_pdf_hash": "4228abef4d95c31c58c1cedce442cd0b49c73d502060b2785c57aad6ae47b6f9",
+  "generation_or_modification_process": "Identical Letter-size 3-page critical illness policy baseline.",
+  "expected_verdict": "CONSISTENT",
+  "comparison_scope": "content_and_visual",
+  "page_mapping_ground_truth": [
+    {
+      "relation_id": "PM-001",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        1
+      ],
+      "new_pages": [
+        1
+      ],
+      "old_page": 1,
+      "new_page": 1,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    },
+    {
+      "relation_id": "PM-002",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        2
+      ],
+      "new_pages": [
+        2
+      ],
+      "old_page": 2,
+      "new_page": 2,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    },
+    {
+      "relation_id": "PM-003",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        3
+      ],
+      "new_pages": [
+        3
+      ],
+      "old_page": 3,
+      "new_page": 3,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    }
+  ],
+  "differences": [],
+  "quality_control": {
+    "annotation_mode": "deterministic_construction_verified",
+    "raw_annotations": [
+      {
+        "annotator": "deterministic-recipe-builder",
+        "timestamp": "2026-11-30T14:00:00+08:00",
+        "status": "submitted"
+      },
+      {
+        "annotator": "independent-pymupdf-audit",
+        "timestamp": "2026-11-30T14:00:00+08:00",
+        "status": "submitted"
+      }
+    ],
+    "arbitration_record": {
+      "arbitrator": "deterministic-ground-truth-audit",
+      "timestamp": "2026-11-30T14:00:00+08:00",
+      "resolution": "confirmed_by_recipe_and_inspection"
+    },
+    "known_uncertainties": []
+  }
+}

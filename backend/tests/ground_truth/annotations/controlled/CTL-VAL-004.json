@@ -1,0 +1,136 @@
+{
+  "schema_version": "1.0.0",
+  "dataset_version": "gt-v1.0.0",
+  "document_pair_id": "CTL-VAL-004",
+  "dataset_tier": "controlled",
+  "split": "val",
+  "template_family_id": "TPL-VAL-ANNUITY-B5L",
+  "source_lineage_id": "LIN-CTL-VAL-004",
+  "scenario_tags": [
+    "move_text_block"
+  ],
+  "old_pdf": {
+    "path": "backend/tests/ground_truth/pdfs/controlled/CTL-VAL-004/old.pdf",
+    "sha256": "cdfd41de61b9f1d3e489b75d40e5509d7e00f2ba98e28298c78665b529015fb4",
+    "page_count": 3,
+    "external_gitignored": false,
+    "source_type": "synthetic_desensitized_template",
+    "desensitization_status": "synthetic_no_pii"
+  },
+  "new_pdf": {
+    "path": "backend/tests/ground_truth/pdfs/controlled/CTL-VAL-004/new.pdf",
+    "sha256": "57a1ac95ede6f2a12deb6767c75b57889e54900e53e8e3e537cfc520cdf794cb",
+    "page_count": 3,
+    "external_gitignored": false,
+    "source_type": "synthetic_desensitized_template",
+    "desensitization_status": "synthetic_no_pii"
+  },
+  "old_pdf_hash": "cdfd41de61b9f1d3e489b75d40e5509d7e00f2ba98e28298c78665b529015fb4",
+  "new_pdf_hash": "57a1ac95ede6f2a12deb6767c75b57889e54900e53e8e3e537cfc520cdf794cb",
+  "generation_or_modification_process": "Moved special endorsement paragraph down by +38pt on Page 1 with identical text.",
+  "expected_verdict": "NEEDS_REVIEW",
+  "comparison_scope": "content_and_visual",
+  "page_mapping_ground_truth": [
+    {
+      "relation_id": "PM-001",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        1
+      ],
+      "new_pages": [
+        1
+      ],
+      "old_page": 1,
+      "new_page": 1,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    },
+    {
+      "relation_id": "PM-002",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        2
+      ],
+      "new_pages": [
+        2
+      ],
+      "old_page": 2,
+      "new_page": 2,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    },
+    {
+      "relation_id": "PM-003",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        3
+      ],
+      "new_pages": [
+        3
+      ],
+      "old_page": 3,
+      "new_page": 3,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    }
+  ],
+  "differences": [
+    {
+      "difference_id": "D-001",
+      "old_page": 1,
+      "new_page": 1,
+      "difference_type": "layout_shift",
+      "severity": "minor",
+      "old_value": "y0≈164pt: 特别约定",
+      "new_value": "y0≈202pt (+38pt): 特别约定",
+      "old_bbox": {
+        "x0": 50.0,
+        "y0": 164.5,
+        "x1": 92.0,
+        "y1": 177.1,
+        "page_width": 708.7,
+        "page_height": 498.9,
+        "coord_space": "pdf_pt"
+      },
+      "new_bbox": {
+        "x0": 50.0,
+        "y0": 202.5,
+        "x1": 92.0,
+        "y1": 215.1,
+        "page_width": 708.7,
+        "page_height": 498.9,
+        "coord_space": "pdf_pt"
+      },
+      "is_material": false,
+      "is_expected_difference": true,
+      "is_in_scope": true,
+      "is_visible": true,
+      "related_object_type": "text_run",
+      "semantic_change_summary": "Special endorsement block shifted vertically by +38pt without text change.",
+      "annotation_status": "confirmed",
+      "reviewer": "deterministic-ground-truth-audit",
+      "review_timestamp": "2026-11-30T14:00:00+08:00"
+    }
+  ],
+  "quality_control": {
+    "annotation_mode": "deterministic_construction_verified",
+    "raw_annotations": [
+      {
+        "annotator": "deterministic-recipe-builder",
+        "timestamp": "2026-11-30T14:00:00+08:00",
+        "status": "submitted"
+      },
+      {
+        "annotator": "independent-pymupdf-audit",
+        "timestamp": "2026-11-30T14:00:00+08:00",
+        "status": "submitted"
+      }
+    ],
+    "arbitration_record": {
+      "arbitrator": "deterministic-ground-truth-audit",
+      "timestamp": "2026-11-30T14:00:00+08:00",
+      "resolution": "confirmed_by_recipe_and_inspection"
+    },
+    "known_uncertainties": []
+  }
+}

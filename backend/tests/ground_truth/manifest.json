@@ -1,0 +1,844 @@
+{
+  "manifest_version": "1.0.0",
+  "dataset_version": "gt-v1.0.0",
+  "created_at": "2026-11-30T14:00:00+08:00",
+  "total_pairs": 43,
+  "splits_summary": {
+    "dev": {
+      "count": 16,
+      "tiers": {
+        "controlled": 10,
+        "real_world": 2,
+        "adversarial": 4
+      },
+      "template_families": [
+        "TPL-DEV-LIFE-A4",
+        "TPL-DEV-HEALTH-2COL",
+        "TPL-DEV-FORM-A4",
+        "TPL-DEV-LEGACY-FIXTURE",
+        "TPL-REAL-68P-A",
+        "TPL-REAL-68P-B"
+      ]
+    },
+    "val": {
+      "count": 13,
+      "tiers": {
+        "controlled": 7,
+        "real_world": 2,
+        "adversarial": 4
+      },
+      "template_families": [
+        "TPL-VAL-ANNUITY-B5L",
+        "TPL-VAL-GROUP-A4",
+        "TPL-VAL-ENDORSE-A4",
+        "TPL-REAL-MANTANGHONG-54P"
+      ]
+    },
+    "blind_test": {
+      "count": 14,
+      "tiers": {
+        "controlled": 7,
+        "real_world": 2,
+        "adversarial": 5
+      },
+      "template_families": [
+        "TPL-BLIND-CI-LETTER",
+        "TPL-BLIND-PENSION-A4",
+        "TPL-BLIND-SIG-A4",
+        "TPL-REAL-CHANGQINGSHU-122P"
+      ]
+    }
+  },
+  "pairs": [
+    {
+      "document_pair_id": "CTL-DEV-000",
+      "dataset_tier": "controlled",
+      "split": "dev",
+      "template_family_id": "TPL-DEV-LIFE-A4",
+      "source_lineage_id": "LIN-CTL-DEV-000",
+      "scenario_tags": [
+        "zero_diff_recompression"
+      ],
+      "expected_verdict": "CONSISTENT",
+      "comparison_scope": "content_and_visual",
+      "annotation_path": "backend/tests/ground_truth/annotations/controlled/CTL-DEV-000.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-DEV-000/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-DEV-000/new.pdf",
+      "old_pdf_hash": "9bbb25666194e79e8571a5dd7588431024bd69dd234e766e5a05ab94e966e4d2",
+      "new_pdf_hash": "db239d114a9e6c8d59d676b23a584297a19137bf0026455c981614b030ca3e36",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "CTL-DEV-001",
+      "dataset_tier": "controlled",
+      "split": "dev",
+      "template_family_id": "TPL-DEV-LIFE-A4",
+      "source_lineage_id": "LIN-CTL-DEV-001",
+      "scenario_tags": [
+        "modify_amount"
+      ],
+      "expected_verdict": "HAS_DIFFERENCES",
+      "comparison_scope": "content_and_visual",
+      "annotation_path": "backend/tests/ground_truth/annotations/controlled/CTL-DEV-001.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-DEV-001/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-DEV-001/new.pdf",
+      "old_pdf_hash": "a41097c8e2bd6452545484058f896d18d3e59d490349a10cdf6d6cae069fa601",
+      "new_pdf_hash": "f3fb7bd7861b251ead58081a8cc2dbc02502fd6dc4a654b6daa9217c636e0fc5",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "CTL-DEV-002",
+      "dataset_tier": "controlled",
+      "split": "dev",
+      "template_family_id": "TPL-DEV-LIFE-A4",
+      "source_lineage_id": "LIN-CTL-DEV-002",
+      "scenario_tags": [
+        "modify_date"
+      ],
+      "expected_verdict": "HAS_DIFFERENCES",
+      "comparison_scope": "content_and_visual",
+      "annotation_path": "backend/tests/ground_truth/annotations/controlled/CTL-DEV-002.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-DEV-002/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-DEV-002/new.pdf",
+      "old_pdf_hash": "6eaaca42f489e530cd16e891b4e2a6e4d24a72363caae45be4770a8c8a7efd31",
+      "new_pdf_hash": "817fc9195aca3ea704769adb70ae27008a26a3404fe518d82957b3fb8d8789a8",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "CTL-DEV-003",
+      "dataset_tier": "controlled",
+      "split": "dev",
+      "template_family_id": "TPL-DEV-HEALTH-2COL",
+      "source_lineage_id": "LIN-CTL-DEV-003",
+      "scenario_tags": [
+        "replace_text"
+      ],
+      "expected_verdict": "HAS_DIFFERENCES",
+      "comparison_scope": "content_and_visual",
+      "annotation_path": "backend/tests/ground_truth/annotations/controlled/CTL-DEV-003.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-DEV-003/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-DEV-003/new.pdf",
+      "old_pdf_hash": "d1ae56cb69aadc7b4701c31baed06a46e11935b19957af8d603c1ef029164e2f",
+      "new_pdf_hash": "85759417788e2c671c5c9d24e9b5a2708a89f2affb04a9b42b4864eab3ebff29",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "CTL-DEV-004",
+      "dataset_tier": "controlled",
+      "split": "dev",
+      "template_family_id": "TPL-DEV-LIFE-A4",
+      "source_lineage_id": "LIN-CTL-DEV-004",
+      "scenario_tags": [
+        "modify_table_cell"
+      ],
+      "expected_verdict": "HAS_DIFFERENCES",
+      "comparison_scope": "content_and_visual",
+      "annotation_path": "backend/tests/ground_truth/annotations/controlled/CTL-DEV-004.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-DEV-004/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-DEV-004/new.pdf",
+      "old_pdf_hash": "e132dbe516ffa1661f00fb454cf69941fb557b5b2d805fd5aa010a7412eeab0c",
+      "new_pdf_hash": "eefafa2ef0d781a7eb7d6adf9386a4acc0d6698ea5e75e1d77cc2ea793dd7127",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "CTL-DEV-005",
+      "dataset_tier": "controlled",
+      "split": "dev",
+      "template_family_id": "TPL-DEV-LIFE-A4",
+      "source_lineage_id": "LIN-CTL-DEV-005",
+      "scenario_tags": [
+        "change_row_col_order"
+      ],
+      "expected_verdict": "NEEDS_REVIEW",
+      "comparison_scope": "content_and_visual",
+      "annotation_path": "backend/tests/ground_truth/annotations/controlled/CTL-DEV-005.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-DEV-005/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-DEV-005/new.pdf",
+      "old_pdf_hash": "58fc550101f08d5d9b1aebba42907be52250c4b55ef32fb1d9fa1ab68e2c62c1",
+      "new_pdf_hash": "7381efcbc471b465b82a050cf2672a2ff234110fe05a86040fce99ba4b097d8b",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "CTL-DEV-006",
+      "dataset_tier": "controlled",
+      "split": "dev",
+      "template_family_id": "TPL-DEV-HEALTH-2COL",
+      "source_lineage_id": "LIN-CTL-DEV-006",
+      "scenario_tags": [
+        "replace_image"
+      ],
+      "expected_verdict": "HAS_DIFFERENCES",
+      "comparison_scope": "content_and_visual",
+      "annotation_path": "backend/tests/ground_truth/annotations/controlled/CTL-DEV-006.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-DEV-006/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-DEV-006/new.pdf",
+      "old_pdf_hash": "c39189636eecd3bdf7174d0618ada08cc917b8e82d08d0b526b53b9b11fe2742",
+      "new_pdf_hash": "36f90224d7f090c280444bab37bfe3872c905ae91c400db5e8b0d8b90d306fbe",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "CTL-DEV-007",
+      "dataset_tier": "controlled",
+      "split": "dev",
+      "template_family_id": "TPL-DEV-HEALTH-2COL",
+      "source_lineage_id": "LIN-CTL-DEV-007",
+      "scenario_tags": [
+        "insert_delete_page"
+      ],
+      "expected_verdict": "HAS_DIFFERENCES",
+      "comparison_scope": "content_and_visual",
+      "annotation_path": "backend/tests/ground_truth/annotations/controlled/CTL-DEV-007.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-DEV-007/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-DEV-007/new.pdf",
+      "old_pdf_hash": "b02b26f9bac6592e5214ebd00cc7311c35726b4ab658c371898893319a145778",
+      "new_pdf_hash": "742e84b582de62dc949430e084755edc9bed3cc908da4b92f351e0552092e1df",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "CTL-DEV-008",
+      "dataset_tier": "controlled",
+      "split": "dev",
+      "template_family_id": "TPL-DEV-FORM-A4",
+      "source_lineage_id": "LIN-CTL-DEV-008",
+      "scenario_tags": [
+        "modify_form_field"
+      ],
+      "expected_verdict": "HAS_DIFFERENCES",
+      "comparison_scope": "both",
+      "annotation_path": "backend/tests/ground_truth/annotations/controlled/CTL-DEV-008.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-DEV-008/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-DEV-008/new.pdf",
+      "old_pdf_hash": "cb59ea521523b419de3318c2f159f188993d69075bd1063ea4dc1201aac90b6b",
+      "new_pdf_hash": "2490952a2130f289e14a56eba3d56779415e00b7a8a40a136c962b8e8377529f",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "CTL-DEV-LEGACY-SAMPLE",
+      "dataset_tier": "controlled",
+      "split": "dev",
+      "template_family_id": "TPL-DEV-LEGACY-FIXTURE",
+      "source_lineage_id": "LIN-CTL-DEV-LEGACY",
+      "scenario_tags": [
+        "zero_diff_self"
+      ],
+      "expected_verdict": "CONSISTENT",
+      "comparison_scope": "both",
+      "annotation_path": "backend/tests/ground_truth/annotations/controlled/CTL-DEV-LEGACY-SAMPLE.json",
+      "old_pdf_path": "backend/tests/fixtures/pdf_compare_corpus/desensitized_policy_sample.pdf",
+      "new_pdf_path": "backend/tests/fixtures/pdf_compare_corpus/desensitized_policy_sample.pdf",
+      "old_pdf_hash": "dc5268cba115745672efaf2d38a856b3e2b93e69f950a994034b3905c3634b87",
+      "new_pdf_hash": "dc5268cba115745672efaf2d38a856b3e2b93e69f950a994034b3905c3634b87",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "CTL-VAL-000",
+      "dataset_tier": "controlled",
+      "split": "val",
+      "template_family_id": "TPL-VAL-ANNUITY-B5L",
+      "source_lineage_id": "LIN-CTL-VAL-000",
+      "scenario_tags": [
+        "zero_diff_recompression"
+      ],
+      "expected_verdict": "CONSISTENT",
+      "comparison_scope": "content_and_visual",
+      "annotation_path": "backend/tests/ground_truth/annotations/controlled/CTL-VAL-000.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-VAL-000/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-VAL-000/new.pdf",
+      "old_pdf_hash": "7846186136196e0a20cf4ee479cccb5baa7c508b2d5300bb4d0f0669e83afbe9",
+      "new_pdf_hash": "a755bc4a8cf6167ca152ad96bcd94e3ac4792a6e53f642a79194a23264ef3dfa",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "CTL-VAL-001",
+      "dataset_tier": "controlled",
+      "split": "val",
+      "template_family_id": "TPL-VAL-ANNUITY-B5L",
+      "source_lineage_id": "LIN-CTL-VAL-001",
+      "scenario_tags": [
+        "modify_amount"
+      ],
+      "expected_verdict": "HAS_DIFFERENCES",
+      "comparison_scope": "content_and_visual",
+      "annotation_path": "backend/tests/ground_truth/annotations/controlled/CTL-VAL-001.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-VAL-001/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-VAL-001/new.pdf",
+      "old_pdf_hash": "f5a8d252c0857dc168f7b67e5a31b8117c36b394bfc268a7ad662b9b063d0922",
+      "new_pdf_hash": "053c27a84c55995db27ca1d76e1e10c54fa7bdf869e760705a0eb08302c51968",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "CTL-VAL-002",
+      "dataset_tier": "controlled",
+      "split": "val",
+      "template_family_id": "TPL-VAL-GROUP-A4",
+      "source_lineage_id": "LIN-CTL-VAL-002",
+      "scenario_tags": [
+        "delete_char"
+      ],
+      "expected_verdict": "HAS_DIFFERENCES",
+      "comparison_scope": "content_and_visual",
+      "annotation_path": "backend/tests/ground_truth/annotations/controlled/CTL-VAL-002.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-VAL-002/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-VAL-002/new.pdf",
+      "old_pdf_hash": "cd9db3a4f55cd25bc540de2a2d49f5830d1ee1a62da3691d77935311d80e8552",
+      "new_pdf_hash": "a49a2a5417c9c5df404c06acae6d76607ffdf97111041319d5c3f628d0acb786",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "CTL-VAL-003",
+      "dataset_tier": "controlled",
+      "split": "val",
+      "template_family_id": "TPL-VAL-GROUP-A4",
+      "source_lineage_id": "LIN-CTL-VAL-003",
+      "scenario_tags": [
+        "modify_table_cell"
+      ],
+      "expected_verdict": "HAS_DIFFERENCES",
+      "comparison_scope": "content_and_visual",
+      "annotation_path": "backend/tests/ground_truth/annotations/controlled/CTL-VAL-003.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-VAL-003/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-VAL-003/new.pdf",
+      "old_pdf_hash": "1b93b370a29de8c9e42f46767f7ac21c5031509fd1506fce4aef8ed2dc91f318",
+      "new_pdf_hash": "f36043cd77b9b4487534f4eb45f141c03755bc22a4797ad551d0a08e22cd8123",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "CTL-VAL-004",
+      "dataset_tier": "controlled",
+      "split": "val",
+      "template_family_id": "TPL-VAL-ANNUITY-B5L",
+      "source_lineage_id": "LIN-CTL-VAL-004",
+      "scenario_tags": [
+        "move_text_block"
+      ],
+      "expected_verdict": "NEEDS_REVIEW",
+      "comparison_scope": "content_and_visual",
+      "annotation_path": "backend/tests/ground_truth/annotations/controlled/CTL-VAL-004.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-VAL-004/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-VAL-004/new.pdf",
+      "old_pdf_hash": "cdfd41de61b9f1d3e489b75d40e5509d7e00f2ba98e28298c78665b529015fb4",
+      "new_pdf_hash": "57a1ac95ede6f2a12deb6767c75b57889e54900e53e8e3e537cfc520cdf794cb",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "CTL-VAL-005",
+      "dataset_tier": "controlled",
+      "split": "val",
+      "template_family_id": "TPL-VAL-GROUP-A4",
+      "source_lineage_id": "LIN-CTL-VAL-005",
+      "scenario_tags": [
+        "split_merge_page"
+      ],
+      "expected_verdict": "NEEDS_REVIEW",
+      "comparison_scope": "content_and_visual",
+      "annotation_path": "backend/tests/ground_truth/annotations/controlled/CTL-VAL-005.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-VAL-005/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-VAL-005/new.pdf",
+      "old_pdf_hash": "eff28ddb6f5c59e5ede872df56adbba98d7ffe0bd5046db73fac05aed775dce1",
+      "new_pdf_hash": "720628b511b2915d3a06ff30bab2972f44c7864439d6483d5ee191cd2fff5152",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "CTL-VAL-006",
+      "dataset_tier": "controlled",
+      "split": "val",
+      "template_family_id": "TPL-VAL-ENDORSE-A4",
+      "source_lineage_id": "LIN-CTL-VAL-006",
+      "scenario_tags": [
+        "modify_link_attachment"
+      ],
+      "expected_verdict": "HAS_DIFFERENCES",
+      "comparison_scope": "pdf_object_and_integrity",
+      "annotation_path": "backend/tests/ground_truth/annotations/controlled/CTL-VAL-006.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-VAL-006/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-VAL-006/new.pdf",
+      "old_pdf_hash": "a7f969eb7bb24f8a628de4822993245ee5e86340365a73789d9815fed92a40e1",
+      "new_pdf_hash": "24bd7f49207b16d02c27249c20b0ac1211ef47c437920c5fdf7f7d00ecf5bf12",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "CTL-BLIND-000",
+      "dataset_tier": "controlled",
+      "split": "blind_test",
+      "template_family_id": "TPL-BLIND-CI-LETTER",
+      "source_lineage_id": "LIN-CTL-BLIND-000",
+      "scenario_tags": [
+        "zero_diff_recompression"
+      ],
+      "expected_verdict": "CONSISTENT",
+      "comparison_scope": "content_and_visual",
+      "annotation_path": "backend/tests/ground_truth/annotations/controlled/CTL-BLIND-000.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-BLIND-000/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-BLIND-000/new.pdf",
+      "old_pdf_hash": "afd556f8d6ba8ff46aff52f75f330667c19b731534c6a00c114ccf6a16995b11",
+      "new_pdf_hash": "4228abef4d95c31c58c1cedce442cd0b49c73d502060b2785c57aad6ae47b6f9",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "CTL-BLIND-001",
+      "dataset_tier": "controlled",
+      "split": "blind_test",
+      "template_family_id": "TPL-BLIND-CI-LETTER",
+      "source_lineage_id": "LIN-CTL-BLIND-001",
+      "scenario_tags": [
+        "modify_amount"
+      ],
+      "expected_verdict": "HAS_DIFFERENCES",
+      "comparison_scope": "content_and_visual",
+      "annotation_path": "backend/tests/ground_truth/annotations/controlled/CTL-BLIND-001.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-BLIND-001/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-BLIND-001/new.pdf",
+      "old_pdf_hash": "68ce6aa03b97dc811c91a6bbd4066b33e98982507c6eaaa3f202abea88110706",
+      "new_pdf_hash": "9149cfd9e126f2d8db65053b6c31905a5b60d4d5e374447dc37b7396076046aa",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "CTL-BLIND-002",
+      "dataset_tier": "controlled",
+      "split": "blind_test",
+      "template_family_id": "TPL-BLIND-CI-LETTER",
+      "source_lineage_id": "LIN-CTL-BLIND-002",
+      "scenario_tags": [
+        "modify_date",
+        "replace_text"
+      ],
+      "expected_verdict": "HAS_DIFFERENCES",
+      "comparison_scope": "content_and_visual",
+      "annotation_path": "backend/tests/ground_truth/annotations/controlled/CTL-BLIND-002.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-BLIND-002/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-BLIND-002/new.pdf",
+      "old_pdf_hash": "bf1bfadb05606cb244668bd61880482a8c8524db6666cdab407b54131ce57506",
+      "new_pdf_hash": "aa0ba66f45f564d688e7a2c78ec5149e0fdc5e087197d23b9050a43c0dfc3cbb",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "CTL-BLIND-003",
+      "dataset_tier": "controlled",
+      "split": "blind_test",
+      "template_family_id": "TPL-BLIND-PENSION-A4",
+      "source_lineage_id": "LIN-CTL-BLIND-003",
+      "scenario_tags": [
+        "modify_table_cell"
+      ],
+      "expected_verdict": "HAS_DIFFERENCES",
+      "comparison_scope": "content_and_visual",
+      "annotation_path": "backend/tests/ground_truth/annotations/controlled/CTL-BLIND-003.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-BLIND-003/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-BLIND-003/new.pdf",
+      "old_pdf_hash": "0868e02e2d47cd6b244117d4fd24a068a881ee950b38c4bff8acc6579a55bc86",
+      "new_pdf_hash": "c61edf15563bb900012fb50bd1028481791a75b2b4da0bd46487da5f655dd743",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "CTL-BLIND-004",
+      "dataset_tier": "controlled",
+      "split": "blind_test",
+      "template_family_id": "TPL-BLIND-PENSION-A4",
+      "source_lineage_id": "LIN-CTL-BLIND-004",
+      "scenario_tags": [
+        "modify_seal"
+      ],
+      "expected_verdict": "HAS_DIFFERENCES",
+      "comparison_scope": "content_and_visual",
+      "annotation_path": "backend/tests/ground_truth/annotations/controlled/CTL-BLIND-004.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-BLIND-004/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-BLIND-004/new.pdf",
+      "old_pdf_hash": "8f810d707d593b51bee1a9e5a3dd9ad35b611a4af855df4ead00da17f52cd882",
+      "new_pdf_hash": "c643db9f690a87d3a14d9bb36a71af21a4e762330ece74912861616f875a3e61",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "CTL-BLIND-005",
+      "dataset_tier": "controlled",
+      "split": "blind_test",
+      "template_family_id": "TPL-BLIND-PENSION-A4",
+      "source_lineage_id": "LIN-CTL-BLIND-005",
+      "scenario_tags": [
+        "change_page_size_rotation"
+      ],
+      "expected_verdict": "NEEDS_REVIEW",
+      "comparison_scope": "both",
+      "annotation_path": "backend/tests/ground_truth/annotations/controlled/CTL-BLIND-005.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-BLIND-005/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-BLIND-005/new.pdf",
+      "old_pdf_hash": "1d6911b7fd721b9866dbb582e08fa2747b28a301d85c48136dedd80fcbe4931d",
+      "new_pdf_hash": "8624b2f9cad249579efa6e14274f25f1265dcdcf01f7843c66b8350a33fdead9",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "CTL-BLIND-006",
+      "dataset_tier": "controlled",
+      "split": "blind_test",
+      "template_family_id": "TPL-BLIND-SIG-A4",
+      "source_lineage_id": "LIN-CTL-BLIND-006",
+      "scenario_tags": [
+        "modify_layer_signature"
+      ],
+      "expected_verdict": "HAS_DIFFERENCES",
+      "comparison_scope": "both",
+      "annotation_path": "backend/tests/ground_truth/annotations/controlled/CTL-BLIND-006.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-BLIND-006/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/controlled/CTL-BLIND-006/new.pdf",
+      "old_pdf_hash": "9c656d97f99eb3ff219c2a1bb5b7b91dbe999c1a5e7664c07610f2e569aaffb8",
+      "new_pdf_hash": "6c03177c65505ba5c1b65ca3b72d7513ef6158a64a66f7130c31a5b0e8342bea",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "ADV-DEV-001",
+      "dataset_tier": "adversarial",
+      "split": "dev",
+      "template_family_id": "TPL-DEV-LIFE-A4",
+      "source_lineage_id": "LIN-ADV-DEV-001",
+      "scenario_tags": [
+        "adv_same_text_table_rel_changed"
+      ],
+      "expected_verdict": "HAS_DIFFERENCES",
+      "comparison_scope": "content_and_visual",
+      "annotation_path": "backend/tests/ground_truth/annotations/adversarial/ADV-DEV-001.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/adversarial/ADV-DEV-001/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/adversarial/ADV-DEV-001/new.pdf",
+      "old_pdf_hash": "ad2d0a5e04ac1432f270ca6c0a45061568a5949e76c9e2ee61807ddd186fcff7",
+      "new_pdf_hash": "329ddb18da704a54d58efc2b25bda4aadeeb51a00e589e6383325d3deea4a450",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "ADV-DEV-002",
+      "dataset_tier": "adversarial",
+      "split": "dev",
+      "template_family_id": "TPL-DEV-FORM-A4",
+      "source_lineage_id": "LIN-ADV-DEV-002",
+      "scenario_tags": [
+        "adv_hidden_text_layer"
+      ],
+      "expected_verdict": "HAS_DIFFERENCES",
+      "comparison_scope": "content_and_visual",
+      "annotation_path": "backend/tests/ground_truth/annotations/adversarial/ADV-DEV-002.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/adversarial/ADV-DEV-002/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/adversarial/ADV-DEV-002/new.pdf",
+      "old_pdf_hash": "6798657bc16019ddf37001ac8dfe1c0221c29d32fe3e8e7d97df953086632026",
+      "new_pdf_hash": "8c81ee1f894af73e5e927c982e8db8a32efaf76f22a2a2b67227fbf74f9287a9",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "ADV-DEV-003",
+      "dataset_tier": "adversarial",
+      "split": "dev",
+      "template_family_id": "TPL-DEV-HEALTH-2COL",
+      "source_lineage_id": "LIN-ADV-DEV-003",
+      "scenario_tags": [
+        "adv_page_insert_cascade_mismatch"
+      ],
+      "expected_verdict": "HAS_DIFFERENCES",
+      "comparison_scope": "content_and_visual",
+      "annotation_path": "backend/tests/ground_truth/annotations/adversarial/ADV-DEV-003.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/adversarial/ADV-DEV-003/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/adversarial/ADV-DEV-003/new.pdf",
+      "old_pdf_hash": "5a4594d1888baa9f84668ff522d78c2b4c7b71b0e7ba036fd616c992fef8baa8",
+      "new_pdf_hash": "a6b9fa933f1fc1f1d8a594f27bc3f2c313f1c90a250340a9b9db58f0aad92b38",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "ADV-DEV-004",
+      "dataset_tier": "adversarial",
+      "split": "dev",
+      "template_family_id": "TPL-DEV-LIFE-A4",
+      "source_lineage_id": "LIN-ADV-DEV-004",
+      "scenario_tags": [
+        "adv_bbox_mask_adjacent_diff"
+      ],
+      "expected_verdict": "HAS_DIFFERENCES",
+      "comparison_scope": "content_and_visual",
+      "annotation_path": "backend/tests/ground_truth/annotations/adversarial/ADV-DEV-004.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/adversarial/ADV-DEV-004/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/adversarial/ADV-DEV-004/new.pdf",
+      "old_pdf_hash": "a4e637386300e47e210db249ff97a39a7660d6988ea4a3919b69774a7f5f19ce",
+      "new_pdf_hash": "a9d3107285909ebdfebbac1028878bb2cfd0f2008a8003fb1b360730c29869ec",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "ADV-VAL-001",
+      "dataset_tier": "adversarial",
+      "split": "val",
+      "template_family_id": "TPL-VAL-ANNUITY-B5L",
+      "source_lineage_id": "LIN-ADV-VAL-001",
+      "scenario_tags": [
+        "adv_global_page_shift"
+      ],
+      "expected_verdict": "NEEDS_REVIEW",
+      "comparison_scope": "content_and_visual",
+      "annotation_path": "backend/tests/ground_truth/annotations/adversarial/ADV-VAL-001.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/adversarial/ADV-VAL-001/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/adversarial/ADV-VAL-001/new.pdf",
+      "old_pdf_hash": "3ffc9e12dd3a98f4335ecdb07362597806fc788f8cf6c1f1fd0c5b4c91800a2c",
+      "new_pdf_hash": "9342c7d65328fb820aa5f5f32755d937c85516aa60d621fb61064814a00df616",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "ADV-VAL-002",
+      "dataset_tier": "adversarial",
+      "split": "val",
+      "template_family_id": "TPL-VAL-ANNUITY-B5L",
+      "source_lineage_id": "LIN-ADV-VAL-002",
+      "scenario_tags": [
+        "adv_tounicode_corruption"
+      ],
+      "expected_verdict": "HAS_DIFFERENCES",
+      "comparison_scope": "content_and_visual",
+      "annotation_path": "backend/tests/ground_truth/annotations/adversarial/ADV-VAL-002.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/adversarial/ADV-VAL-002/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/adversarial/ADV-VAL-002/new.pdf",
+      "old_pdf_hash": "97f8595f1783786d6506a433785d3f4b7026c9ffd03481cb86a974b3068112a0",
+      "new_pdf_hash": "c5e78e511048e9de2abbb8530de1b6dd6f72eafe274abbbb9da2f0e74d286389",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "ADV-VAL-003",
+      "dataset_tier": "adversarial",
+      "split": "val",
+      "template_family_id": "TPL-VAL-GROUP-A4",
+      "source_lineage_id": "LIN-ADV-VAL-003",
+      "scenario_tags": [
+        "adv_registration_erases_diff"
+      ],
+      "expected_verdict": "HAS_DIFFERENCES",
+      "comparison_scope": "content_and_visual",
+      "annotation_path": "backend/tests/ground_truth/annotations/adversarial/ADV-VAL-003.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/adversarial/ADV-VAL-003/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/adversarial/ADV-VAL-003/new.pdf",
+      "old_pdf_hash": "3396dabee7ac03b688c99ef522c0ed727f63bd0677d83f22ea2228cc1b627b4c",
+      "new_pdf_hash": "c3e3780670fe73126d605b7f86381a19c5f7a59e993e4b112bd4592658bfd028",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "ADV-VAL-004",
+      "dataset_tier": "adversarial",
+      "split": "val",
+      "template_family_id": "TPL-VAL-ENDORSE-A4",
+      "source_lineage_id": "LIN-ADV-VAL-004",
+      "scenario_tags": [
+        "adv_visual_same_form_changed"
+      ],
+      "expected_verdict": "HAS_DIFFERENCES",
+      "comparison_scope": "pdf_object_and_integrity",
+      "annotation_path": "backend/tests/ground_truth/annotations/adversarial/ADV-VAL-004.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/adversarial/ADV-VAL-004/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/adversarial/ADV-VAL-004/new.pdf",
+      "old_pdf_hash": "25e0f6a0d705a1e159c83c77a3e6fdf5b6feb7d9b2efab22fef619e38a058d53",
+      "new_pdf_hash": "2857e1155ba8c6b1ef75617429f7a93900bbddc41ca2542162495740af5ef37e",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "ADV-BLIND-001",
+      "dataset_tier": "adversarial",
+      "split": "blind_test",
+      "template_family_id": "TPL-BLIND-CI-LETTER",
+      "source_lineage_id": "LIN-ADV-BLIND-001",
+      "scenario_tags": [
+        "adv_tiny_digit_in_image"
+      ],
+      "expected_verdict": "HAS_DIFFERENCES",
+      "comparison_scope": "content_and_visual",
+      "annotation_path": "backend/tests/ground_truth/annotations/adversarial/ADV-BLIND-001.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/adversarial/ADV-BLIND-001/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/adversarial/ADV-BLIND-001/new.pdf",
+      "old_pdf_hash": "f3ff90d22b4c97432d1d0c3574171ddf1a9403e0b8b20d53eade1f1609879b26",
+      "new_pdf_hash": "75b1452bc7202d9ab770b9cbbdb96299a28fe3cab665426d1c71fdccb5de3ac9",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "ADV-BLIND-002",
+      "dataset_tier": "adversarial",
+      "split": "blind_test",
+      "template_family_id": "TPL-BLIND-PENSION-A4",
+      "source_lineage_id": "LIN-ADV-BLIND-002",
+      "scenario_tags": [
+        "adv_similar_template_pages"
+      ],
+      "expected_verdict": "HAS_DIFFERENCES",
+      "comparison_scope": "content_and_visual",
+      "annotation_path": "backend/tests/ground_truth/annotations/adversarial/ADV-BLIND-002.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/adversarial/ADV-BLIND-002/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/adversarial/ADV-BLIND-002/new.pdf",
+      "old_pdf_hash": "366b4087e7312b95b74e1f99042a84d491cd8e32478b455bc503e268b2d011e9",
+      "new_pdf_hash": "85a4affec4861a71ece5d4cfc4fc8bdc75eb525015219f600a472ad13e087afc",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "ADV-BLIND-003",
+      "dataset_tier": "adversarial",
+      "split": "blind_test",
+      "template_family_id": "TPL-BLIND-PENSION-A4",
+      "source_lineage_id": "LIN-ADV-BLIND-003",
+      "scenario_tags": [
+        "adv_fusion_suppresses_diff"
+      ],
+      "expected_verdict": "HAS_DIFFERENCES",
+      "comparison_scope": "content_and_visual",
+      "annotation_path": "backend/tests/ground_truth/annotations/adversarial/ADV-BLIND-003.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/adversarial/ADV-BLIND-003/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/adversarial/ADV-BLIND-003/new.pdf",
+      "old_pdf_hash": "4636230d3bc8e0b725286860bde4048910566b87bd9687a467e7398fb3bb89d0",
+      "new_pdf_hash": "2aa8459c705aaf5ad340c294748a9e1bee4456da9016ecfee85aad848eefd8b9",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "ADV-BLIND-004",
+      "dataset_tier": "adversarial",
+      "split": "blind_test",
+      "template_family_id": "TPL-BLIND-SIG-A4",
+      "source_lineage_id": "LIN-ADV-BLIND-004",
+      "scenario_tags": [
+        "adv_object_renumber_no_diff"
+      ],
+      "expected_verdict": "CONSISTENT",
+      "comparison_scope": "both",
+      "annotation_path": "backend/tests/ground_truth/annotations/adversarial/ADV-BLIND-004.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/adversarial/ADV-BLIND-004/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/adversarial/ADV-BLIND-004/new.pdf",
+      "old_pdf_hash": "d38fda16ad7962fbe184020168a2b28fa518f89c130fc0b408a11b5661f6e16e",
+      "new_pdf_hash": "5854ad53124e677bd010a6e28382d1da9bfc4a94faf5b13c1af168334e8c17eb",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "ADV-BLIND-005",
+      "dataset_tier": "adversarial",
+      "split": "blind_test",
+      "template_family_id": "TPL-BLIND-SIG-A4",
+      "source_lineage_id": "LIN-ADV-BLIND-005",
+      "scenario_tags": [
+        "adv_visual_same_sig_invalidated"
+      ],
+      "expected_verdict": "HAS_DIFFERENCES",
+      "comparison_scope": "pdf_object_and_integrity",
+      "annotation_path": "backend/tests/ground_truth/annotations/adversarial/ADV-BLIND-005.json",
+      "old_pdf_path": "backend/tests/ground_truth/pdfs/adversarial/ADV-BLIND-005/old.pdf",
+      "new_pdf_path": "backend/tests/ground_truth/pdfs/adversarial/ADV-BLIND-005/new.pdf",
+      "old_pdf_hash": "9dc1c5b06132934d7eabfffc5197718297cf7fdb6ee88a3ba2725724da86a5c1",
+      "new_pdf_hash": "c479e079dc05f922a26245b0ef271400ef4d2932ec9eafc7f50dd7f1710352b8",
+      "external_gitignored": false
+    },
+    {
+      "document_pair_id": "REAL-DEV-SELF-202611180000798881",
+      "dataset_tier": "real_world",
+      "split": "dev",
+      "template_family_id": "TPL-REAL-68P-A",
+      "source_lineage_id": "LIN-REAL-68P-A",
+      "scenario_tags": [
+        "real_ess_pdf_68p",
+        "real_self_zero_diff",
+        "real_gm_signature"
+      ],
+      "expected_verdict": "CONSISTENT",
+      "comparison_scope": "content_and_visual",
+      "annotation_path": "backend/tests/ground_truth/annotations/real_world/REAL-DEV-SELF-202611180000798881.json",
+      "old_pdf_path": "newContracts/202611180000798881.pdf",
+      "new_pdf_path": "newContracts/202611180000798881.pdf",
+      "old_pdf_hash": "686616d49c740909a73c6b99b9121bc15cf441d3f2b229253b586b9c6b645025",
+      "new_pdf_hash": "686616d49c740909a73c6b99b9121bc15cf441d3f2b229253b586b9c6b645025",
+      "external_gitignored": true
+    },
+    {
+      "document_pair_id": "REAL-DEV-SELF-8808128326426688",
+      "dataset_tier": "real_world",
+      "split": "dev",
+      "template_family_id": "TPL-REAL-68P-B",
+      "source_lineage_id": "LIN-REAL-68P-B",
+      "scenario_tags": [
+        "real_itext_ess_68p",
+        "real_self_zero_diff",
+        "real_gm_signature"
+      ],
+      "expected_verdict": "CONSISTENT",
+      "comparison_scope": "content_and_visual",
+      "annotation_path": "backend/tests/ground_truth/annotations/real_world/REAL-DEV-SELF-8808128326426688.json",
+      "old_pdf_path": "newContracts/8808128326426688.pdf",
+      "new_pdf_path": "newContracts/8808128326426688.pdf",
+      "old_pdf_hash": "2f618dabec85c2823707eaa5608e1fb7f435cf78087942ddbb3042cd94229317",
+      "new_pdf_hash": "2f618dabec85c2823707eaa5608e1fb7f435cf78087942ddbb3042cd94229317",
+      "external_gitignored": true
+    },
+    {
+      "document_pair_id": "REAL-VAL-SELF-2026509234238988",
+      "dataset_tier": "real_world",
+      "split": "val",
+      "template_family_id": "TPL-REAL-MANTANGHONG-54P",
+      "source_lineage_id": "LIN-REAL-MANTANGHONG-OLD",
+      "scenario_tags": [
+        "real_old_mantanghong_54p",
+        "real_self_zero_diff",
+        "real_gm_signature"
+      ],
+      "expected_verdict": "CONSISTENT",
+      "comparison_scope": "content_and_visual",
+      "annotation_path": "backend/tests/ground_truth/annotations/real_world/REAL-VAL-SELF-2026509234238988.json",
+      "old_pdf_path": "oldContracts/2026509234238988.pdf",
+      "new_pdf_path": "oldContracts/2026509234238988.pdf",
+      "old_pdf_hash": "49ee1874a90d13359d24ed1dca56c0ce7138ca5ac2aabf2b17b75259da1bf918",
+      "new_pdf_hash": "49ee1874a90d13359d24ed1dca56c0ce7138ca5ac2aabf2b17b75259da1bf918",
+      "external_gitignored": true
+    },
+    {
+      "document_pair_id": "REAL-VAL-PAIR-2026509234238988",
+      "dataset_tier": "real_world",
+      "split": "val",
+      "template_family_id": "TPL-REAL-MANTANGHONG-54P",
+      "source_lineage_id": "LIN-REAL-MANTANGHONG-PAIR",
+      "scenario_tags": [
+        "real_cross_generator_pair",
+        "real_page_count_diff",
+        "real_tounicode_uffff",
+        "real_gm_signature"
+      ],
+      "expected_verdict": "HAS_DIFFERENCES",
+      "comparison_scope": "both",
+      "annotation_path": "backend/tests/ground_truth/annotations/real_world/REAL-VAL-PAIR-2026509234238988.json",
+      "old_pdf_path": "oldContracts/2026509234238988.pdf",
+      "new_pdf_path": "newContracts/2026509234238988.pdf",
+      "old_pdf_hash": "49ee1874a90d13359d24ed1dca56c0ce7138ca5ac2aabf2b17b75259da1bf918",
+      "new_pdf_hash": "b99729a41c5d3eb7471a01dd17df33b9aea0ab4e038f8fc0a331b693d5244218",
+      "external_gitignored": true
+    },
+    {
+      "document_pair_id": "REAL-BLIND-SELF-8808128326495588",
+      "dataset_tier": "real_world",
+      "split": "blind_test",
+      "template_family_id": "TPL-REAL-CHANGQINGSHU-122P",
+      "source_lineage_id": "LIN-REAL-CHANGQINGSHU-OLD",
+      "scenario_tags": [
+        "real_old_changqingshu_122p",
+        "real_self_zero_diff",
+        "real_gm_signature"
+      ],
+      "expected_verdict": "CONSISTENT",
+      "comparison_scope": "content_and_visual",
+      "annotation_path": "backend/tests/ground_truth/annotations/real_world/REAL-BLIND-SELF-8808128326495588.json",
+      "old_pdf_path": "oldContracts/8808128326495588.pdf",
+      "new_pdf_path": "oldContracts/8808128326495588.pdf",
+      "old_pdf_hash": "e541c450158b03062f781836d00d2170be28c7476b41aed48d8d4f0d55998825",
+      "new_pdf_hash": "e541c450158b03062f781836d00d2170be28c7476b41aed48d8d4f0d55998825",
+      "external_gitignored": true
+    },
+    {
+      "document_pair_id": "REAL-BLIND-PAIR-8808128326495588",
+      "dataset_tier": "real_world",
+      "split": "blind_test",
+      "template_family_id": "TPL-REAL-CHANGQINGSHU-122P",
+      "source_lineage_id": "LIN-REAL-CHANGQINGSHU-PAIR",
+      "scenario_tags": [
+        "real_cross_generator_pair",
+        "real_122p_scale",
+        "real_rotation_270_to_0",
+        "real_tounicode_uffff",
+        "real_gm_signature"
+      ],
+      "expected_verdict": "UNCERTAIN",
+      "comparison_scope": "both",
+      "annotation_path": "backend/tests/ground_truth/annotations/real_world/REAL-BLIND-PAIR-8808128326495588.json",
+      "old_pdf_path": "oldContracts/8808128326495588.pdf",
+      "new_pdf_path": "newContracts/8808128326495588.pdf",
+      "old_pdf_hash": "e541c450158b03062f781836d00d2170be28c7476b41aed48d8d4f0d55998825",
+      "new_pdf_hash": "ada575102684eee9f18a06334edd1d36d4eccfded9a6cfc0633ba706a7558565",
+      "external_gitignored": true
+    }
+  ]
+}

@@ -1,0 +1,156 @@
+{
+  "schema_version": "1.0.0",
+  "dataset_version": "gt-v1.0.0",
+  "document_pair_id": "CTL-VAL-006",
+  "dataset_tier": "controlled",
+  "split": "val",
+  "template_family_id": "TPL-VAL-ENDORSE-A4",
+  "source_lineage_id": "LIN-CTL-VAL-006",
+  "scenario_tags": [
+    "modify_link_attachment"
+  ],
+  "old_pdf": {
+    "path": "backend/tests/ground_truth/pdfs/controlled/CTL-VAL-006/old.pdf",
+    "sha256": "a7f969eb7bb24f8a628de4822993245ee5e86340365a73789d9815fed92a40e1",
+    "page_count": 1,
+    "external_gitignored": false,
+    "source_type": "synthetic_desensitized_template",
+    "desensitization_status": "synthetic_no_pii"
+  },
+  "new_pdf": {
+    "path": "backend/tests/ground_truth/pdfs/controlled/CTL-VAL-006/new.pdf",
+    "sha256": "24bd7f49207b16d02c27249c20b0ac1211ef47c437920c5fdf7f7d00ecf5bf12",
+    "page_count": 1,
+    "external_gitignored": false,
+    "source_type": "synthetic_desensitized_template",
+    "desensitization_status": "synthetic_no_pii"
+  },
+  "old_pdf_hash": "a7f969eb7bb24f8a628de4822993245ee5e86340365a73789d9815fed92a40e1",
+  "new_pdf_hash": "24bd7f49207b16d02c27249c20b0ac1211ef47c437920c5fdf7f7d00ecf5bf12",
+  "generation_or_modification_process": "Changed hyperlink URI target, altered embedded rate_table.csv payload, and added a text annotation on Page 1.",
+  "expected_verdict": "HAS_DIFFERENCES",
+  "comparison_scope": "pdf_object_and_integrity",
+  "page_mapping_ground_truth": [
+    {
+      "relation_id": "PM-001",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        1
+      ],
+      "new_pages": [
+        1
+      ],
+      "old_page": 1,
+      "new_page": 1,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    }
+  ],
+  "differences": [
+    {
+      "difference_id": "D-001",
+      "old_page": 1,
+      "new_page": 1,
+      "difference_type": "hyperlink",
+      "severity": "critical",
+      "old_value": "https://verify.ruizhong.test/v1",
+      "new_value": "https://phish-verify.invalid/v1",
+      "old_bbox": {
+        "x0": 145.0,
+        "y0": 132.0,
+        "x1": 320.0,
+        "y1": 152.0,
+        "page_width": 595.0,
+        "page_height": 842.0,
+        "coord_space": "pdf_pt"
+      },
+      "new_bbox": {
+        "x0": 145.0,
+        "y0": 132.0,
+        "x1": 320.0,
+        "y1": 152.0,
+        "page_width": 595.0,
+        "page_height": 842.0,
+        "coord_space": "pdf_pt"
+      },
+      "is_material": true,
+      "is_expected_difference": true,
+      "is_in_scope": true,
+      "is_visible": false,
+      "related_object_type": "link",
+      "semantic_change_summary": "Hyperlink URI changed to untrusted target.",
+      "annotation_status": "confirmed",
+      "reviewer": "deterministic-ground-truth-audit",
+      "review_timestamp": "2026-11-30T14:00:00+08:00"
+    },
+    {
+      "difference_id": "D-002",
+      "old_page": null,
+      "new_page": null,
+      "difference_type": "attachment",
+      "severity": "critical",
+      "old_value": "rate_table.csv (1,12000)",
+      "new_value": "rate_table.csv (1,99999)",
+      "old_bbox": null,
+      "new_bbox": null,
+      "is_material": true,
+      "is_expected_difference": true,
+      "is_in_scope": true,
+      "is_visible": false,
+      "related_object_type": "embedded_file",
+      "semantic_change_summary": "Embedded attachment rate_table.csv content modified.",
+      "annotation_status": "confirmed",
+      "reviewer": "deterministic-ground-truth-audit",
+      "review_timestamp": "2026-11-30T14:00:00+08:00"
+    },
+    {
+      "difference_id": "D-003",
+      "old_page": null,
+      "new_page": 1,
+      "difference_type": "annotation",
+      "severity": "minor",
+      "old_value": "",
+      "new_value": "核保批注：已核实受益人比例",
+      "old_bbox": null,
+      "new_bbox": {
+        "x0": 410.0,
+        "y0": 175.0,
+        "x1": 445.0,
+        "y1": 210.0,
+        "page_width": 595.0,
+        "page_height": 842.0,
+        "coord_space": "pdf_pt"
+      },
+      "is_material": false,
+      "is_expected_difference": true,
+      "is_in_scope": true,
+      "is_visible": true,
+      "related_object_type": "annotation",
+      "semantic_change_summary": "Added text annotation on Page 1.",
+      "annotation_status": "confirmed",
+      "reviewer": "deterministic-ground-truth-audit",
+      "review_timestamp": "2026-11-30T14:00:00+08:00"
+    }
+  ],
+  "quality_control": {
+    "annotation_mode": "deterministic_construction_verified",
+    "raw_annotations": [
+      {
+        "annotator": "deterministic-recipe-builder",
+        "timestamp": "2026-11-30T14:00:00+08:00",
+        "status": "submitted"
+      },
+      {
+        "annotator": "independent-pymupdf-audit",
+        "timestamp": "2026-11-30T14:00:00+08:00",
+        "status": "submitted"
+      }
+    ],
+    "arbitration_record": {
+      "arbitrator": "deterministic-ground-truth-audit",
+      "timestamp": "2026-11-30T14:00:00+08:00",
+      "resolution": "confirmed_by_recipe_and_inspection"
+    },
+    "known_uncertainties": []
+  }
+}

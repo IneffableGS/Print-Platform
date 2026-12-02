@@ -4,12 +4,32 @@ from typing import Any
 
 from rapidfuzz import fuzz
 
-
+# ---------------------------------------------------------------------------
+# 可配置页面对齐阈值（带工程与测试依据说明，禁止散落无依据魔数）
+# ---------------------------------------------------------------------------
+# 确信 1:1 匹配最高可信参考阈值；超过此值且无强竞争页时无需复核页面匹配本身
 CONFIDENT_SCORE = 0.82
-# 明确的唯一候选可以低于“几乎原文”阈值。金额、条款被改过的同一页，整页相似度经常掉到 0.6。
+# 明确唯一候选阈值：条款/金额局部改写后整页文本相似度常降至 0.58~0.75
 CLEAR_MATCH_SCORE = 0.58
+# 旧版遗留候选下限（仅用于 match_pages_legacy 对照）
 CANDIDATE_SCORE = 0.55
+# 最高候选与次优竞争页之间的最小区分分差，低于该阈值且无唯一锚点印证则降级 uncertain
 RIVAL_GAP = 0.08
+
+# 全局 DP 对齐参数：
+# 允许进入 DP 1:1 候选的最低组合分（后续阶段 C 会再做严格竞争与 uncertain 审计）
+DP_MIN_MATCH_SCORE = 0.42
+# 单页插入/删除（1:0 或 0:1）在 DP 路径上的跳过惩罚：取适中负值以避免长文档因单页改写而被跳过
+DP_GAP_PENALTY = 0.18
+# 拆页（1:2）或合页（2:1）拼接文本最低相似度及额外结构惩罚
+DP_SPLIT_MERGE_MIN_SCORE = 0.76
+DP_SPLIT_MERGE_PENALTY = 0.22
+# 极微弱同位次序打破并列常数（量级 1e-4，绝不随页码偏移累积，彻底消除插页后级联失配）
+DP_TIE_ORDER_BONUS = 1e-4
+
+# 长文档快速粗筛阈值：页矩阵超过该规模时采用 3-gram Dice + 锚点 + dHash 候选剪枝
+_LONG_DOC_MATRIX_THRESHOLD = 400
+_SHORTLIST_TOP_K = 12
 
 
 def _page_score(left: str, right: str) -> float | None:
@@ -25,9 +45,76 @@ def _page_score(left: str, right: str) -> float | None:
     return round(0.7 * ratio + 0.3 * token, 4)
 
 
+def _asset_layout_iou(old_page: dict[str, Any], new_page: dict[str, Any]) -> float:
+    """比较无字资产页主要图像框在页面中的版面位置重叠度，用于区分换图替换与页面插删。"""
+    o_imgs = [im.get("bbox") for im in (old_page.get("images") or []) if im.get("bbox")]
+    n_imgs = [im.get("bbox") for im in (new_page.get("images") or []) if im.get("bbox")]
+    if not o_imgs or not n_imgs:
+        return 0.0
+    from app.services.pdf_compare.session import norm_iou
+
+    o_sz = (float(old_page.get("width") or 0.0), float(old_page.get("height") or 0.0))
+    n_sz = (float(new_page.get("width") or 0.0), float(new_page.get("height") or 0.0))
+    o_main = max(o_imgs, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))
+    n_main = max(n_imgs, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))
+    return round(norm_iou(o_main, n_main, o_sz, n_sz), 4)
+
+
+def _asset_thumb_score(old_page: dict[str, Any], new_page: dict[str, Any]) -> float | None:
+    """利用已缓存的 128x128 主图缩略图与 sha256 区分 dHash 同构的纯色/规律纹理图像页。"""
+    o_imgs = list(old_page.get("images") or [])
+    n_imgs = list(new_page.get("images") or [])
+    if not o_imgs or not n_imgs:
+        return None
+    o_main = max(
+        o_imgs,
+        key=lambda im: (
+            max(0.0, float(im["bbox"][2]) - float(im["bbox"][0]))
+            * max(0.0, float(im["bbox"][3]) - float(im["bbox"][1]))
+            if im.get("bbox")
+            else 0.0
+        ),
+    )
+    n_main = max(
+        n_imgs,
+        key=lambda im: (
+            max(0.0, float(im["bbox"][2]) - float(im["bbox"][0]))
+            * max(0.0, float(im["bbox"][3]) - float(im["bbox"][1]))
+            if im.get("bbox")
+            else 0.0
+        ),
+    )
+    o_sha = str(o_main.get("sha256") or "")
+    n_sha = str(n_main.get("sha256") or "")
+    if o_sha and n_sha and o_sha == n_sha:
+        return 1.0
+    o_thumb = o_main.get("thumb")
+    n_thumb = n_main.get("thumb")
+    if o_thumb is None or n_thumb is None:
+        return None
+    try:
+        import cv2
+        import numpy as np
+
+        if o_thumb.shape != n_thumb.shape:
+            n_thumb = cv2.resize(n_thumb, (o_thumb.shape[1], o_thumb.shape[0]), interpolation=cv2.INTER_AREA)
+        mad = float(np.mean(cv2.absdiff(o_thumb, n_thumb)))
+        return round(max(0.0, 1.0 - mad / 85.0), 4)
+    except Exception:
+        return None
+
+
 def _visual_score(old_page: dict[str, Any], new_page: dict[str, Any]) -> float | None:
-    h1 = str(old_page.get("pageVisualHash") or "")
-    h2 = str(new_page.get("pageVisualHash") or "")
+    h1 = str(
+        (old_page.get("pageFeatures") or {}).get("visual", {}).get("dhash")
+        or old_page.get("pageVisualHash")
+        or ""
+    )
+    h2 = str(
+        (new_page.get("pageFeatures") or {}).get("visual", {}).get("dhash")
+        or new_page.get("pageVisualHash")
+        or ""
+    )
     if len(h1) != 16 or len(h2) != 16:
         return None
     try:
@@ -49,8 +136,13 @@ def _pair(
     confident: bool,
     needs_review: bool,
     reason: str,
+    *,
+    feature_scores: dict[str, Any] | None = None,
+    shared_unique_anchors: list[str] | None = None,
+    reordered: bool = False,
+    top_candidates: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    return {
+    out: dict[str, Any] = {
         "relation": relation,
         "oldPages": old_pages,
         "newPages": new_pages,
@@ -61,10 +153,730 @@ def _pair(
         "needsReview": needs_review,
         "reason": reason,
     }
+    if feature_scores is not None:
+        out["featureScores"] = feature_scores
+    if shared_unique_anchors is not None:
+        out["sharedUniqueAnchors"] = shared_unique_anchors
+    if reordered:
+        out["reordered"] = True
+    if top_candidates is not None:
+        out["topCandidates"] = top_candidates
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 多维页面特征补齐、区分度过滤与独立维度打分（P0-1 核心）
+# ---------------------------------------------------------------------------
+def _ensure_page_features(page: dict[str, Any]) -> dict[str, Any]:
+    pf = page.get("pageFeatures")
+    if isinstance(pf, dict) and "text" in pf and "geometry" in pf:
+        return pf
+    from app.services.pdf_compare.extract import build_page_features
+
+    return build_page_features(page)
+
+
+def _is_blank_page(page: dict[str, Any], pf: dict[str, Any]) -> bool:
+    if pf.get("geometry", {}).get("isBlank") is not None:
+        return bool(pf["geometry"]["isBlank"]) and not (page.get("normText") or "")
+    return bool(
+        not (page.get("normText") or "")
+        and not int(page.get("imageCount") or 0)
+        and not int(page.get("drawingCount") or 0)
+    )
+
+
+def _collect_rare_anchors(features: list[dict[str, Any]], max_df: int = 2) -> list[set[str]]:
+    """统计文档级 DF，仅保留单侧文档出现 <=2 页的高区分度锚点（自动剔除每页页眉）。"""
+    df: dict[str, int] = {}
+    page_sets: list[set[str]] = []
+    for pf in features:
+        aset = set(pf.get("anchors") or [])
+        page_sets.append(aset)
+        for tok in aset:
+            df[tok] = df.get(tok, 0) + 1
+    return [{tok for tok in aset if df.get(tok, 0) <= max_df} for aset in page_sets]
+
+
+def _dice_similarity(a: set[str], b: set[str]) -> float:
+    if not a and not b:
+        return 0.0
+    if not a or not b:
+        return 0.0
+    inter = len(a & b)
+    return (2.0 * inter) / float(len(a) + len(b))
+
+
+def _table_skeleton_score(skel_a: list[dict[str, Any]], skel_b: list[dict[str, Any]]) -> float | None:
+    if not skel_a and not skel_b:
+        return None
+    if not skel_a or not skel_b:
+        return 0.0
+    count_sim = 1.0 - abs(len(skel_a) - len(skel_b)) / float(max(len(skel_a), len(skel_b)))
+    sigs_a = {t.get("headerSig") or "" for t in skel_a if t.get("headerSig")}
+    sigs_b = {t.get("headerSig") or "" for t in skel_b if t.get("headerSig")}
+    if sigs_a and sigs_b:
+        hdr_sim = _dice_similarity(sigs_a, sigs_b)
+    else:
+        cols_a = sorted(int(t.get("cols") or 0) for t in skel_a)
+        cols_b = sorted(int(t.get("cols") or 0) for t in skel_b)
+        hdr_sim = 1.0 if cols_a == cols_b else 0.4
+    return round(0.4 * count_sim + 0.6 * hdr_sim, 4)
+
+
+def _geometry_score(geom_a: dict[str, Any], geom_b: dict[str, Any]) -> float:
+    ar_a = float(geom_a.get("aspectRatio") or 0.0)
+    ar_b = float(geom_b.get("aspectRatio") or 0.0)
+    if ar_a > 0 and ar_b > 0:
+        ar_sim = max(0.0, 1.0 - abs(ar_a - ar_b) / max(ar_a, ar_b))
+    else:
+        ar_sim = 1.0
+    rot_sim = 1.0 if int(geom_a.get("rotation") or 0) == int(geom_b.get("rotation") or 0) else 0.6
+    img_a, img_b = int(geom_a.get("imageCount") or 0), int(geom_b.get("imageCount") or 0)
+    if img_a == 0 and img_b == 0:
+        img_sim = 1.0
+    elif img_a == 0 or img_b == 0:
+        img_sim = 0.2
+    else:
+        img_sim = 1.0 - abs(img_a - img_b) / float(max(img_a, img_b))
+    return round(0.5 * ar_sim + 0.25 * rot_sim + 0.25 * img_sim, 4)
+
+
+def score_page_pair(
+    old_page: dict[str, Any],
+    new_page: dict[str, Any],
+    *,
+    old_features: dict[str, Any] | None = None,
+    new_features: dict[str, Any] | None = None,
+    rare_old_anchors: set[str] | None = None,
+    rare_new_anchors: set[str] | None = None,
+    precomputed_text_score: float | None = None,
+) -> dict[str, Any]:
+    """计算一对页面的独立多维得分、共享唯一锚点与综合得分。"""
+    pf_o = old_features or _ensure_page_features(old_page)
+    pf_n = new_features or _ensure_page_features(new_page)
+    blank_o = _is_blank_page(old_page, pf_o)
+    blank_n = _is_blank_page(new_page, pf_n)
+
+    geom_score = _geometry_score(pf_o.get("geometry") or {}, pf_n.get("geometry") or {})
+    raw_dhash_score = _visual_score(old_page, new_page)
+    vis_score = raw_dhash_score
+    tbl_score = _table_skeleton_score(
+        pf_o.get("tableSkeleton") or [], pf_n.get("tableSkeleton") or []
+    )
+
+    rare_o = rare_old_anchors if rare_old_anchors is not None else set(pf_o.get("anchors") or [])
+    rare_n = rare_new_anchors if rare_new_anchors is not None else set(pf_n.get("anchors") or [])
+    shared_anchors = sorted(rare_o & rare_n)
+    if rare_o or rare_n:
+        anchor_score: float | None = round(
+            len(shared_anchors) / float(max(1, min(len(rare_o) or 1, len(rare_n) or 1)))
+            if (rare_o and rare_n)
+            else 0.0,
+            4,
+        )
+    else:
+        anchor_score = None
+
+    old_norm = str(old_page.get("normText") or "")
+    new_norm = str(new_page.get("normText") or "")
+    if precomputed_text_score is not None:
+        text_score: float | None = precomputed_text_score
+    else:
+        text_score = _page_score(old_norm, new_norm)
+
+    if blank_o and blank_n:
+        combined = 0.45
+    elif blank_o != blank_n:
+        combined = 0.0
+    elif not old_norm and not new_norm:
+        # 双侧均为无字资产页：结合页面 dHash 与嵌入主图缩略图结构/色差，克服纯色块或规则条纹 dHash 撞车
+        thumb_sc = _asset_thumb_score(old_page, new_page)
+        eff_vis = vis_score
+        if vis_score is not None and thumb_sc is not None:
+            eff_vis = round(0.4 * vis_score + 0.6 * thumb_sc, 4)
+        elif thumb_sc is not None:
+            eff_vis = thumb_sc
+        vis_score = eff_vis
+        combined = (
+            round(0.80 * eff_vis + 0.20 * geom_score, 4)
+            if eff_vis is not None
+            else round(0.35 * geom_score, 4)
+        )
+    else:
+        # 有字页以文本/表格/视觉/几何为主干（锚点仅作正向印证加成，不因金额/日期改写倒扣文本主导页）
+        weighted_sum = 0.0
+        weight_total = 0.0
+        dims: list[tuple[float, float | None]] = [
+            (0.74, text_score if text_score is not None else 0.0),
+            (0.11, tbl_score),
+            (0.10, vis_score),
+            (0.05, geom_score),
+        ]
+        for w, val in dims:
+            if val is not None:
+                weighted_sum += w * val
+                weight_total += w
+        combined = weighted_sum / weight_total if weight_total > 0 else 0.0
+        if anchor_score is not None and anchor_score > 0 and (text_score or 0.0) >= 0.45:
+            combined = min(1.0, combined + 0.08 * anchor_score)
+        combined = round(combined, 4)
+
+    return {
+        "combinedScore": combined,
+        "textScore": text_score,
+        "anchorScore": anchor_score,
+        "tableScore": tbl_score,
+        "visualScore": vis_score,
+        "dhashScore": raw_dhash_score,
+        "geometryScore": geom_score,
+        "sharedUniqueAnchors": shared_anchors,
+        "isBlankPair": blank_o and blank_n,
+        "isNoTextAssetPair": (not old_norm and not new_norm and not blank_o and not blank_n),
+    }
 
 
 def match_pages(old_pages: list[dict[str, Any]], new_pages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """页面序列匹配。低分或对手页过于接近时只记候选，不拿去逐块比文字。"""
+    """
+    P0-1 全局页面序列最优对齐与锚点验证重排：
+    1. 阶段 A：全局 DP（支持 1:1 / 1:0 / 0:1 / 1:2 / 2:1），消除线性下标惩罚导致的插页级联失配；
+    2. 阶段 B：受唯一锚点与高分验证的非单调页面重排恢复；
+    3. 阶段 C：彻底移除同下标盲配，竞争不足且缺唯一锚点时显式输出 uncertain + Top-K 候选明细。
+    """
+    n = len(old_pages)
+    m = len(new_pages)
+    if n == 0 and m == 0:
+        return []
+
+    old_numbers = [int(p["pageNumber"]) for p in old_pages]
+    new_numbers = [int(p["pageNumber"]) for p in new_pages]
+    old_norms = [str(p.get("normText") or "") for p in old_pages]
+    new_norms = [str(p.get("normText") or "") for p in new_pages]
+    old_feats = [_ensure_page_features(p) for p in old_pages]
+    new_feats = [_ensure_page_features(p) for p in new_pages]
+    old_rare = _collect_rare_anchors(old_feats)
+    new_rare = _collect_rare_anchors(new_feats)
+    old_blanks = [_is_blank_page(old_pages[i], old_feats[i]) for i in range(n)]
+    new_blanks = [_is_blank_page(new_pages[j], new_feats[j]) for j in range(m)]
+    old_ngrams = [set((pf.get("text") or {}).get("ngrams") or []) for pf in old_feats]
+    new_ngrams = [set((pf.get("text") or {}).get("ngrams") or []) for pf in new_feats]
+
+    # 长文档采用快速 3-gram Dice + 锚点 + 视觉哈希初筛，仅对 Top-K 候选运行精算 rapidfuzz
+    eval_mask: list[list[bool]] | None = None
+    if n * m > _LONG_DOC_MATRIX_THRESHOLD:
+        coarse: list[list[float]] = [[0.0] * m for _ in range(n)]
+        eval_mask = [[False] * m for _ in range(n)]
+        for i in range(n):
+            for j in range(m):
+                if old_blanks[i] and new_blanks[j]:
+                    c_val = 0.45
+                elif old_blanks[i] != new_blanks[j]:
+                    c_val = 0.0
+                else:
+                    dice = _dice_similarity(old_ngrams[i], new_ngrams[j])
+                    vis = _visual_score(old_pages[i], new_pages[j]) or 0.0
+                    anc_hit = 1.0 if (old_rare[i] & new_rare[j]) else 0.0
+                    c_val = 0.65 * dice + 0.25 * vis + 0.15 * anc_hit
+                coarse[i][j] = c_val
+                if abs(i - j) <= 2 or c_val >= 0.22:
+                    eval_mask[i][j] = True
+            top_js = sorted(range(m), key=lambda jj: coarse[i][jj], reverse=True)[:_SHORTLIST_TOP_K]
+            for jj in top_js:
+                if coarse[i][jj] > 0.05:
+                    eval_mask[i][jj] = True
+        for j in range(m):
+            top_is = sorted(range(n), key=lambda ii: coarse[ii][j], reverse=True)[:_SHORTLIST_TOP_K]
+            for ii in top_is:
+                if coarse[ii][j] > 0.05:
+                    eval_mask[ii][j] = True
+
+    pair_info: list[list[dict[str, Any]]] = [[{} for _ in range(m)] for _ in range(n)]
+    scores: list[list[float]] = [[0.0] * m for _ in range(n)]
+    for i in range(n):
+        for j in range(m):
+            pre_text: float | None = None
+            if eval_mask is not None and not eval_mask[i][j]:
+                pre_text = 0.0 if (old_norms[i] and new_norms[j]) else None
+            info = score_page_pair(
+                old_pages[i],
+                new_pages[j],
+                old_features=old_feats[i],
+                new_features=new_feats[j],
+                rare_old_anchors=old_rare[i],
+                rare_new_anchors=new_rare[j],
+                precomputed_text_score=pre_text,
+            )
+            pair_info[i][j] = info
+            scores[i][j] = float(info["combinedScore"])
+
+    # -----------------------------------------------------------------------
+    # 阶段 A：全局序列对齐 DP（1:1, 1:0, 0:1, 1:2, 2:1）
+    # -----------------------------------------------------------------------
+    dp: list[list[float]] = [[-1e9] * (m + 1) for _ in range(n + 1)]
+    back: list[list[str]] = [[""] * (m + 1) for _ in range(n + 1)]
+    dp[0][0] = 0.0
+    for i in range(1, n + 1):
+        dp[i][0] = dp[i - 1][0] - DP_GAP_PENALTY
+        back[i][0] = "delete"
+    for j in range(1, m + 1):
+        dp[0][j] = dp[0][j - 1] - DP_GAP_PENALTY
+        back[0][j] = "insert"
+
+    max_dim = float(max(n, m, 1))
+    split_cache: dict[tuple[int, int], float] = {}
+    merge_cache: dict[tuple[int, int], float] = {}
+
+    for i in range(1, n + 1):
+        for j in range(1, m + 1):
+            sim = scores[i - 1][j - 1]
+            # 1:0（旧侧多余/删页）
+            best_val = dp[i - 1][j] - DP_GAP_PENALTY
+            best_op = "delete"
+
+            # 0:1（新侧插入/增页）
+            ins_val = dp[i][j - 1] - DP_GAP_PENALTY
+            if ins_val > best_val:
+                best_val = ins_val
+                best_op = "insert"
+
+            # 1:1 匹配（无线性跨页距离惩罚，仅 1e-4 打破完全并列）
+            if sim >= DP_MIN_MATCH_SCORE:
+                tie = DP_TIE_ORDER_BONUS * (1.0 - abs((i - 1) - (j - 1)) / max_dim)
+                m_val = dp[i - 1][j - 1] + sim + tie
+                if m_val > best_val:
+                    best_val = m_val
+                    best_op = "match"
+
+            # 1:2 拆页（old[i-1] <-> new[j-2..j-1]）
+            if (
+                j >= 2
+                and len(old_norms[i - 1]) >= 24
+                and len(new_norms[j - 2]) >= 12
+                and len(new_norms[j - 1]) >= 12
+            ):
+                s_key = (i - 1, j - 2)
+                comb = split_cache.get(s_key)
+                if comb is None:
+                    comb = _page_score(old_norms[i - 1], new_norms[j - 2] + new_norms[j - 1]) or 0.0
+                    split_cache[s_key] = comb
+                if comb >= DP_SPLIT_MERGE_MIN_SCORE:
+                    s_a = scores[i - 1][j - 2]
+                    s_b = scores[i - 1][j - 1]
+                    if max(s_a, s_b) < min(0.84, comb - 0.05):
+                        sp_val = dp[i - 1][j - 2] + (2.0 * comb - DP_SPLIT_MERGE_PENALTY)
+                        if sp_val > best_val:
+                            best_val = sp_val
+                            best_op = "split"
+
+            # 2:1 合页（old[i-2..i-1] <-> new[j-1]）
+            if (
+                i >= 2
+                and len(new_norms[j - 1]) >= 24
+                and len(old_norms[i - 2]) >= 12
+                and len(old_norms[i - 1]) >= 12
+            ):
+                mg_key = (i - 2, j - 1)
+                comb = merge_cache.get(mg_key)
+                if comb is None:
+                    comb = _page_score(old_norms[i - 2] + old_norms[i - 1], new_norms[j - 1]) or 0.0
+                    merge_cache[mg_key] = comb
+                if comb >= DP_SPLIT_MERGE_MIN_SCORE:
+                    s_a = scores[i - 2][j - 1]
+                    s_b = scores[i - 1][j - 1]
+                    if max(s_a, s_b) < min(0.84, comb - 0.05):
+                        mg_val = dp[i - 2][j - 1] + (2.0 * comb - DP_SPLIT_MERGE_PENALTY)
+                        if mg_val > best_val:
+                            best_val = mg_val
+                            best_op = "merge"
+
+            dp[i][j] = best_val
+            back[i][j] = best_op
+
+    # 回溯最优对齐序列
+    dp_matches: list[tuple[int, int]] = []
+    dp_splits: list[tuple[int, int, int, float]] = []
+    dp_merges: list[tuple[int, int, int, float]] = []
+    unmatched_old: set[int] = set()
+    unmatched_new: set[int] = set()
+
+    ci, cj = n, m
+    while ci > 0 or cj > 0:
+        op = back[ci][cj]
+        if op == "match":
+            dp_matches.append((ci - 1, cj - 1))
+            ci -= 1
+            cj -= 1
+        elif op == "split":
+            dp_splits.append((ci - 1, cj - 2, cj - 1, split_cache[(ci - 1, cj - 2)]))
+            ci -= 1
+            cj -= 2
+        elif op == "merge":
+            dp_merges.append((i0 := ci - 2, ci - 1, cj - 1, merge_cache[(i0, cj - 1)]))
+            ci -= 2
+            cj -= 1
+        elif op == "delete":
+            unmatched_old.add(ci - 1)
+            ci -= 1
+        else:
+            unmatched_new.add(cj - 1)
+            cj -= 1
+
+    dp_matches.reverse()
+    dp_splits.reverse()
+    dp_merges.reverse()
+
+    def _build_top_candidates(i: int, j: int) -> tuple[float, list[dict[str, Any]]]:
+        row_ranked = sorted(range(m), key=lambda jj: scores[i][jj], reverse=True)
+        col_ranked = sorted(range(n), key=lambda ii: scores[ii][j], reverse=True)
+        rival_scores = [scores[i][jj] for jj in row_ranked if jj != j] + [
+            scores[ii][j] for ii in col_ranked if ii != i
+        ]
+        best_rival = max(rival_scores) if rival_scores else 0.0
+        top_list: list[dict[str, Any]] = []
+        seen_cands: set[tuple[int, int]] = set()
+        for jj in row_ranked[:3]:
+            if scores[i][jj] <= 0.0:
+                continue
+            seen_cands.add((i, jj))
+            inf = pair_info[i][jj]
+            top_list.append(
+                {
+                    "oldPage": old_numbers[i],
+                    "newPage": new_numbers[jj],
+                    "score": round(scores[i][jj], 4),
+                    "textScore": inf.get("textScore"),
+                    "anchorScore": inf.get("anchorScore"),
+                    "visualScore": inf.get("visualScore"),
+                }
+            )
+        for ii in col_ranked[:2]:
+            if (ii, j) not in seen_cands and scores[ii][j] > 0.0 and len(top_list) < 4:
+                inf = pair_info[ii][j]
+                top_list.append(
+                    {
+                        "oldPage": old_numbers[ii],
+                        "newPage": new_numbers[j],
+                        "score": round(scores[ii][j], 4),
+                        "textScore": inf.get("textScore"),
+                        "anchorScore": inf.get("anchorScore"),
+                        "visualScore": inf.get("visualScore"),
+                    }
+                )
+        return best_rival, top_list
+
+    # 先识别 DP 配对中需要释压到未匹配池的模糊/低分离交叉候选，以便阶段 B 优先恢复非单调重排
+    prelim_confident: list[tuple[int, int]] = []
+    for i, j in dp_matches:
+        info = pair_info[i][j]
+        sc = scores[i][j]
+        best_rival, _ = _build_top_candidates(i, j)
+        anchors_hit = len(info.get("sharedUniqueAnchors") or []) >= 1
+        if info["isBlankPair"]:
+            prelim_confident.append((i, j))
+        elif info["isNoTextAssetPair"]:
+            vis_sc = info.get("visualScore")
+            if vis_sc is not None and (vis_sc - best_rival >= 0.06 or (i == j and vis_sc >= 0.96)):
+                prelim_confident.append((i, j))
+        elif sc >= CLEAR_MATCH_SCORE and (sc - best_rival >= RIVAL_GAP or anchors_hit):
+            prelim_confident.append((i, j))
+
+    def _is_monotone_bracketed(i: int, j: int) -> bool:
+        prev_pairs = [p for p in prelim_confident if p[0] < i]
+        next_pairs = [p for p in prelim_confident if p[0] > i]
+        if prev_pairs and prev_pairs[-1][1] >= j:
+            return False
+        if next_pairs and next_pairs[0][1] <= j:
+            return False
+        near_prev = any(p[0] == i - 1 and p[1] == j - 1 for p in prev_pairs)
+        near_next = any(p[0] == i + 1 and p[1] == j + 1 for p in next_pairs)
+        return near_prev or near_next
+
+    kept_dp_matches: list[tuple[int, int]] = []
+    suspended_dp: list[tuple[int, int]] = []
+    for i, j in dp_matches:
+        info = pair_info[i][j]
+        sc = scores[i][j]
+        best_rival, _ = _build_top_candidates(i, j)
+        anchors_list = list(info.get("sharedUniqueAnchors") or [])
+        if info["isBlankPair"]:
+            kept_dp_matches.append((i, j))
+            continue
+        if info["isNoTextAssetPair"]:
+            vis_sc = info.get("visualScore")
+            dhash_sc = info.get("dhashScore")
+            vis_rivals = [
+                pair_info[i][jj].get("visualScore") or 0.0 for jj in range(m) if jj != j
+            ] + [pair_info[ii][j].get("visualScore") or 0.0 for ii in range(n) if ii != i]
+            best_vis_rival = max(vis_rivals) if vis_rivals else 0.0
+            structural_in_place = (
+                (n == 1 and m == 1)
+                or (_is_monotone_bracketed(i, j) and n == m and i == j)
+            ) and (
+                (dhash_sc is not None and dhash_sc >= 0.85)
+                or _asset_layout_iou(old_pages[i], new_pages[j]) >= 0.70
+            )
+            if (
+                vis_sc is not None
+                and vis_sc >= 0.85
+                and (vis_sc - best_vis_rival >= 0.06 or (i == j and vis_sc >= 0.96))
+            ) or structural_in_place:
+                kept_dp_matches.append((i, j))
+            else:
+                suspended_dp.append((i, j))
+                unmatched_old.add(i)
+                unmatched_new.add(j)
+            continue
+
+        separated = (
+            (sc - best_rival >= RIVAL_GAP)
+            or (sc >= 0.96 and sc - best_rival >= 0.03)
+            or bool(anchors_list)
+            or (n == 1 and m == 1)
+        )
+        bracketed_strong = sc >= 0.86 and _is_monotone_bracketed(i, j)
+        # 若另一侧存在明显高于当前分数的交叉候选，强制解放给阶段 B 尝试重排恢复
+        stronger_cross = best_rival > sc + 0.05
+        if not stronger_cross and sc >= CLEAR_MATCH_SCORE and (separated or bracketed_strong):
+            kept_dp_matches.append((i, j))
+        else:
+            suspended_dp.append((i, j))
+            unmatched_old.add(i)
+            unmatched_new.add(j)
+
+    # -----------------------------------------------------------------------
+    # 阶段 B：未匹配池的锚点/高分/资产指纹验证非单调重排恢复
+    # -----------------------------------------------------------------------
+    reordered_pairs: list[tuple[int, int]] = []
+    if unmatched_old and unmatched_new:
+        rem_candidates: list[tuple[float, int, int]] = []
+        for i in sorted(unmatched_old):
+            for j in sorted(unmatched_new):
+                if old_blanks[i] or new_blanks[j]:
+                    continue
+                sc = scores[i][j]
+                if sc >= 0.72:
+                    rem_candidates.append((sc, i, j))
+        rem_candidates.sort(reverse=True)
+        rem_used_o: set[int] = set()
+        rem_used_n: set[int] = set()
+        for sc, i, j in rem_candidates:
+            if i in rem_used_o or j in rem_used_n:
+                continue
+            rem_old_avail = [ii for ii in unmatched_old if ii not in rem_used_o]
+            rem_new_avail = [jj for jj in unmatched_new if jj not in rem_used_n]
+            best_j = max(rem_new_avail, key=lambda jj: scores[i][jj])
+            best_i = max(rem_old_avail, key=lambda ii: scores[ii][j])
+            if best_j != j or best_i != i:
+                continue
+            rivals = [scores[i][jj] for jj in rem_new_avail if jj != j] + [
+                scores[ii][j] for ii in rem_old_avail if ii != i
+            ]
+            best_rival = max(rivals) if rivals else 0.0
+            info = pair_info[i][j]
+            anchors_hit = len(info.get("sharedUniqueAnchors") or []) >= 1
+            txt_sc = info.get("textScore")
+            vis_sc = info.get("visualScore")
+            verified = (
+                (anchors_hit and sc - best_rival >= 0.02)
+                or (txt_sc is not None and txt_sc >= 0.82 and sc - best_rival >= RIVAL_GAP)
+                or (
+                    not old_norms[i]
+                    and not new_norms[j]
+                    and vis_sc is not None
+                    and vis_sc >= 0.85
+                    and sc - best_rival >= RIVAL_GAP
+                )
+            )
+            if verified:
+                reordered_pairs.append((i, j))
+                rem_used_o.add(i)
+                rem_used_n.add(j)
+                unmatched_old.discard(i)
+                unmatched_new.discard(j)
+
+    # -----------------------------------------------------------------------
+    # 阶段 C：最终输出（含确信对、重排对、显式 uncertain、拆合与孤立页）
+    # -----------------------------------------------------------------------
+    pairs: list[dict[str, Any]] = []
+
+    def _feat_view(info: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "textScore": info.get("textScore"),
+            "anchorScore": info.get("anchorScore"),
+            "tableScore": info.get("tableScore"),
+            "visualScore": info.get("visualScore"),
+            "geometryScore": info.get("geometryScore"),
+        }
+
+    for i, j in kept_dp_matches:
+        info = pair_info[i][j]
+        sc = scores[i][j]
+        best_rival, top_cands = _build_top_candidates(i, j)
+        anchors_list = list(info.get("sharedUniqueAnchors") or [])
+        feat_view = _feat_view(info)
+
+        if info["isBlankPair"]:
+            pairs.append(
+                _pair(
+                    "one_to_one",
+                    [old_numbers[i]],
+                    [new_numbers[j]],
+                    1.0,
+                    True,
+                    False,
+                    "全局对齐下双方对应页均为空白页，按一对一处理",
+                    feature_scores=feat_view,
+                    shared_unique_anchors=[],
+                    top_candidates=top_cands,
+                )
+            )
+            continue
+
+        if info["isNoTextAssetPair"]:
+            vis_sc = float(info.get("visualScore") or sc)
+            pairs.append(
+                _pair(
+                    "one_to_one",
+                    [old_numbers[i]],
+                    [new_numbers[j]],
+                    vis_sc,
+                    True,
+                    vis_sc < 0.92 and i != j,
+                    "全局对齐下无原生文字页视觉特征显著最佳对应",
+                    feature_scores=feat_view,
+                    shared_unique_anchors=[],
+                    top_candidates=top_cands,
+                )
+            )
+            continue
+
+        weak = sc < CONFIDENT_SCORE
+        reason = (
+            "全局最优匹配且唯一业务锚点印证"
+            if anchors_list
+            else (
+                "全局对齐与邻页单调约束匹配，低分部分标记复核"
+                if weak
+                else "全局最优匹配且特征显著领先竞争页"
+            )
+        )
+        pairs.append(
+            _pair(
+                "one_to_one",
+                [old_numbers[i]],
+                [new_numbers[j]],
+                sc,
+                True,
+                weak,
+                reason,
+                feature_scores=feat_view,
+                shared_unique_anchors=anchors_list,
+                top_candidates=top_cands,
+            )
+        )
+
+    # 若阶段 B 未消化掉之前暂挂的模糊对且其本身具备一定相似度，则显式记为 uncertain
+    for i, j in suspended_dp:
+        if i not in unmatched_old or j not in unmatched_new:
+            continue
+        info = pair_info[i][j]
+        sc = scores[i][j]
+        vis_sc = info.get("visualScore")
+        threshold = 0.65 if info["isNoTextAssetPair"] else 0.52
+        metric_val = float(vis_sc or 0.0) if info["isNoTextAssetPair"] else sc
+        if metric_val >= threshold:
+            unmatched_old.discard(i)
+            unmatched_new.discard(j)
+            _rival, top_cands = _build_top_candidates(i, j)
+            pairs.append(
+                _pair(
+                    "uncertain",
+                    [old_numbers[i]],
+                    [new_numbers[j]],
+                    sc,
+                    False,
+                    True,
+                    "存在高度相似竞争页且缺乏唯一锚点印证，拒绝强配，需人工复核",
+                    feature_scores=_feat_view(info),
+                    shared_unique_anchors=list(info.get("sharedUniqueAnchors") or []),
+                    top_candidates=top_cands,
+                )
+            )
+
+    for i, j in reordered_pairs:
+        info = pair_info[i][j]
+        sc = scores[i][j]
+        _rival, top_cands = _build_top_candidates(i, j)
+        anchors_list = list(info.get("sharedUniqueAnchors") or [])
+        feat_view = {
+            "textScore": info.get("textScore"),
+            "anchorScore": info.get("anchorScore"),
+            "tableScore": info.get("tableScore"),
+            "visualScore": info.get("visualScore"),
+            "geometryScore": info.get("geometryScore"),
+        }
+        pairs.append(
+            _pair(
+                "one_to_one",
+                [old_numbers[i]],
+                [new_numbers[j]],
+                sc,
+                True,
+                True,
+                "通过唯一锚点与高分特征验证检测到页面顺序重排",
+                feature_scores=feat_view,
+                shared_unique_anchors=anchors_list,
+                reordered=True,
+                top_candidates=top_cands,
+            )
+        )
+
+    for oi, nj0, nj1, comb in dp_splits:
+        pairs.append(
+            _pair(
+                "split_candidate",
+                [old_numbers[oi]],
+                [new_numbers[nj0], new_numbers[nj1]],
+                comb,
+                False,
+                True,
+                "全局 DP 对齐识别：单旧页与连续两新页拼接高度一致（1:2 拆页候选），需人工复核",
+            )
+        )
+
+    for oi0, oi1, nj, comb in dp_merges:
+        pairs.append(
+            _pair(
+                "merge_candidate",
+                [old_numbers[oi0], old_numbers[oi1]],
+                [new_numbers[nj]],
+                comb,
+                False,
+                True,
+                "全局 DP 对齐识别：连续两旧页拼接与单新页高度一致（2:1 合页候选），需人工复核",
+            )
+        )
+
+    for i in sorted(unmatched_old):
+        page = old_pages[i]
+        reason = "旧版该页未在全局序列对齐中找到对应页（删页/多余页）"
+        if not page.get("textExtractable") and (page.get("imageCount") or page.get("drawingCount")):
+            reason = "旧版无原生文字资产页未找到视觉匹配对象，不能按页码强配"
+        pairs.append(_pair("missing", [old_numbers[i]], [], None, False, True, reason))
+
+    for j in sorted(unmatched_new):
+        page = new_pages[j]
+        reason = "新版该页未在全局序列对齐中找到对应页（新增页）"
+        if not page.get("textExtractable") and (page.get("imageCount") or page.get("drawingCount")):
+            reason = "新版无原生文字资产页未找到视觉匹配对象，不能按页码强配"
+        pairs.append(_pair("added", [], [new_numbers[j]], None, False, True, reason))
+
+    pairs.sort(key=lambda item: (item["oldPage"] or 10**6, item["newPage"] or 10**6, item["relation"]))
+    return pairs
+
+
+def match_pages_legacy(old_pages: list[dict[str, Any]], new_pages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """旧版局部互选页面匹配逻辑（保留仅用于内部基准对照，生产路径不再默认调用）。"""
     old_norms = [page.get("normText") or "" for page in old_pages]
     new_norms = [page.get("normText") or "" for page in new_pages]
     old_numbers = [int(page["pageNumber"]) for page in old_pages]
@@ -104,7 +916,6 @@ def match_pages(old_pages: list[dict[str, Any]], new_pages: list[dict[str, Any]]
     used_new: set[int] = set()
     pairs: list[dict[str, Any]] = []
 
-    # 双方都没有文字、也没有图片和矢量时，按页序视为空白页一对一。
     for i, old_page in enumerate(old_pages):
         if i >= len(new_pages):
             break
@@ -154,7 +965,6 @@ def match_pages(old_pages: list[dict[str, Any]], new_pages: list[dict[str, Any]]
             ]
             best_rival = max(rivals) if rivals else 0.0
             separated = not rivals or score - best_rival >= RIVAL_GAP
-            # 同一页序几乎逐字相同：邻页再像，也先承认这个页序对应，再逐块看文字。
             positional_exact = i == j and score >= 0.995
             confident = (score >= CLEAR_MATCH_SCORE and separated) or positional_exact
             if confident_only and not confident:
@@ -196,7 +1006,6 @@ def match_pages(old_pages: list[dict[str, Any]], new_pages: list[dict[str, Any]]
     def remaining(used: set[int], total: int) -> list[int]:
         return [index for index in range(total) if index not in used]
 
-    # 一页拆成连续两页，或两页合成一页。只记候选，不改写成确信的一对一。
     for i in remaining(used_old, len(old_pages)):
         for j in remaining(used_new, len(new_pages)):
             if j + 1 not in remaining(used_new, len(new_pages)):
@@ -249,7 +1058,6 @@ def match_pages(old_pages: list[dict[str, Any]], new_pages: list[dict[str, Any]]
 
     take_mutual(confident_only=False)
 
-    # Multimodal visual-hash matching for asset/scanned pages lacking extracted text
     rem_no_text_old = [i for i in remaining(used_old, len(old_pages)) if not old_norms[i]]
     rem_no_text_new = [j for j in remaining(used_new, len(new_pages)) if not new_norms[j]]
     if rem_no_text_old and rem_no_text_new:
@@ -296,7 +1104,6 @@ def match_pages(old_pages: list[dict[str, Any]], new_pages: list[dict[str, Any]]
                 )
             )
 
-    # 同一页序上都没有原生文字时，按页序记为不可读配对，不说成一边缺失、一边新增。
     for i in remaining(used_old, len(old_pages)):
         if i >= len(new_pages) or i in used_new:
             continue

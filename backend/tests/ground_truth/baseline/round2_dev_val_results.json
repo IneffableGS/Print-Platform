@@ -1,0 +1,4335 @@
+{
+  "schema_version": "1.0.0",
+  "dataset_version": "gt-v1.0.0",
+  "generated_at": "2026-12-02T00:48:51.059996+08:00",
+  "manifest_sha256": "a6707510d8aa2bdd462ccab9dd0fbe2de7f095c36177c2a217e6cb5b8e294e64",
+  "engine_fingerprint": {
+    "aggregate_sha256": "932d4d79f06b1cfbf58a534659b4ddba5f04666b3bb9d539a7bd3a9fb8a95433",
+    "files": {
+      "backend/app/services/pdf_compare/__init__.py": "e49b23eced129a33efdd61cada219689a7da45e0f655a34c1aa0367ce5012740",
+      "backend/app/services/pdf_compare/anchors.py": "71e8f27c869929441bee8d7ec7d045a3c94136beea1cf727d17feb8fddbf5618",
+      "backend/app/services/pdf_compare/engine.py": "d29d5f99c7b40d9cd9df392ce115143682c3d58d1e2945d05d6625dda273433c",
+      "backend/app/services/pdf_compare/evidence.py": "ec9d53f4b7793c5ee877801e061bb1f1aa80cd9251afebe8e9da0371e29b4b0b",
+      "backend/app/services/pdf_compare/extract.py": "2f5e0a7418d631f6801c745e483d5fb614905d2912851550ddad1f5fddd03794",
+      "backend/app/services/pdf_compare/fusion.py": "6e9d4da3914d276710732acd54eaa5f0af03651ed1e2d0060193e534b8a94f91",
+      "backend/app/services/pdf_compare/graphics.py": "ad74f051275b3974d25a0021ac397615b536479e57dd35dddfab2499bbcb654d",
+      "backend/app/services/pdf_compare/layout.py": "ce7bb61b9109493770008dd636e5a86d931394c4124565d407ff3ac8153c6573",
+      "backend/app/services/pdf_compare/match.py": "0bd9cc97da8f526a8825236d475fbe369fd12b713b2085554331c70103cfae92",
+      "backend/app/services/pdf_compare/normalize.py": "bd15f2da41066996e68aec9ab6e9000820c67d7f4757d489cc8e10ee63cd35fc",
+      "backend/app/services/pdf_compare/objects.py": "ed29eb3a13f38b84b8d3e9ae5a7094df9018e5d121f3678d3001880b381cedd2",
+      "backend/app/services/pdf_compare/ocr_qr.py": "7a3cb163691d020ae814a7e6e542c0c1e749cb52626c0fceffb61ed95f72fee8",
+      "backend/app/services/pdf_compare/semantic.py": "9d85efcc42f98b2ecda12bbee8fbdbe0845ee0fd8d467242e5a2126cde0b5173",
+      "backend/app/services/pdf_compare/session.py": "26d3b863885f4c909fd060bdd43c36a9d738f707d0ddd9e2f10727af1812d4ce",
+      "backend/app/services/pdf_compare/tables.py": "64ca8f94ea1297e43339e4e6c307f03cba1b3621bd470216e743a941a8df0ced",
+      "backend/app/services/pdf_compare/text_diff.py": "70f2938cf815af110d39d3e4b9285402e1d58079c0a8032eaa955c8497b257be",
+      "backend/app/services/pdf_compare/visual.py": "f660086657b273b333e4b15918570c1ef5735d9a7389a5df34fc50f3d882f013"
+    }
+  },
+  "total_pairs": 29,
+  "dev_summary": {
+    "total_pairs": 16,
+    "page_matching": {
+      "confirmed_gt_total": 188,
+      "confirmed_gt_matched": 188,
+      "overall_accuracy": 1.0,
+      "unconfirmed_gt_relations": 0,
+      "by_category": {
+        "one_to_one": {
+          "total": 184,
+          "matched": 184,
+          "accuracy": 1.0
+        },
+        "reordered_1_to_1": {
+          "total": 0,
+          "matched": 0,
+          "accuracy": null
+        },
+        "deleted": {
+          "total": 1,
+          "matched": 1,
+          "accuracy": 1.0
+        },
+        "inserted": {
+          "total": 3,
+          "matched": 3,
+          "accuracy": 1.0
+        },
+        "split_1_to_2": {
+          "total": 0,
+          "matched": 0,
+          "accuracy": null
+        },
+        "merge_2_to_1": {
+          "total": 0,
+          "matched": 0,
+          "accuracy": null
+        }
+      },
+      "engine_total_page_matches": 188,
+      "engine_uncertain_or_unreadable": 0,
+      "engine_uncertain_ratio": 0.0,
+      "engine_uncertain_gt_breakdown": {}
+    },
+    "diff_detection": {
+      "overall": {
+        "pairs": 16,
+        "gt_confirmed_diffs": 20,
+        "tp": 20,
+        "fn": 0,
+        "fp": 2,
+        "duplicate_on_matched_gt": 8,
+        "ungraded_real_world_preds": 0,
+        "precision_strict": 0.6667,
+        "precision_dedup_compat": 0.9091,
+        "recall": 1.0,
+        "f1_strict": 0.8,
+        "f1_dedup_compat": 0.9524,
+        "critical_total": 13,
+        "critical_missed": 0,
+        "critical_miss_rate": 0.0,
+        "material_total": 18,
+        "material_missed": 0,
+        "material_miss_rate": 0.0
+      },
+      "by_comparison_scope": {
+        "content_and_visual": {
+          "pairs": 14,
+          "gt_confirmed_diffs": 18,
+          "tp": 18,
+          "fn": 0,
+          "fp": 2,
+          "duplicate_on_matched_gt": 6,
+          "ungraded_real_world_preds": 0,
+          "precision_strict": 0.6923,
+          "precision_dedup_compat": 0.9,
+          "recall": 1.0,
+          "f1_strict": 0.8182,
+          "f1_dedup_compat": 0.9474,
+          "critical_total": 12,
+          "critical_missed": 0,
+          "critical_miss_rate": 0.0,
+          "material_total": 16,
+          "material_missed": 0,
+          "material_miss_rate": 0.0
+        },
+        "both": {
+          "pairs": 2,
+          "gt_confirmed_diffs": 2,
+          "tp": 2,
+          "fn": 0,
+          "fp": 0,
+          "duplicate_on_matched_gt": 2,
+          "ungraded_real_world_preds": 0,
+          "precision_strict": 0.5,
+          "precision_dedup_compat": 1.0,
+          "recall": 1.0,
+          "f1_strict": 0.6667,
+          "f1_dedup_compat": 1.0,
+          "critical_total": 1,
+          "critical_missed": 0,
+          "critical_miss_rate": 0.0,
+          "material_total": 2,
+          "material_missed": 0,
+          "material_miss_rate": 0.0
+        }
+      },
+      "by_dataset_tier": {
+        "controlled": {
+          "pairs": 10,
+          "gt_confirmed_diffs": 12,
+          "tp": 12,
+          "fn": 0,
+          "fp": 0,
+          "duplicate_on_matched_gt": 6,
+          "ungraded_real_world_preds": 0,
+          "precision_strict": 0.6667,
+          "precision_dedup_compat": 1.0,
+          "recall": 1.0,
+          "f1_strict": 0.8,
+          "f1_dedup_compat": 1.0,
+          "critical_total": 9,
+          "critical_missed": 0,
+          "critical_miss_rate": 0.0,
+          "material_total": 11,
+          "material_missed": 0,
+          "material_miss_rate": 0.0
+        },
+        "adversarial": {
+          "pairs": 4,
+          "gt_confirmed_diffs": 8,
+          "tp": 8,
+          "fn": 0,
+          "fp": 2,
+          "duplicate_on_matched_gt": 2,
+          "ungraded_real_world_preds": 0,
+          "precision_strict": 0.6667,
+          "precision_dedup_compat": 0.8,
+          "recall": 1.0,
+          "f1_strict": 0.8,
+          "f1_dedup_compat": 0.8889,
+          "critical_total": 4,
+          "critical_missed": 0,
+          "critical_miss_rate": 0.0,
+          "material_total": 7,
+          "material_missed": 0,
+          "material_miss_rate": 0.0
+        },
+        "real_world": {
+          "pairs": 2,
+          "gt_confirmed_diffs": 0,
+          "tp": 0,
+          "fn": 0,
+          "fp": 0,
+          "duplicate_on_matched_gt": 0,
+          "ungraded_real_world_preds": 0,
+          "precision_strict": null,
+          "precision_dedup_compat": null,
+          "recall": null,
+          "f1_strict": null,
+          "f1_dedup_compat": null,
+          "critical_total": 0,
+          "critical_missed": 0,
+          "critical_miss_rate": null,
+          "material_total": 0,
+          "material_missed": 0,
+          "material_miss_rate": null
+        }
+      },
+      "negative_controls": {
+        "total": 4,
+        "zero_fp_consistent": 4,
+        "zero_fp_rate": 1.0
+      }
+    },
+    "verdict_evaluation": {
+      "graded_total": 16,
+      "exact_match_count": 16,
+      "exact_match_accuracy": 1.0,
+      "has_differences_non_consistent_rate": 1.0,
+      "fail_closed_violations": 0,
+      "confusion_matrix": {
+        "CONSISTENT": {
+          "CONSISTENT": 4,
+          "HAS_DIFFERENCES": 0,
+          "NEEDS_REVIEW": 0,
+          "INDETERMINATE": 0
+        },
+        "HAS_DIFFERENCES": {
+          "CONSISTENT": 0,
+          "HAS_DIFFERENCES": 11,
+          "NEEDS_REVIEW": 0,
+          "INDETERMINATE": 0
+        },
+        "NEEDS_REVIEW": {
+          "CONSISTENT": 0,
+          "HAS_DIFFERENCES": 0,
+          "NEEDS_REVIEW": 1,
+          "INDETERMINATE": 0
+        },
+        "INDETERMINATE": {
+          "CONSISTENT": 0,
+          "HAS_DIFFERENCES": 0,
+          "NEEDS_REVIEW": 0,
+          "INDETERMINATE": 0
+        },
+        "UNCERTAIN": {
+          "CONSISTENT": 0,
+          "HAS_DIFFERENCES": 0,
+          "NEEDS_REVIEW": 0,
+          "INDETERMINATE": 0
+        }
+      },
+      "confidence_distribution": {
+        "tp": {
+          "count": 20,
+          "mean": 0.9605,
+          "min": 0.73,
+          "max": 0.99
+        },
+        "fp": {
+          "count": 2,
+          "mean": 0.98,
+          "min": 0.98,
+          "max": 0.98
+        }
+      }
+    },
+    "performance_and_resources": {
+      "total_compare_sec": 9.78,
+      "mean_compare_sec": 0.611,
+      "max_compare_sec": 0.98,
+      "exceeds_300s_count": 0,
+      "timed_out_count": 0,
+      "real_world_samples": [
+        {
+          "scale_label": "real_world_68p_vs_68p_identical_bytes_fast_path",
+          "old_page_count": 68,
+          "new_page_count": 68,
+          "mode": "identical_bytes_fast_path",
+          "compare_elapsed_sec": 0.4689,
+          "worker_total_sec": 0.9204,
+          "sec_per_page": 0.0069,
+          "peak_rss_mb": 119.13,
+          "exceeds_300s_budget": false,
+          "timed_out": false,
+          "document_pair_id": "REAL-DEV-SELF-202611180000798881"
+        },
+        {
+          "scale_label": "real_world_68p_vs_68p_identical_bytes_fast_path",
+          "old_page_count": 68,
+          "new_page_count": 68,
+          "mode": "identical_bytes_fast_path",
+          "compare_elapsed_sec": 0.3473,
+          "worker_total_sec": 0.816,
+          "sec_per_page": 0.0051,
+          "peak_rss_mb": 137.71,
+          "exceeds_300s_budget": false,
+          "timed_out": false,
+          "document_pair_id": "REAL-DEV-SELF-8808128326426688"
+        }
+      ]
+    }
+  },
+  "val_summary": {
+    "total_pairs": 13,
+    "page_matching": {
+      "confirmed_gt_total": 98,
+      "confirmed_gt_matched": 98,
+      "overall_accuracy": 1.0,
+      "unconfirmed_gt_relations": 86,
+      "by_category": {
+        "one_to_one": {
+          "total": 96,
+          "matched": 96,
+          "accuracy": 1.0
+        },
+        "reordered_1_to_1": {
+          "total": 0,
+          "matched": 0,
+          "accuracy": null
+        },
+        "deleted": {
+          "total": 0,
+          "matched": 0,
+          "accuracy": null
+        },
+        "inserted": {
+          "total": 0,
+          "matched": 0,
+          "accuracy": null
+        },
+        "split_1_to_2": {
+          "total": 1,
+          "matched": 1,
+          "accuracy": 1.0
+        },
+        "merge_2_to_1": {
+          "total": 1,
+          "matched": 1,
+          "accuracy": 1.0
+        }
+      },
+      "engine_total_page_matches": 142,
+      "engine_uncertain_or_unreadable": 0,
+      "engine_uncertain_ratio": 0.0,
+      "engine_uncertain_gt_breakdown": {}
+    },
+    "diff_detection": {
+      "overall": {
+        "pairs": 13,
+        "gt_confirmed_diffs": 23,
+        "tp": 21,
+        "fn": 2,
+        "fp": 17,
+        "duplicate_on_matched_gt": 17,
+        "ungraded_real_world_preds": 1495,
+        "precision_strict": 0.3818,
+        "precision_dedup_compat": 0.5526,
+        "recall": 0.913,
+        "f1_strict": 0.5384,
+        "f1_dedup_compat": 0.6885,
+        "critical_total": 11,
+        "critical_missed": 0,
+        "critical_miss_rate": 0.0,
+        "material_total": 15,
+        "material_missed": 2,
+        "material_miss_rate": 0.1333
+      },
+      "by_comparison_scope": {
+        "content_and_visual": {
+          "pairs": 10,
+          "gt_confirmed_diffs": 15,
+          "tp": 15,
+          "fn": 0,
+          "fp": 17,
+          "duplicate_on_matched_gt": 7,
+          "ungraded_real_world_preds": 0,
+          "precision_strict": 0.3846,
+          "precision_dedup_compat": 0.4688,
+          "recall": 1.0,
+          "f1_strict": 0.5555,
+          "f1_dedup_compat": 0.6383,
+          "critical_total": 8,
+          "critical_missed": 0,
+          "critical_miss_rate": 0.0,
+          "material_total": 9,
+          "material_missed": 0,
+          "material_miss_rate": 0.0
+        },
+        "pdf_object_and_integrity": {
+          "pairs": 2,
+          "gt_confirmed_diffs": 4,
+          "tp": 4,
+          "fn": 0,
+          "fp": 0,
+          "duplicate_on_matched_gt": 0,
+          "ungraded_real_world_preds": 0,
+          "precision_strict": 1.0,
+          "precision_dedup_compat": 1.0,
+          "recall": 1.0,
+          "f1_strict": 1.0,
+          "f1_dedup_compat": 1.0,
+          "critical_total": 3,
+          "critical_missed": 0,
+          "critical_miss_rate": 0.0,
+          "material_total": 3,
+          "material_missed": 0,
+          "material_miss_rate": 0.0
+        },
+        "both": {
+          "pairs": 1,
+          "gt_confirmed_diffs": 4,
+          "tp": 2,
+          "fn": 2,
+          "fp": 0,
+          "duplicate_on_matched_gt": 10,
+          "ungraded_real_world_preds": 1495,
+          "precision_strict": 0.1667,
+          "precision_dedup_compat": 1.0,
+          "recall": 0.5,
+          "f1_strict": 0.25,
+          "f1_dedup_compat": 0.6667,
+          "critical_total": 0,
+          "critical_missed": 0,
+          "critical_miss_rate": null,
+          "material_total": 3,
+          "material_missed": 2,
+          "material_miss_rate": 0.6667
+        }
+      },
+      "by_dataset_tier": {
+        "controlled": {
+          "pairs": 7,
+          "gt_confirmed_diffs": 11,
+          "tp": 11,
+          "fn": 0,
+          "fp": 0,
+          "duplicate_on_matched_gt": 0,
+          "ungraded_real_world_preds": 0,
+          "precision_strict": 1.0,
+          "precision_dedup_compat": 1.0,
+          "recall": 1.0,
+          "f1_strict": 1.0,
+          "f1_dedup_compat": 1.0,
+          "critical_total": 7,
+          "critical_missed": 0,
+          "critical_miss_rate": 0.0,
+          "material_total": 7,
+          "material_missed": 0,
+          "material_miss_rate": 0.0
+        },
+        "adversarial": {
+          "pairs": 4,
+          "gt_confirmed_diffs": 8,
+          "tp": 8,
+          "fn": 0,
+          "fp": 17,
+          "duplicate_on_matched_gt": 7,
+          "ungraded_real_world_preds": 0,
+          "precision_strict": 0.25,
+          "precision_dedup_compat": 0.32,
+          "recall": 1.0,
+          "f1_strict": 0.4,
+          "f1_dedup_compat": 0.4848,
+          "critical_total": 4,
+          "critical_missed": 0,
+          "critical_miss_rate": 0.0,
+          "material_total": 5,
+          "material_missed": 0,
+          "material_miss_rate": 0.0
+        },
+        "real_world": {
+          "pairs": 2,
+          "gt_confirmed_diffs": 4,
+          "tp": 2,
+          "fn": 2,
+          "fp": 0,
+          "duplicate_on_matched_gt": 10,
+          "ungraded_real_world_preds": 1495,
+          "precision_strict": 0.1667,
+          "precision_dedup_compat": 1.0,
+          "recall": 0.5,
+          "f1_strict": 0.25,
+          "f1_dedup_compat": 0.6667,
+          "critical_total": 0,
+          "critical_missed": 0,
+          "critical_miss_rate": null,
+          "material_total": 3,
+          "material_missed": 2,
+          "material_miss_rate": 0.6667
+        }
+      },
+      "negative_controls": {
+        "total": 2,
+        "zero_fp_consistent": 2,
+        "zero_fp_rate": 1.0
+      }
+    },
+    "verdict_evaluation": {
+      "graded_total": 13,
+      "exact_match_count": 13,
+      "exact_match_accuracy": 1.0,
+      "has_differences_non_consistent_rate": 1.0,
+      "fail_closed_violations": 0,
+      "confusion_matrix": {
+        "CONSISTENT": {
+          "CONSISTENT": 2,
+          "HAS_DIFFERENCES": 0,
+          "NEEDS_REVIEW": 0,
+          "INDETERMINATE": 0
+        },
+        "HAS_DIFFERENCES": {
+          "CONSISTENT": 0,
+          "HAS_DIFFERENCES": 8,
+          "NEEDS_REVIEW": 0,
+          "INDETERMINATE": 0
+        },
+        "NEEDS_REVIEW": {
+          "CONSISTENT": 0,
+          "HAS_DIFFERENCES": 0,
+          "NEEDS_REVIEW": 3,
+          "INDETERMINATE": 0
+        },
+        "INDETERMINATE": {
+          "CONSISTENT": 0,
+          "HAS_DIFFERENCES": 0,
+          "NEEDS_REVIEW": 0,
+          "INDETERMINATE": 0
+        },
+        "UNCERTAIN": {
+          "CONSISTENT": 0,
+          "HAS_DIFFERENCES": 0,
+          "NEEDS_REVIEW": 0,
+          "INDETERMINATE": 0
+        }
+      },
+      "confidence_distribution": {
+        "tp": {
+          "count": 21,
+          "mean": 0.9729,
+          "min": 0.93,
+          "max": 0.99
+        },
+        "fp": {
+          "count": 17,
+          "mean": 0.9282,
+          "min": 0.91,
+          "max": 0.97
+        }
+      }
+    },
+    "performance_and_resources": {
+      "total_compare_sec": 208.61,
+      "mean_compare_sec": 16.047,
+      "max_compare_sec": 171.238,
+      "exceeds_300s_count": 0,
+      "timed_out_count": 0,
+      "real_world_samples": [
+        {
+          "scale_label": "real_world_54p_vs_54p_identical_bytes_fast_path",
+          "old_page_count": 54,
+          "new_page_count": 54,
+          "mode": "identical_bytes_fast_path",
+          "compare_elapsed_sec": 0.1336,
+          "worker_total_sec": 0.5791,
+          "sec_per_page": 0.0025,
+          "peak_rss_mb": 119.52,
+          "exceeds_300s_budget": false,
+          "timed_out": false,
+          "document_pair_id": "REAL-VAL-SELF-2026509234238988"
+        },
+        {
+          "scale_label": "real_world_54p_vs_56p_full_cross_version",
+          "old_page_count": 54,
+          "new_page_count": 56,
+          "mode": "full_cross_version",
+          "compare_elapsed_sec": 171.2381,
+          "worker_total_sec": 172.3876,
+          "sec_per_page": 3.0578,
+          "peak_rss_mb": 2412.45,
+          "exceeds_300s_budget": false,
+          "timed_out": false,
+          "document_pair_id": "REAL-VAL-PAIR-2026509234238988"
+        }
+      ]
+    }
+  },
+  "dev_plus_val_summary": {
+    "total_pairs": 29,
+    "page_matching": {
+      "confirmed_gt_total": 286,
+      "confirmed_gt_matched": 286,
+      "overall_accuracy": 1.0,
+      "unconfirmed_gt_relations": 86,
+      "by_category": {
+        "one_to_one": {
+          "total": 280,
+          "matched": 280,
+          "accuracy": 1.0
+        },
+        "reordered_1_to_1": {
+          "total": 0,
+          "matched": 0,
+          "accuracy": null
+        },
+        "deleted": {
+          "total": 1,
+          "matched": 1,
+          "accuracy": 1.0
+        },
+        "inserted": {
+          "total": 3,
+          "matched": 3,
+          "accuracy": 1.0
+        },
+        "split_1_to_2": {
+          "total": 1,
+          "matched": 1,
+          "accuracy": 1.0
+        },
+        "merge_2_to_1": {
+          "total": 1,
+          "matched": 1,
+          "accuracy": 1.0
+        }
+      },
+      "engine_total_page_matches": 330,
+      "engine_uncertain_or_unreadable": 0,
+      "engine_uncertain_ratio": 0.0,
+      "engine_uncertain_gt_breakdown": {}
+    },
+    "diff_detection": {
+      "overall": {
+        "pairs": 29,
+        "gt_confirmed_diffs": 43,
+        "tp": 41,
+        "fn": 2,
+        "fp": 19,
+        "duplicate_on_matched_gt": 25,
+        "ungraded_real_world_preds": 1495,
+        "precision_strict": 0.4824,
+        "precision_dedup_compat": 0.6833,
+        "recall": 0.9535,
+        "f1_strict": 0.6407,
+        "f1_dedup_compat": 0.7961,
+        "critical_total": 24,
+        "critical_missed": 0,
+        "critical_miss_rate": 0.0,
+        "material_total": 33,
+        "material_missed": 2,
+        "material_miss_rate": 0.0606
+      },
+      "by_comparison_scope": {
+        "content_and_visual": {
+          "pairs": 24,
+          "gt_confirmed_diffs": 33,
+          "tp": 33,
+          "fn": 0,
+          "fp": 19,
+          "duplicate_on_matched_gt": 13,
+          "ungraded_real_world_preds": 0,
+          "precision_strict": 0.5077,
+          "precision_dedup_compat": 0.6346,
+          "recall": 1.0,
+          "f1_strict": 0.6735,
+          "f1_dedup_compat": 0.7765,
+          "critical_total": 20,
+          "critical_missed": 0,
+          "critical_miss_rate": 0.0,
+          "material_total": 25,
+          "material_missed": 0,
+          "material_miss_rate": 0.0
+        },
+        "pdf_object_and_integrity": {
+          "pairs": 2,
+          "gt_confirmed_diffs": 4,
+          "tp": 4,
+          "fn": 0,
+          "fp": 0,
+          "duplicate_on_matched_gt": 0,
+          "ungraded_real_world_preds": 0,
+          "precision_strict": 1.0,
+          "precision_dedup_compat": 1.0,
+          "recall": 1.0,
+          "f1_strict": 1.0,
+          "f1_dedup_compat": 1.0,
+          "critical_total": 3,
+          "critical_missed": 0,
+          "critical_miss_rate": 0.0,
+          "material_total": 3,
+          "material_missed": 0,
+          "material_miss_rate": 0.0
+        },
+        "both": {
+          "pairs": 3,
+          "gt_confirmed_diffs": 6,
+          "tp": 4,
+          "fn": 2,
+          "fp": 0,
+          "duplicate_on_matched_gt": 12,
+          "ungraded_real_world_preds": 1495,
+          "precision_strict": 0.25,
+          "precision_dedup_compat": 1.0,
+          "recall": 0.6667,
+          "f1_strict": 0.3636,
+          "f1_dedup_compat": 0.8,
+          "critical_total": 1,
+          "critical_missed": 0,
+          "critical_miss_rate": 0.0,
+          "material_total": 5,
+          "material_missed": 2,
+          "material_miss_rate": 0.4
+        }
+      },
+      "by_dataset_tier": {
+        "controlled": {
+          "pairs": 17,
+          "gt_confirmed_diffs": 23,
+          "tp": 23,
+          "fn": 0,
+          "fp": 0,
+          "duplicate_on_matched_gt": 6,
+          "ungraded_real_world_preds": 0,
+          "precision_strict": 0.7931,
+          "precision_dedup_compat": 1.0,
+          "recall": 1.0,
+          "f1_strict": 0.8846,
+          "f1_dedup_compat": 1.0,
+          "critical_total": 16,
+          "critical_missed": 0,
+          "critical_miss_rate": 0.0,
+          "material_total": 18,
+          "material_missed": 0,
+          "material_miss_rate": 0.0
+        },
+        "adversarial": {
+          "pairs": 8,
+          "gt_confirmed_diffs": 16,
+          "tp": 16,
+          "fn": 0,
+          "fp": 19,
+          "duplicate_on_matched_gt": 9,
+          "ungraded_real_world_preds": 0,
+          "precision_strict": 0.3636,
+          "precision_dedup_compat": 0.4571,
+          "recall": 1.0,
+          "f1_strict": 0.5333,
+          "f1_dedup_compat": 0.6274,
+          "critical_total": 8,
+          "critical_missed": 0,
+          "critical_miss_rate": 0.0,
+          "material_total": 12,
+          "material_missed": 0,
+          "material_miss_rate": 0.0
+        },
+        "real_world": {
+          "pairs": 4,
+          "gt_confirmed_diffs": 4,
+          "tp": 2,
+          "fn": 2,
+          "fp": 0,
+          "duplicate_on_matched_gt": 10,
+          "ungraded_real_world_preds": 1495,
+          "precision_strict": 0.1667,
+          "precision_dedup_compat": 1.0,
+          "recall": 0.5,
+          "f1_strict": 0.25,
+          "f1_dedup_compat": 0.6667,
+          "critical_total": 0,
+          "critical_missed": 0,
+          "critical_miss_rate": null,
+          "material_total": 3,
+          "material_missed": 2,
+          "material_miss_rate": 0.6667
+        }
+      },
+      "negative_controls": {
+        "total": 6,
+        "zero_fp_consistent": 6,
+        "zero_fp_rate": 1.0
+      }
+    },
+    "verdict_evaluation": {
+      "graded_total": 29,
+      "exact_match_count": 29,
+      "exact_match_accuracy": 1.0,
+      "has_differences_non_consistent_rate": 1.0,
+      "fail_closed_violations": 0,
+      "confusion_matrix": {
+        "CONSISTENT": {
+          "CONSISTENT": 6,
+          "HAS_DIFFERENCES": 0,
+          "NEEDS_REVIEW": 0,
+          "INDETERMINATE": 0
+        },
+        "HAS_DIFFERENCES": {
+          "CONSISTENT": 0,
+          "HAS_DIFFERENCES": 19,
+          "NEEDS_REVIEW": 0,
+          "INDETERMINATE": 0
+        },
+        "NEEDS_REVIEW": {
+          "CONSISTENT": 0,
+          "HAS_DIFFERENCES": 0,
+          "NEEDS_REVIEW": 4,
+          "INDETERMINATE": 0
+        },
+        "INDETERMINATE": {
+          "CONSISTENT": 0,
+          "HAS_DIFFERENCES": 0,
+          "NEEDS_REVIEW": 0,
+          "INDETERMINATE": 0
+        },
+        "UNCERTAIN": {
+          "CONSISTENT": 0,
+          "HAS_DIFFERENCES": 0,
+          "NEEDS_REVIEW": 0,
+          "INDETERMINATE": 0
+        }
+      },
+      "confidence_distribution": {
+        "tp": {
+          "count": 41,
+          "mean": 0.9668,
+          "min": 0.73,
+          "max": 0.99
+        },
+        "fp": {
+          "count": 19,
+          "mean": 0.9337,
+          "min": 0.91,
+          "max": 0.98
+        }
+      }
+    },
+    "performance_and_resources": {
+      "total_compare_sec": 218.39,
+      "mean_compare_sec": 7.531,
+      "max_compare_sec": 171.238,
+      "exceeds_300s_count": 0,
+      "timed_out_count": 0,
+      "real_world_samples": [
+        {
+          "scale_label": "real_world_68p_vs_68p_identical_bytes_fast_path",
+          "old_page_count": 68,
+          "new_page_count": 68,
+          "mode": "identical_bytes_fast_path",
+          "compare_elapsed_sec": 0.4689,
+          "worker_total_sec": 0.9204,
+          "sec_per_page": 0.0069,
+          "peak_rss_mb": 119.13,
+          "exceeds_300s_budget": false,
+          "timed_out": false,
+          "document_pair_id": "REAL-DEV-SELF-202611180000798881"
+        },
+        {
+          "scale_label": "real_world_68p_vs_68p_identical_bytes_fast_path",
+          "old_page_count": 68,
+          "new_page_count": 68,
+          "mode": "identical_bytes_fast_path",
+          "compare_elapsed_sec": 0.3473,
+          "worker_total_sec": 0.816,
+          "sec_per_page": 0.0051,
+          "peak_rss_mb": 137.71,
+          "exceeds_300s_budget": false,
+          "timed_out": false,
+          "document_pair_id": "REAL-DEV-SELF-8808128326426688"
+        },
+        {
+          "scale_label": "real_world_54p_vs_54p_identical_bytes_fast_path",
+          "old_page_count": 54,
+          "new_page_count": 54,
+          "mode": "identical_bytes_fast_path",
+          "compare_elapsed_sec": 0.1336,
+          "worker_total_sec": 0.5791,
+          "sec_per_page": 0.0025,
+          "peak_rss_mb": 119.52,
+          "exceeds_300s_budget": false,
+          "timed_out": false,
+          "document_pair_id": "REAL-VAL-SELF-2026509234238988"
+        },
+        {
+          "scale_label": "real_world_54p_vs_56p_full_cross_version",
+          "old_page_count": 54,
+          "new_page_count": 56,
+          "mode": "full_cross_version",
+          "compare_elapsed_sec": 171.2381,
+          "worker_total_sec": 172.3876,
+          "sec_per_page": 3.0578,
+          "peak_rss_mb": 2412.45,
+          "exceeds_300s_budget": false,
+          "timed_out": false,
+          "document_pair_id": "REAL-VAL-PAIR-2026509234238988"
+        }
+      ]
+    }
+  },
+  "p0_attribution": {
+    "P0-1_global_page_matching": {
+      "dimension": "P0-1 全局页面匹配",
+      "sample_count": 4,
+      "passed_samples": 3,
+      "failed_samples": 1,
+      "failed_pair_ids": [
+        "REAL-VAL-PAIR-2026509234238988"
+      ],
+      "fn_diffs": 2,
+      "fp_diffs": 0
+    },
+    "P0-2_dual_channel_registration": {
+      "dimension": "P0-2 安全双通道图像配准",
+      "sample_count": 6,
+      "passed_samples": 5,
+      "failed_samples": 1,
+      "failed_pair_ids": [
+        "ADV-VAL-003"
+      ],
+      "fn_diffs": 0,
+      "fp_diffs": 4
+    },
+    "P0-3_evidence_and_fusion": {
+      "dimension": "P0-3 不可变证据与安全融合",
+      "sample_count": 10,
+      "passed_samples": 7,
+      "failed_samples": 3,
+      "failed_pair_ids": [
+        "ADV-DEV-001",
+        "ADV-VAL-002",
+        "REAL-VAL-PAIR-2026509234238988"
+      ],
+      "fn_diffs": 2,
+      "fp_diffs": 15
+    },
+    "P0-4_confidence_and_verdict": {
+      "dimension": "P0-4 置信度校准与四态裁定",
+      "sample_count": 29,
+      "passed_samples": 29,
+      "failed_samples": 0,
+      "failed_pair_ids": [],
+      "fn_diffs": 2,
+      "fp_diffs": 19
+    },
+    "P0-5_pdf_object_integrity": {
+      "dimension": "P0-5 PDF 对象级检查",
+      "sample_count": 5,
+      "passed_samples": 4,
+      "failed_samples": 1,
+      "failed_pair_ids": [
+        "REAL-VAL-PAIR-2026509234238988"
+      ],
+      "fn_diffs": 2,
+      "fp_diffs": 0
+    }
+  },
+  "dev_pairs": [
+    {
+      "document_pair_id": "CTL-DEV-000",
+      "split": "dev",
+      "dataset_tier": "controlled",
+      "template_family_id": "TPL-DEV-LIFE-A4",
+      "scenario_tags": [
+        "zero_diff_recompression"
+      ],
+      "comparison_scope": "content_and_visual",
+      "old_page_count": 3,
+      "new_page_count": 3,
+      "expected_verdict": "CONSISTENT",
+      "pred_verdict": "CONSISTENT",
+      "pred_verdict_raw": "一致",
+      "verdict_correct": true,
+      "fail_closed_violation": false,
+      "negative_control_pass": true,
+      "is_partial_real_world": false,
+      "timing_and_resources": {
+        "compare_elapsed_sec": 0.8822,
+        "worker_total_sec": 0.8822,
+        "peak_rss_mb": 230.11,
+        "rss_before_mb": 92.8,
+        "rss_after_mb": 109.59,
+        "tracemalloc_peak_mb": 120.71,
+        "exceeds_300s_budget": false,
+        "timed_out": false,
+        "error": ""
+      },
+      "page_matching": {
+        "confirmed_gt_relations": 3,
+        "unconfirmed_gt_relations": 0,
+        "by_category": {
+          "one_to_one": {
+            "total": 3,
+            "matched": 3
+          },
+          "reordered_1_to_1": {
+            "total": 0,
+            "matched": 0
+          },
+          "deleted": {
+            "total": 0,
+            "matched": 0
+          },
+          "inserted": {
+            "total": 0,
+            "matched": 0
+          },
+          "split_1_to_2": {
+            "total": 0,
+            "matched": 0
+          },
+          "merge_2_to_1": {
+            "total": 0,
+            "matched": 0
+          }
+        },
+        "engine_total_page_matches": 3,
+        "engine_uncertain_or_unreadable": 0,
+        "uncertain_gt_breakdown": {},
+        "misses": []
+      },
+      "diff_detection": {
+        "gt_confirmed_count": 0,
+        "pred_total_count": 0,
+        "tp": 0,
+        "fn": 0,
+        "fp": 0,
+        "duplicate_on_matched_gt": 0,
+        "ungraded_real_world_preds": 0,
+        "critical_total": 0,
+        "critical_missed": 0,
+        "material_total": 0,
+        "material_missed": 0,
+        "tp_confidences": [],
+        "fp_confidences": [],
+        "matched_details": [],
+        "missed_details": [],
+        "fp_details": []
+      },
+      "engine_coverage": {
+        "text": "verified",
+        "tables": "verified",
+        "vectors": "verified",
+        "images": "verified",
+        "visual": "verified",
+        "ocr": "not_needed",
+        "qr": "verified",
+        "objects": "verified",
+        "integrity": "not_present",
+        "notes": []
+      }
+    },
+    {
+      "document_pair_id": "CTL-DEV-001",
+      "split": "dev",
+      "dataset_tier": "controlled",
+      "template_family_id": "TPL-DEV-LIFE-A4",
+      "scenario_tags": [
+        "modify_amount"
+      ],
+      "comparison_scope": "content_and_visual",
+      "old_page_count": 3,
+      "new_page_count": 3,
+      "expected_verdict": "HAS_DIFFERENCES",
+      "pred_verdict": "HAS_DIFFERENCES",
+      "pred_verdict_raw": "存在异常",
+      "verdict_correct": true,
+      "fail_closed_violation": false,
+      "negative_control_pass": null,
+      "is_partial_real_world": false,
+      "timing_and_resources": {
+        "compare_elapsed_sec": 0.7613,
+        "worker_total_sec": 0.7613,
+        "peak_rss_mb": 231.79,
+        "rss_before_mb": 109.62,
+        "rss_after_mb": 110.51,
+        "tracemalloc_peak_mb": 120.54,
+        "exceeds_300s_budget": false,
+        "timed_out": false,
+        "error": ""
+      },
+      "page_matching": {
+        "confirmed_gt_relations": 3,
+        "unconfirmed_gt_relations": 0,
+        "by_category": {
+          "one_to_one": {
+            "total": 3,
+            "matched": 3
+          },
+          "reordered_1_to_1": {
+            "total": 0,
+            "matched": 0
+          },
+          "deleted": {
+            "total": 0,
+            "matched": 0
+          },
+          "inserted": {
+            "total": 0,
+            "matched": 0
+          },
+          "split_1_to_2": {
+            "total": 0,
+            "matched": 0
+          },
+          "merge_2_to_1": {
+            "total": 0,
+            "matched": 0
+          }
+        },
+        "engine_total_page_matches": 3,
+        "engine_uncertain_or_unreadable": 0,
+        "uncertain_gt_breakdown": {},
+        "misses": []
+      },
+      "diff_detection": {
+        "gt_confirmed_count": 2,
+        "pred_total_count": 2,
+        "tp": 2,
+        "fn": 0,
+        "fp": 0,
+        "duplicate_on_matched_gt": 0,
+        "ungraded_real_world_preds": 0,
+        "critical_total": 2,
+        "critical_missed": 0,
+        "material_total": 2,
+        "material_missed": 0,
+        "tp_confidences": [
+          0.99,
+          0.99
+        ],
+        "fp_confidences": [],
+        "matched_details": [
+          {
+            "difference_id": "D-001",
+            "difference_type": "amount",
+            "pred_id": "DIFF-0001",
+            "pred_diffType": "numeric",
+            "match_score": 0.8933
+          },
+          {
+            "difference_id": "D-002",
+            "difference_type": "amount",
+            "pred_id": "DIFF-0002",
+            "pred_diffType": "numeric",
+            "match_score": 0.8806
+          }
+        ],
+        "missed_details": [],
+        "fp_details": []
+      },
+      "engine_coverage": {
+        "text": "verified",
+        "tables": "verified",
+        "vectors": "verified",
+        "images": "verified",
+        "visual": "verified",
+        "ocr": "not_needed",
+        "qr": "verified",
+        "objects": "verified",
+        "integrity": "not_present",
+        "notes": []
+      }
+    },
+    {
+      "document_pair_id": "CTL-DEV-002",
+      "split": "dev",
+      "dataset_tier": "controlled",
+      "template_family_id": "TPL-DEV-LIFE-A4",
+      "scenario_tags": [
+        "modify_date"
+      ],
+      "comparison_scope": "content_and_visual",
+      "old_page_count": 3,
+      "new_page_count": 3,
+      "expected_verdict": "HAS_DIFFERENCES",
+      "pred_verdict": "HAS_DIFFERENCES",
+      "pred_verdict_raw": "存在异常",
+      "verdict_correct": true,
+      "fail_closed_violation": false,
+      "negative_control_pass": null,
+      "is_partial_real_world": false,
+      "timing_and_resources": {
+        "compare_elapsed_sec": 0.8667,
+        "worker_total_sec": 0.8667,
+        "peak_rss_mb": 232.55,
+        "rss_before_mb": 110.73,
+        "rss_after_mb": 112.41,
+        "tracemalloc_peak_mb": 120.54,
+        "exceeds_300s_budget": false,
+        "timed_out": false,
+        "error": ""
+      },
+      "page_matching": {
+        "confirmed_gt_relations": 3,
+        "unconfirmed_gt_relations": 0,
+        "by_category": {
+          "one_to_one": {
+            "total": 3,
+            "matched": 3
+          },
+          "reordered_1_to_1": {
+            "total": 0,
+            "matched": 0
+          },
+          "deleted": {
+            "total": 0,
+            "matched": 0
+          },
+          "inserted": {
+            "total": 0,
+            "matched": 0
+          },
+          "split_1_to_2": {
+            "total": 0,
+            "matched": 0
+          },
+          "merge_2_to_1": {
+            "total": 0,
+            "matched": 0
+          }
+        },
+        "engine_total_page_matches": 3,
+        "engine_uncertain_or_unreadable": 0,
+        "uncertain_gt_breakdown": {},
+        "misses": []
+      },
+      "diff_detection": {
+        "gt_confirmed_count": 1,
+        "pred_total_count": 1,
+        "tp": 1,
+        "fn": 0,
+        "fp": 0,
+        "duplicate_on_matched_gt": 0,
+        "ungraded_real_world_preds": 0,
+        "critical_total": 1,
+        "critical_missed": 0,
+        "material_total": 1,
+        "material_missed": 0,
+        "tp_confidences": [
+          0.99
+        ],
+        "fp_confidences": [],
+        "matched_details": [
+          {
+            "difference_id": "D-001",
+            "difference_type": "date",
+            "pred_id": "DIFF-0001",
+            "pred_diffType": "numeric",
+            "match_score": 0.8982
+          }
+        ],
+        "missed_details": [],
+        "fp_details": []
+      },
+      "engine_coverage": {
+        "text": "verified",
+        "tables": "verified",
+        "vectors": "verified",
+        "images": "verified",
+        "visual": "verified",
+        "ocr": "not_needed",
+        "qr": "verified",
+        "objects": "verified",
+        "integrity": "not_present",
+        "notes": []
+      }
+    },
+    {
+      "document_pair_id": "CTL-DEV-003",
+      "split": "dev",
+      "dataset_tier": "controlled",
+      "template_family_id": "TPL-DEV-HEALTH-2COL",
+      "scenario_tags": [
+        "replace_text"
+      ],
+      "comparison_scope": "content_and_visual",
+      "old_page_count": 4,
+      "new_page_count": 4,
+      "expected_verdict": "HAS_DIFFERENCES",
+      "pred_verdict": "HAS_DIFFERENCES",
+      "pred_verdict_raw": "存在异常",
+      "verdict_correct": true,
+      "fail_closed_violation": false,
+      "negative_control_pass": null,
+      "is_partial_real_world": false,
+      "timing_and_resources": {
+        "compare_elapsed_sec": 0.5901,
+        "worker_total_sec": 0.5901,
+        "peak_rss_mb": 235.93,
+        "rss_before_mb": 111.5,
+        "rss_after_mb": 112.48,
+        "tracemalloc_peak_mb": 122.88,
+        "exceeds_300s_budget": false,
+        "timed_out": false,
+        "error": ""
+      },
+      "page_matching": {
+        "confirmed_gt_relations": 4,
+        "unconfirmed_gt_relations": 0,
+        "by_category": {
+          "one_to_one": {
+            "total": 4,
+            "matched": 4
+          },
+          "reordered_1_to_1": {
+            "total": 0,
+            "matched": 0
+          },
+          "deleted": {
+            "total": 0,
+            "matched": 0
+          },
+          "inserted": {
+            "total": 0,
+            "matched": 0
+          },
+          "split_1_to_2": {
+            "total": 0,
+            "matched": 0
+          },
+          "merge_2_to_1": {
+            "total": 0,
+            "matched": 0
+          }
+        },
+        "engine_total_page_matches": 4,
+        "engine_uncertain_or_unreadable": 0,
+        "uncertain_gt_breakdown": {},
+        "misses": []
+      },
+      "diff_detection": {
+        "gt_confirmed_count": 1,
+        "pred_total_count": 1,
+        "tp": 1,
+        "fn": 0,
+        "fp": 0,
+        "duplicate_on_matched_gt": 0,
+        "ungraded_real_world_preds": 0,
+        "critical_total": 1,
+        "critical_missed": 0,
+        "material_total": 1,
+        "material_missed": 0,
+        "tp_confidences": [
+          0.99
+        ],
+        "fp_confidences": [],
+        "matched_details": [
+          {
+            "difference_id": "D-001",
+            "difference_type": "text_replace",
+            "pred_id": "DIFF-0001",
+            "pred_diffType": "text",
+            "match_score": 0.8577
+          }
+        ],
+        "missed_details": [],
+        "fp_details": []
+      },
+      "engine_coverage": {
+        "text": "verified",
+        "tables": "not_present",
+        "vectors": "not_present",
+        "images": "verified",
+        "visual": "verified",
+        "ocr": "not_needed",
+        "qr": "verified",
+        "objects": "verified",
+        "integrity": "not_present",
+        "notes": []
+      }
+    },
+    {
+      "document_pair_id": "CTL-DEV-004",
+      "split": "dev",
+      "dataset_tier": "controlled",
+      "template_family_id": "TPL-DEV-LIFE-A4",
+      "scenario_tags": [
+        "modify_table_cell"
+      ],
+      "comparison_scope": "content_and_visual",
+      "old_page_count": 3,
+      "new_page_count": 3,
+      "expected_verdict": "HAS_DIFFERENCES",
+      "pred_verdict": "HAS_DIFFERENCES",
+      "pred_verdict_raw": "存在异常",
+      "verdict_correct": true,
+      "fail_closed_violation": false,
+      "negative_control_pass": null,
+      "is_partial_real_world": false,
+      "timing_and_resources": {
+        "compare_elapsed_sec": 0.7693,
+        "worker_total_sec": 0.7693,
+        "peak_rss_mb": 237.63,
+        "rss_before_mb": 112.49,
+        "rss_after_mb": 113.28,
+        "tracemalloc_peak_mb": 123.09,
+        "exceeds_300s_budget": false,
+        "timed_out": false,
+        "error": ""
+      },
+      "page_matching": {
+        "confirmed_gt_relations": 3,
+        "unconfirmed_gt_relations": 0,
+        "by_category": {
+          "one_to_one": {
+            "total": 3,
+            "matched": 3
+          },
+          "reordered_1_to_1": {
+            "total": 0,
+            "matched": 0
+          },
+          "deleted": {
+            "total": 0,
+            "matched": 0
+          },
+          "inserted": {
+            "total": 0,
+            "matched": 0
+          },
+          "split_1_to_2": {
+            "total": 0,
+            "matched": 0
+          },
+          "merge_2_to_1": {
+            "total": 0,
+            "matched": 0
+          }
+        },
+        "engine_total_page_matches": 3,
+        "engine_uncertain_or_unreadable": 0,
+        "uncertain_gt_breakdown": {},
+        "misses": []
+      },
+      "diff_detection": {
+        "gt_confirmed_count": 1,
+        "pred_total_count": 1,
+        "tp": 1,
+        "fn": 0,
+        "fp": 0,
+        "duplicate_on_matched_gt": 0,
+        "ungraded_real_world_preds": 0,
+        "critical_total": 1,
+        "critical_missed": 0,
+        "material_total": 1,
+        "material_missed": 0,
+        "tp_confidences": [
+          0.96
+        ],
+        "fp_confidences": [],
+        "matched_details": [
+          {
+            "difference_id": "D-001",
+            "difference_type": "table_cell",
+            "pred_id": "DIFF-0001",
+            "pred_diffType": "table_data",
+            "match_score": 0.8421
+          }
+        ],
+        "missed_details": [],
+        "fp_details": []
+      },
+      "engine_coverage": {
+        "text": "verified",
+        "tables": "verified",
+        "vectors": "verified",
+        "images": "verified",
+        "visual": "verified",
+        "ocr": "not_needed",
+        "qr": "verified",
+        "objects": "verified",
+        "integrity": "not_present",
+        "notes": []
+      }
+    },
+    {
+      "document_pair_id": "CTL-DEV-005",
+      "split": "dev",
+      "dataset_tier": "controlled",
+      "template_family_id": "TPL-DEV-LIFE-A4",
+      "scenario_tags": [
+        "change_row_col_order"
+      ],
+      "comparison_scope": "content_and_visual",
+      "old_page_count": 3,
+      "new_page_count": 3,
+      "expected_verdict": "NEEDS_REVIEW",
+      "pred_verdict": "NEEDS_REVIEW",
+      "pred_verdict_raw": "需复核",
+      "verdict_correct": true,
+      "fail_closed_violation": false,
+      "negative_control_pass": null,
+      "is_partial_real_world": false,
+      "timing_and_resources": {
+        "compare_elapsed_sec": 0.9448,
+        "worker_total_sec": 0.9448,
+        "peak_rss_mb": 238.33,
+        "rss_before_mb": 113.38,
+        "rss_after_mb": 115.61,
+        "tracemalloc_peak_mb": 123.09,
+        "exceeds_300s_budget": false,
+        "timed_out": false,
+        "error": ""
+      },
+      "page_matching": {
+        "confirmed_gt_relations": 3,
+        "unconfirmed_gt_relations": 0,
+        "by_category": {
+          "one_to_one": {
+            "total": 3,
+            "matched": 3
+          },
+          "reordered_1_to_1": {
+            "total": 0,
+            "matched": 0
+          },
+          "deleted": {
+            "total": 0,
+            "matched": 0
+          },
+          "inserted": {
+            "total": 0,
+            "matched": 0
+          },
+          "split_1_to_2": {
+            "total": 0,
+            "matched": 0
+          },
+          "merge_2_to_1": {
+            "total": 0,
+            "matched": 0
+          }
+        },
+        "engine_total_page_matches": 3,
+        "engine_uncertain_or_unreadable": 0,
+        "uncertain_gt_breakdown": {},
+        "misses": []
+      },
+      "diff_detection": {
+        "gt_confirmed_count": 1,
+        "pred_total_count": 2,
+        "tp": 1,
+        "fn": 0,
+        "fp": 0,
+        "duplicate_on_matched_gt": 1,
+        "ungraded_real_world_preds": 0,
+        "critical_total": 0,
+        "critical_missed": 0,
+        "material_total": 0,
+        "material_missed": 0,
+        "tp_confidences": [
+          0.96
+        ],
+        "fp_confidences": [],
+        "matched_details": [
+          {
+            "difference_id": "D-001",
+            "difference_type": "table_row_col_order",
+            "pred_id": "DIFF-0001",
+            "pred_diffType": "layout",
+            "match_score": 1.0
+          }
+        ],
+        "missed_details": [],
+        "fp_details": []
+      },
+      "engine_coverage": {
+        "text": "verified",
+        "tables": "verified",
+        "vectors": "verified",
+        "images": "verified",
+        "visual": "verified",
+        "ocr": "not_needed",
+        "qr": "verified",
+        "objects": "verified",
+        "integrity": "not_present",
+        "notes": []
+      }
+    },
+    {
+      "document_pair_id": "CTL-DEV-006",
+      "split": "dev",
+      "dataset_tier": "controlled",
+      "template_family_id": "TPL-DEV-HEALTH-2COL",
+      "scenario_tags": [
+        "replace_image"
+      ],
+      "comparison_scope": "content_and_visual",
+      "old_page_count": 4,
+      "new_page_count": 4,
+      "expected_verdict": "HAS_DIFFERENCES",
+      "pred_verdict": "HAS_DIFFERENCES",
+      "pred_verdict_raw": "存在异常",
+      "verdict_correct": true,
+      "fail_closed_violation": false,
+      "negative_control_pass": null,
+      "is_partial_real_world": false,
+      "timing_and_resources": {
+        "compare_elapsed_sec": 0.6207,
+        "worker_total_sec": 0.6207,
+        "peak_rss_mb": 238.55,
+        "rss_before_mb": 114.68,
+        "rss_after_mb": 115.77,
+        "tracemalloc_peak_mb": 122.88,
+        "exceeds_300s_budget": false,
+        "timed_out": false,
+        "error": ""
+      },
+      "page_matching": {
+        "confirmed_gt_relations": 4,
+        "unconfirmed_gt_relations": 0,
+        "by_category": {
+          "one_to_one": {
+            "total": 4,
+            "matched": 4
+          },
+          "reordered_1_to_1": {
+            "total": 0,
+            "matched": 0
+          },
+          "deleted": {
+            "total": 0,
+            "matched": 0
+          },
+          "inserted": {
+            "total": 0,
+            "matched": 0
+          },
+          "split_1_to_2": {
+            "total": 0,
+            "matched": 0
+          },
+          "merge_2_to_1": {
+            "total": 0,
+            "matched": 0
+          }
+        },
+        "engine_total_page_matches": 4,
+        "engine_uncertain_or_unreadable": 0,
+        "uncertain_gt_breakdown": {},
+        "misses": []
+      },
+      "diff_detection": {
+        "gt_confirmed_count": 2,
+        "pred_total_count": 5,
+        "tp": 2,
+        "fn": 0,
+        "fp": 0,
+        "duplicate_on_matched_gt": 3,
+        "ungraded_real_world_preds": 0,
+        "critical_total": 1,
+        "critical_missed": 0,
+        "material_total": 2,
+        "material_missed": 0,
+        "tp_confidences": [
+          0.96,
+          0.96
+        ],
+        "fp_confidences": [],
+        "matched_details": [
+          {
+            "difference_id": "D-001",
+            "difference_type": "image_content",
+            "pred_id": "DIFF-0002",
+            "pred_diffType": "graphic",
+            "match_score": 1.0
+          },
+          {
+            "difference_id": "D-002",
+            "difference_type": "qr_barcode",
+            "pred_id": "DIFF-0003",
+            "pred_diffType": "qr",
+            "match_score": 0.8853376000000001
+          }
+        ],
+        "missed_details": [],
+        "fp_details": []
+      },
+      "engine_coverage": {
+        "text": "verified",
+        "tables": "not_present",
+        "vectors": "not_present",
+        "images": "verified",
+        "visual": "verified",
+        "ocr": "not_needed",
+        "qr": "verified",
+        "objects": "verified",
+        "integrity": "not_present",
+        "notes": []
+      }
+    },
+    {
+      "document_pair_id": "CTL-DEV-007",
+      "split": "dev",
+      "dataset_tier": "controlled",
+      "template_family_id": "TPL-DEV-HEALTH-2COL",
+      "scenario_tags": [
+        "insert_delete_page"
+      ],
+      "comparison_scope": "content_and_visual",
+      "old_page_count": 4,
+      "new_page_count": 4,
+      "expected_verdict": "HAS_DIFFERENCES",
+      "pred_verdict": "HAS_DIFFERENCES",
+      "pred_verdict_raw": "存在异常",
+      "verdict_correct": true,
+      "fail_closed_violation": false,
+      "negative_control_pass": null,
+      "is_partial_real_world": false,
+      "timing_and_resources": {
+        "compare_elapsed_sec": 0.3434,
+        "worker_total_sec": 0.3434,
+        "peak_rss_mb": 238.55,
+        "rss_before_mb": 115.78,
+        "rss_after_mb": 116.1,
+        "tracemalloc_peak_mb": 12.77,
+        "exceeds_300s_budget": false,
+        "timed_out": false,
+        "error": ""
+      },
+      "page_matching": {
+        "confirmed_gt_relations": 5,
+        "unconfirmed_gt_relations": 0,
+        "by_category": {
+          "one_to_one": {
+            "total": 3,
+            "matched": 3
+          },
+          "reordered_1_to_1": {
+            "total": 0,
+            "matched": 0
+          },
+          "deleted": {
+            "total": 1,
+            "matched": 1
+          },
+          "inserted": {
+            "total": 1,
+            "matched": 1
+          },
+          "split_1_to_2": {
+            "total": 0,
+            "matched": 0
+          },
+          "merge_2_to_1": {
+            "total": 0,
+            "matched": 0
+          }
+        },
+        "engine_total_page_matches": 5,
+        "engine_uncertain_or_unreadable": 0,
+        "uncertain_gt_breakdown": {},
+        "misses": []
+      },
+      "diff_detection": {
+        "gt_confirmed_count": 2,
+        "pred_total_count": 2,
+        "tp": 2,
+        "fn": 0,
+        "fp": 0,
+        "duplicate_on_matched_gt": 0,
+        "ungraded_real_world_preds": 0,
+        "critical_total": 2,
+        "critical_missed": 0,
+        "material_total": 2,
+        "material_missed": 0,
+        "tp_confidences": [
+          0.96,
+          0.96
+        ],
+        "fp_confidences": [],
+        "matched_details": [
+          {
+            "difference_id": "D-001",
+            "difference_type": "page_deleted",
+            "pred_id": "DIFF-0001",
+            "pred_diffType": "page_structure",
+            "match_score": 0.95
+          },
+          {
+            "difference_id": "D-002",
+            "difference_type": "page_inserted",
+            "pred_id": "DIFF-0002",
+            "pred_diffType": "page_structure",
+            "match_score": 0.95
+          }
+        ],
+        "missed_details": [],
+        "fp_details": []
+      },
+      "engine_coverage": {
+        "text": "partial",
+        "tables": "not_present",
+        "vectors": "not_present",
+        "images": "partial",
+        "visual": "verified",
+        "ocr": "not_needed",
+        "qr": "verified",
+        "objects": "verified",
+        "integrity": "not_present",
+        "notes": [
+          "存在未确信配对的页面，这些页面没有做逐块文字判定",
+          "有图片没有落在确信配对页面上"
+        ]
+      }
+    },
+    {
+      "document_pair_id": "CTL-DEV-008",
+      "split": "dev",
+      "dataset_tier": "controlled",
+      "template_family_id": "TPL-DEV-FORM-A4",
+      "scenario_tags": [
+        "modify_form_field"
+      ],
+      "comparison_scope": "both",
+      "old_page_count": 2,
+      "new_page_count": 2,
+      "expected_verdict": "HAS_DIFFERENCES",
+      "pred_verdict": "HAS_DIFFERENCES",
+      "pred_verdict_raw": "存在异常",
+      "verdict_correct": true,
+      "fail_closed_violation": false,
+      "negative_control_pass": null,
+      "is_partial_real_world": false,
+      "timing_and_resources": {
+        "compare_elapsed_sec": 0.3446,
+        "worker_total_sec": 0.3446,
+        "peak_rss_mb": 238.55,
+        "rss_before_mb": 115.08,
+        "rss_after_mb": 116.33,
+        "tracemalloc_peak_mb": 120.06,
+        "exceeds_300s_budget": false,
+        "timed_out": false,
+        "error": ""
+      },
+      "page_matching": {
+        "confirmed_gt_relations": 2,
+        "unconfirmed_gt_relations": 0,
+        "by_category": {
+          "one_to_one": {
+            "total": 2,
+            "matched": 2
+          },
+          "reordered_1_to_1": {
+            "total": 0,
+            "matched": 0
+          },
+          "deleted": {
+            "total": 0,
+            "matched": 0
+          },
+          "inserted": {
+            "total": 0,
+            "matched": 0
+          },
+          "split_1_to_2": {
+            "total": 0,
+            "matched": 0
+          },
+          "merge_2_to_1": {
+            "total": 0,
+            "matched": 0
+          }
+        },
+        "engine_total_page_matches": 2,
+        "engine_uncertain_or_unreadable": 0,
+        "uncertain_gt_breakdown": {},
+        "misses": []
+      },
+      "diff_detection": {
+        "gt_confirmed_count": 2,
+        "pred_total_count": 4,
+        "tp": 2,
+        "fn": 0,
+        "fp": 0,
+        "duplicate_on_matched_gt": 2,
+        "ungraded_real_world_preds": 0,
+        "critical_total": 1,
+        "critical_missed": 0,
+        "material_total": 2,
+        "material_missed": 0,
+        "tp_confidences": [
+          0.99,
+          0.99
+        ],
+        "fp_confidences": [],
+        "matched_details": [
+          {
+            "difference_id": "D-001",
+            "difference_type": "acroform_field",
+            "pred_id": "DIFF-0004",
+            "pred_diffType": "pdf_object",
+            "match_score": 0.96
+          },
+          {
+            "difference_id": "D-002",
+            "difference_type": "acroform_field",
+            "pred_id": "DIFF-0003",
+            "pred_diffType": "pdf_object",
+            "match_score": 0.96
+          }
+        ],
+        "missed_details": [],
+        "fp_details": []
+      },
+      "engine_coverage": {
+        "text": "verified",
+        "tables": "not_present",
+        "vectors": "not_present",
+        "images": "not_present",
+        "visual": "verified",
+        "ocr": "not_needed",
+        "qr": "verified",
+        "objects": "verified",
+        "integrity": "not_present",
+        "notes": []
+      }
+    },
+    {
+      "document_pair_id": "CTL-DEV-LEGACY-SAMPLE",
+      "split": "dev",
+      "dataset_tier": "controlled",
+      "template_family_id": "TPL-DEV-LEGACY-FIXTURE",
+      "scenario_tags": [
+        "zero_diff_self"
+      ],
+      "comparison_scope": "both",
+      "old_page_count": 4,
+      "new_page_count": 4,
+      "expected_verdict": "CONSISTENT",
+      "pred_verdict": "CONSISTENT",
+      "pred_verdict_raw": "一致",
+      "verdict_correct": true,
+      "fail_closed_violation": false,
+      "negative_control_pass": true,
+      "is_partial_real_world": false,
+      "timing_and_resources": {
+        "compare_elapsed_sec": 0.0832,
+        "worker_total_sec": 0.0832,
+        "peak_rss_mb": 238.55,
+        "rss_before_mb": 116.38,
+        "rss_after_mb": 117.5,
+        "tracemalloc_peak_mb": 3.03,
+        "exceeds_300s_budget": false,
+        "timed_out": false,
+        "error": ""
+      },
+      "page_matching": {
+        "confirmed_gt_relations": 4,
+        "unconfirmed_gt_relations": 0,
+        "by_category": {
+          "one_to_one": {
+            "total": 4,
+            "matched": 4
+          },
+          "reordered_1_to_1": {
+            "total": 0,
+            "matched": 0
+          },
+          "deleted": {
+            "total": 0,
+            "matched": 0
+          },
+          "inserted": {
+            "total": 0,
+            "matched": 0
+          },
+          "split_1_to_2": {
+            "total": 0,
+            "matched": 0
+          },
+          "merge_2_to_1": {
+            "total": 0,
+            "matched": 0
+          }
+        },
+        "engine_total_page_matches": 4,
+        "engine_uncertain_or_unreadable": 0,
+        "uncertain_gt_breakdown": {},
+        "misses": []
+      },
+      "diff_detection": {
+        "gt_confirmed_count": 0,
+        "pred_total_count": 0,
+        "tp": 0,
+        "fn": 0,
+        "fp": 0,
+        "duplicate_on_matched_gt": 0,
+        "ungraded_real_world_preds": 0,
+        "critical_total": 0,
+        "critical_missed": 0,
+        "material_total": 0,
+        "material_missed": 0,
+        "tp_confidences": [],
+        "fp_confidences": [],
+        "matched_details": [],
+        "missed_details": [],
+        "fp_details": []
+      },
+      "engine_coverage": {
+        "text": "verified",
+        "tables": "verified",
+        "vectors": "verified",
+        "images": "verified",
+        "visual": "verified",
+        "ocr": "not_needed",
+        "qr": "verified",
+        "objects": "verified",
+        "integrity": "not_present",
+        "notes": []
+      }
+    },
+    {
+      "document_pair_id": "ADV-DEV-001",
+      "split": "dev",
+      "dataset_tier": "adversarial",
+      "template_family_id": "TPL-DEV-LIFE-A4",
+      "scenario_tags": [
+        "adv_same_text_table_rel_changed"
+      ],
+      "comparison_scope": "content_and_visual",
+      "old_page_count": 3,
+      "new_page_count": 3,
+      "expected_verdict": "HAS_DIFFERENCES",
+      "pred_verdict": "HAS_DIFFERENCES",
+      "pred_verdict_raw": "存在异常",
+      "verdict_correct": true,
+      "fail_closed_violation": false,
+      "negative_control_pass": null,
+      "is_partial_real_world": false,
+      "timing_and_resources": {
+        "compare_elapsed_sec": 0.7808,
+        "worker_total_sec": 0.7808,
+        "peak_rss_mb": 295.02,
+        "rss_before_mb": 166.84,
+        "rss_after_mb": 168.37,
+        "tracemalloc_peak_mb": 120.53,
+        "exceeds_300s_budget": false,
+        "timed_out": false,
+        "error": ""
+      },
+      "page_matching": {
+        "confirmed_gt_relations": 3,
+        "unconfirmed_gt_relations": 0,
+        "by_category": {
+          "one_to_one": {
+            "total": 3,
+            "matched": 3
+          },
+          "reordered_1_to_1": {
+            "total": 0,
+            "matched": 0
+          },
+          "deleted": {
+            "total": 0,
+            "matched": 0
+          },
+          "inserted": {
+            "total": 0,
+            "matched": 0
+          },
+          "split_1_to_2": {
+            "total": 0,
+            "matched": 0
+          },
+          "merge_2_to_1": {
+            "total": 0,
+            "matched": 0
+          }
+        },
+        "engine_total_page_matches": 3,
+        "engine_uncertain_or_unreadable": 0,
+        "uncertain_gt_breakdown": {},
+        "misses": []
+      },
+      "diff_detection": {
+        "gt_confirmed_count": 2,
+        "pred_total_count": 4,
+        "tp": 2,
+        "fn": 0,
+        "fp": 2,
+        "duplicate_on_matched_gt": 0,
+        "ungraded_real_world_preds": 0,
+        "critical_total": 2,
+        "critical_missed": 0,
+        "material_total": 2,
+        "material_missed": 0,
+        "tp_confidences": [
+          0.96,
+          0.96
+        ],
+        "fp_confidences": [
+          0.98,
+          0.98
+        ],
+        "matched_details": [
+          {
+            "difference_id": "D-001",
+            "difference_type": "table_cell",
+            "pred_id": "DIFF-0001",
+            "pred_diffType": "table_data",
+            "match_score": 0.96
+          },
+          {
+            "difference_id": "D-002",
+            "difference_type": "table_cell",
+            "pred_id": "DIFF-0002",
+            "pred_diffType": "table_data",
+            "match_score": 0.96
+          }
+        ],
+        "missed_details": [],
+        "fp_details": [
+          {
+            "pred_id": "DIFF-0003",
+            "diffType": "graphic",
+            "risk": "high",
+            "confidence": 0.98,
+            "oldPage": 1,
+            "newPage": 1,
+            "oldText": "SSIM前 0.965 / 后 0.965",
+            "newText": "平均差前 1.3 / 后 1.3",
+            "method": "opencv-visual"
+          },
+          {
+            "pred_id": "DIFF-0004",
+            "diffType": "graphic",
+            "risk": "high",
+            "confidence": 0.98,
+            "oldPage": 1,
+            "newPage": 1,
+            "oldText": "SSIM前 0.965 / 后 0.965",
+            "newText": "平均差前 1.3 / 后 1.3",
+            "method": "opencv-visual"
+          }
+        ]
+      },
+      "engine_coverage": {
+        "text": "verified",
+        "tables": "verified",
+        "vectors": "verified",
+        "images": "verified",
+        "visual": "verified",
+        "ocr": "not_needed",
+        "qr": "verified",
+        "objects": "verified",
+        "integrity": "not_present",
+        "notes": []
+      }
+    },
+    {
+      "document_pair_id": "ADV-DEV-002",
+      "split": "dev",
+      "dataset_tier": "adversarial",
+      "template_family_id": "TPL-DEV-FORM-A4",
+      "scenario_tags": [
+        "adv_hidden_text_layer"
+      ],
+      "comparison_scope": "content_and_visual",
+      "old_page_count": 2,
+      "new_page_count": 2,
+      "expected_verdict": "HAS_DIFFERENCES",
+      "pred_verdict": "HAS_DIFFERENCES",
+      "pred_verdict_raw": "存在异常",
+      "verdict_correct": true,
+      "fail_closed_violation": false,
+      "negative_control_pass": null,
+      "is_partial_real_world": false,
+      "timing_and_resources": {
+        "compare_elapsed_sec": 0.1664,
+        "worker_total_sec": 0.1664,
+        "peak_rss_mb": 295.02,
+        "rss_before_mb": 168.37,
+        "rss_after_mb": 168.37,
+        "tracemalloc_peak_mb": 10.37,
+        "exceeds_300s_budget": false,
+        "timed_out": false,
+        "error": ""
+      },
+      "page_matching": {
+        "confirmed_gt_relations": 2,
+        "unconfirmed_gt_relations": 0,
+        "by_category": {
+          "one_to_one": {
+            "total": 2,
+            "matched": 2
+          },
+          "reordered_1_to_1": {
+            "total": 0,
+            "matched": 0
+          },
+          "deleted": {
+            "total": 0,
+            "matched": 0
+          },
+          "inserted": {
+            "total": 0,
+            "matched": 0
+          },
+          "split_1_to_2": {
+            "total": 0,
+            "matched": 0
+          },
+          "merge_2_to_1": {
+            "total": 0,
+            "matched": 0
+          }
+        },
+        "engine_total_page_matches": 2,
+        "engine_uncertain_or_unreadable": 0,
+        "uncertain_gt_breakdown": {},
+        "misses": []
+      },
+      "diff_detection": {
+        "gt_confirmed_count": 1,
+        "pred_total_count": 1,
+        "tp": 1,
+        "fn": 0,
+        "fp": 0,
+        "duplicate_on_matched_gt": 0,
+        "ungraded_real_world_preds": 0,
+        "critical_total": 0,
+        "critical_missed": 0,
+        "material_total": 1,
+        "material_missed": 0,
+        "tp_confidences": [
+          0.73
+        ],
+        "fp_confidences": [],
+        "matched_details": [
+          {
+            "difference_id": "D-001",
+            "difference_type": "hidden_text_layer",
+            "pred_id": "DIFF-0001",
+            "pred_diffType": "text",
+            "match_score": 0.96
+          }
+        ],
+        "missed_details": [],
+        "fp_details": []
+      },
+      "engine_coverage": {
+        "text": "verified",
+        "tables": "not_present",
+        "vectors": "not_present",
+        "images": "not_present",
+        "visual": "verified",
+        "ocr": "not_needed",
+        "qr": "verified",
+        "objects": "verified",
+        "integrity": "not_present",
+        "notes": []
+      }
+    },
+    {
+      "document_pair_id": "ADV-DEV-003",
+      "split": "dev",
+      "dataset_tier": "adversarial",
+      "template_family_id": "TPL-DEV-HEALTH-2COL",
+      "scenario_tags": [
+        "adv_page_insert_cascade_mismatch"
+      ],
+      "comparison_scope": "content_and_visual",
+      "old_page_count": 8,
+      "new_page_count": 10,
+      "expected_verdict": "HAS_DIFFERENCES",
+      "pred_verdict": "HAS_DIFFERENCES",
+      "pred_verdict_raw": "存在异常",
+      "verdict_correct": true,
+      "fail_closed_violation": false,
+      "negative_control_pass": null,
+      "is_partial_real_world": false,
+      "timing_and_resources": {
+        "compare_elapsed_sec": 0.8309,
+        "worker_total_sec": 0.8309,
+        "peak_rss_mb": 295.02,
+        "rss_before_mb": 168.37,
+        "rss_after_mb": 168.41,
+        "tracemalloc_peak_mb": 123.09,
+        "exceeds_300s_budget": false,
+        "timed_out": false,
+        "error": ""
+      },
+      "page_matching": {
+        "confirmed_gt_relations": 10,
+        "unconfirmed_gt_relations": 0,
+        "by_category": {
+          "one_to_one": {
+            "total": 8,
+            "matched": 8
+          },
+          "reordered_1_to_1": {
+            "total": 0,
+            "matched": 0
+          },
+          "deleted": {
+            "total": 0,
+            "matched": 0
+          },
+          "inserted": {
+            "total": 2,
+            "matched": 2
+          },
+          "split_1_to_2": {
+            "total": 0,
+            "matched": 0
+          },
+          "merge_2_to_1": {
+            "total": 0,
+            "matched": 0
+          }
+        },
+        "engine_total_page_matches": 10,
+        "engine_uncertain_or_unreadable": 0,
+        "uncertain_gt_breakdown": {},
+        "misses": []
+      },
+      "diff_detection": {
+        "gt_confirmed_count": 3,
+        "pred_total_count": 3,
+        "tp": 3,
+        "fn": 0,
+        "fp": 0,
+        "duplicate_on_matched_gt": 0,
+        "ungraded_real_world_preds": 0,
+        "critical_total": 1,
+        "critical_missed": 0,
+        "material_total": 3,
+        "material_missed": 0,
+        "tp_confidences": [
+          0.96,
+          0.96,
+          0.99
+        ],
+        "fp_confidences": [],
+        "matched_details": [
+          {
+            "difference_id": "D-001",
+            "difference_type": "page_inserted",
+            "pred_id": "DIFF-0002",
+            "pred_diffType": "page_structure",
+            "match_score": 0.95
+          },
+          {
+            "difference_id": "D-002",
+            "difference_type": "page_inserted",
+            "pred_id": "DIFF-0003",
+            "pred_diffType": "page_structure",
+            "match_score": 0.95
+          },
+          {
+            "difference_id": "D-003",
+            "difference_type": "amount",
+            "pred_id": "DIFF-0001",
+            "pred_diffType": "numeric",
+            "match_score": 0.8687
+          }
+        ],
+        "missed_details": [],
+        "fp_details": []
+      },
+      "engine_coverage": {
+        "text": "partial",
+        "tables": "not_present",
+        "vectors": "not_present",
+        "images": "verified",
+        "visual": "verified",
+        "ocr": "not_needed",
+        "qr": "verified",
+        "objects": "verified",
+        "integrity": "not_present",
+        "notes": [
+          "存在未确信配对的页面，这些页面没有做逐块文字判定"
+        ]
+      }
+    },
+    {
+      "document_pair_id": "ADV-DEV-004",
+      "split": "dev",
+      "dataset_tier": "adversarial",
+      "template_family_id": "TPL-DEV-LIFE-A4",
+      "scenario_tags": [
+        "adv_bbox_mask_adjacent_diff"
+      ],
+      "comparison_scope": "content_and_visual",
+      "old_page_count": 3,
+      "new_page_count": 3,
+      "expected_verdict": "HAS_DIFFERENCES",
+      "pred_verdict": "HAS_DIFFERENCES",
+      "pred_verdict_raw": "存在异常",
+      "verdict_correct": true,
+      "fail_closed_violation": false,
+      "negative_control_pass": null,
+      "is_partial_real_world": false,
+      "timing_and_resources": {
+        "compare_elapsed_sec": 0.9804,
+        "worker_total_sec": 0.9804,
+        "peak_rss_mb": 295.02,
+        "rss_before_mb": 168.41,
+        "rss_after_mb": 168.85,
+        "tracemalloc_peak_mb": 123.09,
+        "exceeds_300s_budget": false,
+        "timed_out": false,
+        "error": ""
+      },
+      "page_matching": {
+        "confirmed_gt_relations": 3,
+        "unconfirmed_gt_relations": 0,
+        "by_category": {
+          "one_to_one": {
+            "total": 3,
+            "matched": 3
+          },
+          "reordered_1_to_1": {
+            "total": 0,
+            "matched": 0
+          },
+          "deleted": {
+            "total": 0,
+            "matched": 0
+          },
+          "inserted": {
+            "total": 0,
+            "matched": 0
+          },
+          "split_1_to_2": {
+            "total": 0,
+            "matched": 0
+          },
+          "merge_2_to_1": {
+            "total": 0,
+            "matched": 0
+          }
+        },
+        "engine_total_page_matches": 3,
+        "engine_uncertain_or_unreadable": 0,
+        "uncertain_gt_breakdown": {},
+        "misses": []
+      },
+      "diff_detection": {
+        "gt_confirmed_count": 2,
+        "pred_total_count": 4,
+        "tp": 2,
+        "fn": 0,
+        "fp": 0,
+        "duplicate_on_matched_gt": 2,
+        "ungraded_real_world_preds": 0,
+        "critical_total": 1,
+        "critical_missed": 0,
+        "material_total": 1,
+        "material_missed": 0,
+        "tp_confidences": [
+          0.96,
+          0.99
+        ],
+        "fp_confidences": [],
+        "matched_details": [
+          {
+            "difference_id": "D-002",
+            "difference_type": "seal_stamp",
+            "pred_id": "DIFF-0002",
+            "pred_diffType": "graphic",
+            "match_score": 1.0
+          },
+          {
+            "difference_id": "D-001",
+            "difference_type": "layout_shift",
+            "pred_id": "DIFF-0001",
+            "pred_diffType": "layout",
+            "match_score": 0.9378478260869565
+          }
+        ],
+        "missed_details": [],
+        "fp_details": []
+      },
+      "engine_coverage": {
+        "text": "verified",
+        "tables": "verified",
+        "vectors": "verified",
+        "images": "verified",
+        "visual": "verified",
+        "ocr": "not_needed",
+        "qr": "verified",
+        "objects": "verified",
+        "integrity": "not_present",
+        "notes": []
+      }
+    },
+    {
+      "document_pair_id": "REAL-DEV-SELF-202611180000798881",
+      "split": "dev",
+      "dataset_tier": "real_world",
+      "template_family_id": "TPL-REAL-68P-A",
+      "scenario_tags": [
+        "real_ess_pdf_68p",
+        "real_self_zero_diff",
+        "real_gm_signature"
+      ],
+      "comparison_scope": "content_and_visual",
+      "old_page_count": 68,
+      "new_page_count": 68,
+      "expected_verdict": "CONSISTENT",
+      "pred_verdict": "CONSISTENT",
+      "pred_verdict_raw": "一致",
+      "verdict_correct": true,
+      "fail_closed_violation": false,
+      "negative_control_pass": true,
+      "is_partial_real_world": false,
+      "timing_and_resources": {
+        "compare_elapsed_sec": 0.4689,
+        "worker_total_sec": 0.9204,
+        "peak_rss_mb": 119.13,
+        "rss_before_mb": 95.63,
+        "rss_after_mb": 102.79,
+        "tracemalloc_peak_mb": 0.0,
+        "exceeds_300s_budget": false,
+        "timed_out": false,
+        "error": ""
+      },
+      "page_matching": {
+        "confirmed_gt_relations": 68,
+        "unconfirmed_gt_relations": 0,
+        "by_category": {
+          "one_to_one": {
+            "total": 68,
+            "matched": 68
+          },
+          "reordered_1_to_1": {
+            "total": 0,
+            "matched": 0
+          },
+          "deleted": {
+            "total": 0,
+            "matched": 0
+          },
+          "inserted": {
+            "total": 0,
+            "matched": 0
+          },
+          "split_1_to_2": {
+            "total": 0,
+            "matched": 0
+          },
+          "merge_2_to_1": {
+            "total": 0,
+            "matched": 0
+          }
+        },
+        "engine_total_page_matches": 68,
+        "engine_uncertain_or_unreadable": 0,
+        "uncertain_gt_breakdown": {},
+        "misses": []
+      },
+      "diff_detection": {
+        "gt_confirmed_count": 0,
+        "pred_total_count": 0,
+        "tp": 0,
+        "fn": 0,
+        "fp": 0,
+        "duplicate_on_matched_gt": 0,
+        "ungraded_real_world_preds": 0,
+        "critical_total": 0,
+        "critical_missed": 0,
+        "material_total": 0,
+        "material_missed": 0,
+        "tp_confidences": [],
+        "fp_confidences": [],
+        "matched_details": [],
+        "missed_details": [],
+        "fp_details": []
+      },
+      "engine_coverage": {
+        "text": "verified",
+        "tables": "not_present",
+        "vectors": "not_present",
+        "images": "verified",
+        "visual": "verified",
+        "ocr": "not_needed",
+        "qr": "verified",
+        "objects": "verified",
+        "integrity": "partial_gm",
+        "notes": [
+          "包含国密 SM2/SM3 电子签章：已完成 ByteRange 边界与签后增量校验，密码学验签标注为 UNSUPPORTED_GM_ALGORITHM"
+        ]
+      }
+    },
+    {
+      "document_pair_id": "REAL-DEV-SELF-8808128326426688",
+      "split": "dev",
+      "dataset_tier": "real_world",
+      "template_family_id": "TPL-REAL-68P-B",
+      "scenario_tags": [
+        "real_itext_ess_68p",
+        "real_self_zero_diff",
+        "real_gm_signature"
+      ],
+      "comparison_scope": "content_and_visual",
+      "old_page_count": 68,
+      "new_page_count": 68,
+      "expected_verdict": "CONSISTENT",
+      "pred_verdict": "CONSISTENT",
+      "pred_verdict_raw": "一致",
+      "verdict_correct": true,
+      "fail_closed_violation": false,
+      "negative_control_pass": true,
+      "is_partial_real_world": false,
+      "timing_and_resources": {
+        "compare_elapsed_sec": 0.3473,
+        "worker_total_sec": 0.816,
+        "peak_rss_mb": 137.71,
+        "rss_before_mb": 112.91,
+        "rss_after_mb": 119.36,
+        "tracemalloc_peak_mb": 0.0,
+        "exceeds_300s_budget": false,
+        "timed_out": false,
+        "error": ""
+      },
+      "page_matching": {
+        "confirmed_gt_relations": 68,
+        "unconfirmed_gt_relations": 0,
+        "by_category": {
+          "one_to_one": {
+            "total": 68,
+            "matched": 68
+          },
+          "reordered_1_to_1": {
+            "total": 0,
+            "matched": 0
+          },
+          "deleted": {
+            "total": 0,
+            "matched": 0
+          },
+          "inserted": {
+            "total": 0,
+            "matched": 0
+          },
+          "split_1_to_2": {
+            "total": 0,
+            "matched": 0
+          },
+          "merge_2_to_1": {
+            "total": 0,
+            "matched": 0
+          }
+        },
+        "engine_total_page_matches": 68,
+        "engine_uncertain_or_unreadable": 0,
+        "uncertain_gt_breakdown": {},
+        "misses": []
+      },
+      "diff_detection": {
+        "gt_confirmed_count": 0,
+        "pred_total_count": 0,
+        "tp": 0,
+        "fn": 0,
+        "fp": 0,
+        "duplicate_on_matched_gt": 0,
+        "ungraded_real_world_preds": 0,
+        "critical_total": 0,
+        "critical_missed": 0,
+        "material_total": 0,
+        "material_missed": 0,
+        "tp_confidences": [],
+        "fp_confidences": [],
+        "matched_details": [],
+        "missed_details": [],
+        "fp_details": []
+      },
+      "engine_coverage": {
+        "text": "verified",
+        "tables": "not_present",
+        "vectors": "not_present",
+        "images": "verified",
+        "visual": "verified",
+        "ocr": "not_needed",
+        "qr": "verified",
+        "objects": "verified",
+        "integrity": "partial_gm",
+        "notes": [
+          "包含国密 SM2/SM3 电子签章：已完成 ByteRange 边界与签后增量校验，密码学验签标注为 UNSUPPORTED_GM_ALGORITHM"
+        ]
+      }
+    }
+  ],
+  "val_pairs": [
+    {
+      "document_pair_id": "CTL-VAL-000",
+      "split": "val",
+      "dataset_tier": "controlled",
+      "template_family_id": "TPL-VAL-ANNUITY-B5L",
+      "scenario_tags": [
+        "zero_diff_recompression"
+      ],
+      "comparison_scope": "content_and_visual",
+      "old_page_count": 3,
+      "new_page_count": 3,
+      "expected_verdict": "CONSISTENT",
+      "pred_verdict": "CONSISTENT",
+      "pred_verdict_raw": "一致",
+      "verdict_correct": true,
+      "fail_closed_violation": false,
+      "negative_control_pass": true,
+      "is_partial_real_world": false,
+      "timing_and_resources": {
+        "compare_elapsed_sec": 0.2184,
+        "worker_total_sec": 0.2184,
+        "peak_rss_mb": 238.55,
+        "rss_before_mb": 117.5,
+        "rss_after_mb": 117.61,
+        "tracemalloc_peak_mb": 7.41,
+        "exceeds_300s_budget": false,
+        "timed_out": false,
+        "error": ""
+      },
+      "page_matching": {
+        "confirmed_gt_relations": 3,
+        "unconfirmed_gt_relations": 0,
+        "by_category": {
+          "one_to_one": {
+            "total": 3,
+            "matched": 3
+          },
+          "reordered_1_to_1": {
+            "total": 0,
+            "matched": 0
+          },
+          "deleted": {
+            "total": 0,
+            "matched": 0
+          },
+          "inserted": {
+            "total": 0,
+            "matched": 0
+          },
+          "split_1_to_2": {
+            "total": 0,
+            "matched": 0
+          },
+          "merge_2_to_1": {
+            "total": 0,
+            "matched": 0
+          }
+        },
+        "engine_total_page_matches": 3,
+        "engine_uncertain_or_unreadable": 0,
+        "uncertain_gt_breakdown": {},
+        "misses": []
+      },
+      "diff_detection": {
+        "gt_confirmed_count": 0,
+        "pred_total_count": 0,
+        "tp": 0,
+        "fn": 0,
+        "fp": 0,
+        "duplicate_on_matched_gt": 0,
+        "ungraded_real_world_preds": 0,
+        "critical_total": 0,
+        "critical_missed": 0,
+        "material_total": 0,
+        "material_missed": 0,
+        "tp_confidences": [],
+        "fp_confidences": [],
+        "matched_details": [],
+        "missed_details": [],
+        "fp_details": []
+      },
+      "engine_coverage": {
+        "text": "verified",
+        "tables": "verified",
+        "vectors": "verified",
+        "images": "not_present",
+        "visual": "verified",
+        "ocr": "not_needed",
+        "qr": "verified",
+        "objects": "verified",
+        "integrity": "not_present",
+        "notes": []
+      }
+    },
+    {
+      "document_pair_id": "CTL-VAL-001",
+      "split": "val",
+      "dataset_tier": "controlled",
+      "template_family_id": "TPL-VAL-ANNUITY-B5L",
+      "scenario_tags": [
+        "modify_amount"
+      ],
+      "comparison_scope": "content_and_visual",
+      "old_page_count": 3,
+      "new_page_count": 3,
+      "expected_verdict": "HAS_DIFFERENCES",
+      "pred_verdict": "HAS_DIFFERENCES",
+      "pred_verdict_raw": "存在异常",
+      "verdict_correct": true,
+      "fail_closed_violation": false,
+      "negative_control_pass": null,
+      "is_partial_real_world": false,
+      "timing_and_resources": {
+        "compare_elapsed_sec": 0.4646,
+        "worker_total_sec": 0.4646,
+        "peak_rss_mb": 238.55,
+        "rss_before_mb": 117.61,
+        "rss_after_mb": 116.75,
+        "tracemalloc_peak_mb": 86.64,
+        "exceeds_300s_budget": false,
+        "timed_out": false,
+        "error": ""
+      },
+      "page_matching": {
+        "confirmed_gt_relations": 3,
+        "unconfirmed_gt_relations": 0,
+        "by_category": {
+          "one_to_one": {
+            "total": 3,
+            "matched": 3
+          },
+          "reordered_1_to_1": {
+            "total": 0,
+            "matched": 0
+          },
+          "deleted": {
+            "total": 0,
+            "matched": 0
+          },
+          "inserted": {
+            "total": 0,
+            "matched": 0
+          },
+          "split_1_to_2": {
+            "total": 0,
+            "matched": 0
+          },
+          "merge_2_to_1": {
+            "total": 0,
+            "matched": 0
+          }
+        },
+        "engine_total_page_matches": 3,
+        "engine_uncertain_or_unreadable": 0,
+        "uncertain_gt_breakdown": {},
+        "misses": []
+      },
+      "diff_detection": {
+        "gt_confirmed_count": 3,
+        "pred_total_count": 3,
+        "tp": 3,
+        "fn": 0,
+        "fp": 0,
+        "duplicate_on_matched_gt": 0,
+        "ungraded_real_world_preds": 0,
+        "critical_total": 3,
+        "critical_missed": 0,
+        "material_total": 3,
+        "material_missed": 0,
+        "tp_confidences": [
+          0.99,
+          0.99,
+          0.96
+        ],
+        "fp_confidences": [],
+        "matched_details": [
+          {
+            "difference_id": "D-002",
+            "difference_type": "amount",
+            "pred_id": "DIFF-0002",
+            "pred_diffType": "numeric",
+            "match_score": 0.8894
+          },
+          {
+            "difference_id": "D-001",
+            "difference_type": "identifier",
+            "pred_id": "DIFF-0001",
+            "pred_diffType": "numeric",
+            "match_score": 0.8636
+          },
+          {
+            "difference_id": "D-003",
+            "difference_type": "table_cell",
+            "pred_id": "DIFF-0003",
+            "pred_diffType": "table_data",
+            "match_score": 0.8421
+          }
+        ],
+        "missed_details": [],
+        "fp_details": []
+      },
+      "engine_coverage": {
+        "text": "verified",
+        "tables": "verified",
+        "vectors": "verified",
+        "images": "not_present",
+        "visual": "verified",
+        "ocr": "not_needed",
+        "qr": "verified",
+        "objects": "verified",
+        "integrity": "not_present",
+        "notes": []
+      }
+    },
+    {
+      "document_pair_id": "CTL-VAL-002",
+      "split": "val",
+      "dataset_tier": "controlled",
+      "template_family_id": "TPL-VAL-GROUP-A4",
+      "scenario_tags": [
+        "delete_char"
+      ],
+      "comparison_scope": "content_and_visual",
+      "old_page_count": 4,
+      "new_page_count": 4,
+      "expected_verdict": "HAS_DIFFERENCES",
+      "pred_verdict": "HAS_DIFFERENCES",
+      "pred_verdict_raw": "存在异常",
+      "verdict_correct": true,
+      "fail_closed_violation": false,
+      "negative_control_pass": null,
+      "is_partial_real_world": false,
+      "timing_and_resources": {
+        "compare_elapsed_sec": 0.4705,
+        "worker_total_sec": 0.4705,
+        "peak_rss_mb": 238.55,
+        "rss_before_mb": 116.77,
+        "rss_after_mb": 117.46,
+        "tracemalloc_peak_mb": 120.17,
+        "exceeds_300s_budget": false,
+        "timed_out": false,
+        "error": ""
+      },
+      "page_matching": {
+        "confirmed_gt_relations": 4,
+        "unconfirmed_gt_relations": 0,
+        "by_category": {
+          "one_to_one": {
+            "total": 4,
+            "matched": 4
+          },
+          "reordered_1_to_1": {
+            "total": 0,
+            "matched": 0
+          },
+          "deleted": {
+            "total": 0,
+            "matched": 0
+          },
+          "inserted": {
+            "total": 0,
+            "matched": 0
+          },
+          "split_1_to_2": {
+            "total": 0,
+            "matched": 0
+          },
+          "merge_2_to_1": {
+            "total": 0,
+            "matched": 0
+          }
+        },
+        "engine_total_page_matches": 4,
+        "engine_uncertain_or_unreadable": 0,
+        "uncertain_gt_breakdown": {},
+        "misses": []
+      },
+      "diff_detection": {
+        "gt_confirmed_count": 1,
+        "pred_total_count": 1,
+        "tp": 1,
+        "fn": 0,
+        "fp": 0,
+        "duplicate_on_matched_gt": 0,
+        "ungraded_real_world_preds": 0,
+        "critical_total": 1,
+        "critical_missed": 0,
+        "material_total": 1,
+        "material_missed": 0,
+        "tp_confidences": [
+          0.99
+        ],
+        "fp_confidences": [],
+        "matched_details": [
+          {
+            "difference_id": "D-001",
+            "difference_type": "clause_critical",
+            "pred_id": "DIFF-0001",
+            "pred_diffType": "text",
+            "match_score": 0.8662
+          }
+        ],
+        "missed_details": [],
+        "fp_details": []
+      },
+      "engine_coverage": {
+        "text": "verified",
+        "tables": "verified",
+        "vectors": "verified",
+        "images": "not_present",
+        "visual": "verified",
+        "ocr": "not_needed",
+        "qr": "verified",
+        "objects": "verified",
+        "integrity": "not_present",
+        "notes": []
+      }
+    },
+    {
+      "document_pair_id": "CTL-VAL-003",
+      "split": "val",
+      "dataset_tier": "controlled",
+      "template_family_id": "TPL-VAL-GROUP-A4",
+      "scenario_tags": [
+        "modify_table_cell"
+      ],
+      "comparison_scope": "content_and_visual",
+      "old_page_count": 4,
+      "new_page_count": 4,
+      "expected_verdict": "HAS_DIFFERENCES",
+      "pred_verdict": "HAS_DIFFERENCES",
+      "pred_verdict_raw": "存在异常",
+      "verdict_correct": true,
+      "fail_closed_violation": false,
+      "negative_control_pass": null,
+      "is_partial_real_world": false,
+      "timing_and_resources": {
+        "compare_elapsed_sec": 2.5599,
+        "worker_total_sec": 2.5599,
+        "peak_rss_mb": 295.02,
+        "rss_before_mb": 117.46,
+        "rss_after_mb": 165.71,
+        "tracemalloc_peak_mb": 141.99,
+        "exceeds_300s_budget": false,
+        "timed_out": false,
+        "error": ""
+      },
+      "page_matching": {
+        "confirmed_gt_relations": 4,
+        "unconfirmed_gt_relations": 0,
+        "by_category": {
+          "one_to_one": {
+            "total": 4,
+            "matched": 4
+          },
+          "reordered_1_to_1": {
+            "total": 0,
+            "matched": 0
+          },
+          "deleted": {
+            "total": 0,
+            "matched": 0
+          },
+          "inserted": {
+            "total": 0,
+            "matched": 0
+          },
+          "split_1_to_2": {
+            "total": 0,
+            "matched": 0
+          },
+          "merge_2_to_1": {
+            "total": 0,
+            "matched": 0
+          }
+        },
+        "engine_total_page_matches": 4,
+        "engine_uncertain_or_unreadable": 0,
+        "uncertain_gt_breakdown": {},
+        "misses": []
+      },
+      "diff_detection": {
+        "gt_confirmed_count": 1,
+        "pred_total_count": 1,
+        "tp": 1,
+        "fn": 0,
+        "fp": 0,
+        "duplicate_on_matched_gt": 0,
+        "ungraded_real_world_preds": 0,
+        "critical_total": 1,
+        "critical_missed": 0,
+        "material_total": 1,
+        "material_missed": 0,
+        "tp_confidences": [
+          0.96
+        ],
+        "fp_confidences": [],
+        "matched_details": [
+          {
+            "difference_id": "D-001",
+            "difference_type": "table_cell",
+            "pred_id": "DIFF-0001",
+            "pred_diffType": "table_data",
+            "match_score": 0.7544
+          }
+        ],
+        "missed_details": [],
+        "fp_details": []
+      },
+      "engine_coverage": {
+        "text": "verified",
+        "tables": "verified",
+        "vectors": "verified",
+        "images": "not_present",
+        "visual": "verified",
+        "ocr": "not_needed",
+        "qr": "verified",
+        "objects": "verified",
+        "integrity": "not_present",
+        "notes": []
+      }
+    },
+    {
+      "document_pair_id": "CTL-VAL-004",
+      "split": "val",
+      "dataset_tier": "controlled",
+      "template_family_id": "TPL-VAL-ANNUITY-B5L",
+      "scenario_tags": [
+        "move_text_block"
+      ],
+      "comparison_scope": "content_and_visual",
+      "old_page_count": 3,
+      "new_page_count": 3,
+      "expected_verdict": "NEEDS_REVIEW",
+      "pred_verdict": "NEEDS_REVIEW",
+      "pred_verdict_raw": "需复核",
+      "verdict_correct": true,
+      "fail_closed_violation": false,
+      "negative_control_pass": null,
+      "is_partial_real_world": false,
+      "timing_and_resources": {
+        "compare_elapsed_sec": 0.5169,
+        "worker_total_sec": 0.5169,
+        "peak_rss_mb": 295.02,
+        "rss_before_mb": 165.72,
+        "rss_after_mb": 166.43,
+        "tracemalloc_peak_mb": 86.65,
+        "exceeds_300s_budget": false,
+        "timed_out": false,
+        "error": ""
+      },
+      "page_matching": {
+        "confirmed_gt_relations": 3,
+        "unconfirmed_gt_relations": 0,
+        "by_category": {
+          "one_to_one": {
+            "total": 3,
+            "matched": 3
+          },
+          "reordered_1_to_1": {
+            "total": 0,
+            "matched": 0
+          },
+          "deleted": {
+            "total": 0,
+            "matched": 0
+          },
+          "inserted": {
+            "total": 0,
+            "matched": 0
+          },
+          "split_1_to_2": {
+            "total": 0,
+            "matched": 0
+          },
+          "merge_2_to_1": {
+            "total": 0,
+            "matched": 0
+          }
+        },
+        "engine_total_page_matches": 3,
+        "engine_uncertain_or_unreadable": 0,
+        "uncertain_gt_breakdown": {},
+        "misses": []
+      },
+      "diff_detection": {
+        "gt_confirmed_count": 1,
+        "pred_total_count": 1,
+        "tp": 1,
+        "fn": 0,
+        "fp": 0,
+        "duplicate_on_matched_gt": 0,
+        "ungraded_real_world_preds": 0,
+        "critical_total": 0,
+        "critical_missed": 0,
+        "material_total": 0,
+        "material_missed": 0,
+        "tp_confidences": [
+          0.99
+        ],
+        "fp_confidences": [],
+        "matched_details": [
+          {
+            "difference_id": "D-001",
+            "difference_type": "layout_shift",
+            "pred_id": "DIFF-0001",
+            "pred_diffType": "layout",
+            "match_score": 0.8
+          }
+        ],
+        "missed_details": [],
+        "fp_details": []
+      },
+      "engine_coverage": {
+        "text": "verified",
+        "tables": "verified",
+        "vectors": "verified",
+        "images": "not_present",
+        "visual": "verified",
+        "ocr": "not_needed",
+        "qr": "verified",
+        "objects": "verified",
+        "integrity": "not_present",
+        "notes": []
+      }
+    },
+    {
+      "document_pair_id": "CTL-VAL-005",
+      "split": "val",
+      "dataset_tier": "controlled",
+      "template_family_id": "TPL-VAL-GROUP-A4",
+      "scenario_tags": [
+        "split_merge_page"
+      ],
+      "comparison_scope": "content_and_visual",
+      "old_page_count": 4,
+      "new_page_count": 4,
+      "expected_verdict": "NEEDS_REVIEW",
+      "pred_verdict": "NEEDS_REVIEW",
+      "pred_verdict_raw": "需复核",
+      "verdict_correct": true,
+      "fail_closed_violation": false,
+      "negative_control_pass": null,
+      "is_partial_real_world": false,
+      "timing_and_resources": {
+        "compare_elapsed_sec": 0.2611,
+        "worker_total_sec": 0.2611,
+        "peak_rss_mb": 295.02,
+        "rss_before_mb": 166.44,
+        "rss_after_mb": 167.35,
+        "tracemalloc_peak_mb": 7.99,
+        "exceeds_300s_budget": false,
+        "timed_out": false,
+        "error": ""
+      },
+      "page_matching": {
+        "confirmed_gt_relations": 3,
+        "unconfirmed_gt_relations": 0,
+        "by_category": {
+          "one_to_one": {
+            "total": 1,
+            "matched": 1
+          },
+          "reordered_1_to_1": {
+            "total": 0,
+            "matched": 0
+          },
+          "deleted": {
+            "total": 0,
+            "matched": 0
+          },
+          "inserted": {
+            "total": 0,
+            "matched": 0
+          },
+          "split_1_to_2": {
+            "total": 1,
+            "matched": 1
+          },
+          "merge_2_to_1": {
+            "total": 1,
+            "matched": 1
+          }
+        },
+        "engine_total_page_matches": 3,
+        "engine_uncertain_or_unreadable": 0,
+        "uncertain_gt_breakdown": {},
+        "misses": []
+      },
+      "diff_detection": {
+        "gt_confirmed_count": 2,
+        "pred_total_count": 2,
+        "tp": 2,
+        "fn": 0,
+        "fp": 0,
+        "duplicate_on_matched_gt": 0,
+        "ungraded_real_world_preds": 0,
+        "critical_total": 0,
+        "critical_missed": 0,
+        "material_total": 0,
+        "material_missed": 0,
+        "tp_confidences": [
+          0.96,
+          0.96
+        ],
+        "fp_confidences": [],
+        "matched_details": [
+          {
+            "difference_id": "D-001",
+            "difference_type": "page_split",
+            "pred_id": "DIFF-0001",
+            "pred_diffType": "page_structure",
+            "match_score": 0.95
+          },
+          {
+            "difference_id": "D-002",
+            "difference_type": "page_merged",
+            "pred_id": "DIFF-0002",
+            "pred_diffType": "page_structure",
+            "match_score": 0.95
+          }
+        ],
+        "missed_details": [],
+        "fp_details": []
+      },
+      "engine_coverage": {
+        "text": "partial",
+        "tables": "verified",
+        "vectors": "verified",
+        "images": "not_present",
+        "visual": "verified",
+        "ocr": "not_needed",
+        "qr": "verified",
+        "objects": "verified",
+        "integrity": "not_present",
+        "notes": [
+          "存在未确信配对的页面，这些页面没有做逐块文字判定"
+        ]
+      }
+    },
+    {
+      "document_pair_id": "CTL-VAL-006",
+      "split": "val",
+      "dataset_tier": "controlled",
+      "template_family_id": "TPL-VAL-ENDORSE-A4",
+      "scenario_tags": [
+        "modify_link_attachment"
+      ],
+      "comparison_scope": "pdf_object_and_integrity",
+      "old_page_count": 1,
+      "new_page_count": 1,
+      "expected_verdict": "HAS_DIFFERENCES",
+      "pred_verdict": "HAS_DIFFERENCES",
+      "pred_verdict_raw": "存在异常",
+      "verdict_correct": true,
+      "fail_closed_violation": false,
+      "negative_control_pass": null,
+      "is_partial_real_world": false,
+      "timing_and_resources": {
+        "compare_elapsed_sec": 0.2904,
+        "worker_total_sec": 0.2904,
+        "peak_rss_mb": 295.02,
+        "rss_before_mb": 167.36,
+        "rss_after_mb": 166.83,
+        "tracemalloc_peak_mb": 120.08,
+        "exceeds_300s_budget": false,
+        "timed_out": false,
+        "error": ""
+      },
+      "page_matching": {
+        "confirmed_gt_relations": 1,
+        "unconfirmed_gt_relations": 0,
+        "by_category": {
+          "one_to_one": {
+            "total": 1,
+            "matched": 1
+          },
+          "reordered_1_to_1": {
+            "total": 0,
+            "matched": 0
+          },
+          "deleted": {
+            "total": 0,
+            "matched": 0
+          },
+          "inserted": {
+            "total": 0,
+            "matched": 0
+          },
+          "split_1_to_2": {
+            "total": 0,
+            "matched": 0
+          },
+          "merge_2_to_1": {
+            "total": 0,
+            "matched": 0
+          }
+        },
+        "engine_total_page_matches": 1,
+        "engine_uncertain_or_unreadable": 0,
+        "uncertain_gt_breakdown": {},
+        "misses": []
+      },
+      "diff_detection": {
+        "gt_confirmed_count": 3,
+        "pred_total_count": 3,
+        "tp": 3,
+        "fn": 0,
+        "fp": 0,
+        "duplicate_on_matched_gt": 0,
+        "ungraded_real_world_preds": 0,
+        "critical_total": 2,
+        "critical_missed": 0,
+        "material_total": 2,
+        "material_missed": 0,
+        "tp_confidences": [
+          0.99,
+          0.99,
+          0.99
+        ],
+        "fp_confidences": [],
+        "matched_details": [
+          {
+            "difference_id": "D-001",
+            "difference_type": "hyperlink",
+            "pred_id": "DIFF-0002",
+            "pred_diffType": "pdf_object",
+            "match_score": 1.0
+          },
+          {
+            "difference_id": "D-002",
+            "difference_type": "attachment",
+            "pred_id": "DIFF-0001",
+            "pred_diffType": "pdf_object",
+            "match_score": 0.85
+          },
+          {
+            "difference_id": "D-003",
+            "difference_type": "annotation",
+            "pred_id": "DIFF-0003",
+            "pred_diffType": "pdf_object",
+            "match_score": 0.8413
+          }
+        ],
+        "missed_details": [],
+        "fp_details": []
+      },
+      "engine_coverage": {
+        "text": "verified",
+        "tables": "not_present",
+        "vectors": "verified",
+        "images": "not_present",
+        "visual": "verified",
+        "ocr": "not_needed",
+        "qr": "verified",
+        "objects": "verified",
+        "integrity": "not_present",
+        "notes": []
+      }
+    },
+    {
+      "document_pair_id": "ADV-VAL-001",
+      "split": "val",
+      "dataset_tier": "adversarial",
+      "template_family_id": "TPL-VAL-ANNUITY-B5L",
+      "scenario_tags": [
+        "adv_global_page_shift"
+      ],
+      "comparison_scope": "content_and_visual",
+      "old_page_count": 3,
+      "new_page_count": 3,
+      "expected_verdict": "NEEDS_REVIEW",
+      "pred_verdict": "NEEDS_REVIEW",
+      "pred_verdict_raw": "需复核",
+      "verdict_correct": true,
+      "fail_closed_violation": false,
+      "negative_control_pass": null,
+      "is_partial_real_world": false,
+      "timing_and_resources": {
+        "compare_elapsed_sec": 19.4129,
+        "worker_total_sec": 19.4129,
+        "peak_rss_mb": 1053.88,
+        "rss_before_mb": 168.94,
+        "rss_after_mb": 868.05,
+        "tracemalloc_peak_mb": 188.13,
+        "exceeds_300s_budget": false,
+        "timed_out": false,
+        "error": ""
+      },
+      "page_matching": {
+        "confirmed_gt_relations": 3,
+        "unconfirmed_gt_relations": 0,
+        "by_category": {
+          "one_to_one": {
+            "total": 3,
+            "matched": 3
+          },
+          "reordered_1_to_1": {
+            "total": 0,
+            "matched": 0
+          },
+          "deleted": {
+            "total": 0,
+            "matched": 0
+          },
+          "inserted": {
+            "total": 0,
+            "matched": 0
+          },
+          "split_1_to_2": {
+            "total": 0,
+            "matched": 0
+          },
+          "merge_2_to_1": {
+            "total": 0,
+            "matched": 0
+          }
+        },
+        "engine_total_page_matches": 3,
+        "engine_uncertain_or_unreadable": 0,
+        "uncertain_gt_breakdown": {},
+        "misses": []
+      },
+      "diff_detection": {
+        "gt_confirmed_count": 3,
+        "pred_total_count": 5,
+        "tp": 3,
+        "fn": 0,
+        "fp": 0,
+        "duplicate_on_matched_gt": 2,
+        "ungraded_real_world_preds": 0,
+        "critical_total": 0,
+        "critical_missed": 0,
+        "material_total": 0,
+        "material_missed": 0,
+        "tp_confidences": [
+          0.97,
+          0.96,
+          0.97
+        ],
+        "fp_confidences": [],
+        "matched_details": [
+          {
+            "difference_id": "D-001",
+            "difference_type": "layout_shift",
+            "pred_id": "DIFF-0001",
+            "pred_diffType": "layout",
+            "match_score": 0.8
+          },
+          {
+            "difference_id": "D-002",
+            "difference_type": "layout_shift",
+            "pred_id": "DIFF-0002",
+            "pred_diffType": "layout",
+            "match_score": 0.8
+          },
+          {
+            "difference_id": "D-003",
+            "difference_type": "layout_shift",
+            "pred_id": "DIFF-0003",
+            "pred_diffType": "layout",
+            "match_score": 0.8
+          }
+        ],
+        "missed_details": [],
+        "fp_details": []
+      },
+      "engine_coverage": {
+        "text": "verified",
+        "tables": "not_present",
+        "vectors": "not_present",
+        "images": "verified",
+        "visual": "verified",
+        "ocr": "verified",
+        "qr": "verified",
+        "objects": "verified",
+        "integrity": "not_present",
+        "notes": []
+      }
+    },
+    {
+      "document_pair_id": "ADV-VAL-002",
+      "split": "val",
+      "dataset_tier": "adversarial",
+      "template_family_id": "TPL-VAL-ANNUITY-B5L",
+      "scenario_tags": [
+        "adv_tounicode_corruption"
+      ],
+      "comparison_scope": "content_and_visual",
+      "old_page_count": 3,
+      "new_page_count": 3,
+      "expected_verdict": "HAS_DIFFERENCES",
+      "pred_verdict": "HAS_DIFFERENCES",
+      "pred_verdict_raw": "存在异常",
+      "verdict_correct": true,
+      "fail_closed_violation": false,
+      "negative_control_pass": null,
+      "is_partial_real_world": false,
+      "timing_and_resources": {
+        "compare_elapsed_sec": 2.3831,
+        "worker_total_sec": 2.3831,
+        "peak_rss_mb": 1053.88,
+        "rss_before_mb": 868.18,
+        "rss_after_mb": 895.39,
+        "tracemalloc_peak_mb": 86.82,
+        "exceeds_300s_budget": false,
+        "timed_out": false,
+        "error": ""
+      },
+      "page_matching": {
+        "confirmed_gt_relations": 3,
+        "unconfirmed_gt_relations": 0,
+        "by_category": {
+          "one_to_one": {
+            "total": 3,
+            "matched": 3
+          },
+          "reordered_1_to_1": {
+            "total": 0,
+            "matched": 0
+          },
+          "deleted": {
+            "total": 0,
+            "matched": 0
+          },
+          "inserted": {
+            "total": 0,
+            "matched": 0
+          },
+          "split_1_to_2": {
+            "total": 0,
+            "matched": 0
+          },
+          "merge_2_to_1": {
+            "total": 0,
+            "matched": 0
+          }
+        },
+        "engine_total_page_matches": 3,
+        "engine_uncertain_or_unreadable": 0,
+        "uncertain_gt_breakdown": {},
+        "misses": []
+      },
+      "diff_detection": {
+        "gt_confirmed_count": 3,
+        "pred_total_count": 20,
+        "tp": 3,
+        "fn": 0,
+        "fp": 13,
+        "duplicate_on_matched_gt": 4,
+        "ungraded_real_world_preds": 0,
+        "critical_total": 2,
+        "critical_missed": 0,
+        "material_total": 3,
+        "material_missed": 0,
+        "tp_confidences": [
+          0.97,
+          0.96,
+          0.97
+        ],
+        "fp_confidences": [
+          0.97,
+          0.91,
+          0.91,
+          0.91,
+          0.91,
+          0.91,
+          0.91,
+          0.91,
+          0.91,
+          0.91,
+          0.93,
+          0.95,
+          0.96
+        ],
+        "matched_details": [
+          {
+            "difference_id": "D-001",
+            "difference_type": "amount",
+            "pred_id": "DIFF-0003",
+            "pred_diffType": "numeric",
+            "match_score": 0.8894
+          },
+          {
+            "difference_id": "D-002",
+            "difference_type": "table_cell",
+            "pred_id": "DIFF-0004",
+            "pred_diffType": "numeric",
+            "match_score": 0.834
+          },
+          {
+            "difference_id": "D-003",
+            "difference_type": "font_encoding_cmap",
+            "pred_id": "DIFF-0002",
+            "pred_diffType": "business_content",
+            "match_score": 0.72
+          }
+        ],
+        "missed_details": [],
+        "fp_details": [
+          {
+            "pred_id": "DIFF-0001",
+            "diffType": "business_content",
+            "risk": "high",
+            "confidence": 0.97,
+            "oldPage": 1,
+            "newPage": 1,
+            "oldText": "保单合同号：8809110001    被保险人：周校验",
+            "newText": "保单合同号：8809110001",
+            "method": "pymupdf-text-block"
+          },
+          {
+            "pred_id": "DIFF-0007",
+            "diffType": "graphic",
+            "risk": "medium",
+            "confidence": 0.91,
+            "oldPage": 2,
+            "newPage": 2,
+            "oldText": "矢量 s w=0.8",
+            "newText": "",
+            "method": "pymupdf-drawing"
+          },
+          {
+            "pred_id": "DIFF-0008",
+            "diffType": "graphic",
+            "risk": "medium",
+            "confidence": 0.91,
+            "oldPage": 2,
+            "newPage": 2,
+            "oldText": "矢量 s w=0.8",
+            "newText": "",
+            "method": "pymupdf-drawing"
+          },
+          {
+            "pred_id": "DIFF-0009",
+            "diffType": "graphic",
+            "risk": "medium",
+            "confidence": 0.91,
+            "oldPage": 2,
+            "newPage": 2,
+            "oldText": "矢量 s w=0.8",
+            "newText": "",
+            "method": "pymupdf-drawing"
+          },
+          {
+            "pred_id": "DIFF-0010",
+            "diffType": "graphic",
+            "risk": "medium",
+            "confidence": 0.91,
+            "oldPage": 2,
+            "newPage": 2,
+            "oldText": "矢量 s w=0.8",
+            "newText": "",
+            "method": "pymupdf-drawing"
+          },
+          {
+            "pred_id": "DIFF-0012",
+            "diffType": "graphic",
+            "risk": "medium",
+            "confidence": 0.91,
+            "oldPage": 2,
+            "newPage": 2,
+            "oldText": "矢量 s w=0.8",
+            "newText": "",
+            "method": "pymupdf-drawing"
+          },
+          {
+            "pred_id": "DIFF-0013",
+            "diffType": "graphic",
+            "risk": "medium",
+            "confidence": 0.91,
+            "oldPage": 2,
+            "newPage": 2,
+            "oldText": "矢量 s w=0.8",
+            "newText": "",
+            "method": "pymupdf-drawing"
+          },
+          {
+            "pred_id": "DIFF-0014",
+            "diffType": "graphic",
+            "risk": "medium",
+            "confidence": 0.91,
+            "oldPage": 2,
+            "newPage": 2,
+            "oldText": "矢量 s w=0.8",
+            "newText": "",
+            "method": "pymupdf-drawing"
+          },
+          {
+            "pred_id": "DIFF-0015",
+            "diffType": "graphic",
+            "risk": "medium",
+            "confidence": 0.91,
+            "oldPage": 2,
+            "newPage": 2,
+            "oldText": "矢量 s w=0.8",
+            "newText": "",
+            "method": "pymupdf-drawing"
+          },
+          {
+            "pred_id": "DIFF-0016",
+            "diffType": "graphic",
+            "risk": "high",
+            "confidence": 0.91,
+            "oldPage": 2,
+            "newPage": 2,
+            "oldText": "",
+            "newText": "图片 1772x1248",
+            "method": "pymupdf-image"
+          },
+          {
+            "pred_id": "DIFF-0017",
+            "diffType": "graphic",
+            "risk": "high",
+            "confidence": 0.93,
+            "oldPage": 3,
+            "newPage": 3,
+            "oldText": "",
+            "newText": "图片 1772x1248",
+            "method": "pymupdf-image"
+          },
+          {
+            "pred_id": "DIFF-0019",
+            "diffType": "pdf_object",
+            "risk": "high",
+            "confidence": 0.95,
+            "oldPage": null,
+            "newPage": 2,
+            "oldText": "readableRatio=1.0",
+            "newText": "readableRatio=1.0",
+            "method": "pymupdf-object-cmap"
+          },
+          {
+            "pred_id": "DIFF-0020",
+            "diffType": "pdf_object",
+            "risk": "high",
+            "confidence": 0.96,
+            "oldPage": null,
+            "newPage": 3,
+            "oldText": "readableRatio=1.0",
+            "newText": "readableRatio=1.0",
+            "method": "pymupdf-object-cmap"
+          }
+        ]
+      },
+      "engine_coverage": {
+        "text": "verified",
+        "tables": "verified",
+        "vectors": "verified",
+        "images": "verified",
+        "visual": "verified",
+        "ocr": "verified",
+        "qr": "verified",
+        "objects": "verified",
+        "integrity": "not_present",
+        "notes": []
+      }
+    },
+    {
+      "document_pair_id": "ADV-VAL-003",
+      "split": "val",
+      "dataset_tier": "adversarial",
+      "template_family_id": "TPL-VAL-GROUP-A4",
+      "scenario_tags": [
+        "adv_registration_erases_diff"
+      ],
+      "comparison_scope": "content_and_visual",
+      "old_page_count": 4,
+      "new_page_count": 4,
+      "expected_verdict": "HAS_DIFFERENCES",
+      "pred_verdict": "HAS_DIFFERENCES",
+      "pred_verdict_raw": "存在异常",
+      "verdict_correct": true,
+      "fail_closed_violation": false,
+      "negative_control_pass": null,
+      "is_partial_real_world": false,
+      "timing_and_resources": {
+        "compare_elapsed_sec": 10.5011,
+        "worker_total_sec": 10.5011,
+        "peak_rss_mb": 1095.98,
+        "rss_before_mb": 895.39,
+        "rss_after_mb": 968.38,
+        "tracemalloc_peak_mb": 130.73,
+        "exceeds_300s_budget": false,
+        "timed_out": false,
+        "error": ""
+      },
+      "page_matching": {
+        "confirmed_gt_relations": 4,
+        "unconfirmed_gt_relations": 0,
+        "by_category": {
+          "one_to_one": {
+            "total": 4,
+            "matched": 4
+          },
+          "reordered_1_to_1": {
+            "total": 0,
+            "matched": 0
+          },
+          "deleted": {
+            "total": 0,
+            "matched": 0
+          },
+          "inserted": {
+            "total": 0,
+            "matched": 0
+          },
+          "split_1_to_2": {
+            "total": 0,
+            "matched": 0
+          },
+          "merge_2_to_1": {
+            "total": 0,
+            "matched": 0
+          }
+        },
+        "engine_total_page_matches": 4,
+        "engine_uncertain_or_unreadable": 0,
+        "uncertain_gt_breakdown": {},
+        "misses": []
+      },
+      "diff_detection": {
+        "gt_confirmed_count": 1,
+        "pred_total_count": 6,
+        "tp": 1,
+        "fn": 0,
+        "fp": 4,
+        "duplicate_on_matched_gt": 1,
+        "ungraded_real_world_preds": 0,
+        "critical_total": 1,
+        "critical_missed": 0,
+        "material_total": 1,
+        "material_missed": 0,
+        "tp_confidences": [
+          0.95
+        ],
+        "fp_confidences": [
+          0.93,
+          0.95,
+          0.95,
+          0.95
+        ],
+        "matched_details": [
+          {
+            "difference_id": "D-001",
+            "difference_type": "amount",
+            "pred_id": "DIFF-0001",
+            "pred_diffType": "numeric",
+            "match_score": 0.9457
+          }
+        ],
+        "missed_details": [],
+        "fp_details": [
+          {
+            "pred_id": "DIFF-0003",
+            "diffType": "layout",
+            "risk": "low",
+            "confidence": 0.93,
+            "oldPage": 1,
+            "newPage": 1,
+            "oldText": "位移前 SSIM 0.901",
+            "newText": "配准校验 SSIM 0.999 dx=-5.0 dy=-4.0 rot=0.01° scale=1.000",
+            "method": "opencv-visual"
+          },
+          {
+            "pred_id": "DIFF-0004",
+            "diffType": "layout",
+            "risk": "low",
+            "confidence": 0.95,
+            "oldPage": 2,
+            "newPage": 2,
+            "oldText": "位移前 SSIM 0.971",
+            "newText": "配准校验 SSIM 1.000 dx=-4.9 dy=-4.0 rot=-0.00° scale=1.000",
+            "method": "opencv-visual"
+          },
+          {
+            "pred_id": "DIFF-0005",
+            "diffType": "layout",
+            "risk": "low",
+            "confidence": 0.95,
+            "oldPage": 3,
+            "newPage": 3,
+            "oldText": "位移前 SSIM 0.987",
+            "newText": "配准校验 SSIM 1.000 dx=-5.0 dy=-3.9 rot=-0.02° scale=1.000",
+            "method": "opencv-visual"
+          },
+          {
+            "pred_id": "DIFF-0006",
+            "diffType": "layout",
+            "risk": "low",
+            "confidence": 0.95,
+            "oldPage": 4,
+            "newPage": 4,
+            "oldText": "位移前 SSIM 0.986",
+            "newText": "配准校验 SSIM 1.000 dx=-4.9 dy=-3.9 rot=-0.00° scale=1.000",
+            "method": "opencv-visual"
+          }
+        ]
+      },
+      "engine_coverage": {
+        "text": "verified",
+        "tables": "not_present",
+        "vectors": "not_present",
+        "images": "verified",
+        "visual": "verified",
+        "ocr": "verified",
+        "qr": "verified",
+        "objects": "verified",
+        "integrity": "not_present",
+        "notes": []
+      }
+    },
+    {
+      "document_pair_id": "ADV-VAL-004",
+      "split": "val",
+      "dataset_tier": "adversarial",
+      "template_family_id": "TPL-VAL-ENDORSE-A4",
+      "scenario_tags": [
+        "adv_visual_same_form_changed"
+      ],
+      "comparison_scope": "pdf_object_and_integrity",
+      "old_page_count": 1,
+      "new_page_count": 1,
+      "expected_verdict": "HAS_DIFFERENCES",
+      "pred_verdict": "HAS_DIFFERENCES",
+      "pred_verdict_raw": "存在异常",
+      "verdict_correct": true,
+      "fail_closed_violation": false,
+      "negative_control_pass": null,
+      "is_partial_real_world": false,
+      "timing_and_resources": {
+        "compare_elapsed_sec": 0.156,
+        "worker_total_sec": 0.156,
+        "peak_rss_mb": 1095.98,
+        "rss_before_mb": 968.39,
+        "rss_after_mb": 966.58,
+        "tracemalloc_peak_mb": 8.69,
+        "exceeds_300s_budget": false,
+        "timed_out": false,
+        "error": ""
+      },
+      "page_matching": {
+        "confirmed_gt_relations": 1,
+        "unconfirmed_gt_relations": 0,
+        "by_category": {
+          "one_to_one": {
+            "total": 1,
+            "matched": 1
+          },
+          "reordered_1_to_1": {
+            "total": 0,
+            "matched": 0
+          },
+          "deleted": {
+            "total": 0,
+            "matched": 0
+          },
+          "inserted": {
+            "total": 0,
+            "matched": 0
+          },
+          "split_1_to_2": {
+            "total": 0,
+            "matched": 0
+          },
+          "merge_2_to_1": {
+            "total": 0,
+            "matched": 0
+          }
+        },
+        "engine_total_page_matches": 1,
+        "engine_uncertain_or_unreadable": 0,
+        "uncertain_gt_breakdown": {},
+        "misses": []
+      },
+      "diff_detection": {
+        "gt_confirmed_count": 1,
+        "pred_total_count": 1,
+        "tp": 1,
+        "fn": 0,
+        "fp": 0,
+        "duplicate_on_matched_gt": 0,
+        "ungraded_real_world_preds": 0,
+        "critical_total": 1,
+        "critical_missed": 0,
+        "material_total": 1,
+        "material_missed": 0,
+        "tp_confidences": [
+          0.99
+        ],
+        "fp_confidences": [],
+        "matched_details": [
+          {
+            "difference_id": "D-001",
+            "difference_type": "acroform_field",
+            "pred_id": "DIFF-0001",
+            "pred_diffType": "pdf_object",
+            "match_score": 1.0
+          }
+        ],
+        "missed_details": [],
+        "fp_details": []
+      },
+      "engine_coverage": {
+        "text": "verified",
+        "tables": "not_present",
+        "vectors": "not_present",
+        "images": "not_present",
+        "visual": "verified",
+        "ocr": "not_needed",
+        "qr": "verified",
+        "objects": "verified",
+        "integrity": "not_present",
+        "notes": []
+      }
+    },
+    {
+      "document_pair_id": "REAL-VAL-SELF-2026509234238988",
+      "split": "val",
+      "dataset_tier": "real_world",
+      "template_family_id": "TPL-REAL-MANTANGHONG-54P",
+      "scenario_tags": [
+        "real_old_mantanghong_54p",
+        "real_self_zero_diff",
+        "real_gm_signature"
+      ],
+      "comparison_scope": "content_and_visual",
+      "old_page_count": 54,
+      "new_page_count": 54,
+      "expected_verdict": "CONSISTENT",
+      "pred_verdict": "CONSISTENT",
+      "pred_verdict_raw": "一致",
+      "verdict_correct": true,
+      "fail_closed_violation": false,
+      "negative_control_pass": true,
+      "is_partial_real_world": false,
+      "timing_and_resources": {
+        "compare_elapsed_sec": 0.1336,
+        "worker_total_sec": 0.5791,
+        "peak_rss_mb": 119.52,
+        "rss_before_mb": 104.34,
+        "rss_after_mb": 109.08,
+        "tracemalloc_peak_mb": 0.0,
+        "exceeds_300s_budget": false,
+        "timed_out": false,
+        "error": ""
+      },
+      "page_matching": {
+        "confirmed_gt_relations": 54,
+        "unconfirmed_gt_relations": 0,
+        "by_category": {
+          "one_to_one": {
+            "total": 54,
+            "matched": 54
+          },
+          "reordered_1_to_1": {
+            "total": 0,
+            "matched": 0
+          },
+          "deleted": {
+            "total": 0,
+            "matched": 0
+          },
+          "inserted": {
+            "total": 0,
+            "matched": 0
+          },
+          "split_1_to_2": {
+            "total": 0,
+            "matched": 0
+          },
+          "merge_2_to_1": {
+            "total": 0,
+            "matched": 0
+          }
+        },
+        "engine_total_page_matches": 54,
+        "engine_uncertain_or_unreadable": 0,
+        "uncertain_gt_breakdown": {},
+        "misses": []
+      },
+      "diff_detection": {
+        "gt_confirmed_count": 0,
+        "pred_total_count": 0,
+        "tp": 0,
+        "fn": 0,
+        "fp": 0,
+        "duplicate_on_matched_gt": 0,
+        "ungraded_real_world_preds": 0,
+        "critical_total": 0,
+        "critical_missed": 0,
+        "material_total": 0,
+        "material_missed": 0,
+        "tp_confidences": [],
+        "fp_confidences": [],
+        "matched_details": [],
+        "missed_details": [],
+        "fp_details": []
+      },
+      "engine_coverage": {
+        "text": "verified",
+        "tables": "not_present",
+        "vectors": "not_present",
+        "images": "verified",
+        "visual": "verified",
+        "ocr": "not_needed",
+        "qr": "verified",
+        "objects": "verified",
+        "integrity": "partial_gm",
+        "notes": [
+          "包含国密 SM2/SM3 电子签章：已完成 ByteRange 边界与签后增量校验，密码学验签标注为 UNSUPPORTED_GM_ALGORITHM"
+        ]
+      }
+    },
+    {
+      "document_pair_id": "REAL-VAL-PAIR-2026509234238988",
+      "split": "val",
+      "dataset_tier": "real_world",
+      "template_family_id": "TPL-REAL-MANTANGHONG-54P",
+      "scenario_tags": [
+        "real_cross_generator_pair",
+        "real_page_count_diff",
+        "real_tounicode_uffff",
+        "real_gm_signature"
+      ],
+      "comparison_scope": "both",
+      "old_page_count": 54,
+      "new_page_count": 56,
+      "expected_verdict": "HAS_DIFFERENCES",
+      "pred_verdict": "HAS_DIFFERENCES",
+      "pred_verdict_raw": "存在异常",
+      "verdict_correct": true,
+      "fail_closed_violation": false,
+      "negative_control_pass": null,
+      "is_partial_real_world": true,
+      "timing_and_resources": {
+        "compare_elapsed_sec": 171.2381,
+        "worker_total_sec": 172.3876,
+        "peak_rss_mb": 2412.45,
+        "rss_before_mb": 107.89,
+        "rss_after_mb": 2263.22,
+        "tracemalloc_peak_mb": 0.0,
+        "exceeds_300s_budget": false,
+        "timed_out": false,
+        "error": ""
+      },
+      "page_matching": {
+        "confirmed_gt_relations": 12,
+        "unconfirmed_gt_relations": 86,
+        "by_category": {
+          "one_to_one": {
+            "total": 12,
+            "matched": 12
+          },
+          "reordered_1_to_1": {
+            "total": 0,
+            "matched": 0
+          },
+          "deleted": {
+            "total": 0,
+            "matched": 0
+          },
+          "inserted": {
+            "total": 0,
+            "matched": 0
+          },
+          "split_1_to_2": {
+            "total": 0,
+            "matched": 0
+          },
+          "merge_2_to_1": {
+            "total": 0,
+            "matched": 0
+          }
+        },
+        "engine_total_page_matches": 56,
+        "engine_uncertain_or_unreadable": 0,
+        "uncertain_gt_breakdown": {},
+        "misses": []
+      },
+      "diff_detection": {
+        "gt_confirmed_count": 4,
+        "pred_total_count": 1507,
+        "tp": 2,
+        "fn": 2,
+        "fp": 0,
+        "duplicate_on_matched_gt": 10,
+        "ungraded_real_world_preds": 1495,
+        "critical_total": 0,
+        "critical_missed": 0,
+        "material_total": 3,
+        "material_missed": 2,
+        "tp_confidences": [
+          0.93,
+          0.99
+        ],
+        "fp_confidences": [],
+        "matched_details": [
+          {
+            "difference_id": "D-002",
+            "difference_type": "page_geometry",
+            "pred_id": "DIFF-0876",
+            "pred_diffType": "graphic",
+            "match_score": 0.999955460015145
+          },
+          {
+            "difference_id": "D-001",
+            "difference_type": "page_inserted",
+            "pred_id": "DIFF-1386",
+            "pred_diffType": "pdf_object",
+            "match_score": 0.85
+          }
+        ],
+        "missed_details": [
+          {
+            "difference_id": "D-003",
+            "difference_type": "font_encoding_cmap",
+            "severity": "major",
+            "is_material": true,
+            "is_visible": false,
+            "old_page": null,
+            "new_page": 26,
+            "old_value": "standard_cid_text",
+            "new_value": "replacement_uffff_chars (read_ratio=0.171)",
+            "summary": "New PDF exhibits U+FFFF/CMap corruption on scanned/re-OCR pages (e.g. P26, P45, P48..54)."
+          },
+          {
+            "difference_id": "D-004",
+            "difference_type": "text_replace",
+            "severity": "major",
+            "is_material": true,
+            "is_visible": true,
+            "old_page": null,
+            "new_page": 53,
+            "old_value": "瑞众人寿保险有限责任公司 (service guide)",
+            "new_value": "瑞众人寿保险有限灵任公司 / 夷任公司 (OCR-baked typo on new P53-P54)",
+            "summary": "Confirmed non-PII company-name character corruption in new P53/P54 OCR layer."
+          }
+        ],
+        "fp_details": []
+      },
+      "engine_coverage": {
+        "text": "partial",
+        "tables": "partial",
+        "vectors": "partial",
+        "images": "partial",
+        "visual": "verified",
+        "ocr": "verified",
+        "qr": "verified",
+        "objects": "verified",
+        "integrity": "partial_gm",
+        "notes": [
+          "存在未确信配对的页面，这些页面没有做逐块文字判定",
+          "有表格没有落在确信配对的页面上，或表格提取不完整",
+          "有矢量没有落在确信配对页面上",
+          "有图片没有落在确信配对页面上",
+          "包含国密 SM2/SM3 电子签章：已完成 ByteRange 边界与签后增量校验，密码学验签标注为 UNSUPPORTED_GM_ALGORITHM"
+        ]
+      }
+    }
+  ]
+}

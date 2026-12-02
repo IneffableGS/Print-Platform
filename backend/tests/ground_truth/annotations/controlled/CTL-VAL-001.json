@@ -1,0 +1,208 @@
+{
+  "schema_version": "1.0.0",
+  "dataset_version": "gt-v1.0.0",
+  "document_pair_id": "CTL-VAL-001",
+  "dataset_tier": "controlled",
+  "split": "val",
+  "template_family_id": "TPL-VAL-ANNUITY-B5L",
+  "source_lineage_id": "LIN-CTL-VAL-001",
+  "scenario_tags": [
+    "modify_amount"
+  ],
+  "old_pdf": {
+    "path": "backend/tests/ground_truth/pdfs/controlled/CTL-VAL-001/old.pdf",
+    "sha256": "f5a8d252c0857dc168f7b67e5a31b8117c36b394bfc268a7ad662b9b063d0922",
+    "page_count": 3,
+    "external_gitignored": false,
+    "source_type": "synthetic_desensitized_template",
+    "desensitization_status": "synthetic_no_pii"
+  },
+  "new_pdf": {
+    "path": "backend/tests/ground_truth/pdfs/controlled/CTL-VAL-001/new.pdf",
+    "sha256": "053c27a84c55995db27ca1d76e1e10c54fa7bdf869e760705a0eb08302c51968",
+    "page_count": 3,
+    "external_gitignored": false,
+    "source_type": "synthetic_desensitized_template",
+    "desensitization_status": "synthetic_no_pii"
+  },
+  "old_pdf_hash": "f5a8d252c0857dc168f7b67e5a31b8117c36b394bfc268a7ad662b9b063d0922",
+  "new_pdf_hash": "053c27a84c55995db27ca1d76e1e10c54fa7bdf869e760705a0eb08302c51968",
+  "generation_or_modification_process": "Modified policy ID (8809110001 -> 8809110099) on P1 and annual annuity payout (18,000.00 -> 15,000.00) on P1 & P2.",
+  "expected_verdict": "HAS_DIFFERENCES",
+  "comparison_scope": "content_and_visual",
+  "page_mapping_ground_truth": [
+    {
+      "relation_id": "PM-001",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        1
+      ],
+      "new_pages": [
+        1
+      ],
+      "old_page": 1,
+      "new_page": 1,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    },
+    {
+      "relation_id": "PM-002",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        2
+      ],
+      "new_pages": [
+        2
+      ],
+      "old_page": 2,
+      "new_page": 2,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    },
+    {
+      "relation_id": "PM-003",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        3
+      ],
+      "new_pages": [
+        3
+      ],
+      "old_page": 3,
+      "new_page": 3,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    }
+  ],
+  "differences": [
+    {
+      "difference_id": "D-001",
+      "old_page": 1,
+      "new_page": 1,
+      "difference_type": "identifier",
+      "severity": "critical",
+      "old_value": "8809110001",
+      "new_value": "8809110099",
+      "old_bbox": {
+        "x0": 116.0,
+        "y0": 84.0,
+        "x1": 226.0,
+        "y1": 97.2,
+        "page_width": 708.7,
+        "page_height": 498.9,
+        "coord_space": "pdf_pt"
+      },
+      "new_bbox": {
+        "x0": 116.0,
+        "y0": 84.0,
+        "x1": 226.0,
+        "y1": 97.2,
+        "page_width": 708.7,
+        "page_height": 498.9,
+        "coord_space": "pdf_pt"
+      },
+      "is_material": true,
+      "is_expected_difference": true,
+      "is_in_scope": true,
+      "is_visible": true,
+      "related_object_type": "text_run",
+      "semantic_change_summary": "Policy number modified on Page 1.",
+      "annotation_status": "confirmed",
+      "reviewer": "deterministic-ground-truth-audit",
+      "review_timestamp": "2026-11-30T14:00:00+08:00"
+    },
+    {
+      "difference_id": "D-002",
+      "old_page": 1,
+      "new_page": 1,
+      "difference_type": "amount",
+      "severity": "critical",
+      "old_value": "18,000.00元",
+      "new_value": "15,000.00元",
+      "old_bbox": {
+        "x0": 127.0,
+        "y0": 119.0,
+        "x1": 226.0,
+        "y1": 132.2,
+        "page_width": 708.7,
+        "page_height": 498.9,
+        "coord_space": "pdf_pt"
+      },
+      "new_bbox": {
+        "x0": 127.0,
+        "y0": 119.0,
+        "x1": 226.0,
+        "y1": 132.2,
+        "page_width": 708.7,
+        "page_height": 498.9,
+        "coord_space": "pdf_pt"
+      },
+      "is_material": true,
+      "is_expected_difference": true,
+      "is_in_scope": true,
+      "is_visible": true,
+      "related_object_type": "text_run",
+      "semantic_change_summary": "Annual annuity payout modified on Page 1.",
+      "annotation_status": "confirmed",
+      "reviewer": "deterministic-ground-truth-audit",
+      "review_timestamp": "2026-11-30T14:00:00+08:00"
+    },
+    {
+      "difference_id": "D-003",
+      "old_page": 2,
+      "new_page": 2,
+      "difference_type": "table_cell",
+      "severity": "critical",
+      "old_value": "18,000.00",
+      "new_value": "15,000.00",
+      "old_bbox": {
+        "x0": 176.0,
+        "y0": 130.92,
+        "x1": 266.0,
+        "y1": 142.92,
+        "page_width": 708.7,
+        "page_height": 498.9,
+        "coord_space": "pdf_pt"
+      },
+      "new_bbox": {
+        "x0": 176.0,
+        "y0": 130.92,
+        "x1": 266.0,
+        "y1": 142.92,
+        "page_width": 708.7,
+        "page_height": 498.9,
+        "coord_space": "pdf_pt"
+      },
+      "is_material": true,
+      "is_expected_difference": true,
+      "is_in_scope": true,
+      "is_visible": true,
+      "related_object_type": "table_cell",
+      "semantic_change_summary": "Annuity schedule Year 1 survival annuity cell changed from 18,000.00 to 15,000.00 on Page 2.",
+      "annotation_status": "confirmed",
+      "reviewer": "deterministic-ground-truth-audit",
+      "review_timestamp": "2026-11-30T14:00:00+08:00"
+    }
+  ],
+  "quality_control": {
+    "annotation_mode": "deterministic_construction_verified",
+    "raw_annotations": [
+      {
+        "annotator": "deterministic-recipe-builder",
+        "timestamp": "2026-11-30T14:00:00+08:00",
+        "status": "submitted"
+      },
+      {
+        "annotator": "independent-pymupdf-audit",
+        "timestamp": "2026-11-30T14:00:00+08:00",
+        "status": "submitted"
+      }
+    ],
+    "arbitration_record": {
+      "arbitrator": "deterministic-ground-truth-audit",
+      "timestamp": "2026-11-30T14:00:00+08:00",
+      "resolution": "confirmed_by_recipe_and_inspection"
+    },
+    "known_uncertainties": []
+  }
+}

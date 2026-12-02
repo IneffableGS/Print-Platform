@@ -90,7 +90,7 @@ def norm_iou(
 
 
 class DocumentSession:
-    """Single-open PDF session with an LRU page render cache across PyMuPDF / PDFium."""
+    """单次打开 PDF 会话，提供受数量与字节双重有界约束的页面渲染 LRU 缓存与轻量 dHash 指纹。"""
 
     def __init__(
         self,
@@ -98,17 +98,22 @@ class DocumentSession:
         *,
         render_backend: str = "pymupdf",
         max_cached_renders: int = 16,
+        max_cached_bytes: int = 64 * 1024 * 1024,
     ) -> None:
         self.data = data
         self.render_backend = render_backend if render_backend in {"pymupdf", "pdfium"} else "pymupdf"
         self.max_cached_renders = max(1, int(max_cached_renders))
+        self.max_cached_bytes = max(1024 * 1024, int(max_cached_bytes))
         self._doc: pymupdf.Document | None = None
         self._pdfium_doc: Any = None
         self.open_count = 0
         self.pdfium_open_count = 0
         self.render_count = 0
+        self.dhash_render_count = 0
         self.cache_hits = 0
         self._render_cache: OrderedDict[tuple[int, int, str], np.ndarray] = OrderedDict()
+        self._cached_bytes = 0
+        self._dhash_cache: dict[int, str] = {}
         self.image_cache: dict[int, dict[str, Any]] = {}
 
     @property
@@ -126,7 +131,80 @@ class DocumentSession:
             self.pdfium_open_count += 1
         return self._pdfium_doc
 
-    def render_page(self, page_number: int, dpi: int) -> np.ndarray:
+    def _store_render(self, key: tuple[int, int, str], arr: np.ndarray) -> None:
+        arr_bytes = int(arr.nbytes)
+        if arr_bytes > self.max_cached_bytes:
+            return
+        if key in self._render_cache:
+            old = self._render_cache.pop(key)
+            self._cached_bytes = max(0, self._cached_bytes - int(old.nbytes))
+        self._render_cache[key] = arr
+        self._cached_bytes += arr_bytes
+        self._render_cache.move_to_end(key)
+        while self._render_cache and (
+            len(self._render_cache) > self.max_cached_renders or self._cached_bytes > self.max_cached_bytes
+        ):
+            _evicted_key, evicted_arr = self._render_cache.popitem(last=False)
+            self._cached_bytes = max(0, self._cached_bytes - int(evicted_arr.nbytes))
+
+    def _rasterize_bgr(self, page_number: int, target_dpi: int) -> np.ndarray:
+        scale = target_dpi / 72.0
+        if self.render_backend == "pdfium":
+            pdf_doc = self._pdfium()
+            bitmap = pdf_doc[int(page_number) - 1].render(scale=scale, rev_byteorder=False)
+            try:
+                arr = np.ascontiguousarray(bitmap.to_numpy())
+                if arr.ndim == 3 and arr.shape[2] == 4:
+                    arr = np.ascontiguousarray(arr[:, :, :3])
+                return arr
+            finally:
+                if hasattr(bitmap, "close"):
+                    bitmap.close()
+        page = self.doc[int(page_number) - 1]
+        pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
+        try:
+            rgb = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, 3)
+            return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+        finally:
+            pix = None
+
+    @staticmethod
+    def _compute_dhash_bgr(bgr: np.ndarray) -> str:
+        gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+        resized = cv2.resize(gray, (9, 8), interpolation=cv2.INTER_AREA)
+        diff = resized[:, 1:] > resized[:, :-1]
+        value = 0
+        for bit in diff.flatten():
+            value = (value << 1) | int(bool(bit))
+        return f"{value:016x}"
+
+    def render_dhash(self, page_number: int, dpi: int = 72) -> str:
+        """在不占用全页渲染缓存的前提下，计算并缓存页面 64-bit dHash 指纹。"""
+        pno = int(page_number)
+        if pno in self._dhash_cache:
+            return self._dhash_cache[pno]
+        for k, cached in self._render_cache.items():
+            if k[0] == pno and k[2] == self.render_backend and k[1] >= min(dpi, 48):
+                h = self._compute_dhash_bgr(cached)
+                self._dhash_cache[pno] = h
+                return h
+        bgr = self._rasterize_bgr(pno, int(dpi))
+        try:
+            h = self._compute_dhash_bgr(bgr)
+        finally:
+            del bgr
+        self.dhash_render_count += 1
+        self._dhash_cache[pno] = h
+        return h
+
+    def render_page(
+        self,
+        page_number: int,
+        dpi: int,
+        *,
+        cache: bool = True,
+        copy: bool = True,
+    ) -> np.ndarray:
         pno = int(page_number)
         target_dpi = int(dpi)
         key = (pno, target_dpi, self.render_backend)
@@ -134,9 +212,9 @@ class DocumentSession:
         if cached is not None:
             self._render_cache.move_to_end(key)
             self.cache_hits += 1
-            return cached.copy()
+            return cached.copy() if copy else cached
 
-        # Reuse an already-cached higher-DPI render of the same page by downsampling instead of re-rasterizing.
+        # 若缓存中存在同页更高 DPI 图像，直接下采样复用，避免重复光栅化
         higher_key: tuple[int, int, str] | None = None
         for k in self._render_cache:
             if k[0] == pno and k[2] == self.render_backend and k[1] > target_dpi:
@@ -149,35 +227,17 @@ class DocumentSession:
             th = max(1, int(round(src.shape[0] * ratio)))
             arr = cv2.resize(src, (tw, th), interpolation=cv2.INTER_AREA)
             self.cache_hits += 1
-            self._render_cache[key] = arr
-            self._render_cache.move_to_end(key)
-            while len(self._render_cache) > self.max_cached_renders:
-                self._render_cache.popitem(last=False)
-            return arr.copy()
+            if cache:
+                self._store_render(key, arr)
+                return arr.copy() if copy else arr
+            return arr
 
-        scale = target_dpi / 72.0
-        if self.render_backend == "pdfium":
-            pdf_doc = self._pdfium()
-            bitmap = pdf_doc[int(page_number) - 1].render(scale=scale, rev_byteorder=False)
-            try:
-                arr = np.ascontiguousarray(bitmap.to_numpy())
-                if arr.ndim == 3 and arr.shape[2] == 4:
-                    arr = np.ascontiguousarray(arr[:, :, :3])
-            finally:
-                if hasattr(bitmap, "close"):
-                    bitmap.close()
-        else:
-            page = self.doc[int(page_number) - 1]
-            pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
-            rgb = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, 3)
-            arr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
-
+        arr = self._rasterize_bgr(pno, target_dpi)
         self.render_count += 1
-        self._render_cache[key] = arr
-        self._render_cache.move_to_end(key)
-        while len(self._render_cache) > self.max_cached_renders:
-            self._render_cache.popitem(last=False)
-        return arr.copy()
+        if cache:
+            self._store_render(key, arr)
+            return arr.copy() if copy else arr
+        return arr
 
     def close(self) -> None:
         if self._doc is not None:
@@ -193,6 +253,8 @@ class DocumentSession:
                 pass
             self._pdfium_doc = None
         self._render_cache.clear()
+        self._cached_bytes = 0
+        self._dhash_cache.clear()
         self.image_cache.clear()
 
     def __enter__(self) -> "DocumentSession":

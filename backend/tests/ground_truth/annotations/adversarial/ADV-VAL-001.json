@@ -1,0 +1,208 @@
+{
+  "schema_version": "1.0.0",
+  "dataset_version": "gt-v1.0.0",
+  "document_pair_id": "ADV-VAL-001",
+  "dataset_tier": "adversarial",
+  "split": "val",
+  "template_family_id": "TPL-VAL-ANNUITY-B5L",
+  "source_lineage_id": "LIN-ADV-VAL-001",
+  "scenario_tags": [
+    "adv_global_page_shift"
+  ],
+  "old_pdf": {
+    "path": "backend/tests/ground_truth/pdfs/adversarial/ADV-VAL-001/old.pdf",
+    "sha256": "3ffc9e12dd3a98f4335ecdb07362597806fc788f8cf6c1f1fd0c5b4c91800a2c",
+    "page_count": 3,
+    "external_gitignored": false,
+    "source_type": "synthetic_desensitized_template",
+    "desensitization_status": "synthetic_no_pii"
+  },
+  "new_pdf": {
+    "path": "backend/tests/ground_truth/pdfs/adversarial/ADV-VAL-001/new.pdf",
+    "sha256": "9342c7d65328fb820aa5f5f32755d937c85516aa60d621fb61064814a00df616",
+    "page_count": 3,
+    "external_gitignored": false,
+    "source_type": "synthetic_desensitized_template",
+    "desensitization_status": "synthetic_no_pii"
+  },
+  "old_pdf_hash": "3ffc9e12dd3a98f4335ecdb07362597806fc788f8cf6c1f1fd0c5b4c91800a2c",
+  "new_pdf_hash": "9342c7d65328fb820aa5f5f32755d937c85516aa60d621fb61064814a00df616",
+  "generation_or_modification_process": "Full rasterized B5-landscape policy pages translated globally by (dx=+24pt, dy=+36pt) with unchanged content.",
+  "expected_verdict": "NEEDS_REVIEW",
+  "comparison_scope": "content_and_visual",
+  "page_mapping_ground_truth": [
+    {
+      "relation_id": "PM-001",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        1
+      ],
+      "new_pages": [
+        1
+      ],
+      "old_page": 1,
+      "new_page": 1,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    },
+    {
+      "relation_id": "PM-002",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        2
+      ],
+      "new_pages": [
+        2
+      ],
+      "old_page": 2,
+      "new_page": 2,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    },
+    {
+      "relation_id": "PM-003",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        3
+      ],
+      "new_pages": [
+        3
+      ],
+      "old_page": 3,
+      "new_page": 3,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    }
+  ],
+  "differences": [
+    {
+      "difference_id": "D-001",
+      "old_page": 1,
+      "new_page": 1,
+      "difference_type": "layout_shift",
+      "severity": "minor",
+      "old_value": "origin=(0,0)",
+      "new_value": "shifted=(+24pt,+36pt)",
+      "old_bbox": {
+        "x0": 0.0,
+        "y0": 0.0,
+        "x1": 708.7,
+        "y1": 498.9,
+        "page_width": 708.7,
+        "page_height": 498.9,
+        "coord_space": "pdf_pt"
+      },
+      "new_bbox": {
+        "x0": 24.0,
+        "y0": 36.0,
+        "x1": 708.7,
+        "y1": 498.9,
+        "page_width": 708.7,
+        "page_height": 498.9,
+        "coord_space": "pdf_pt"
+      },
+      "is_material": false,
+      "is_expected_difference": true,
+      "is_in_scope": true,
+      "is_visible": true,
+      "related_object_type": "page",
+      "semantic_change_summary": "Page 1 whole-page translation (+24pt, +36pt) must remain traceable.",
+      "annotation_status": "confirmed",
+      "reviewer": "deterministic-ground-truth-audit",
+      "review_timestamp": "2026-11-30T14:00:00+08:00"
+    },
+    {
+      "difference_id": "D-002",
+      "old_page": 2,
+      "new_page": 2,
+      "difference_type": "layout_shift",
+      "severity": "minor",
+      "old_value": "origin=(0,0)",
+      "new_value": "shifted=(+24pt,+36pt)",
+      "old_bbox": {
+        "x0": 0.0,
+        "y0": 0.0,
+        "x1": 708.7,
+        "y1": 498.9,
+        "page_width": 708.7,
+        "page_height": 498.9,
+        "coord_space": "pdf_pt"
+      },
+      "new_bbox": {
+        "x0": 24.0,
+        "y0": 36.0,
+        "x1": 708.7,
+        "y1": 498.9,
+        "page_width": 708.7,
+        "page_height": 498.9,
+        "coord_space": "pdf_pt"
+      },
+      "is_material": false,
+      "is_expected_difference": true,
+      "is_in_scope": true,
+      "is_visible": true,
+      "related_object_type": "page",
+      "semantic_change_summary": "Page 2 whole-page translation (+24pt, +36pt) must remain traceable.",
+      "annotation_status": "confirmed",
+      "reviewer": "deterministic-ground-truth-audit",
+      "review_timestamp": "2026-11-30T14:00:00+08:00"
+    },
+    {
+      "difference_id": "D-003",
+      "old_page": 3,
+      "new_page": 3,
+      "difference_type": "layout_shift",
+      "severity": "minor",
+      "old_value": "origin=(0,0)",
+      "new_value": "shifted=(+24pt,+36pt)",
+      "old_bbox": {
+        "x0": 0.0,
+        "y0": 0.0,
+        "x1": 708.7,
+        "y1": 498.9,
+        "page_width": 708.7,
+        "page_height": 498.9,
+        "coord_space": "pdf_pt"
+      },
+      "new_bbox": {
+        "x0": 24.0,
+        "y0": 36.0,
+        "x1": 708.7,
+        "y1": 498.9,
+        "page_width": 708.7,
+        "page_height": 498.9,
+        "coord_space": "pdf_pt"
+      },
+      "is_material": false,
+      "is_expected_difference": true,
+      "is_in_scope": true,
+      "is_visible": true,
+      "related_object_type": "page",
+      "semantic_change_summary": "Page 3 whole-page translation (+24pt, +36pt) must remain traceable.",
+      "annotation_status": "confirmed",
+      "reviewer": "deterministic-ground-truth-audit",
+      "review_timestamp": "2026-11-30T14:00:00+08:00"
+    }
+  ],
+  "quality_control": {
+    "annotation_mode": "deterministic_construction_verified",
+    "raw_annotations": [
+      {
+        "annotator": "deterministic-recipe-builder",
+        "timestamp": "2026-11-30T14:00:00+08:00",
+        "status": "submitted"
+      },
+      {
+        "annotator": "independent-pymupdf-audit",
+        "timestamp": "2026-11-30T14:00:00+08:00",
+        "status": "submitted"
+      }
+    ],
+    "arbitration_record": {
+      "arbitrator": "deterministic-ground-truth-audit",
+      "timestamp": "2026-11-30T14:00:00+08:00",
+      "resolution": "confirmed_by_recipe_and_inspection"
+    },
+    "known_uncertainties": []
+  }
+}

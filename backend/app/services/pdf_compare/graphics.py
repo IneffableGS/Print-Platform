@@ -50,6 +50,78 @@ def _thumb_ssim(left_thumb: np.ndarray, right_thumb: np.ndarray) -> float:
 
 
 _THUMB_SIZE = 128
+# 超过 400 万像素的超大图禁止全分辨率解压为 RGB Pixmap，改用编码字节哈希 + 页面裁剪自适应呈像，消除 GB 级内存暴涨
+_LARGE_IMAGE_PIXEL_LIMIT = 4_000_000
+_LARGE_IMAGE_MAX_THUMB_PX = 256
+
+
+def get_page_image_rects_fast(
+    page: pymupdf.Page,
+    doc: pymupdf.Document,
+    raw_size_cache: dict[int, int] | None = None,
+) -> tuple[list[tuple[Any, ...]], dict[int, list[pymupdf.Rect]]]:
+    """用 O(1) 的 get_image_info(hashes=False, xrefs=False) 批量获取图像边界框，消除 page.get_image_rects 触发的重复流解码。"""
+    try:
+        images = page.get_images(full=True) or []
+    except Exception:
+        return [], {}
+    if not images:
+        return [], {}
+    try:
+        infos = page.get_image_info(hashes=False, xrefs=False) or []
+    except Exception:
+        infos = []
+
+    sig_to_xrefs: dict[tuple[int, int, int], list[int]] = {}
+    seen_xrefs: set[int] = set()
+    for im in images:
+        xref = int(im[0])
+        if xref in seen_xrefs:
+            continue
+        seen_xrefs.add(xref)
+        sig = (int(im[2] or 0), int(im[3] or 0), int(im[4] or 0))
+        sig_to_xrefs.setdefault(sig, []).append(xref)
+
+    rects_by_xref: dict[int, list[pymupdf.Rect]] = {xr: [] for xr in seen_xrefs}
+    ambiguous_xrefs: set[int] = set()
+
+    def _raw_len(xr: int) -> int:
+        if raw_size_cache is not None and xr in raw_size_cache:
+            return raw_size_cache[xr]
+        try:
+            sz = len(doc.xref_stream_raw(xr))
+        except Exception:
+            sz = -1
+        if raw_size_cache is not None:
+            raw_size_cache[xr] = sz
+        return sz
+
+    for info in infos:
+        bbox = info.get("bbox")
+        if not bbox or len(bbox) < 4:
+            continue
+        sig = (int(info.get("width") or 0), int(info.get("height") or 0), int(info.get("bpc") or 0))
+        candidates = sig_to_xrefs.get(sig)
+        if not candidates:
+            continue
+        if len(candidates) == 1:
+            rects_by_xref[candidates[0]].append(pymupdf.Rect(bbox))
+            continue
+        # 同页存在多个同尺寸/同位深 xref 时，优先用原始流长度消歧
+        info_size = int(info.get("size") or 0)
+        size_matches = [xr for xr in candidates if info_size > 0 and _raw_len(xr) == info_size]
+        if len(size_matches) == 1:
+            rects_by_xref[size_matches[0]].append(pymupdf.Rect(bbox))
+        else:
+            ambiguous_xrefs.update(candidates)
+
+    for xr in ambiguous_xrefs:
+        try:
+            rects_by_xref[xr] = list(page.get_image_rects(xr) or [])
+        except Exception:
+            rects_by_xref[xr] = []
+
+    return list(images), rects_by_xref
 
 
 def _images_perceptually_similar(left_item: dict[str, Any], right_item: dict[str, Any]) -> bool:
@@ -57,9 +129,9 @@ def _images_perceptually_similar(left_item: dict[str, Any], right_item: dict[str
     r_sha = right_item.get("sha256") or ""
     if l_sha and l_sha == r_sha:
         return True
+    # P0-4 Fail-Closed：两侧均无有效像素哈希时严禁静默判等
     if not l_sha and not r_sha:
-        # Both sides are undecodable/mask-only xrefs (no RGB samples); defer visual verification to compare_visual.
-        return True
+        return False
     l_dhash = left_item.get("dhash")
     r_dhash = right_item.get("dhash")
     l_thumb = left_item.get("thumb")
@@ -122,18 +194,24 @@ def extract_images(
     rot_mat: pymupdf.Matrix | None = None,
     *,
     image_cache: dict[int, dict[str, Any]] | None = None,
+    precomputed_rects: dict[int, list[pymupdf.Rect]] | None = None,
+    raw_size_cache: dict[int, int] | None = None,
 ) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
-    try:
-        images = page.get_images(full=True) or []
-    except Exception:
+    if precomputed_rects is not None:
+        try:
+            images = page.get_images(full=True) or []
+        except Exception:
+            return items
+        rects_by_xref = precomputed_rects
+    else:
+        images, rects_by_xref = get_page_image_rects_fast(page, doc, raw_size_cache=raw_size_cache)
+    if not images:
         return items
+
     for index, info in enumerate(images):
         xref = int(info[0])
-        try:
-            rects = page.get_image_rects(xref) or []
-        except Exception:
-            rects = []
+        rects = rects_by_xref.get(xref) or []
         if not rects:
             continue
         cached = image_cache.get(xref) if image_cache is not None else None
@@ -143,33 +221,84 @@ def extract_images(
             thumb = cached["thumb"]
             width = cached["width"]
             height = cached["height"]
+            mask_only = bool(cached.get("maskOnly"))
+            decode_failed = bool(cached.get("decodeFailed"))
         else:
-            try:
-                pix = pymupdf.Pixmap(doc, xref)
-                if pix.colorspace is None:
-                    # Image mask without colorspace: skip raw colorspace conversion; visual layer verifies rendered output.
-                    pix = None
+            raw_w = int(info[2] or 0)
+            raw_h = int(info[3] or 0)
+            mask_only = False
+            decode_failed = False
+            if raw_w * raw_h > _LARGE_IMAGE_PIXEL_LIMIT:
+                try:
+                    raw_bytes = doc.xref_stream_raw(xref) or b""
+                    if raw_bytes:
+                        if raw_size_cache is not None:
+                            raw_size_cache[xref] = len(raw_bytes)
+                    else:
+                        raw_meta = doc.extract_image(xref)
+                        raw_bytes = (raw_meta or {}).get("image") or b""
+                    width, height = raw_w, raw_h
+                    digest = hashlib.sha256(
+                        f"raw:{width}x{height}:".encode("ascii") + raw_bytes
+                    ).hexdigest()
+                    rect0 = rects[0]
+                    clip_rect = (rect0 * rot_mat) if rot_mat is not None else pymupdf.Rect(rect0)
+                    clip_rect.normalize()
+                    clip_rect = clip_rect & page.rect
+                    if clip_rect.is_empty or clip_rect.width < 1.0 or clip_rect.height < 1.0:
+                        clip_rect = page.rect
+                    span_max = max(1.0, float(clip_rect.width), float(clip_rect.height))
+                    clip_scale = min(150.0 / 72.0, _LARGE_IMAGE_MAX_THUMB_PX / span_max)
+                    clip_pix = page.get_pixmap(
+                        clip=clip_rect,
+                        matrix=pymupdf.Matrix(clip_scale, clip_scale),
+                        alpha=False,
+                    )
+                    try:
+                        rgb = np.frombuffer(clip_pix.samples, dtype=np.uint8).reshape(
+                            clip_pix.height, clip_pix.width, 3
+                        )
+                        thumb = cv2.resize(
+                            rgb, (_THUMB_SIZE, _THUMB_SIZE), interpolation=cv2.INTER_AREA
+                        ).copy()
+                        dhash = _dhash_hex(rgb)
+                    finally:
+                        clip_pix = None
+                except Exception:
                     digest = ""
                     dhash = ""
                     thumb = None
                     width = height = 0
-                else:
-                    if pix.alpha:
-                        pix = pymupdf.Pixmap(pix, 0)
-                    if pix.colorspace is not None and pix.n != 3:
-                        pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
-                    width, height = pix.width, pix.height
-                    samples = pix.samples
-                    digest = hashlib.sha256(f"{width}x{height}:".encode("ascii") + samples).hexdigest()
-                    rgb = np.frombuffer(samples, dtype=np.uint8).reshape(height, width, 3)
-                    thumb = cv2.resize(rgb, (_THUMB_SIZE, _THUMB_SIZE), interpolation=cv2.INTER_AREA).copy()
-                    dhash = _dhash_hex(rgb)
-                    pix = None
-            except Exception:
-                digest = ""
-                dhash = ""
-                thumb = None
-                width = height = 0
+                    decode_failed = True
+            else:
+                try:
+                    pix = pymupdf.Pixmap(doc, xref)
+                    if pix.colorspace is None:
+                        # 纯图形蒙版无色彩空间，显式标记 maskOnly 交由视觉通道并计入未直接解码区域
+                        pix = None
+                        digest = ""
+                        dhash = ""
+                        thumb = None
+                        width = height = 0
+                        mask_only = True
+                    else:
+                        if pix.alpha:
+                            pix = pymupdf.Pixmap(pix, 0)
+                        if pix.colorspace is not None and pix.n != 3:
+                            pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
+                        width, height = pix.width, pix.height
+                        samples = pix.samples
+                        digest = hashlib.sha256(f"{width}x{height}:".encode("ascii") + samples).hexdigest()
+                        rgb = np.frombuffer(samples, dtype=np.uint8).reshape(height, width, 3)
+                        thumb = cv2.resize(rgb, (_THUMB_SIZE, _THUMB_SIZE), interpolation=cv2.INTER_AREA).copy()
+                        dhash = _dhash_hex(rgb)
+                        pix = None
+                except Exception:
+                    digest = ""
+                    dhash = ""
+                    thumb = None
+                    width = height = 0
+                    decode_failed = True
             if image_cache is not None:
                 image_cache[xref] = {
                     "sha256": digest,
@@ -177,6 +306,8 @@ def extract_images(
                     "thumb": thumb,
                     "width": width,
                     "height": height,
+                    "maskOnly": mask_only,
+                    "decodeFailed": decode_failed,
                 }
         for rect in rects:
             bbox = transform_bbox((rect.x0, rect.y0, rect.x1, rect.y1), rot_mat)
@@ -189,6 +320,8 @@ def extract_images(
                     "thumb": thumb,
                     "width": width,
                     "height": height,
+                    "maskOnly": mask_only,
+                    "decodeFailed": decode_failed,
                     "index": index,
                 }
             )
@@ -201,12 +334,19 @@ def enrich_document_graphics(data: bytes, pages: list[dict[str, Any]]) -> None:
         return
     doc = pymupdf.open(stream=data, filetype="pdf")
     cache: dict[int, dict[str, Any]] = {}
+    raw_size_cache: dict[int, int] = {}
     try:
         for page_data in pending:
             page = doc[int(page_data["pageNumber"]) - 1]
             rot_mat = page.rotation_matrix if (int(page.rotation or 0) % 360 != 0) else None
             drawings = extract_drawings(page, rot_mat=rot_mat)
-            images = extract_images(page, doc, rot_mat=rot_mat, image_cache=cache)
+            images = extract_images(
+                page,
+                doc,
+                rot_mat=rot_mat,
+                image_cache=cache,
+                raw_size_cache=raw_size_cache,
+            )
             page_data["drawings"] = drawings
             page_data["images"] = images
             page_data["drawingCount"] = len(drawings)
@@ -340,6 +480,24 @@ def _inside_tables(bbox: list[float], tables: list[dict[str, Any]]) -> bool:
     return False
 
 
+def _is_table_grid_line(item: dict[str, Any]) -> bool:
+    """仅过滤无填充、细线少段的低饱和度表格边框线，解除对表内印章/签字曲线等矢量图形的误跳过。"""
+    width = float(item.get("width") or 0.0)
+    n_items = int(item.get("items") or 0)
+    fill_str = str(item.get("fill") or "").strip()
+    if width > 1.8 or n_items > 2 or fill_str:
+        return False
+    stroke_str = str(item.get("stroke") or "").strip()
+    if stroke_str:
+        try:
+            parts = [float(p) for p in stroke_str.split(",") if p]
+        except ValueError:
+            return False
+        if len(parts) >= 3 and (max(parts[:3]) - min(parts[:3])) >= 0.25:
+            return False
+    return True
+
+
 def _diff_page_drawings(
     old_page: dict[str, Any],
     new_page: dict[str, Any],
@@ -350,10 +508,10 @@ def _diff_page_drawings(
     right_raw = list(new_page.get("drawings") or [])
     old_tables = list(old_page.get("tables") or [])
     new_tables = list(new_page.get("tables") or [])
-    # 当两侧均存在已识别表格时，表格框线由 TableComparator 负责，避免在矢量层重复报边框线差异
+    # 当两侧均存在已识别表格时，仅跳过表格灰黑边框网格线，完整保留表内印章与徽标等非网格矢量
     if old_tables and new_tables:
-        left = [item for item in left_raw if not _inside_tables(item["bbox"], old_tables)]
-        right = [item for item in right_raw if not _inside_tables(item["bbox"], new_tables)]
+        left = [item for item in left_raw if not (_inside_tables(item["bbox"], old_tables) and _is_table_grid_line(item))]
+        right = [item for item in right_raw if not (_inside_tables(item["bbox"], new_tables) and _is_table_grid_line(item))]
     else:
         left = left_raw
         right = right_raw
@@ -373,7 +531,8 @@ def _diff_page_drawings(
         anchor_bands=anchor_bands,
     )
     diffs: list[dict[str, Any]] = []
-    for index in missing[:40]:
+    _max_drawing_items = 40
+    for index in missing[:_max_drawing_items]:
         item = left[index]
         diffs.append(
             _make(
@@ -393,7 +552,33 @@ def _diff_page_drawings(
                 {"kind": "missing_drawing", "stroke": item.get("stroke"), "fill": item.get("fill"), "width": item.get("width")},
             )
         )
-    for index in added[:40]:
+    if len(missing) > _max_drawing_items:
+        rest_boxes = [left[idx]["bbox"] for idx in missing[_max_drawing_items:]]
+        diffs.append(
+            _make(
+                "graphic",
+                "high",
+                0.82,
+                True,
+                old_page["pageNumber"],
+                new_page["pageNumber"],
+                f"另有 {len(missing) - _max_drawing_items} 处缺失矢量对象（共 {len(missing)} 处，已截断展示）",
+                "",
+                _union(rest_boxes),
+                None,
+                old_size,
+                new_size,
+                "pymupdf-drawing",
+                {
+                    "kind": "missing_drawing_truncated",
+                    "truncated": True,
+                    "shownCount": _max_drawing_items,
+                    "totalCount": len(missing),
+                    "omittedCount": len(missing) - _max_drawing_items,
+                },
+            )
+        )
+    for index in added[:_max_drawing_items]:
         item = right[index]
         diffs.append(
             _make(
@@ -411,6 +596,32 @@ def _diff_page_drawings(
                 new_size,
                 "pymupdf-drawing",
                 {"kind": "added_drawing", "stroke": item.get("stroke"), "fill": item.get("fill"), "width": item.get("width")},
+            )
+        )
+    if len(added) > _max_drawing_items:
+        rest_boxes = [right[idx]["bbox"] for idx in added[_max_drawing_items:]]
+        diffs.append(
+            _make(
+                "graphic",
+                "high",
+                0.82,
+                True,
+                old_page["pageNumber"],
+                new_page["pageNumber"],
+                "",
+                f"另有 {len(added) - _max_drawing_items} 处新增矢量对象（共 {len(added)} 处，已截断展示）",
+                None,
+                _union(rest_boxes),
+                old_size,
+                new_size,
+                "pymupdf-drawing",
+                {
+                    "kind": "added_drawing_truncated",
+                    "truncated": True,
+                    "shownCount": _max_drawing_items,
+                    "totalCount": len(added),
+                    "omittedCount": len(added) - _max_drawing_items,
+                },
             )
         )
     for i, j in pairs:
@@ -600,6 +811,42 @@ def _diff_page_images(
     for i, j in pairs:
         left_item = left[i]
         right_item = right[j]
+        if not left_item.get("sha256") and not right_item.get("sha256"):
+            both_mask_only = bool(left_item.get("maskOnly") and right_item.get("maskOnly"))
+            old_page.setdefault("uninspectedImageRegions", []).append(
+                {
+                    "page": old_page["pageNumber"],
+                    "newPage": new_page["pageNumber"],
+                    "bbox": left_item["bbox"],
+                    "maskOnly": both_mask_only,
+                    "reason": "mask_only_image_pair" if both_mask_only else "undecodable_image_pair",
+                }
+            )
+            if both_mask_only:
+                continue
+            diffs.append(
+                _make(
+                    "graphic",
+                    "medium",
+                    0.55,
+                    True,
+                    old_page["pageNumber"],
+                    new_page["pageNumber"],
+                    "双侧图像流不可解码（未直接校验像素）",
+                    "双侧图像流不可解码（未直接校验像素）",
+                    left_item["bbox"],
+                    right_item["bbox"],
+                    old_size,
+                    new_size,
+                    "pymupdf-image",
+                    {
+                        "kind": "undecodable_image_pair",
+                        "oldXref": left_item.get("xref"),
+                        "newXref": right_item.get("xref"),
+                    },
+                )
+            )
+            continue
         if _images_perceptually_similar(left_item, right_item):
             continue
         diffs.append(

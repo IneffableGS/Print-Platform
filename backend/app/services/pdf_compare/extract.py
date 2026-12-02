@@ -6,7 +6,13 @@ from typing import Any
 import cv2
 import pymupdf
 
-from app.services.pdf_compare.graphics import _dhash_hex, enrich_document_graphics, extract_drawings, extract_images
+from app.services.pdf_compare.graphics import (
+    _dhash_hex,
+    enrich_document_graphics,
+    extract_drawings,
+    extract_images,
+    get_page_image_rects_fast,
+)
 from app.services.pdf_compare.layout import order_blocks_reading
 from app.services.pdf_compare.normalize import font_key, normalize_text
 from app.services.pdf_compare.session import (
@@ -20,6 +26,36 @@ from app.services.pdf_compare.tables import collect_page_tables, supplement_pdfp
 
 _READABLE_CHAR = re.compile(
     r"[\u4e00-\u9fff0-9A-Za-z，。、；：！？（）()【】《》“”‘’·—\-%/@#.,:;+¥￥]"
+)
+_MEANINGFUL_CHAR = re.compile(r"[\u4e00-\u9fff0-9A-Za-z]")
+
+
+def _is_garbled_native_text(raw_text: str, compact_len: int, readable_ratio: float) -> bool:
+    """识别 ToUnicode/CMap 损坏导致的符号乱码或全占位点号（'····'）文本。"""
+    if compact_len >= 20 and readable_ratio < 0.65:
+        return True
+    if compact_len >= 12:
+        compact = re.sub(r"\s+", "", raw_text or "")
+        meaningful_ratio = len(_MEANINGFUL_CHAR.findall(compact)) / float(max(1, len(compact)))
+        if meaningful_ratio < 0.15:
+            return True
+    return False
+
+# 关闭 get_text("dict") 内置图像解码，避免每页重复解码全分辨率大图字节后再被丢弃
+_TEXT_DICT_FLAGS = pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES
+
+_ANCHOR_PATTERNS = (
+    re.compile(r"第[一二三四五六七八九十百零0-9]+[条章节部分款]"),
+    re.compile(r"附表[一二三四五六七八九十0-9]*"),
+    re.compile(r"\b(?:Article|Clause|Section)\s+\d+(?:\.\d+)*\b", re.IGNORECASE),
+    re.compile(r"\b\d{8,20}\b"),
+    re.compile(r"\b[A-Z]{2,8}[-_]?\d{3,16}\b"),
+    re.compile(r"20\d{2}[-/年]\d{1,2}[-/月]\d{1,2}日?"),
+    re.compile(r"\b\d{1,3}(?:,\d{3})+\.\d{2}\b"),
+    re.compile(r"(?<![.\d])\d+\.\d+(?:\.\d+)+(?![.\d])"),
+)
+_BIZ_KEYWORD_ANCHOR_RE = re.compile(
+    r"(?:现金价值表?|保障利益表?|保险责任|责任免除|保单年度|生存年金|投保提示|批单|特别约定|受益人|等待期)"
 )
 
 
@@ -120,24 +156,53 @@ def _uncovered_image_stats(
     blocks: list[dict[str, Any]],
     page_width: float,
     page_height: float,
-) -> tuple[float, float]:
+    *,
+    repeated_bg_xrefs: set[int] | None = None,
+    char_count: int = 0,
+) -> tuple[float, float, list[list[float]]]:
+    """识别真正未被原生文本覆盖的内容图像，过滤跨页重复模板底图/衬纸，减少冗余整页 OCR。"""
     page_area = max(1.0, page_width * page_height)
+    bg_xrefs = repeated_bg_xrefs or set()
+    block_centers: list[tuple[float, float]] = []
+    for block in blocks:
+        b = block.get("bbox")
+        if b and len(b) >= 4:
+            block_centers.append(((float(b[0]) + float(b[2])) / 2.0, (float(b[1]) + float(b[3])) / 2.0))
+
     uncovered_area = 0.0
     largest_single = 0.0
+    uncovered_boxes: list[list[float]] = []
     for item in images:
         bbox = item.get("bbox")
         if not bbox or len(bbox) < 4:
+            continue
+        xref = int(item.get("xref") or 0)
+        if xref and xref in bg_xrefs:
             continue
         w = max(0.0, float(bbox[2]) - float(bbox[0]))
         h = max(0.0, float(bbox[3]) - float(bbox[1]))
         if w < 12.0 or h < 12.0:
             continue
-        if not _box_covered_by_blocks(bbox, blocks):
-            area = w * h
-            uncovered_area += area
-            if w >= 100.0 and h >= 80.0 and area > largest_single:
-                largest_single = area
-    return min(1.0, uncovered_area / page_area), min(1.0, largest_single / page_area)
+        area = w * h
+        if _box_covered_by_blocks(bbox, blocks):
+            continue
+        covered_ys = [
+            cy
+            for cx, cy in block_centers
+            if float(bbox[0]) - 4.0 <= cx <= float(bbox[2]) + 4.0
+            and float(bbox[1]) - 4.0 <= cy <= float(bbox[3]) + 4.0
+        ]
+        # 整页或近整页底图上已提取到多段原生文字（且纵向跨度覆盖底图），视为带底纹矢量/衬纸页而非缺字扫描页
+        if area >= 0.70 * page_area and char_count >= 40 and len(covered_ys) >= 2:
+            continue
+        if len(covered_ys) >= 2 and (max(covered_ys) - min(covered_ys)) >= 0.30 * h:
+            continue
+
+        uncovered_area += area
+        uncovered_boxes.append([round(float(bbox[0]), 2), round(float(bbox[1]), 2), round(float(bbox[2]), 2), round(float(bbox[3]), 2)])
+        if w >= 100.0 and h >= 80.0 and area > largest_single:
+            largest_single = area
+    return min(1.0, uncovered_area / page_area), min(1.0, largest_single / page_area), uncovered_boxes
 
 
 def _uncovered_image_ratio(
@@ -174,31 +239,137 @@ def _build_line_text(blocks: list[dict[str, Any]]) -> str:
     return "\n".join(out_lines)
 
 
+def _extract_ngrams(norm_text: str, n: int = 3, max_count: int = 256) -> list[str]:
+    """为全局序列粗匹配生成确定性、覆盖全文的 3-gram 采样列表。"""
+    s = norm_text or ""
+    if not s:
+        return []
+    if len(s) < n:
+        return [s]
+    total = len(s) - n + 1
+    step = 1 if total <= max_count else max(1, total // max_count)
+    seen: list[str] = []
+    seen_set: set[str] = set()
+    for idx in range(0, total, step):
+        gram = s[idx : idx + n]
+        if gram not in seen_set:
+            seen_set.add(gram)
+            seen.append(gram)
+            if len(seen) >= max_count:
+                break
+    return seen
+
+
+def _extract_page_anchors(page_data: dict[str, Any]) -> list[str]:
+    """提取独立页面锚点（条款号/附表名/长编号/日期/千分位金额/表头签名）。"""
+    text = f"{page_data.get('lineText') or ''}\n{page_data.get('rawText') or ''}"
+    anchors: list[str] = []
+    seen: set[str] = set()
+
+    def _add(tok: str) -> None:
+        norm = normalize_text(tok)
+        if len(norm) >= 2 and norm not in seen:
+            seen.add(norm)
+            anchors.append(norm)
+
+    for pat in _ANCHOR_PATTERNS:
+        for match in pat.findall(text):
+            _add(match)
+            if len(anchors) >= 48:
+                return anchors
+    for kw in _BIZ_KEYWORD_ANCHOR_RE.findall(text):
+        _add(kw)
+        if len(anchors) >= 48:
+            return anchors
+    for tbl in page_data.get("tables") or []:
+        header = "".join(str(c or "") for c in (tbl.get("header") or []))
+        if header:
+            _add(f"hdr:{header[:48]}")
+            if len(anchors) >= 48:
+                return anchors
+    return anchors
+
+
+def build_page_features(page_data: dict[str, Any]) -> dict[str, Any]:
+    """构建互不耦合的多维页面特征，供 P0-1 全局序列对齐与不确定性验证使用。"""
+    norm_text = str(page_data.get("normText") or "")
+    tables = list(page_data.get("tables") or [])
+    table_skeleton = [
+        {
+            "cols": len(tbl.get("header") or []),
+            "rows": len(tbl.get("rows") or []),
+            "keyColumn": tbl.get("keyColumn"),
+            "headerSig": normalize_text("".join(str(c or "") for c in (tbl.get("header") or [])))[:64],
+        }
+        for tbl in tables
+    ]
+    w = float(page_data.get("width") or 0.0)
+    h = float(page_data.get("height") or 0.0)
+    char_count = int(page_data.get("charCount") or 0)
+    img_count = int(page_data.get("imageCount") or 0)
+    drw_count = int(page_data.get("drawingCount") or 0)
+    is_blank = bool(
+        not page_data.get("textExtractable")
+        and not page_data.get("garbledNativeText")
+        and img_count == 0
+        and drw_count == 0
+    )
+    return {
+        "text": {
+            "charCount": char_count,
+            "headText": norm_text[:120],
+            "ngrams": _extract_ngrams(norm_text),
+        },
+        "anchors": _extract_page_anchors(page_data),
+        "tableSkeleton": table_skeleton,
+        "geometry": {
+            "width": round(w, 2),
+            "height": round(h, 2),
+            "aspectRatio": round(w / h, 4) if h > 0 else 0.0,
+            "rotation": int(page_data.get("rotation") or 0),
+            "columnCount": int(page_data.get("columnCount") or 1),
+            "imageCount": img_count,
+            "drawingCount": drw_count,
+            "isBlank": is_blank,
+        },
+        "visual": {
+            "dhash": str(page_data.get("pageVisualHash") or ""),
+        },
+    }
+
+
+def refresh_page_features(page_data: dict[str, Any]) -> None:
+    """在提取或 OCR 补全后刷新 pageFeatures，保证下游匹配器使用最新完整特征。"""
+    page_data["pageFeatures"] = build_page_features(page_data)
+
+
 def _page_visual_hash(
     page_number: int,
     images: list[dict[str, Any]],
     page_width: float,
     page_height: float,
     session: DocumentSession | None,
+    *,
+    text_extractable: bool = False,
 ) -> str:
     page_area = max(1.0, page_width * page_height)
-    dominant: list[tuple[float, str]] = []
-    for img in images:
-        bbox = img.get("bbox")
-        dhash = img.get("dhash") or ""
-        if not bbox or len(bbox) < 4 or not dhash:
-            continue
-        area = max(0.0, float(bbox[2]) - float(bbox[0])) * max(0.0, float(bbox[3]) - float(bbox[1]))
-        if area / page_area >= 0.35:
-            dominant.append((area, str(dhash)))
-    if dominant:
-        dominant.sort(reverse=True)
-        return dominant[0][1]
+    if not text_extractable:
+        dominant: list[tuple[float, str]] = []
+        for img in images:
+            bbox = img.get("bbox")
+            dhash = img.get("dhash") or ""
+            if not bbox or len(bbox) < 4 or not dhash:
+                continue
+            area = max(0.0, float(bbox[2]) - float(bbox[0])) * max(0.0, float(bbox[3]) - float(bbox[1]))
+            if area / page_area >= 0.35:
+                dominant.append((area, str(dhash)))
+        if dominant:
+            dominant.sort(reverse=True)
+            return dominant[0][1]
     if session is None:
         return ""
     try:
-        bgr = session.render_page(page_number, 72)
-        return _dhash_hex(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+        return session.render_dhash(page_number, 72)
     except Exception:
         return ""
 
@@ -264,11 +435,15 @@ def extract_page(
     page_number: int,
     doc: pymupdf.Document | None = None,
     session: DocumentSession | None = None,
+    *,
+    repeated_bg_xrefs: set[int] | None = None,
+    precomputed_rects: dict[int, list[pymupdf.Rect]] | None = None,
+    raw_size_cache: dict[int, int] | None = None,
 ) -> dict[str, Any]:
     error = ""
     rot_mat = page.rotation_matrix if (int(page.rotation or 0) % 360 != 0) else None
     try:
-        text_dict = page.get_text("dict")
+        text_dict = page.get_text("dict", flags=_TEXT_DICT_FLAGS)
     except Exception as exc:
         text_dict = {"blocks": []}
         error = f"第 {page_number} 页文字提取失败：{type(exc).__name__}"
@@ -284,7 +459,14 @@ def extract_page(
     try:
         if doc is not None:
             img_cache = session.image_cache if session is not None else None
-            images = extract_images(page, doc, rot_mat=rot_mat, image_cache=img_cache)
+            images = extract_images(
+                page,
+                doc,
+                rot_mat=rot_mat,
+                image_cache=img_cache,
+                precomputed_rects=precomputed_rects,
+                raw_size_cache=raw_size_cache,
+            )
             image_count = len(images)
         else:
             image_count = len(page.get_images(full=True) or [])
@@ -325,7 +507,7 @@ def extract_page(
     raw_text = "\n".join(block["text"] for block in blocks)
     compact_len = len(re.sub(r"\s+", "", raw_text))
     readable_ratio = readable_character_ratio(raw_text)
-    garbled_native = compact_len >= 20 and readable_ratio < 0.65
+    garbled_native = _is_garbled_native_text(raw_text, compact_len, readable_ratio)
 
     if garbled_native:
         # 损坏 ToUnicode/CMap 的乱码原生层不可采信，置空后强制交由 PaddleOCR 兜底
@@ -345,21 +527,44 @@ def extract_page(
         text_extractable = char_count > 0
         tables, table_error = collect_page_tables(page, blocks, rot_mat=rot_mat)
 
-    uncovered_ratio, largest_uncovered = _uncovered_image_stats(
-        images, blocks, float(rect.width), float(rect.height)
+    uncovered_ratio, largest_uncovered, uncovered_boxes = _uncovered_image_stats(
+        images,
+        blocks,
+        float(rect.width),
+        float(rect.height),
+        repeated_bg_xrefs=repeated_bg_xrefs,
+        char_count=char_count,
     )
+    page_area = max(1.0, float(rect.width) * float(rect.height))
     needs_hybrid_ocr = bool(
         text_extractable
+        and uncovered_boxes
         and (
             (uncovered_ratio >= 0.30 and char_count < 120)
-            or (uncovered_ratio >= 0.28 and largest_uncovered >= 0.18)
+            or (uncovered_ratio >= 0.18 and largest_uncovered >= 0.08)
         )
     )
+    small_uncovered_boxes = (
+        []
+        if needs_hybrid_ocr
+        else [
+            box
+            for box in uncovered_boxes
+            if (max(0.0, float(box[2]) - float(box[0])) * max(0.0, float(box[3]) - float(box[1]))) / page_area >= 0.015
+        ]
+    )
     visual_hash = ""
-    if not text_extractable and (image_count > 0 or drawing_count > 0):
-        visual_hash = _page_visual_hash(page_number, images, float(rect.width), float(rect.height), session)
+    if text_extractable or image_count > 0 or drawing_count > 0:
+        visual_hash = _page_visual_hash(
+            page_number,
+            images,
+            float(rect.width),
+            float(rect.height),
+            session,
+            text_extractable=text_extractable,
+        )
 
-    return {
+    page_data = {
         "pageNumber": page_number,
         "width": page_width,
         "height": page_height,
@@ -375,6 +580,9 @@ def extract_page(
         "garbledNativeText": garbled_native,
         "readableRatio": round(readable_ratio, 4),
         "uncoveredImageRatio": round(uncovered_ratio, 4),
+        "uncoveredImageBoxes": uncovered_boxes,
+        "smallUncoveredImageBoxes": small_uncovered_boxes,
+        "repeatedBgXrefs": sorted(repeated_bg_xrefs) if repeated_bg_xrefs else [],
         "needsHybridOcr": needs_hybrid_ocr,
         "pageVisualHash": visual_hash,
         "error": error,
@@ -385,6 +593,8 @@ def extract_page(
         "lineText": line_text,
         "normText": norm_text,
     }
+    refresh_page_features(page_data)
+    return page_data
 
 
 def _fast_line_text(page: pymupdf.Page) -> str:
@@ -442,41 +652,43 @@ def extract_identical_fast(
             char_count = len(norm_text)
             compact_len = len(re.sub(r"\s+", "", raw_text))
             readable_ratio = readable_character_ratio(raw_text)
-            garbled_native = compact_len >= 20 and readable_ratio < 0.65
+            garbled_native = _is_garbled_native_text(raw_text, compact_len, readable_ratio)
             try:
                 image_count = len(page.get_images(full=True) or [])
             except Exception:
                 image_count = 0
-            pages.append(
-                {
-                    "pageNumber": page_no,
-                    "width": round(float(rect.width), 2),
-                    "height": round(float(rect.height), 2),
-                    "rotation": int(page.rotation or 0),
-                    "charCount": 0 if garbled_native else char_count,
-                    "imageCount": image_count,
-                    "drawingCount": 0,
-                    "drawings": [],
-                    "images": [],
-                    "fonts": [],
-                    "columnCount": 1,
-                    "textExtractable": (not garbled_native) and char_count > 0,
-                    "garbledNativeText": garbled_native,
-                    "readableRatio": round(readable_ratio, 4),
-                    "uncoveredImageRatio": 0.0,
-                    "needsHybridOcr": False,
-                    "pageVisualHash": "",
-                    "error": "",
-                    "blocks": [],
-                    "tables": [],
-                    "tableError": "",
-                    "rawText": "" if garbled_native else raw_text,
-                    "lineText": "" if garbled_native else line_text,
-                    "normText": "" if garbled_native else norm_text,
-                    "ocrBlocks": [],
-                    "qrCodes": [],
-                }
-            )
+            page_entry = {
+                "pageNumber": page_no,
+                "width": round(float(rect.width), 2),
+                "height": round(float(rect.height), 2),
+                "rotation": int(page.rotation or 0),
+                "charCount": 0 if garbled_native else char_count,
+                "imageCount": image_count,
+                "drawingCount": 0,
+                "drawings": [],
+                "images": [],
+                "fonts": [],
+                "columnCount": 1,
+                "textExtractable": (not garbled_native) and char_count > 0,
+                "garbledNativeText": garbled_native,
+                "readableRatio": round(readable_ratio, 4),
+                "uncoveredImageRatio": 0.0,
+                "uncoveredImageBoxes": [],
+                "repeatedBgXrefs": [],
+                "needsHybridOcr": False,
+                "pageVisualHash": "",
+                "error": "",
+                "blocks": [],
+                "tables": [],
+                "tableError": "",
+                "rawText": "" if garbled_native else raw_text,
+                "lineText": "" if garbled_native else line_text,
+                "normText": "" if garbled_native else norm_text,
+                "ocrBlocks": [],
+                "qrCodes": [],
+            }
+            refresh_page_features(page_entry)
+            pages.append(page_entry)
         meta = doc.metadata or {}
         version = str(meta.get("format") or "")
         return {
@@ -499,13 +711,58 @@ def extract_identical_fast(
             active_session.close()
 
 
+def _scan_document_image_rects(
+    doc: pymupdf.Document,
+) -> tuple[set[int], dict[int, dict[int, list[pymupdf.Rect]]], dict[int, int]]:
+    """单次轻量扫描整份文档的图像位置，同步完成重复底图 xref 识别与每页边界框缓存。"""
+    xref_pages: dict[int, set[int]] = {}
+    page_rects_map: dict[int, dict[int, list[pymupdf.Rect]]] = {}
+    raw_size_cache: dict[int, int] = {}
+    check_bg = doc.page_count >= 4
+    for p_idx, page in enumerate(doc):
+        _, rects_by_xref = get_page_image_rects_fast(page, doc, raw_size_cache=raw_size_cache)
+        page_rects_map[p_idx] = rects_by_xref
+        if not check_bg or not rects_by_xref:
+            continue
+        rect = page.rect
+        page_area = max(1.0, float(rect.width) * float(rect.height))
+        for xref, rects in rects_by_xref.items():
+            if any(
+                (max(0.0, float(r.width)) * max(0.0, float(r.height))) / page_area >= 0.25
+                for r in rects
+            ):
+                xref_pages.setdefault(xref, set()).add(p_idx)
+    repeated = {xref for xref, pages_set in xref_pages.items() if len(pages_set) >= 3}
+    return repeated, page_rects_map, raw_size_cache
+
+
+def _collect_repeated_bg_xrefs(doc: pymupdf.Document) -> set[int]:
+    """在多页文档中识别跨 >=3 页重复且占单页面积 >=25% 的模板背景/水印 xref。"""
+    repeated, _, _ = _scan_document_image_rects(doc)
+    return repeated
+
+
 def extract_document(data: bytes, *, session: DocumentSession | None = None) -> dict[str, Any]:
     own_session = session is None
     active_session = session or DocumentSession(data)
     try:
         doc = active_session.doc
-        pages = [extract_page(page, index + 1, doc, session=active_session) for index, page in enumerate(doc)]
+        repeated_bg_xrefs, page_rects_map, raw_size_cache = _scan_document_image_rects(doc)
+        pages = [
+            extract_page(
+                page,
+                index + 1,
+                doc,
+                session=active_session,
+                repeated_bg_xrefs=repeated_bg_xrefs,
+                precomputed_rects=page_rects_map.get(index),
+                raw_size_cache=raw_size_cache,
+            )
+            for index, page in enumerate(doc)
+        ]
         supplement_pdfplumber(data, pages)
+        for p in pages:
+            refresh_page_features(p)
         enrich_document_graphics(data, pages)
         meta = doc.metadata or {}
         version = str(meta.get("format") or "")

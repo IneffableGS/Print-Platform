@@ -1,0 +1,1406 @@
+{
+  "schema_version": "1.0.0",
+  "dataset_version": "gt-v1.0.0",
+  "document_pair_id": "REAL-VAL-PAIR-2026509234238988",
+  "dataset_tier": "real_world",
+  "split": "val",
+  "template_family_id": "TPL-REAL-MANTANGHONG-54P",
+  "source_lineage_id": "LIN-REAL-MANTANGHONG-PAIR",
+  "scenario_tags": [
+    "real_cross_generator_pair",
+    "real_page_count_diff",
+    "real_tounicode_uffff",
+    "real_gm_signature"
+  ],
+  "old_pdf": {
+    "path": "oldContracts/2026509234238988.pdf",
+    "sha256": "49ee1874a90d13359d24ed1dca56c0ce7138ca5ac2aabf2b17b75259da1bf918",
+    "page_count": 54,
+    "external_gitignored": true,
+    "source_type": "real_business_policy_gitignored",
+    "desensitization_status": "raw_restricted_local_only_no_pii_in_gt"
+  },
+  "new_pdf": {
+    "path": "newContracts/2026509234238988.pdf",
+    "sha256": "b99729a41c5d3eb7471a01dd17df33b9aea0ab4e038f8fc0a331b693d5244218",
+    "page_count": 56,
+    "external_gitignored": true,
+    "source_type": "real_business_policy_gitignored",
+    "desensitization_status": "raw_restricted_local_only_no_pii_in_gt"
+  },
+  "old_pdf_hash": "49ee1874a90d13359d24ed1dca56c0ce7138ca5ac2aabf2b17b75259da1bf918",
+  "new_pdf_hash": "b99729a41c5d3eb7471a01dd17df33b9aea0ab4e038f8fc0a331b693d5244218",
+  "generation_or_modification_process": "Real paired old (ESS-PDF 1.5.1, 54p) vs new (iText 2.1.5 + ESS-PDF 1.5.1, 56p) contract; structural & non-PII facts verified in-place.",
+  "expected_verdict": "HAS_DIFFERENCES",
+  "comparison_scope": "both",
+  "page_mapping_ground_truth": [
+    {
+      "relation_id": "PM-O01",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        1
+      ],
+      "new_pages": [
+        1
+      ],
+      "old_page": 1,
+      "new_page": 1,
+      "annotation_status": "confirmed",
+      "notes": "Cover image page"
+    },
+    {
+      "relation_id": "PM-O02",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        2
+      ],
+      "new_pages": [
+        2
+      ],
+      "old_page": 2,
+      "new_page": 2,
+      "annotation_status": "confirmed",
+      "notes": "Inside cover / back-of-cover page"
+    },
+    {
+      "relation_id": "PM-O03",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        3
+      ],
+      "new_pages": [
+        3
+      ],
+      "old_page": 3,
+      "new_page": 3,
+      "annotation_status": "confirmed",
+      "notes": "Policy title & number page"
+    },
+    {
+      "relation_id": "PM-O04",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        4
+      ],
+      "new_pages": [
+        4
+      ],
+      "old_page": 4,
+      "new_page": 4,
+      "annotation_status": "confirmed",
+      "notes": "Policy index/header page"
+    },
+    {
+      "relation_id": "PM-O05",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        5
+      ],
+      "new_pages": [
+        5
+      ],
+      "old_page": 5,
+      "new_page": 5,
+      "annotation_status": "confirmed",
+      "notes": "Policy schedule page"
+    },
+    {
+      "relation_id": "PM-O06",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        6
+      ],
+      "new_pages": [
+        6
+      ],
+      "old_page": 6,
+      "new_page": 6,
+      "annotation_status": "confirmed",
+      "notes": "Special endorsement page"
+    },
+    {
+      "relation_id": "PM-O07",
+      "relation_type": "uncertain",
+      "old_pages": [
+        7
+      ],
+      "new_pages": [],
+      "old_page": 7,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O08",
+      "relation_type": "uncertain",
+      "old_pages": [
+        8
+      ],
+      "new_pages": [],
+      "old_page": 8,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O09",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        9
+      ],
+      "new_pages": [
+        9
+      ],
+      "old_page": 9,
+      "new_page": 9,
+      "annotation_status": "confirmed",
+      "notes": "Application form page 1"
+    },
+    {
+      "relation_id": "PM-O10",
+      "relation_type": "uncertain",
+      "old_pages": [
+        10
+      ],
+      "new_pages": [],
+      "old_page": 10,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O11",
+      "relation_type": "uncertain",
+      "old_pages": [
+        11
+      ],
+      "new_pages": [],
+      "old_page": 11,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O12",
+      "relation_type": "uncertain",
+      "old_pages": [
+        12
+      ],
+      "new_pages": [],
+      "old_page": 12,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O13",
+      "relation_type": "uncertain",
+      "old_pages": [
+        13
+      ],
+      "new_pages": [],
+      "old_page": 13,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O14",
+      "relation_type": "uncertain",
+      "old_pages": [
+        14
+      ],
+      "new_pages": [],
+      "old_page": 14,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O15",
+      "relation_type": "uncertain",
+      "old_pages": [
+        15
+      ],
+      "new_pages": [],
+      "old_page": 15,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O16",
+      "relation_type": "uncertain",
+      "old_pages": [
+        16
+      ],
+      "new_pages": [],
+      "old_page": 16,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O17",
+      "relation_type": "uncertain",
+      "old_pages": [
+        17
+      ],
+      "new_pages": [],
+      "old_page": 17,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O18",
+      "relation_type": "uncertain",
+      "old_pages": [
+        18
+      ],
+      "new_pages": [],
+      "old_page": 18,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O19",
+      "relation_type": "uncertain",
+      "old_pages": [
+        19
+      ],
+      "new_pages": [],
+      "old_page": 19,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O20",
+      "relation_type": "uncertain",
+      "old_pages": [
+        20
+      ],
+      "new_pages": [],
+      "old_page": 20,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O21",
+      "relation_type": "uncertain",
+      "old_pages": [
+        21
+      ],
+      "new_pages": [],
+      "old_page": 21,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O22",
+      "relation_type": "uncertain",
+      "old_pages": [
+        22
+      ],
+      "new_pages": [],
+      "old_page": 22,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O23",
+      "relation_type": "uncertain",
+      "old_pages": [
+        23
+      ],
+      "new_pages": [],
+      "old_page": 23,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O24",
+      "relation_type": "uncertain",
+      "old_pages": [
+        24
+      ],
+      "new_pages": [],
+      "old_page": 24,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O25",
+      "relation_type": "uncertain",
+      "old_pages": [
+        25
+      ],
+      "new_pages": [],
+      "old_page": 25,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O26",
+      "relation_type": "uncertain",
+      "old_pages": [
+        26
+      ],
+      "new_pages": [],
+      "old_page": 26,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O27",
+      "relation_type": "uncertain",
+      "old_pages": [
+        27
+      ],
+      "new_pages": [],
+      "old_page": 27,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O28",
+      "relation_type": "uncertain",
+      "old_pages": [
+        28
+      ],
+      "new_pages": [],
+      "old_page": 28,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O29",
+      "relation_type": "uncertain",
+      "old_pages": [
+        29
+      ],
+      "new_pages": [],
+      "old_page": 29,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O30",
+      "relation_type": "uncertain",
+      "old_pages": [
+        30
+      ],
+      "new_pages": [],
+      "old_page": 30,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O31",
+      "relation_type": "uncertain",
+      "old_pages": [
+        31
+      ],
+      "new_pages": [],
+      "old_page": 31,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O32",
+      "relation_type": "uncertain",
+      "old_pages": [
+        32
+      ],
+      "new_pages": [],
+      "old_page": 32,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O33",
+      "relation_type": "uncertain",
+      "old_pages": [
+        33
+      ],
+      "new_pages": [],
+      "old_page": 33,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O34",
+      "relation_type": "uncertain",
+      "old_pages": [
+        34
+      ],
+      "new_pages": [],
+      "old_page": 34,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O35",
+      "relation_type": "uncertain",
+      "old_pages": [
+        35
+      ],
+      "new_pages": [],
+      "old_page": 35,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O36",
+      "relation_type": "uncertain",
+      "old_pages": [
+        36
+      ],
+      "new_pages": [],
+      "old_page": 36,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O37",
+      "relation_type": "uncertain",
+      "old_pages": [
+        37
+      ],
+      "new_pages": [],
+      "old_page": 37,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O38",
+      "relation_type": "uncertain",
+      "old_pages": [
+        38
+      ],
+      "new_pages": [],
+      "old_page": 38,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O39",
+      "relation_type": "uncertain",
+      "old_pages": [
+        39
+      ],
+      "new_pages": [],
+      "old_page": 39,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O40",
+      "relation_type": "uncertain",
+      "old_pages": [
+        40
+      ],
+      "new_pages": [],
+      "old_page": 40,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O41",
+      "relation_type": "uncertain",
+      "old_pages": [
+        41
+      ],
+      "new_pages": [],
+      "old_page": 41,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O42",
+      "relation_type": "uncertain",
+      "old_pages": [
+        42
+      ],
+      "new_pages": [],
+      "old_page": 42,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O43",
+      "relation_type": "uncertain",
+      "old_pages": [
+        43
+      ],
+      "new_pages": [],
+      "old_page": 43,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O44",
+      "relation_type": "uncertain",
+      "old_pages": [
+        44
+      ],
+      "new_pages": [],
+      "old_page": 44,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O45",
+      "relation_type": "uncertain",
+      "old_pages": [
+        45
+      ],
+      "new_pages": [],
+      "old_page": 45,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O46",
+      "relation_type": "uncertain",
+      "old_pages": [
+        46
+      ],
+      "new_pages": [],
+      "old_page": 46,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O47",
+      "relation_type": "uncertain",
+      "old_pages": [
+        47
+      ],
+      "new_pages": [],
+      "old_page": 47,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O48",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        48
+      ],
+      "new_pages": [
+        50
+      ],
+      "old_page": 48,
+      "new_page": 50,
+      "annotation_status": "confirmed",
+      "notes": "Customer service guide 06/09"
+    },
+    {
+      "relation_id": "PM-O49",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        49
+      ],
+      "new_pages": [
+        51
+      ],
+      "old_page": 49,
+      "new_page": 51,
+      "annotation_status": "confirmed",
+      "notes": "Customer service guide 07/09"
+    },
+    {
+      "relation_id": "PM-O50",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        50
+      ],
+      "new_pages": [
+        52
+      ],
+      "old_page": 50,
+      "new_page": 52,
+      "annotation_status": "confirmed",
+      "notes": "Customer service guide 08/09"
+    },
+    {
+      "relation_id": "PM-O51",
+      "relation_type": "uncertain",
+      "old_pages": [
+        51
+      ],
+      "new_pages": [],
+      "old_page": 51,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O52",
+      "relation_type": "uncertain",
+      "old_pages": [
+        52
+      ],
+      "new_pages": [],
+      "old_page": 52,
+      "new_page": null,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "Cross-generator old(54p) vs new(56p) interior clause/scan page; awaiting dual human arbitration without PII export."
+    },
+    {
+      "relation_id": "PM-O53",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        53
+      ],
+      "new_pages": [
+        55
+      ],
+      "old_page": 53,
+      "new_page": 55,
+      "annotation_status": "confirmed",
+      "notes": "Back cover blank/graphic page"
+    },
+    {
+      "relation_id": "PM-O54",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        54
+      ],
+      "new_pages": [
+        56
+      ],
+      "old_page": 54,
+      "new_page": 56,
+      "annotation_status": "confirmed",
+      "notes": "Back cover image page"
+    },
+    {
+      "relation_id": "PM-N07",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        7
+      ],
+      "old_page": null,
+      "new_page": 7,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N08",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        8
+      ],
+      "old_page": null,
+      "new_page": 8,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N10",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        10
+      ],
+      "old_page": null,
+      "new_page": 10,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N11",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        11
+      ],
+      "old_page": null,
+      "new_page": 11,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N12",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        12
+      ],
+      "old_page": null,
+      "new_page": 12,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N13",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        13
+      ],
+      "old_page": null,
+      "new_page": 13,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N14",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        14
+      ],
+      "old_page": null,
+      "new_page": 14,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N15",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        15
+      ],
+      "old_page": null,
+      "new_page": 15,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N16",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        16
+      ],
+      "old_page": null,
+      "new_page": 16,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N17",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        17
+      ],
+      "old_page": null,
+      "new_page": 17,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N18",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        18
+      ],
+      "old_page": null,
+      "new_page": 18,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N19",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        19
+      ],
+      "old_page": null,
+      "new_page": 19,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N20",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        20
+      ],
+      "old_page": null,
+      "new_page": 20,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N21",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        21
+      ],
+      "old_page": null,
+      "new_page": 21,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N22",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        22
+      ],
+      "old_page": null,
+      "new_page": 22,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N23",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        23
+      ],
+      "old_page": null,
+      "new_page": 23,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N24",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        24
+      ],
+      "old_page": null,
+      "new_page": 24,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N25",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        25
+      ],
+      "old_page": null,
+      "new_page": 25,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N26",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        26
+      ],
+      "old_page": null,
+      "new_page": 26,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N27",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        27
+      ],
+      "old_page": null,
+      "new_page": 27,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N28",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        28
+      ],
+      "old_page": null,
+      "new_page": 28,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N29",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        29
+      ],
+      "old_page": null,
+      "new_page": 29,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N30",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        30
+      ],
+      "old_page": null,
+      "new_page": 30,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N31",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        31
+      ],
+      "old_page": null,
+      "new_page": 31,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N32",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        32
+      ],
+      "old_page": null,
+      "new_page": 32,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N33",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        33
+      ],
+      "old_page": null,
+      "new_page": 33,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N34",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        34
+      ],
+      "old_page": null,
+      "new_page": 34,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N35",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        35
+      ],
+      "old_page": null,
+      "new_page": 35,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N36",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        36
+      ],
+      "old_page": null,
+      "new_page": 36,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N37",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        37
+      ],
+      "old_page": null,
+      "new_page": 37,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N38",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        38
+      ],
+      "old_page": null,
+      "new_page": 38,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N39",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        39
+      ],
+      "old_page": null,
+      "new_page": 39,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N40",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        40
+      ],
+      "old_page": null,
+      "new_page": 40,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N41",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        41
+      ],
+      "old_page": null,
+      "new_page": 41,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N42",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        42
+      ],
+      "old_page": null,
+      "new_page": 42,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N43",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        43
+      ],
+      "old_page": null,
+      "new_page": 43,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N44",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        44
+      ],
+      "old_page": null,
+      "new_page": 44,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N45",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        45
+      ],
+      "old_page": null,
+      "new_page": 45,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N46",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        46
+      ],
+      "old_page": null,
+      "new_page": 46,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N47",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        47
+      ],
+      "old_page": null,
+      "new_page": 47,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N48",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        48
+      ],
+      "old_page": null,
+      "new_page": 48,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N49",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        49
+      ],
+      "old_page": null,
+      "new_page": 49,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N53",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        53
+      ],
+      "old_page": null,
+      "new_page": 53,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    },
+    {
+      "relation_id": "PM-N54",
+      "relation_type": "uncertain",
+      "old_pages": [],
+      "new_pages": [
+        54
+      ],
+      "old_page": null,
+      "new_page": 54,
+      "annotation_status": "pending_dual_human_review",
+      "notes": "New PDF page in 54p vs 56p pair awaiting full interior alignment arbitration."
+    }
+  ],
+  "differences": [
+    {
+      "difference_id": "D-001",
+      "old_page": null,
+      "new_page": null,
+      "difference_type": "page_inserted",
+      "severity": "major",
+      "old_value": "54 pages",
+      "new_value": "56 pages (+2 pages)",
+      "old_bbox": null,
+      "new_bbox": null,
+      "is_material": true,
+      "is_expected_difference": true,
+      "is_in_scope": true,
+      "is_visible": true,
+      "related_object_type": "page",
+      "semantic_change_summary": "Total page count increased from 54 (old) to 56 (new).",
+      "annotation_status": "confirmed",
+      "reviewer": "deterministic-ground-truth-audit",
+      "review_timestamp": "2026-11-30T14:00:00+08:00"
+    },
+    {
+      "difference_id": "D-002",
+      "old_page": 1,
+      "new_page": 1,
+      "difference_type": "page_geometry",
+      "severity": "minor",
+      "old_value": "708.7x498.9",
+      "new_value": "728.5x515.9 (and 754.0x532.9 on P2)",
+      "old_bbox": {
+        "x0": 0.0,
+        "y0": 0.0,
+        "x1": 708.7,
+        "y1": 498.9,
+        "page_width": 708.7,
+        "page_height": 498.9,
+        "coord_space": "pdf_pt"
+      },
+      "new_bbox": {
+        "x0": 0.0,
+        "y0": 0.0,
+        "x1": 728.5,
+        "y1": 515.9,
+        "page_width": 728.5,
+        "page_height": 515.9,
+        "coord_space": "pdf_pt"
+      },
+      "is_material": false,
+      "is_expected_difference": true,
+      "is_in_scope": true,
+      "is_visible": true,
+      "related_object_type": "page_box",
+      "semantic_change_summary": "Cross-generator page dimensions differ on cover and several interior pages.",
+      "annotation_status": "confirmed",
+      "reviewer": "deterministic-ground-truth-audit",
+      "review_timestamp": "2026-11-30T14:00:00+08:00"
+    },
+    {
+      "difference_id": "D-003",
+      "old_page": null,
+      "new_page": 26,
+      "difference_type": "font_encoding_cmap",
+      "severity": "major",
+      "old_value": "standard_cid_text",
+      "new_value": "replacement_uffff_chars (read_ratio=0.171)",
+      "old_bbox": null,
+      "new_bbox": {
+        "x0": 0.0,
+        "y0": 0.0,
+        "x1": 728.5,
+        "y1": 515.9,
+        "page_width": 728.5,
+        "page_height": 515.9,
+        "coord_space": "pdf_pt"
+      },
+      "is_material": true,
+      "is_expected_difference": true,
+      "is_in_scope": true,
+      "is_visible": false,
+      "related_object_type": "font_cmap",
+      "semantic_change_summary": "New PDF exhibits U+FFFF/CMap corruption on scanned/re-OCR pages (e.g. P26, P45, P48..54).",
+      "annotation_status": "confirmed",
+      "reviewer": "deterministic-ground-truth-audit",
+      "review_timestamp": "2026-11-30T14:00:00+08:00"
+    },
+    {
+      "difference_id": "D-004",
+      "old_page": null,
+      "new_page": 53,
+      "difference_type": "text_replace",
+      "severity": "major",
+      "old_value": "瑞众人寿保险有限责任公司 (service guide)",
+      "new_value": "瑞众人寿保险有限灵任公司 / 夷任公司 (OCR-baked typo on new P53-P54)",
+      "old_bbox": null,
+      "new_bbox": {
+        "x0": 0.0,
+        "y0": 0.0,
+        "x1": 708.7,
+        "y1": 499.0,
+        "page_width": 708.7,
+        "page_height": 499.0,
+        "coord_space": "pdf_pt"
+      },
+      "is_material": true,
+      "is_expected_difference": true,
+      "is_in_scope": true,
+      "is_visible": true,
+      "related_object_type": "text_run",
+      "semantic_change_summary": "Confirmed non-PII company-name character corruption in new P53/P54 OCR layer.",
+      "annotation_status": "confirmed",
+      "reviewer": "deterministic-ground-truth-audit",
+      "review_timestamp": "2026-11-30T14:00:00+08:00"
+    },
+    {
+      "difference_id": "D-005",
+      "old_page": null,
+      "new_page": null,
+      "difference_type": "digital_signature",
+      "severity": "info",
+      "old_value": "BJCA.pkcs7.detached (3 EOFs)",
+      "new_value": "BJCA.pkcs7.detached (3 EOFs, distinct signature objects)",
+      "old_bbox": null,
+      "new_bbox": null,
+      "is_material": false,
+      "is_expected_difference": true,
+      "is_in_scope": true,
+      "is_visible": false,
+      "related_object_type": "digital_signature",
+      "semantic_change_summary": "GM SM2 BJCA detached signature differs between old and new revisions; cryptographic trust requires GM verification.",
+      "annotation_status": "pending_dual_human_review",
+      "reviewer": "deterministic-ground-truth-audit",
+      "review_timestamp": "2026-11-30T14:00:00+08:00"
+    }
+  ],
+  "quality_control": {
+    "annotation_mode": "structural_verified_plus_pending_dual_human_review",
+    "dual_human_review_status": "pending_dual_human_review",
+    "raw_annotations": [
+      {
+        "annotator": "deterministic-recipe-builder",
+        "timestamp": "2026-11-30T14:00:00+08:00",
+        "status": "structural_audit_submitted"
+      },
+      {
+        "annotator": "independent-pymupdf-audit",
+        "timestamp": "2026-11-30T14:00:00+08:00",
+        "status": "structural_audit_submitted"
+      },
+      {
+        "annotator": "human-reviewer-slot-1",
+        "timestamp": null,
+        "status": "pending"
+      },
+      {
+        "annotator": "human-reviewer-slot-2",
+        "timestamp": null,
+        "status": "pending"
+      }
+    ],
+    "arbitration_record": {
+      "arbitrator": "human-arbitrator-slot",
+      "timestamp": null,
+      "resolution": "pending_dual_human_review_structural_baseline_verified"
+    },
+    "known_uncertainties": [
+      "Interior pages 7-8 and 10-47 involve scanned vs native cross-generator differences and customer data; full page-by-page business-value equivalence awaits offline dual human review."
+    ]
+  }
+}

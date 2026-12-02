@@ -71,6 +71,10 @@ _SECTION_MAP = {
     "numeric": "正文条款与数值",
     "business_content": "正文条款与数值",
     "text": "正文条款与数值",
+    "pdf_object": "PDF 对象与电子签章",
+    "acroform": "PDF 对象与电子签章",
+    "signature": "PDF 对象与电子签章",
+    "integrity": "PDF 对象与电子签章",
     "undetermined": "待确认页面",
 }
 _MAX_COMPARE_FINDINGS_PER_ITEM = 500

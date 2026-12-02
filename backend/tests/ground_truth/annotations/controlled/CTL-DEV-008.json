@@ -1,0 +1,158 @@
+{
+  "schema_version": "1.0.0",
+  "dataset_version": "gt-v1.0.0",
+  "document_pair_id": "CTL-DEV-008",
+  "dataset_tier": "controlled",
+  "split": "dev",
+  "template_family_id": "TPL-DEV-FORM-A4",
+  "source_lineage_id": "LIN-CTL-DEV-008",
+  "scenario_tags": [
+    "modify_form_field"
+  ],
+  "old_pdf": {
+    "path": "backend/tests/ground_truth/pdfs/controlled/CTL-DEV-008/old.pdf",
+    "sha256": "cb59ea521523b419de3318c2f159f188993d69075bd1063ea4dc1201aac90b6b",
+    "page_count": 2,
+    "external_gitignored": false,
+    "source_type": "synthetic_desensitized_template",
+    "desensitization_status": "synthetic_no_pii"
+  },
+  "new_pdf": {
+    "path": "backend/tests/ground_truth/pdfs/controlled/CTL-DEV-008/new.pdf",
+    "sha256": "2490952a2130f289e14a56eba3d56779415e00b7a8a40a136c962b8e8377529f",
+    "page_count": 2,
+    "external_gitignored": false,
+    "source_type": "synthetic_desensitized_template",
+    "desensitization_status": "synthetic_no_pii"
+  },
+  "old_pdf_hash": "cb59ea521523b419de3318c2f159f188993d69075bd1063ea4dc1201aac90b6b",
+  "new_pdf_hash": "2490952a2130f289e14a56eba3d56779415e00b7a8a40a136c962b8e8377529f",
+  "generation_or_modification_process": "Modified interactive AcroForm widget values PayAccount and AutoRenewal on Page 1.",
+  "expected_verdict": "HAS_DIFFERENCES",
+  "comparison_scope": "both",
+  "page_mapping_ground_truth": [
+    {
+      "relation_id": "PM-001",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        1
+      ],
+      "new_pages": [
+        1
+      ],
+      "old_page": 1,
+      "new_page": 1,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    },
+    {
+      "relation_id": "PM-002",
+      "relation_type": "one_to_one",
+      "old_pages": [
+        2
+      ],
+      "new_pages": [
+        2
+      ],
+      "old_page": 2,
+      "new_page": 2,
+      "annotation_status": "confirmed",
+      "notes": "Aligned 1:1 page pair"
+    }
+  ],
+  "differences": [
+    {
+      "difference_id": "D-001",
+      "old_page": 1,
+      "new_page": 1,
+      "difference_type": "acroform_field",
+      "severity": "critical",
+      "old_value": "PayAccount=6222020000112233",
+      "new_value": "PayAccount=6222020000998877",
+      "old_bbox": {
+        "x0": 160.0,
+        "y0": 130.0,
+        "x1": 360.0,
+        "y1": 154.0,
+        "page_width": 595.0,
+        "page_height": 842.0,
+        "coord_space": "pdf_pt"
+      },
+      "new_bbox": {
+        "x0": 160.0,
+        "y0": 130.0,
+        "x1": 360.0,
+        "y1": 154.0,
+        "page_width": 595.0,
+        "page_height": 842.0,
+        "coord_space": "pdf_pt"
+      },
+      "is_material": true,
+      "is_expected_difference": true,
+      "is_in_scope": true,
+      "is_visible": true,
+      "related_object_type": "acroform_field",
+      "semantic_change_summary": "AcroForm PayAccount value changed.",
+      "annotation_status": "confirmed",
+      "reviewer": "deterministic-ground-truth-audit",
+      "review_timestamp": "2026-11-30T14:00:00+08:00"
+    },
+    {
+      "difference_id": "D-002",
+      "old_page": 1,
+      "new_page": 1,
+      "difference_type": "acroform_field",
+      "severity": "major",
+      "old_value": "AutoRenewal=YES",
+      "new_value": "AutoRenewal=NO",
+      "old_bbox": {
+        "x0": 160.0,
+        "y0": 180.0,
+        "x1": 260.0,
+        "y1": 204.0,
+        "page_width": 595.0,
+        "page_height": 842.0,
+        "coord_space": "pdf_pt"
+      },
+      "new_bbox": {
+        "x0": 160.0,
+        "y0": 180.0,
+        "x1": 260.0,
+        "y1": 204.0,
+        "page_width": 595.0,
+        "page_height": 842.0,
+        "coord_space": "pdf_pt"
+      },
+      "is_material": true,
+      "is_expected_difference": true,
+      "is_in_scope": true,
+      "is_visible": true,
+      "related_object_type": "acroform_field",
+      "semantic_change_summary": "AcroForm AutoRenewal value changed from YES to NO.",
+      "annotation_status": "confirmed",
+      "reviewer": "deterministic-ground-truth-audit",
+      "review_timestamp": "2026-11-30T14:00:00+08:00"
+    }
+  ],
+  "quality_control": {
+    "annotation_mode": "deterministic_construction_verified",
+    "raw_annotations": [
+      {
+        "annotator": "deterministic-recipe-builder",
+        "timestamp": "2026-11-30T14:00:00+08:00",
+        "status": "submitted"
+      },
+      {
+        "annotator": "independent-pymupdf-audit",
+        "timestamp": "2026-11-30T14:00:00+08:00",
+        "status": "submitted"
+      }
+    ],
+    "arbitration_record": {
+      "arbitrator": "deterministic-ground-truth-audit",
+      "timestamp": "2026-11-30T14:00:00+08:00",
+      "resolution": "confirmed_by_recipe_and_inspection"
+    },
+    "known_uncertainties": []
+  }
+}
