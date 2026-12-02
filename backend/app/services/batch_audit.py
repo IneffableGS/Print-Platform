@@ -173,7 +173,15 @@ def _map_compare_diff_type(raw_type: str, kind: str, old_text: str, new_text: st
 
 def _map_compare_severity(raw_type: str, risk: str) -> str:
     if risk == "high":
-        if raw_type in {"numeric", "business_content", "table_data", "qr", "page_structure"}:
+        if raw_type in {
+            "numeric",
+            "business_content",
+            "table_data",
+            "qr",
+            "page_structure",
+            "pdf_object",
+            "graphic",
+        }:
             return "blocker"
         return "major"
     if risk == "medium":
@@ -192,6 +200,20 @@ def _compare_diff_label(diff: dict[str, Any], section: str) -> str:
         return f"表格差异（第{year}年 · {column}）"[:120]
     if year:
         return f"表格差异（第{year}年）"[:120]
+    if kind == "digital_signature":
+        return f"数字签章异常（旧P.{old_page or '-'} / 新P.{new_page or '-'}）"
+    if kind == "attachment":
+        return "嵌入附件差异（文档级）"
+    if kind == "acroform_field":
+        return f"交互表单域差异（旧P.{old_page or '-'} / 新P.{new_page or '-'}）"
+    if kind == "hyperlink":
+        return f"超链接差异（旧P.{old_page or '-'} / 新P.{new_page or '-'}）"
+    if kind == "ocg_layer":
+        return "可选图层（OCG）差异（文档级）"
+    if kind == "font_encoding_cmap":
+        return f"字体编码 CMap 损坏（旧P.{old_page or '-'} / 新P.{new_page or '-'}）"
+    if kind == "page_geometry":
+        return f"页面几何盒子异动（旧P.{old_page or '-'} / 新P.{new_page or '-'}）"
     if kind == "missing":
         return f"缺失页面（旧P.{old_page or '-'}）"
     if kind == "added":
@@ -309,9 +331,9 @@ def findings_from_checks(
             section = _SECTION_MAP.get(raw_type, "合同正文")
             diff_type = _map_compare_diff_type(raw_type, kind, old_text, new_text)
             severity = _map_compare_severity(raw_type, risk)
-            is_rule_exc = (
-                not exempted
-                and raw_type in {"numeric", "business_content", "table_data", "qr", "page_structure"}
+            is_rule_exc = not exempted and (
+                raw_type in {"numeric", "business_content", "table_data", "qr", "page_structure", "pdf_object"}
+                or (raw_type == "graphic" and risk == "high")
             )
             basis_text = _compare_diff_basis(diff)
             if exempted:

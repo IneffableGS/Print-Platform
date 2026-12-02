@@ -124,8 +124,12 @@ def _inside_table(bbox: list[float] | None, tables: list[dict[str, Any]]) -> boo
     return False
 
 
-def _units(page: dict[str, Any]) -> list[dict[str, Any]]:
-    tables = page.get("tables") or []
+def _units(page: dict[str, Any], *, exclude_tables: bool = True) -> list[dict[str, Any]]:
+    tables = [
+        t
+        for t in (page.get("tables") or [])
+        if exclude_tables and not bool(t.get("boundaryUncertain"))
+    ]
     units: list[dict[str, Any]] = []
     for block in page.get("blocks") or []:
         clauses = block.get("clauses") or []
@@ -141,6 +145,8 @@ def _units(page: dict[str, Any]) -> list[dict[str, Any]]:
                     "size": 0,
                 }
             )
+    if not tables:
+        return [unit for unit in units if unit.get("norm")]
     return [unit for unit in units if unit.get("norm") and not _inside_table(unit.get("bbox"), tables)]
 
 
@@ -531,6 +537,7 @@ def diff_matched_pages(
                 )
             )
             if relation in {"split_candidate", "merge_candidate"}:
+                # A1-1: diff_tables skips non-1:1 pages, so NEVER drop table-region text on split/merge pages.
                 old_stream = [
                     (
                         int(p_no),
@@ -539,7 +546,7 @@ def diff_matched_pages(
                     )
                     for p_no in (pair.get("oldPages") or [])
                     if int(p_no) in old_map
-                    for unit in _units(old_map[int(p_no)])
+                    for unit in _units(old_map[int(p_no)], exclude_tables=False)
                 ]
                 new_stream = [
                     (
@@ -549,7 +556,7 @@ def diff_matched_pages(
                     )
                     for p_no in (pair.get("newPages") or [])
                     if int(p_no) in new_map
-                    for unit in _units(new_map[int(p_no)])
+                    for unit in _units(new_map[int(p_no)], exclude_tables=False)
                 ]
                 for op, i, j in _align([item[2] for item in old_stream], [item[2] for item in new_stream]):
                     if op == "replace":

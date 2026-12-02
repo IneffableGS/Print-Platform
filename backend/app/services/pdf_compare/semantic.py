@@ -75,6 +75,9 @@ def apply_calibrated_confidence(
     old_map = {int(p["pageNumber"]): p for p in old_pages}
     new_map = {int(p["pageNumber"]): p for p in new_pages}
     pair_info_map: dict[tuple[int | None, int | None], dict[str, Any]] = {}
+    old_only_map: dict[int, dict[str, Any]] = {}
+    new_only_map: dict[int, dict[str, Any]] = {}
+
     for pair in pairs:
         op = pair.get("oldPage")
         np_no = pair.get("newPage")
@@ -85,9 +88,37 @@ def apply_calibrated_confidence(
             sc = float(raw_score)
         elif rel == "one_to_one" and conf:
             sc = 0.92
+        elif rel in {"split_candidate", "merge_candidate"}:
+            sc = 0.55
         else:
-            sc = 0.72
-        pair_info_map[(op, np_no)] = {"score": sc, "relation": rel, "confident": conf}
+            sc = 0.30
+        if rel in {"split_candidate", "merge_candidate"}:
+            sc = min(sc, 0.55)
+        elif rel in {"uncertain", "unreadable"} or (rel == "one_to_one" and not conf):
+            sc = min(sc, 0.45)
+
+        info = {
+            "score": sc,
+            "relation": rel,
+            "confident": conf,
+            "reason": str(pair.get("reason") or ""),
+        }
+        old_list = [int(p) for p in (pair.get("oldPages") or ([op] if op is not None else []))]
+        new_list = [int(p) for p in (pair.get("newPages") or ([np_no] if np_no is not None else []))]
+        for o_i in old_list:
+            old_only_map.setdefault(o_i, info)
+            for n_i in new_list:
+                pair_info_map[(o_i, n_i)] = info
+        for n_i in new_list:
+            new_only_map.setdefault(n_i, info)
+        if not old_list and new_list:
+            for n_i in new_list:
+                pair_info_map[(None, n_i)] = info
+        if old_list and not new_list:
+            for o_i in old_list:
+                pair_info_map[(o_i, None)] = info
+        if (op is not None or np_no is not None) and (op, np_no) not in pair_info_map:
+            pair_info_map[(op, np_no)] = info
 
     for diff in diffs:
         old_p = old_map.get(diff.get("oldPage")) if diff.get("oldPage") else None
@@ -96,19 +127,24 @@ def apply_calibrated_confidence(
 
         # 维度 1：独立检测质量（提取完整性 + 视觉/信号互证）
         q_extract = 1.0
+        extraction_source = "native_text"
         for page in (old_p, new_p):
             if not page:
                 continue
             if page.get("garbledNativeText") and not page.get("textExtractable"):
                 q_extract = min(q_extract, 0.55)
+                extraction_source = "garbled_cmap"
             elif page.get("ocrError"):
                 q_extract = min(q_extract, 0.65)
+                extraction_source = "ocr_error"
             elif page.get("ocrBlocks"):
                 scores = [float(u.get("score") or 0.8) for u in page.get("ocrBlocks") or []]
                 avg_ocr = sum(scores) / len(scores) if scores else 0.82
                 q_extract = min(q_extract, max(0.55, min(0.95, avg_ocr)))
+                extraction_source = "ocr"
         if ev.get("kind") == "undecodable_image_pair":
             q_extract = min(q_extract, 0.50)
+            extraction_source = "undecodable_image"
 
         if "visualCorroboration" in ev:
             q_corrob = max(0.35, min(1.0, float(ev["visualCorroboration"])))
@@ -128,34 +164,49 @@ def apply_calibrated_confidence(
             "calibrationStatus": "heuristic_uncalibrated",
             "extractionQuality": round(q_extract, 3),
             "visualCorroboration": round(q_corrob, 3),
+            "source": str(diff.get("method") or "unknown"),
+            "extractionSource": extraction_source,
         }
 
-        # 维度 2：独立页面与区域对齐可信度
+        # 维度 2：独立页面与区域对齐可信度（严禁拆分页索引漏查后误赋 pageConfident=True）
         op_no = diff.get("oldPage")
         np_no = diff.get("newPage")
         pinfo = pair_info_map.get((op_no, np_no))
-        if pinfo is not None:
-            raw_align = float(pinfo["score"])
-            page_rel = str(pinfo["relation"])
-            page_conf = bool(pinfo["confident"])
-        elif op_no is None and np_no is None:
+        if pinfo is None and op_no is not None and np_no is None:
+            pinfo = old_only_map.get(int(op_no))
+        elif pinfo is None and np_no is not None and op_no is None:
+            pinfo = new_only_map.get(int(np_no))
+
+        if op_no is None and np_no is None:
             raw_align = 1.0
             page_rel = "document_level"
             page_conf = True
+            pair_reason = "document_level_object_audit"
+        elif pinfo is not None:
+            raw_align = float(pinfo["score"])
+            page_rel = str(pinfo["relation"])
+            page_conf = bool(pinfo["confident"]) and page_rel == "one_to_one"
+            pair_reason = str(pinfo.get("reason") or page_rel)
         else:
-            raw_align = 0.88
+            # Fail-Closed: unpaired / cross-boundary fallback never pretends to be confident
+            raw_align = 0.45
             page_rel = "unpaired_or_structural"
-            page_conf = bool(op_no and np_no)
+            page_conf = False
+            pair_reason = "no_confident_page_pair_found"
 
-        q_align = max(0.35, min(1.0, raw_align))
+        q_align = max(0.20, min(1.0, raw_align))
         if ev.get("kind") in {"missing_table", "added_table", "missing_image", "added_image"}:
             q_align = min(q_align, 0.90)
-        region_aligned = bool(page_conf or (op_no is None and np_no is None))
+        region_aligned = bool(
+            (page_conf and page_rel == "one_to_one")
+            or (op_no is None and np_no is None)
+        )
         diff["alignmentConfidence"] = {
             "pageMatchScore": round(q_align, 3),
             "pageRelation": page_rel,
             "pageConfident": page_conf,
             "regionAligned": region_aligned,
+            "pairReason": pair_reason[:200],
         }
 
         # 保留兼容键位并明确标注 heuristic_uncalibrated
@@ -196,19 +247,65 @@ def build_summary_reliability_scores(
     }
 
     total_pairs = max(1, len(pairs))
-    confident_pairs = sum(1 for p in pairs if p.get("confident"))
+    confident_pairs = sum(1 for p in pairs if p.get("relation") == "one_to_one" and p.get("confident"))
     uncertain_pairs = sum(1 for p in pairs if p.get("relation") in {"uncertain", "unreadable"})
-    pair_scores = [float(p.get("score") or (1.0 if p.get("confident") else 0.0)) for p in pairs]
+    weighted_sum = 0.0
+    total_span = 0
+    confident_old_pages: set[int] = set()
+    confident_new_pages: set[int] = set()
+    for p in pairs:
+        rel = str(p.get("relation") or "uncertain")
+        conf = bool(p.get("confident"))
+        raw_sc = float(p.get("score") or (1.0 if (rel == "one_to_one" and conf) else 0.0))
+        if rel == "one_to_one" and conf:
+            eff_sc = raw_sc
+            if p.get("oldPage") is not None:
+                confident_old_pages.add(int(p["oldPage"]))
+            if p.get("newPage") is not None:
+                confident_new_pages.add(int(p["newPage"]))
+        elif rel in {"split_candidate", "merge_candidate"}:
+            eff_sc = min(raw_sc, 0.55)
+        elif rel in {"uncertain", "unreadable"} or rel == "one_to_one":
+            eff_sc = min(raw_sc, 0.30)
+        else:
+            eff_sc = raw_sc
+        span = max(
+            1,
+            len(p.get("oldPages") or ([p["oldPage"]] if p.get("oldPage") is not None else [])),
+            len(p.get("newPages") or ([p["newPage"]] if p.get("newPage") is not None else [])),
+        )
+        weighted_sum += eff_sc * span
+        total_span += span
+
+    total_page_slots = max(1, len(old_pages) + len(new_pages))
+    confident_page_ratio = round(
+        (len(confident_old_pages) + len(confident_new_pages)) / float(total_page_slots),
+        4,
+    )
     alignment_summary = {
-        "score": round(sum(pair_scores) / len(pair_scores), 4) if pair_scores else 1.0,
+        "score": round(weighted_sum / float(total_span), 4) if total_span > 0 else 1.0,
         "confidentPairRatio": round(confident_pairs / total_pairs, 4),
+        "confidentPageRatio": confident_page_ratio if (old_pages or new_pages) else 1.0,
         "confidentPairs": confident_pairs,
         "uncertainPairs": uncertain_pairs,
         "totalPairs": len(pairs),
+        "scoreBasis": "page_span_weighted_relation_capped",
     }
 
     module_keys = ("text", "tables", "vectors", "images", "visual", "ocr", "qr", "objects", "integrity")
-    weights = {"verified": 1.0, "not_needed": 1.0, "not_present": 1.0, "partial_gm": 0.85, "partial": 0.5, "failed": 0.0, "not_run": 0.0, "not_implemented": 0.0}
+    weights = {
+        "verified": 1.0,
+        "not_needed": 1.0,
+        "not_present": 1.0,
+        "partial_gm": 0.85,
+        "partially_verified": 0.5,
+        "partial": 0.5,
+        "skipped_by_mode": 0.35,
+        "degraded": 0.25,
+        "failed": 0.0,
+        "not_run": 0.0,
+        "not_implemented": 0.0,
+    }
     by_module = {k: str(coverage.get(k) or "not_run") for k in module_keys}
     active_modules = [v for v in by_module.values() if v not in {"not_present", "not_needed"}]
     if active_modules:
@@ -219,11 +316,17 @@ def build_summary_reliability_scores(
     all_pages = list(old_pages) + list(new_pages)
     uninspected = list(uninspected_regions or [])
     blocking_uninspected = sum(1 for r in uninspected if r.get("blocking"))
-    page_penalty = min(0.5, 0.08 * blocking_uninspected) if all_pages else 0.0
+    substantive_uninspected = sum(
+        1
+        for r in uninspected
+        if isinstance(r, dict) and r.get("reason") != "small_uncovered_image_no_ocr"
+    )
+    page_penalty = min(0.5, 0.08 * blocking_uninspected + 0.03 * max(0, substantive_uninspected - blocking_uninspected)) if all_pages else 0.0
     coverage_summary = {
         "overallRatio": round(max(0.0, mod_ratio - page_penalty), 4),
         "byModule": by_module,
-        "uninspectedRegions": uninspected[:50],
+        "uninspectedRegions": uninspected[:200],
+        "uninspectedTotalCount": len(uninspected),
         "blockingUninspectedCount": blocking_uninspected,
     }
     return detection_summary, alignment_summary, coverage_summary

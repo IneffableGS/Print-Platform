@@ -14,7 +14,9 @@ from app.services.evidence_crop import resolve_evidence_file
 
 _VERDICT_TEXT = {
     "PASS": "校验通过",
-    "FAIL": "存在差异（严禁上线）",
+    "FAIL": "核验不通过（存在差异）",
+    "REVIEW_REQUIRED": "需人工复核",
+    "INCOMPLETE": "无法完整核验",
     "PENDING_RETEST": "待复测",
 }
 _ENGINE_TEXT = {
@@ -127,31 +129,61 @@ def _render_html_report(
         for d in rec.get("compareDiffsSnapshot") or []:
             if not isinstance(d, dict):
                 continue
-            if not d.get("evidenceOldPath") and not d.get("evidenceNewPath") and not bool(d.get("exempted")):
-                continue
             exempt = bool(d.get("exempted"))
             tag = "已豁免" if exempt else f"风险:{d.get('risk') or 'low'}"
+            ev = d.get("evidence") if isinstance(d.get("evidence"), dict) else {}
+            ev_kind = str(ev.get("kind") or "")
+            old_p = d.get("oldPage")
+            new_p = d.get("newPage")
+            scope_label = (
+                "文档级对象/结构证据"
+                if (old_p is None and new_p is None)
+                else f"旧P.{old_p or '-'} / 新P.{new_p or '-'}"
+            )
+            has_crops = bool(d.get("evidenceOldPath") or d.get("evidenceNewPath"))
+            if has_crops:
+                media_html = (
+                    "<div class='pair'>"
+                    + _render_evidence_img(
+                        settings,
+                        d.get("evidenceOldPath"),
+                        alt=f"旧 P.{old_p or '-'}",
+                        embed_base64=embed_base64,
+                        zip_files=zip_files,
+                    )
+                    + _render_evidence_img(
+                        settings,
+                        d.get("evidenceNewPath"),
+                        alt=f"新 P.{new_p or '-'}",
+                        embed_base64=embed_base64,
+                        zip_files=zip_files,
+                    )
+                    + "</div>"
+                )
+            else:
+                detail_parts: list[str] = []
+                if ev_kind:
+                    detail_parts.append(f"判定={ev_kind}")
+                if d.get("method"):
+                    detail_parts.append(f"方法={d.get('method')}")
+                for k in ("reason", "attachmentName", "change", "cryptoStatus", "postSigModified", "changedKeys"):
+                    if ev.get(k) is not None and ev.get(k) != "":
+                        detail_parts.append(f"{k}={ev.get(k)}")
+                if isinstance(ev.get("boxChanges"), dict) and ev["boxChanges"]:
+                    detail_parts.append(f"boxChanges={','.join(sorted(ev['boxChanges'].keys()))}")
+                media_html = (
+                    f"<div class='doc-evidence'>"
+                    f"<strong>结构化证据卡</strong> · {_escape(scope_label)}"
+                    f"{(' · ' + _escape('；'.join(detail_parts))) if detail_parts else ''}"
+                    f"</div>"
+                )
             diff_cards.append(
                 "<div class='diff-box'>"
-                f"<div class='diff-head'><span>{_escape(d.get('fieldLabel') or d.get('diffType'))}</span>"
+                f"<div class='diff-head'><span>{_escape(d.get('fieldLabel') or d.get('diffType'))} · {_escape(scope_label)}</span>"
                 f"<span class='badge {'exempt' if exempt else ''}'>{_escape(tag)}</span></div>"
                 f"<div class='diff-text'>旧：{_escape(d.get('oldText') or '—')} ｜ 新：{_escape(d.get('newText') or '—')}</div>"
-                "<div class='pair'>"
-                + _render_evidence_img(
-                    settings,
-                    d.get("evidenceOldPath"),
-                    alt=f"旧 P.{d.get('oldPage') or '-'}",
-                    embed_base64=embed_base64,
-                    zip_files=zip_files,
-                )
-                + _render_evidence_img(
-                    settings,
-                    d.get("evidenceNewPath"),
-                    alt=f"新 P.{d.get('newPage') or '-'}",
-                    embed_base64=embed_base64,
-                    zip_files=zip_files,
-                )
-                + "</div></div>"
+                f"{media_html}"
+                "</div>"
             )
 
         sections.append(
@@ -170,7 +202,7 @@ def _render_html_report(
             f"<table><thead><tr><th>核心字段</th><th>打印服务商 PDF</th><th>打印平台 PDF</th><th>结论</th><th>局部现场截图</th></tr></thead>"
             f"<tbody>{''.join(check_rows)}</tbody></table>"
             + (
-                f"<h3>引擎缺陷现场截图 ({len(diff_cards)})</h3><div class='diff-grid'>{''.join(diff_cards)}</div>"
+                f"<h3>引擎差异与结构化证据 ({len(diff_cards)})</h3><div class='diff-grid'>{''.join(diff_cards)}</div>"
                 if diff_cards
                 else ""
             )
@@ -207,6 +239,7 @@ def _render_html_report(
         ".diff-box{border:1px solid #e2e9f3;border-radius:10px;padding:10px;background:#fbfdff}"
         ".diff-head{display:flex;justify-content:space-between;gap:8px;font-size:13px;font-weight:600;margin-bottom:4px}"
         ".diff-text{font-size:12px;color:#334155;word-break:break-all}"
+        ".doc-evidence{margin-top:8px;padding:8px 10px;border-radius:6px;background:#f1f5fb;border:1px dashed #cbd5e1;font-size:11.5px;color:#334155}"
         "</style></head><body><div class='wrap'>"
         f"<header><h1>保险电子保单双版比对 · 证据固化导出报告</h1>"
         f"<div class='sub'>导出时间：{_escape(now_str)} ｜ 合同记录数：{len(records)} 份</div></header>"
@@ -238,6 +271,30 @@ def build_export_markdown(records: list[dict[str, Any]]) -> bytes:
             lines.append(
                 f"| {chk.get('fieldLabel')} | {chk.get('oldPdfValue') or '-'} | {chk.get('newPdfValue') or '-'} | {status} | {crops} |"
             )
+        compare_diffs = [d for d in (rec.get("compareDiffsSnapshot") or []) if isinstance(d, dict)]
+        if compare_diffs:
+            lines.extend(
+                [
+                    "",
+                    "## 引擎差异与结构化证据清单",
+                    "",
+                    "| ID | 类型 | 风险 | 范围/页码 | 旧值 | 新值 | 证据摘要 |",
+                    "| --- | --- | --- | --- | --- | --- | --- |",
+                ]
+            )
+            for d in compare_diffs:
+                ev = d.get("evidence") if isinstance(d.get("evidence"), dict) else {}
+                old_p = d.get("oldPage")
+                new_p = d.get("newPage")
+                scope = "文档级" if (old_p is None and new_p is None) else f"旧P.{old_p or '-'} / 新P.{new_p or '-'}"
+                tag = "已豁免" if d.get("exempted") else str(d.get("risk") or "low")
+                crops = ", ".join(x for x in (d.get("evidenceOldPath"), d.get("evidenceNewPath")) if x)
+                ev_summary = f"kind={ev.get('kind') or '-'}" + (f"; {crops}" if crops else "; 结构化证据")
+                o_val = str(d.get("oldText") or "-").replace("|", "/").replace("\n", " ")[:120]
+                n_val = str(d.get("newText") or "-").replace("|", "/").replace("\n", " ")[:120]
+                lines.append(
+                    f"| {d.get('id') or '-'} | {d.get('diffType') or 'text'} | {tag} | {scope} | {o_val} | {n_val} | {ev_summary} |"
+                )
         blocks.append("\n".join(lines))
     return "\n\n---\n\n".join(blocks).encode("utf-8")
 
@@ -303,10 +360,55 @@ def build_export_zip(settings: Settings, records: list[dict[str, Any]]) -> bytes
         )
     csv_bytes = ("\ufeff" + csv_buf.getvalue()).encode("utf-8")
 
+    diff_csv_buf = io.StringIO()
+    diff_writer = csv.writer(diff_csv_buf)
+    diff_writer.writerow(
+        [
+            "记录编号",
+            "保单合同号",
+            "差异ID",
+            "差异类型",
+            "风险级别",
+            "旧页码",
+            "新页码",
+            "是否已豁免",
+            "方法",
+            "证据类型",
+            "旧内容",
+            "新内容",
+            "截图路径",
+        ]
+    )
+    for rec in records:
+        for d in rec.get("compareDiffsSnapshot") or []:
+            if not isinstance(d, dict):
+                continue
+            ev = d.get("evidence") if isinstance(d.get("evidence"), dict) else {}
+            crops = ";".join(x for x in (d.get("evidenceOldPath"), d.get("evidenceNewPath")) if x)
+            diff_writer.writerow(
+                [
+                    rec.get("id") or "",
+                    rec.get("policyNo") or "",
+                    d.get("id") or "",
+                    d.get("diffType") or "",
+                    d.get("risk") or "",
+                    d.get("oldPage") if d.get("oldPage") is not None else "DOCUMENT",
+                    d.get("newPage") if d.get("newPage") is not None else "DOCUMENT",
+                    "Y" if d.get("exempted") else "N",
+                    d.get("method") or "",
+                    ev.get("kind") or "",
+                    str(d.get("oldText") or "").replace("\n", " ")[:400],
+                    str(d.get("newText") or "").replace("\n", " ")[:400],
+                    crops,
+                ]
+            )
+    diff_csv_bytes = ("\ufeff" + diff_csv_buf.getvalue()).encode("utf-8")
+
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("index.html", html_text.encode("utf-8"))
         zf.writestr("verification_records.csv", csv_bytes)
+        zf.writestr("compare_diffs.csv", diff_csv_bytes)
         for arcname, content in sorted(zip_files.items()):
             zf.writestr(arcname, content)
     return out.getvalue()

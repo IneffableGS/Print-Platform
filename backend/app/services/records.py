@@ -1,13 +1,23 @@
+import copy
 import re
 import secrets
 from datetime import datetime, timezone
+from typing import Any
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from app.models.pdf_compare import PdfCompareTaskRow
 from app.models.records import VerificationRecordRow
+from app.services.pdf_compare.verdict_contract import (
+    SUBSTANTIVE_DIFF_TYPES,
+    is_coverage_complete_for_pass,
+    resolve_standard_verdict,
+    to_standard_verdict,
+    verdict_rank,
+)
 
-VERDICTS = ("PASS", "FAIL", "PENDING_RETEST")
+VERDICTS = ("PASS", "FAIL", "REVIEW_REQUIRED", "INCOMPLETE", "PENDING_RETEST")
 MODES = ("THREE_WAY_REAL", "OLD_PDF_ONLY", "NEW_PDF_ONLY", "DEMO_BASELINE")
 SOURCES = ("MANUAL", "BATCH_S3")
 VERIFY_ENGINES = ("ai_final", "rule_fallback", "local_ocr_preview")
@@ -666,6 +676,143 @@ def restore_record(session: Session, record_id: str) -> dict | None:
     row.updated_at = datetime.now(timezone.utc)
     session.flush()
     return to_api(row)
+
+
+def _strip_client_exemptions(entries: list[dict] | None) -> list[dict]:
+    cleaned: list[dict] = []
+    for raw in entries or []:
+        if not isinstance(raw, dict):
+            continue
+        item = copy.deepcopy(raw)
+        for key in ("exempted", "exemptRuleId", "exemptRuleName", "exemptReason"):
+            item.pop(key, None)
+        cleaned.append(item)
+    return cleaned
+
+
+def evaluate_archive_verdict_floor(
+    session: Session,
+    *,
+    compare_task_id: str | None,
+    checks_snapshot: list[dict] | None,
+    compare_diffs_snapshot: list[dict] | None,
+    active_ignore_rules: list | None,
+    policy_no: str,
+    product_name: str,
+    old_name: str,
+    new_name: str,
+) -> dict[str, Any]:
+    """Compute authoritative minimum verdict floor from backend engine task + server-side ignore rules."""
+    rules = list(active_ignore_rules or [])
+    clean_checks = _strip_client_exemptions(checks_snapshot)
+    clean_diffs = _strip_client_exemptions(compare_diffs_snapshot)
+    if rules:
+        from app.services.ignore_rules import apply_ignore_rules
+
+        clean_checks, clean_diffs, _ = apply_ignore_rules(
+            rules,
+            policy_no=policy_no,
+            product_name=product_name,
+            old_name=old_name,
+            new_name=new_name,
+            checks=clean_checks,
+            compare_diffs=clean_diffs,
+        )
+
+    reasons: list[str] = []
+    has_confirmed_fail = False
+    is_incomplete = False
+    needs_review = False
+    blocking_count = 0
+
+    for chk in clean_checks:
+        if bool(chk.get("exempted")):
+            continue
+        st = str(chk.get("status") or "")
+        if st in {"NEW_PLATFORM_ERR", "BOTH_DIFF"}:
+            has_confirmed_fail = True
+            blocking_count += 1
+        elif st == "OLD_PLATFORM_DIFF":
+            needs_review = True
+    if has_confirmed_fail:
+        reasons.append(f"存在 {blocking_count} 项未豁免核心字段不一致")
+    if needs_review:
+        reasons.append("存在未豁免老版本字段/版式差异待复核")
+
+    def _inspect_diffs(diffs: list[dict[str, Any]], *, source_label: str, engine_verdict: str | None = None) -> None:
+        nonlocal has_confirmed_fail, is_incomplete, needs_review, blocking_count
+        active = [d for d in diffs if not bool(d.get("exempted"))]
+        high_subst = [
+            d
+            for d in active
+            if str(d.get("risk") or "") == "high"
+            and str(d.get("diffType") or "") in SUBSTANTIVE_DIFF_TYPES
+            and str((d.get("evidence") or {}).get("kind") or "") != "undecodable_image_pair"
+        ]
+        substantive_any = [
+            d
+            for d in active
+            if str(d.get("diffType") or "") in SUBSTANTIVE_DIFF_TYPES
+            and str((d.get("evidence") or {}).get("kind") or "") != "undecodable_image_pair"
+        ]
+        if high_subst:
+            has_confirmed_fail = True
+            blocking_count += len(high_subst)
+            reasons.append(f"{source_label}检出 {len(high_subst)} 项未豁免高风险实质差异")
+        elif engine_verdict and to_standard_verdict(engine_verdict) == "FAIL" and substantive_any:
+            has_confirmed_fail = True
+            blocking_count += len(substantive_any)
+            reasons.append(f"{source_label}后端裁定为存在异常且仍有未豁免实质差异")
+        if any(bool(d.get("needsReview")) for d in active):
+            needs_review = True
+
+    _inspect_diffs(clean_diffs, source_label="归档差异快照")
+
+    task_row = session.get(PdfCompareTaskRow, compare_task_id) if compare_task_id else None
+    if task_row is not None:
+        res = task_row.result_json if isinstance(task_row.result_json, dict) else {}
+        summary = res.get("summary") if isinstance(res.get("summary"), dict) else {}
+        cov = summary.get("coverage") if isinstance(summary.get("coverage"), dict) else {}
+        cov_comp = summary.get("coverageCompleteness") if isinstance(summary.get("coverageCompleteness"), dict) else {}
+        uninspected = list(cov_comp.get("uninspectedRegions") or [])
+        engine_v = str(task_row.verdict or res.get("verdict") or "无法判定")
+        engine_std = to_standard_verdict(res.get("standardVerdict") or res.get("verdictCode") or engine_v)
+
+        if str(task_row.status or "") in {"failed", "cancelled"} or engine_std == "INCOMPLETE":
+            is_incomplete = True
+            reasons.append(f"关联比对任务 {compare_task_id} 未能完成完整核验（{engine_v}）")
+        if cov.get("integrity") == "failed":
+            has_confirmed_fail = True
+            reasons.append(f"关联比对任务 {compare_task_id} 数字签章完整性校验失败")
+
+        task_diffs = _strip_client_exemptions(list(res.get("diffs") or []))
+        if rules and task_diffs:
+            from app.services.ignore_rules import apply_ignore_rules
+
+            _, task_diffs, _ = apply_ignore_rules(
+                rules,
+                policy_no=policy_no,
+                product_name=product_name,
+                old_name=old_name,
+                new_name=new_name,
+                compare_diffs=task_diffs,
+            )
+        _inspect_diffs(task_diffs, source_label=f"比对任务 {compare_task_id} ", engine_verdict=engine_v)
+
+        if engine_std == "REVIEW_REQUIRED" or (cov and not is_coverage_complete_for_pass(cov, uninspected)):
+            needs_review = True
+            reasons.append(f"关联比对任务 {compare_task_id} 存在未核验区域或待复核项")
+
+    floor = resolve_standard_verdict(
+        has_confirmed_fail=has_confirmed_fail,
+        is_incomplete=is_incomplete,
+        needs_review=needs_review,
+    )
+    return {
+        "floorVerdict": floor,
+        "reasons": reasons,
+        "blockingDiffCount": blocking_count,
+    }
 
 
 def delete_record(

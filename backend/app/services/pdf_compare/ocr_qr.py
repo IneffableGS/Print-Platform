@@ -553,11 +553,77 @@ def apply_ocr_and_qr(
         ocr_state = "failed"
     elif ocr_ran:
         pending = [page for page in old_pages + new_pages if page.get("ocrError")]
-        ocr_state = "partial" if pending else "verified"
+        ocr_state = "degraded" if pending else "verified"
     else:
         ocr_state = "not_needed"
 
-    return qr_diffs, ocr_state, "verified"
+    if pairs:
+        qr_state, _ = evaluate_qr_coverage(old_pages, new_pages, pairs)
+    else:
+        qr_state = "not_run"
+    return qr_diffs, ocr_state, qr_state
+
+
+def evaluate_qr_coverage(
+    old_pages: list[dict[str, Any]],
+    new_pages: list[dict[str, Any]],
+    pairs: list[dict[str, Any]],
+) -> tuple[str, list[dict[str, Any]]]:
+    """Honest A1-4 QR coverage accounting: non-1:1 / unconfident pages never report verified."""
+    if not pairs:
+        if not old_pages and not new_pages:
+            return "not_present", []
+        return "skipped_by_mode", [
+            {
+                "side": "pair",
+                "module": "qr",
+                "reason": "qr_skipped_no_page_pairs",
+                "blocking": False,
+            }
+        ]
+
+    uninspected: list[dict[str, Any]] = []
+    seen: set[tuple[str, int]] = set()
+    confident_count = 0
+    for pair in pairs:
+        rel = str(pair.get("relation") or "uncertain")
+        conf = bool(pair.get("confident"))
+        if rel == "one_to_one" and conf:
+            confident_count += 1
+            continue
+        if rel in {"missing", "added"}:
+            continue
+        is_blk = rel in {"uncertain", "unreadable"} or (rel == "one_to_one" and not conf)
+        for pno in pair.get("oldPages") or ([pair["oldPage"]] if pair.get("oldPage") is not None else []):
+            key = ("old", int(pno))
+            if key not in seen:
+                seen.add(key)
+                uninspected.append(
+                    {
+                        "side": "old",
+                        "page": int(pno),
+                        "module": "qr",
+                        "reason": f"qr_skipped_on_{rel}",
+                        "blocking": is_blk,
+                    }
+                )
+        for pno in pair.get("newPages") or ([pair["newPage"]] if pair.get("newPage") is not None else []):
+            key = ("new", int(pno))
+            if key not in seen:
+                seen.add(key)
+                uninspected.append(
+                    {
+                        "side": "new",
+                        "page": int(pno),
+                        "module": "qr",
+                        "reason": f"qr_skipped_on_{rel}",
+                        "blocking": is_blk,
+                    }
+                )
+
+    if uninspected:
+        return ("skipped_by_mode" if confident_count == 0 else "partially_verified"), uninspected
+    return "verified", []
 
 
 def diff_qr_pages(

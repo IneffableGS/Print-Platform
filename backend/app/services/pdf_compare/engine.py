@@ -20,15 +20,22 @@ from app.services.pdf_compare.fusion import (
 from app.services.pdf_compare.graphics import diff_graphics
 from app.services.pdf_compare.match import match_pages
 from app.services.pdf_compare.objects import inspect_pdf_objects
-from app.services.pdf_compare.ocr_qr import apply_ocr_and_qr, diff_qr_pages
+from app.services.pdf_compare.ocr_qr import apply_ocr_and_qr, diff_qr_pages, evaluate_qr_coverage
 from app.services.pdf_compare.semantic import (
     apply_calibrated_confidence,
     build_summary_reliability_scores,
     run_semantic_verification,
 )
 from app.services.pdf_compare.session import DocumentSession
-from app.services.pdf_compare.tables import diff_tables
+from app.services.pdf_compare.tables import collect_table_coverage, diff_tables
 from app.services.pdf_compare.text_diff import diff_matched_pages
+from app.services.pdf_compare.verdict_contract import (
+    STANDARD_TO_ENGINE,
+    is_coverage_complete_for_pass,
+    normalize_coverage_state,
+    resolve_standard_verdict,
+    to_standard_verdict,
+)
 from app.services.pdf_compare.visual import compare_visual
 
 LIMITATIONS = [
@@ -85,29 +92,9 @@ def _table_coverage(
     pairs: list[dict[str, Any]],
     notes: list[str],
 ) -> str:
-    confident_old = {
-        int(pair["oldPage"])
-        for pair in pairs
-        if pair["relation"] == "one_to_one" and pair.get("confident") and pair.get("oldPage")
-    }
-    confident_new = {
-        int(pair["newPage"])
-        for pair in pairs
-        if pair["relation"] == "one_to_one" and pair.get("confident") and pair.get("newPage")
-    }
-    tagged = [(page, confident_old) for page in old_pages] + [(page, confident_new) for page in new_pages]
-    table_pages = [(page, confident) for page, confident in tagged if page.get("tables")]
-    errored = [page for page, _confident in tagged if page.get("tableError")]
-    if not table_pages and not errored:
-        return "not_present"
-    if errored and not table_pages:
-        notes.append("表格提取失败，不能把表格区域当成已核对")
-        return "failed"
-    uncovered = [page for page, confident in table_pages if int(page["pageNumber"]) not in confident]
-    if errored or uncovered:
-        notes.append("有表格没有落在确信配对的页面上，或表格提取不完整")
-        return "partial"
-    return "verified"
+    state, _uninspected, table_notes = collect_table_coverage(old_pages, new_pages, pairs)
+    notes.extend(table_notes)
+    return state
 
 
 def _asset_coverage(
@@ -136,7 +123,7 @@ def _asset_coverage(
     uncovered = [page for page, confident in present if int(page["pageNumber"]) not in confident]
     if uncovered:
         notes.append(f"有{label}没有落在确信配对页面上")
-        return "partial"
+        return "skipped_by_mode" if len(uncovered) == len(present) else "partially_verified"
     return "verified"
 
 
@@ -172,16 +159,16 @@ def _coverage(
         text_state = "verified" if any(page.get("textExtractable") for page in pages) else "not_needed"
     elif unrecovered_garbled:
         notes.append("存在字体编码损坏(ToUnicode 异常)且未经 OCR 补全的页面")
-        text_state = "failed" if not any(page.get("textExtractable") for page in pages) else "partial"
+        text_state = "failed" if not any(page.get("textExtractable") for page in pages) else "partially_verified"
     elif any(page.get("error") for page in pages):
         notes.append("至少一页原生解析失败")
-        text_state = "partial"
+        text_state = "degraded"
     elif any(
         pair["relation"] != "one_to_one" or not pair.get("confident") or pair.get("needsReview")
         for pair in pairs
     ):
         notes.append("存在未确信配对的页面，这些页面没有做逐块文字判定")
-        text_state = "partial"
+        text_state = "partially_verified"
     elif pages and all(
         page.get("textExtractable")
         or _blank(page)
@@ -199,7 +186,7 @@ def _coverage(
             text_state = "failed"
             notes.append("两侧都没有提取到可用文字")
     elif any(page.get("textExtractable") for page in pages):
-        text_state = "partial"
+        text_state = "partially_verified"
         notes.append("部分页面没有可提取的原生或 OCR 文字")
     else:
         text_state = "failed"
@@ -230,15 +217,21 @@ def _coverage(
         notes.append("包含国密 SM2/SM3 电子签章：已完成 ByteRange 边界与签后增量校验，密码学验签标注为 UNSUPPORTED_GM_ALGORITHM")
     elif integrity_state == "failed":
         notes.append("数字签章 ByteRange 边界或密码学完整性校验未通过")
+    if visual_state in {"skipped_by_mode", "degraded", "partially_verified", "failed"}:
+        notes.append(f"视觉比对覆盖状态：{visual_state}")
+    if objects_state in {"skipped_by_mode", "partially_verified", "failed"}:
+        notes.append(f"PDF 对象页级比对覆盖状态：{objects_state}")
+    if qr_state in {"skipped_by_mode", "partially_verified", "failed", "degraded"}:
+        notes.append(f"二维码页级比对覆盖状态：{qr_state}")
     return {
-        "text": text_state,
-        "tables": table_state,
-        "vectors": vector_state,
-        "images": image_state,
-        "visual": visual_state,
-        "ocr": ocr_state,
-        "qr": qr_state,
-        "objects": objects_state,
+        "text": normalize_coverage_state(text_state),
+        "tables": normalize_coverage_state(table_state),
+        "vectors": normalize_coverage_state(vector_state),
+        "images": normalize_coverage_state(image_state),
+        "visual": normalize_coverage_state(visual_state),
+        "ocr": normalize_coverage_state(ocr_state),
+        "qr": normalize_coverage_state(qr_state),
+        "objects": normalize_coverage_state(objects_state),
         "integrity": integrity_state,
         "notes": notes,
     }
@@ -251,6 +244,10 @@ def _collect_uninspected_regions(
     visual_state: str,
     *,
     identical_bytes: bool = False,
+    visual_pages: list[dict[str, Any]] | None = None,
+    pdf_objects_summary: dict[str, Any] | None = None,
+    qr_uninspected: list[dict[str, Any]] | None = None,
+    table_uninspected: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     regions: list[dict[str, Any]] = []
     if identical_bytes:
@@ -260,11 +257,11 @@ def _collect_uninspected_regions(
             pno = int(page["pageNumber"])
             if page.get("garbledNativeText") and not page.get("textExtractable"):
                 regions.append(
-                    {"side": side, "page": pno, "reason": "garbled_cmap_without_ocr", "blocking": True}
+                    {"side": side, "page": pno, "module": "text", "reason": "garbled_cmap_without_ocr", "blocking": True}
                 )
             if page.get("ocrError"):
                 regions.append(
-                    {"side": side, "page": pno, "reason": f"ocr_error:{page['ocrError']}", "blocking": True}
+                    {"side": side, "page": pno, "module": "ocr", "reason": f"ocr_error:{page['ocrError']}", "blocking": True}
                 )
             for item in page.get("uninspectedImageRegions") or []:
                 mask_only = bool(item.get("maskOnly"))
@@ -272,6 +269,7 @@ def _collect_uninspected_regions(
                     {
                         "side": side,
                         "page": pno,
+                        "module": "images",
                         "bbox": item.get("bbox"),
                         "reason": item.get("reason") or "undecodable_image_pair",
                         "blocking": (not mask_only) and (visual_state != "verified"),
@@ -282,23 +280,82 @@ def _collect_uninspected_regions(
                     {
                         "side": side,
                         "page": pno,
+                        "module": "images",
                         "bbox": box,
                         "reason": "small_uncovered_image_no_ocr",
                         "blocking": False,
                     }
                 )
     for pair in pairs:
-        rel = pair.get("relation")
-        if rel in {"uncertain", "unreadable"}:
+        rel = str(pair.get("relation") or "uncertain")
+        conf = bool(pair.get("confident"))
+        if rel in {"uncertain", "unreadable"} or (rel == "one_to_one" and not conf):
             regions.append(
                 {
                     "side": "pair",
                     "oldPage": pair.get("oldPage"),
                     "newPage": pair.get("newPage"),
+                    "module": "alignment",
                     "reason": f"page_alignment_{rel}",
                     "blocking": True,
                 }
             )
+            regions.append(
+                {
+                    "side": "pair",
+                    "oldPage": pair.get("oldPage"),
+                    "newPage": pair.get("newPage"),
+                    "module": "visual",
+                    "reason": f"visual_skipped_on_{rel}",
+                    "blocking": False,
+                }
+            )
+        elif rel in {"split_candidate", "merge_candidate"}:
+            regions.append(
+                {
+                    "side": "pair",
+                    "oldPage": pair.get("oldPage"),
+                    "newPage": pair.get("newPage"),
+                    "oldPages": pair.get("oldPages") or [],
+                    "newPages": pair.get("newPages") or [],
+                    "module": "alignment",
+                    "reason": f"page_alignment_{rel}",
+                    "blocking": False,
+                }
+            )
+            regions.append(
+                {
+                    "side": "pair",
+                    "oldPage": pair.get("oldPage"),
+                    "newPage": pair.get("newPage"),
+                    "oldPages": pair.get("oldPages") or [],
+                    "newPages": pair.get("newPages") or [],
+                    "module": "visual",
+                    "reason": f"visual_skipped_on_{rel}",
+                    "blocking": False,
+                }
+            )
+
+    for vp in visual_pages or []:
+        vst = str(vp.get("visualStatus") or "")
+        if vst in {"skipped_by_mode", "degraded", "failed"} or vp.get("error"):
+            regions.append(
+                {
+                    "side": "pair",
+                    "oldPage": vp.get("oldPage"),
+                    "newPage": vp.get("newPage"),
+                    "module": "visual",
+                    "reason": str(vp.get("skippedReason") or vp.get("degradedReason") or vp.get("error") or f"visual_{vst}"),
+                    "blocking": vst == "failed" or bool(vp.get("error")),
+                }
+            )
+
+    for item in table_uninspected or []:
+        regions.append(item)
+    for item in (pdf_objects_summary or {}).get("uninspectedPages") or []:
+        regions.append(item)
+    for item in qr_uninspected or []:
+        regions.append(item)
     return regions
 
 
@@ -363,56 +420,73 @@ def _evaluate_verdict(
     blocking_uninspected = [r for r in (uninspected_regions or []) if r.get("blocking")]
     reasons: list[str] = []
 
-    if not old_doc.get("ok") or not new_doc.get("ok") or coverage["text"] == "failed" or coverage.get("objects") == "failed":
-        if not old_doc.get("ok") or not new_doc.get("ok"):
-            reasons.append("PDF 预检解析失败")
-        if coverage["text"] == "failed":
-            reasons.append("文本提取覆盖失败（含未经 OCR 恢复的乱码层）")
-        if coverage.get("objects") == "failed":
-            reasons.append("PDF 内部对象检查失败")
-        return "无法判定", "INDETERMINATE", reasons
+    has_substantive_fail = any(_substantive(diff) for diff in diffs) or coverage.get("integrity") == "failed"
+    is_incomplete = (
+        not old_doc.get("ok")
+        or not new_doc.get("ok")
+        or coverage.get("text") == "failed"
+        or coverage.get("objects") == "failed"
+        or coverage.get("tables") == "failed"
+        or coverage.get("visual") == "failed"
+        or coverage.get("ocr") == "failed"
+        or any(page.get("error") for page in pages)
+        or uncovered
+        or bool(blocking_uninspected)
+    )
+    needs_review = (
+        bool(unresolved_conflicts)
+        or not is_coverage_complete_for_pass(coverage, uninspected_regions)
+        or any(diff.get("needsReview") for diff in diffs)
+    )
 
-    if any(_substantive(diff) for diff in diffs) or coverage.get("integrity") == "failed":
-        if any(diff.get("diffType") == "pdf_object" for diff in diffs):
+    std = resolve_standard_verdict(
+        has_confirmed_fail=has_substantive_fail,
+        is_incomplete=is_incomplete,
+        needs_review=needs_review,
+    )
+    verdict_cn, verdict_code = STANDARD_TO_ENGINE[std]
+
+    if std == "FAIL":
+        if any(diff.get("diffType") == "pdf_object" and _substantive(diff) for diff in diffs):
             reasons.append("检出 PDF 内部对象（表单/超链接/附件/图层/字体编码/签章）实质差异")
-        if any(diff.get("diffType") in _CONTENT_TYPES for diff in diffs):
+        if any(diff.get("diffType") in _CONTENT_TYPES and _substantive(diff) for diff in diffs):
             reasons.append("检出内容/数值/表格/图形或二维码实质差异")
         if any(diff.get("diffType") == "page_structure" and _substantive(diff) for diff in diffs):
             reasons.append("检出实质页面增删（含纯图页）或页序重排差异")
         if coverage.get("integrity") == "failed":
             reasons.append("数字签章 ByteRange 或完整性校验未通过")
-        return "存在异常", "HAS_DIFFERENCES", reasons
+        if is_incomplete or needs_review:
+            reasons.append("同时存在未完整核验区域或局部覆盖降级，已按 FAIL > INCOMPLETE > REVIEW_REQUIRED > PASS 优先判为存在异常")
+        return verdict_cn, verdict_code, reasons
 
-    if any(page.get("error") for page in pages) or uncovered or coverage["tables"] == "failed" or blocking_uninspected:
-        if uncovered or blocking_uninspected:
-            reasons.append("存在未覆盖页面或不可直接解码且缺乏视觉核验的区域")
-        if coverage["tables"] == "failed":
+    if std == "INCOMPLETE":
+        if not old_doc.get("ok") or not new_doc.get("ok"):
+            reasons.append("PDF 预检解析失败")
+        if coverage.get("text") == "failed":
+            reasons.append("文本提取覆盖失败（含未经 OCR 恢复的乱码层）")
+        if coverage.get("objects") == "failed":
+            reasons.append("PDF 内部对象检查失败")
+        if coverage.get("tables") == "failed":
             reasons.append("表格提取失败")
-        return "无法判定", "INDETERMINATE", reasons
+        if coverage.get("visual") == "failed" or coverage.get("ocr") == "failed":
+            reasons.append("视觉渲染或 OCR 检查失败")
+        if uncovered or blocking_uninspected:
+            reasons.append("存在未覆盖页面、未确认配对页或阻断性未核验区域")
+        return verdict_cn, verdict_code, reasons
 
-    if (
-        unresolved_conflicts
-        or coverage["text"] not in {"verified", "not_needed"}
-        or coverage["tables"] not in {"not_present", "verified"}
-        or coverage["images"] not in {"not_present", "verified"}
-        or coverage["vectors"] not in {"not_present", "verified"}
-        or coverage["visual"] not in {"not_present", "verified"}
-        or coverage["ocr"] not in {"not_needed", "verified"}
-        or coverage.get("objects") not in {"not_present", "verified"}
-        or any(diff.get("needsReview") for diff in diffs)
-    ):
+    if std == "REVIEW_REQUIRED":
         if unresolved_conflicts:
             reasons.append(f"存在 {len(unresolved_conflicts)} 处跨源证据冲突或未决争议")
         if any(diff.get("needsReview") for diff in diffs):
             reasons.append("存在版式/字体/元信息/结构或非确定性配对复核项")
-        else:
-            reasons.append("部分模块覆盖度为 partial，Fail-Closed 拒绝判为一致")
-        return "需复核", "NEEDS_REVIEW", reasons
+        if not is_coverage_complete_for_pass(coverage, uninspected_regions):
+            reasons.append("部分模块覆盖度未达 verified 或存在未检页面/区域，Fail-Closed 拒绝判为一致")
+        return verdict_cn, verdict_code, reasons
 
     reasons.append("全部内容、视觉与 PDF 内部对象核对范围内未检出实质或复核差异")
     if coverage.get("integrity") == "partial_gm":
         reasons.append("包含国密 SM2/SM3 签章：已完成 ByteRange 完整性校验，密码学验签状态标注为 UNSUPPORTED_GM_ALGORITHM")
-    return "一致", "CONSISTENT", reasons
+    return verdict_cn, verdict_code, reasons
 
 
 def _verdict(
@@ -511,6 +585,9 @@ def compare_pdf_bytes(
         qr_diffs: list[dict[str, Any]] = []
         ledger = EvidenceLedger()
 
+        qr_uninspected: list[dict[str, Any]] = []
+        table_uninspected: list[dict[str, Any]] = []
+
         if old_doc.get("ok") and new_doc.get("ok"):
             identical = identical_bytes
             if identical:
@@ -535,7 +612,7 @@ def compare_pdf_bytes(
                 ]
                 diffs = []
             else:
-                _, ocr_state, qr_state = apply_ocr_and_qr(
+                _, ocr_state, _ = apply_ocr_and_qr(
                     old_bytes,
                     new_bytes,
                     old_doc["pages"],
@@ -545,6 +622,8 @@ def compare_pdf_bytes(
                 )
                 pairs = match_pages(old_doc["pages"], new_doc["pages"])
                 qr_diffs = diff_qr_pages(old_doc["pages"], new_doc["pages"], pairs)
+                qr_state, qr_uninspected = evaluate_qr_coverage(old_doc["pages"], new_doc["pages"], pairs)
+                _, table_uninspected, _ = collect_table_coverage(old_doc["pages"], new_doc["pages"], pairs)
                 diffs = diff_matched_pages(old_doc["pages"], new_doc["pages"], pairs)
                 diffs.extend(diff_tables(old_doc["pages"], new_doc["pages"], pairs))
 
@@ -637,6 +716,10 @@ def compare_pdf_bytes(
             pairs,
             visual_state,
             identical_bytes=identical_bytes,
+            visual_pages=visual_pages,
+            pdf_objects_summary=pdf_objects_summary,
+            qr_uninspected=qr_uninspected,
+            table_uninspected=table_uninspected,
         )
         unresolved_conflicts = ledger.export_unresolved_conflicts()
         verdict, verdict_code, verdict_reasons = _evaluate_verdict(
@@ -648,6 +731,7 @@ def compare_pdf_bytes(
             uninspected_regions=uninspected_regions,
             identical_bytes=identical_bytes and bool(old_doc.get("ok")),
         )
+        standard_verdict = to_standard_verdict(verdict_code)
         det_summary, align_summary, cov_summary = build_summary_reliability_scores(
             diffs,
             old_doc.get("pages") or [],
@@ -665,9 +749,11 @@ def compare_pdf_bytes(
 
         result: dict[str, Any] = {
             "id": task_id,
+            "engineVersion": "engine-v2.0-a1",
             "status": "succeeded",
             "verdict": verdict,
             "verdictCode": verdict_code,
+            "standardVerdict": standard_verdict,
             "verdictReasons": verdict_reasons,
             "statement": _statement(verdict, coverage, diffs),
             "oldFile": {

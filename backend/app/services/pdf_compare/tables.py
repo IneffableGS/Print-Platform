@@ -64,6 +64,66 @@ def _filled(rows: list[list[str]]) -> int:
     return sum(1 for row in rows for cell in row if normalize_text(cell))
 
 
+_FOOTNOTE_PREFIX_RE = re.compile(
+    r"^(?:注\s*[：:0-9一二三四五六七八九十①-⑩]|附\s*注\s*[：:]?|说明\s*[：:]|备\s*注\s*[：:]|特别提示\s*[：:]?|重要提示\s*[：:]?|提示\s*[：:]|Note\s*[：:])",
+    re.IGNORECASE,
+)
+
+
+def _is_trailing_footnote_row(cells: list[str], prior_rows: list[list[str]]) -> bool:
+    non_empty = [normalize_text(c) for c in cells if normalize_text(c)]
+    if not non_empty or len(cells) < 2:
+        return False
+    unique_norm = set(non_empty)
+    if len(unique_norm) != 1:
+        return False
+    raw_first = next((c.strip() for c in cells if c and c.strip()), "")
+    if _FOOTNOTE_PREFIX_RE.match(raw_first):
+        return True
+    # Long prose merged across multiple table columns at the bottom (no numeric cell structure)
+    if len(raw_first) >= 28 and not amount_key(raw_first) and not year_key(raw_first):
+        prior_has_multi_col = any(
+            sum(1 for c in row if normalize_text(c)) >= 2
+            for row in prior_rows
+        )
+        if prior_has_multi_col:
+            return True
+    return False
+
+
+def _trim_table_bottom_and_footnotes(
+    kept_rows: list[list[str]],
+    kept_boxes: list[list[list[float] | None]],
+    bbox: list[float],
+    source: str,
+) -> tuple[list[list[str]], list[list[list[float] | None]], list[float], bool]:
+    out_bbox = [float(v) for v in bbox[:4]] if len(bbox) >= 4 else [0.0, 0.0, 0.0, 0.0]
+    rows_out = list(kept_rows)
+    boxes_out = list(kept_boxes)
+    trimmed_footnote = False
+    while len(rows_out) >= 2 and _is_trailing_footnote_row(rows_out[-1], rows_out[:-1]):
+        rows_out.pop()
+        if len(boxes_out) > len(rows_out):
+            boxes_out.pop()
+        trimmed_footnote = True
+
+    cell_y1s = [
+        float(cell[3])
+        for row_box in boxes_out
+        for cell in row_box
+        if isinstance(cell, list) and len(cell) >= 4
+    ]
+    boundary_uncertain = False
+    if cell_y1s:
+        max_cell_y1 = max(cell_y1s)
+        if trimmed_footnote or (out_bbox[3] - max_cell_y1 > 8.0):
+            out_bbox[3] = round(max_cell_y1, 2)
+    elif source.startswith(("pymupdf", "pdfplumber")):
+        boundary_uncertain = True
+
+    return rows_out, boxes_out, out_bbox, boundary_uncertain
+
+
 def _as_table(rows: list[list[Any]], bbox: list[float], cell_boxes: list[list[list[float] | None]], source: str) -> dict[str, Any] | None:
     raw_rows = [list(r) for r in rows]
     merged_cells = False
@@ -126,6 +186,12 @@ def _as_table(rows: list[list[Any]], bbox: list[float], cell_boxes: list[list[li
         kept_rows.append(cells)
         if index < len(work_boxes):
             kept_boxes.append(work_boxes[index])
+    kept_rows, kept_boxes, trimmed_bbox, boundary_uncertain = _trim_table_bottom_and_footnotes(
+        kept_rows,
+        kept_boxes,
+        bbox,
+        source,
+    )
     if len(kept_rows) < 2:
         return None
     width = max(len(row) for row in kept_rows)
@@ -137,13 +203,14 @@ def _as_table(rows: list[list[Any]], bbox: list[float], cell_boxes: list[list[li
         return None
     body_boxes = kept_boxes[1:] if header and any(normalize_text(cell) for cell in header) else kept_boxes
     return {
-        "bbox": bbox,
+        "bbox": trimmed_bbox,
         "header": header,
         "rows": body,
         "cellBoxes": body_boxes,
         "source": source,
         "keyColumn": _key_column(header, body),
         "hasMergedCells": merged_cells,
+        "boundaryUncertain": boundary_uncertain,
     }
 
 
@@ -810,6 +877,86 @@ def diff_tables(
         sr = {tid for p, tid in skip_new if p == new_no}
         diffs.extend(_diff_page_tables(old_page, new_page, skip_left=sl, skip_right=sr))
     return diffs
+
+
+def collect_table_coverage(
+    old_pages: list[dict[str, Any]],
+    new_pages: list[dict[str, Any]],
+    pairs: list[dict[str, Any]],
+) -> tuple[str, list[dict[str, Any]], list[str]]:
+    """Honest A1-1 table coverage accounting: skipped/non-1:1 tables never masquerade as verified."""
+    old_rel_by_page: dict[int, tuple[str, bool]] = {}
+    new_rel_by_page: dict[int, tuple[str, bool]] = {}
+    for pair in pairs:
+        rel = str(pair.get("relation") or "uncertain")
+        conf = bool(pair.get("confident"))
+        for pno in pair.get("oldPages") or ([pair["oldPage"]] if pair.get("oldPage") is not None else []):
+            old_rel_by_page[int(pno)] = (rel, conf)
+        for pno in pair.get("newPages") or ([pair["newPage"]] if pair.get("newPage") is not None else []):
+            new_rel_by_page[int(pno)] = (rel, conf)
+
+    uninspected: list[dict[str, Any]] = []
+    notes: list[str] = []
+    total_tables = 0
+    verified_tables = 0
+    skipped_tables = 0
+    error_pages = 0
+
+    for side, pages, rel_map in (("old", old_pages, old_rel_by_page), ("new", new_pages, new_rel_by_page)):
+        for page in pages:
+            pno = int(page["pageNumber"])
+            tables = list(page.get("tables") or [])
+            if page.get("tableError"):
+                error_pages += 1
+                uninspected.append(
+                    {
+                        "side": side,
+                        "page": pno,
+                        "module": "tables",
+                        "reason": f"table_extract_error:{page['tableError']}",
+                        "blocking": True,
+                    }
+                )
+            if not tables:
+                continue
+            rel, conf = rel_map.get(pno, ("unpaired", False))
+            if rel == "one_to_one" and conf:
+                verified_tables += len(tables)
+                total_tables += len(tables)
+                continue
+            total_tables += len(tables)
+            skipped_tables += len(tables)
+            # missing / added pages already emit whole-page structural diffs; split/merge are unverified
+            # regions requiring REVIEW_REQUIRED (not INDETERMINATE), whereas uncertain/unreadable block.
+            blocking = rel in {"uncertain", "unreadable", "unpaired"}
+            for tidx, tbl in enumerate(tables):
+                uninspected.append(
+                    {
+                        "side": side,
+                        "page": pno,
+                        "module": "tables",
+                        "tableIndex": tidx,
+                        "rowCount": len(tbl.get("rows") or []),
+                        "bbox": tbl.get("bbox"),
+                        "reason": f"table_unverified_on_{rel}_page",
+                        "blocking": blocking,
+                    }
+                )
+
+    if total_tables == 0 and error_pages == 0:
+        return "not_present", uninspected, notes
+    if error_pages > 0 and total_tables == 0:
+        notes.append("表格提取失败，不能把表格区域当成已核对")
+        return "failed", uninspected, notes
+    if error_pages > 0:
+        notes.append("部分页面表格提取异常，表格核验降级")
+        return "degraded", uninspected, notes
+    if skipped_tables > 0:
+        notes.append(f"有 {skipped_tables}/{total_tables} 张逻辑表格落在非 1:1 确信配对页面，未完成逐格比对")
+        if verified_tables == 0:
+            return "skipped_by_mode", uninspected, notes
+        return "partially_verified", uninspected, notes
+    return "verified", uninspected, notes
 
 
 def _diff_page_tables(

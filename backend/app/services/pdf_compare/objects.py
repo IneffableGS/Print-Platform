@@ -1270,9 +1270,44 @@ def inspect_pdf_objects(
                 new_pobj_cache[pno] = _extract_page_objects(ndoc[pno - 1], pno)
             return new_pobj_cache[pno]
 
+        skipped_pages: list[dict[str, Any]] = []
+        seen_skipped: set[tuple[str, int]] = set()
+        confident_pair_count = 0
+
         for pair in pairs:
-            if pair.get("relation") != "one_to_one" or not pair.get("confident"):
+            rel = str(pair.get("relation") or "uncertain")
+            conf = bool(pair.get("confident"))
+            if rel != "one_to_one" or not conf:
+                if rel in {"split_candidate", "merge_candidate", "uncertain", "unreadable"} or (rel == "one_to_one" and not conf):
+                    is_blk = rel in {"uncertain", "unreadable"} or (rel == "one_to_one" and not conf)
+                    for pno in pair.get("oldPages") or ([pair["oldPage"]] if pair.get("oldPage") is not None else []):
+                        key = ("old", int(pno))
+                        if key not in seen_skipped:
+                            seen_skipped.add(key)
+                            skipped_pages.append(
+                                {
+                                    "side": "old",
+                                    "page": int(pno),
+                                    "module": "objects",
+                                    "reason": f"page_objects_skipped_on_{rel}",
+                                    "blocking": is_blk,
+                                }
+                            )
+                    for pno in pair.get("newPages") or ([pair["newPage"]] if pair.get("newPage") is not None else []):
+                        key = ("new", int(pno))
+                        if key not in seen_skipped:
+                            seen_skipped.add(key)
+                            skipped_pages.append(
+                                {
+                                    "side": "new",
+                                    "page": int(pno),
+                                    "module": "objects",
+                                    "reason": f"page_objects_skipped_on_{rel}",
+                                    "blocking": is_blk,
+                                }
+                            )
                 continue
+            confident_pair_count += 1
             op_no = int(pair["oldPage"])
             np_no = int(pair["newPage"])
             op_obj = _get_old_pobj(op_no)
@@ -1369,6 +1404,7 @@ def inspect_pdf_objects(
             "attachments": {"oldCount": len(old_att), "newCount": len(new_att)},
             "ocgs": {"oldCount": len(old_ocg), "newCount": len(new_ocg)},
             "metadataChangedKeys": list(changed_meta.keys()),
+            "uninspectedPages": skipped_pages,
         }
         if integrity_issues:
             integrity_state = "failed"
@@ -1379,7 +1415,14 @@ def inspect_pdf_objects(
             integrity_state = "partial_gm"
         else:
             integrity_state = "verified"
-        return diffs, "verified", integrity_state, summary
+
+        if identical_bytes or not skipped_pages:
+            objects_state = "verified"
+        elif confident_pair_count == 0:
+            objects_state = "skipped_by_mode"
+        else:
+            objects_state = "partially_verified"
+        return diffs, objects_state, integrity_state, summary
     finally:
         if own_old:
             active_old.close()

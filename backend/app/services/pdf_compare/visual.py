@@ -40,6 +40,45 @@ _MIN_INLIER_RATIO = 0.18
 _MIN_QUADRANT_COVERAGE = 0.50
 _FEATURE_MAX_SIDE_PX = 960
 _BORDER_IGNORE_PX = 4
+_MAX_ASPECT_RATIO_MISMATCH = 1.15
+_MAX_DIM_SCALE_MISMATCH = 1.25
+
+
+def _check_geometry_compatibility(
+    old_size: tuple[float, float],
+    new_size: tuple[float, float],
+) -> tuple[bool, str, dict[str, Any]]:
+    """Gate out cross-orientation or severely mismatched page dimensions before resize/pixel compare."""
+    ow = max(1.0, float(old_size[0] or 1.0))
+    oh = max(1.0, float(old_size[1] or 1.0))
+    nw = max(1.0, float(new_size[0] or 1.0))
+    nh = max(1.0, float(new_size[1] or 1.0))
+
+    old_non_square = abs(ow - oh) / max(ow, oh) > 0.05
+    new_non_square = abs(nw - nh) / max(nw, nh) > 0.05
+    orientation_flip = old_non_square and new_non_square and ((ow > oh) != (nw > nh))
+
+    ar_old = ow / oh
+    ar_new = nw / nh
+    ar_ratio = max(ar_old / ar_new, ar_new / ar_old)
+    w_ratio = max(ow / nw, nw / ow)
+    h_ratio = max(oh / nh, nh / oh)
+
+    meta = {
+        "oldSize": [round(ow, 2), round(oh, 2)],
+        "newSize": [round(nw, 2), round(nh, 2)],
+        "orientationFlip": orientation_flip,
+        "aspectRatioRatio": round(ar_ratio, 4),
+        "widthRatio": round(w_ratio, 4),
+        "heightRatio": round(h_ratio, 4),
+    }
+    if orientation_flip:
+        return False, "orientation_mismatch", meta
+    if ar_ratio > _MAX_ASPECT_RATIO_MISMATCH:
+        return False, f"aspect_ratio_mismatch({ar_ratio:.3f})", meta
+    if w_ratio > _MAX_DIM_SCALE_MISMATCH or h_ratio > _MAX_DIM_SCALE_MISMATCH:
+        return False, f"dimension_mismatch(w={w_ratio:.3f},h={h_ratio:.3f})", meta
+    return True, "", meta
 
 
 def _render_page(doc: pymupdf.Document, page_number: int, dpi: int = RENDER_DPI) -> np.ndarray:
@@ -249,13 +288,32 @@ def _register_with_audit(
     """
     分级配准并返回：(对齐图, final_mat(right->left 2x3), dx, dy, rot_deg, scale_ratio, registrationAudit)。
     """
+    lh, lw = left.shape[:2]
+    rh, rw = right.shape[:2]
+    identity_mat = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float64)
+    geom_ok, geom_reason, geom_meta = _check_geometry_compatibility((float(lw), float(lh)), (float(rw), float(rh)))
+    if not geom_ok:
+        audit = {
+            "policy": "blocked_geometry_mismatch",
+            "transformType": "none",
+            "transformMatrix": None,
+            "inlierRatio": None,
+            "quadrantCoverage": None,
+            "correlationBefore": None,
+            "correlationAfter": None,
+            "accepted": False,
+            "fallbackReason": geom_reason,
+            "geometryCheck": geom_meta,
+            "registrationFailed": True,
+        }
+        return right, identity_mat, 0.0, 0.0, 0.0, 1.0, audit
+
     if left.shape != right.shape:
         right = cv2.resize(right, (left.shape[1], left.shape[0]), interpolation=cv2.INTER_AREA)
     h, w = left.shape[:2]
     gray_left = cv2.cvtColor(left, cv2.COLOR_BGR2GRAY)
     gray_right = cv2.cvtColor(right, cv2.COLOR_BGR2GRAY)
     ssim_id = float(ssim_before) if ssim_before is not None else _ssim(left, right)
-    identity_mat = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float64)
 
     if policy == "strict":
         est_dx, est_dy = _estimate_phase_shift(gray_left, gray_right)
@@ -275,6 +333,7 @@ def _register_with_audit(
         return right, identity_mat, 0.0, 0.0, 0.0, 1.0, audit
 
     coarse_m, coarse_diag = _coarse_feature_register(gray_left, gray_right, policy=policy)
+    est_dx, est_dy = _estimate_phase_shift(gray_left, gray_right)
     base_right = right
     base_gray = gray_right
     base_mat = identity_mat.copy()
@@ -300,29 +359,43 @@ def _register_with_audit(
         else:
             fallback_reason = fallback_reason or "coarse_no_ssim_gain"
 
+    # A1-2 ECC hard gate: require valid coarse feature support (inlierRatio > min & quadrantCoverage >= min)
+    inlier_ratio_val = coarse_diag.get("inlierRatio")
+    quad_cov_val = coarse_diag.get("quadrantCoverage")
+    feature_quality_ok = (
+        inlier_ratio_val is not None
+        and float(inlier_ratio_val) > 0.0
+        and float(inlier_ratio_val) >= _MIN_INLIER_RATIO
+        and quad_cov_val is not None
+        and float(quad_cov_val) >= _MIN_QUADRANT_COVERAGE
+    )
+
     criteria = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 30, 1e-4)
     ecc_warp: np.ndarray | None = None
-    for motion in (cv2.MOTION_EUCLIDEAN, cv2.MOTION_TRANSLATION):
-        candidate = np.eye(2, 3, dtype=np.float32)
-        try:
-            _, candidate = cv2.findTransformECC(
-                gray_left,
-                base_gray,
-                candidate,
-                motion,
-                criteria,
-                None,
-                1,
-            )
-            ecc_warp = candidate
-            break
-        except Exception:
-            continue
+    if feature_quality_ok:
+        for motion in (cv2.MOTION_EUCLIDEAN, cv2.MOTION_TRANSLATION):
+            candidate = np.eye(2, 3, dtype=np.float32)
+            try:
+                _, candidate = cv2.findTransformECC(
+                    gray_left,
+                    base_gray,
+                    candidate,
+                    motion,
+                    criteria,
+                    None,
+                    1,
+                )
+                ecc_warp = candidate
+                break
+            except Exception:
+                continue
+    elif not fallback_reason:
+        fallback_reason = "ecc_rejected_insufficient_inliers"
 
     final_aligned = base_right
     final_mat = base_mat
     ecc_accepted = False
-    if ecc_warp is not None:
+    if ecc_warp is not None and feature_quality_ok:
         ecc_aligned = cv2.warpAffine(
             base_right,
             ecc_warp,
@@ -337,7 +410,7 @@ def _register_with_audit(
         ok_bounds, bound_reason = _matrix_within_bounds(comb_mat, w, h, policy)
         if ok_bounds:
             ssim_ecc = _ssim(left, ecc_aligned)
-            if ssim_ecc >= best_ssim + (0.002 if not coarse_accepted else 0.0):
+            if ssim_ecc >= best_ssim + (0.002 if not coarse_accepted else 0.0) and ssim_ecc >= 0.75:
                 final_aligned = ecc_aligned
                 final_mat = comb_mat
                 best_ssim = ssim_ecc
@@ -377,6 +450,8 @@ def _register_with_audit(
         "correlationAfter": round(best_ssim, 4),
         "accepted": accepted,
         "fallbackReason": fallback_reason,
+        "estimatedShiftDx": round(est_dx, 2),
+        "estimatedShiftDy": round(est_dy, 2),
     }
     return final_aligned, final_mat, dx, dy, rot_deg, scale_ratio, audit
 
@@ -629,8 +704,13 @@ def compare_visual(
     from app.services.pdf_compare.session import DocumentSession
 
     confident = [pair for pair in pairs if pair["relation"] == "one_to_one" and pair.get("confident")]
+    non_one_to_one = [
+        pair
+        for pair in pairs
+        if pair.get("relation") in {"split_candidate", "merge_candidate", "uncertain", "unreadable"}
+    ]
     if not confident:
-        return [], [], "not_present"
+        return [], [], ("skipped_by_mode" if non_one_to_one else "not_present")
     old_map = {int(page["pageNumber"]): page for page in old_pages}
     new_map = {int(page["pageNumber"]): page for page in new_pages}
     if heatmap_dir is not None:
@@ -665,6 +745,43 @@ def compare_visual(
             new_no = int(pair["newPage"])
             old_page = old_map[old_no]
             new_page = new_map[new_no]
+            old_size = (float(old_page["width"]), float(old_page["height"]))
+            new_size = (float(new_page["width"]), float(new_page["height"]))
+            geom_ok, geom_reason, geom_meta = _check_geometry_compatibility(old_size, new_size)
+            if not geom_ok:
+                summaries.append(
+                    {
+                        "oldPage": old_no,
+                        "newPage": new_no,
+                        "visualStatus": "skipped_by_mode",
+                        "skippedReason": geom_reason,
+                        "ssimBefore": None,
+                        "ssimAfter": None,
+                        "meanAbsDiffBefore": None,
+                        "meanAbsDiffAfter": None,
+                        "shiftDx": 0.0,
+                        "shiftDy": 0.0,
+                        "rotationDeg": 0.0,
+                        "scaleRatio": 1.0,
+                        "heatmapBefore": "",
+                        "heatmapAfter": "",
+                        "registrationAudit": {
+                            "policy": "blocked_geometry_mismatch",
+                            "transformType": "none",
+                            "transformMatrix": None,
+                            "inlierRatio": None,
+                            "quadrantCoverage": None,
+                            "correlationBefore": None,
+                            "correlationAfter": None,
+                            "accepted": False,
+                            "fallbackReason": geom_reason,
+                            "geometryCheck": geom_meta,
+                            "registrationFailed": True,
+                        },
+                    }
+                )
+                continue
+
             # 传入 cache=False, copy=False 以防百页长文档反复污染渲染缓存与复制大图矩阵
             try:
                 left = active_old.render_page(old_no, RENDER_DPI, cache=False, copy=False)
@@ -674,13 +791,12 @@ def compare_visual(
                     {
                         "oldPage": old_no,
                         "newPage": new_no,
+                        "visualStatus": "failed",
                         "error": "render_failed",
                     }
                 )
                 continue
 
-            old_size = (float(old_page["width"]), float(old_page["height"]))
-            new_size = (float(new_page["width"]), float(new_page["height"]))
             explained_old, explained_new = (explained_boxes or {}).get((old_no, new_no), ([], []))
             page_policy = _select_registration_policy(old_page, new_page, registration_policy)
             identity_mat = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float64)
@@ -843,9 +959,42 @@ def compare_visual(
                 cv2.imwrite(str(heatmap_dir / before_name), _heatmap(left, right))
                 cv2.imwrite(str(heatmap_dir / after_name), _heatmap(left, aligned))
 
+            fb_reason = str(audit.get("fallbackReason") or "")
+            est_dx_val = float(audit.get("estimatedShiftDx") or 0.0)
+            est_dy_val = float(audit.get("estimatedShiftDy") or 0.0)
+            reg_failure_signal = (
+                "out_of_bounds" in fb_reason
+                or "poor_quadrant_coverage" in fb_reason
+                or "low_inlier_ratio" in fb_reason
+                or "ransac_failed" in fb_reason
+                or "too_few_good_matches" in fb_reason
+                or "insufficient_keypoints" in fb_reason
+                or "ecc_rejected" in fb_reason
+                or "mismatch" in fb_reason
+            )
+            visual_degraded = (
+                (not fast_identical)
+                and (page_policy != "strict")
+                and (not bool(audit.get("accepted")))
+                and (not strict_shift_verified)
+                and (
+                    bool(audit.get("registrationFailed"))
+                    or (
+                        ssim_before < SSIM_CONTENT
+                        and (
+                            reg_failure_signal
+                            or ssim_before < 0.90
+                            or abs(est_dx_val) > 2.0
+                            or abs(est_dy_val) > 2.0
+                        )
+                    )
+                )
+            )
             summary = {
                 "oldPage": old_no,
                 "newPage": new_no,
+                "visualStatus": "degraded" if visual_degraded else "verified",
+                "degradedReason": (fb_reason or "registration_failed_low_ssim") if visual_degraded else "",
                 "ssimBefore": round(ssim_before, 4),
                 "ssimAfter": round(ssim_after, 4),
                 "meanAbsDiffBefore": round(mad_before, 3),
@@ -945,6 +1094,17 @@ def compare_visual(
         if own_new:
             active_new.close()
 
-    if any(item.get("error") for item in summaries):
-        return diffs, summaries, "partial"
+    failed_items = [item for item in summaries if item.get("error") or item.get("visualStatus") == "failed"]
+    degraded_items = [item for item in summaries if item.get("visualStatus") == "degraded"]
+    skipped_items = [item for item in summaries if item.get("visualStatus") == "skipped_by_mode"]
+    verified_items = [item for item in summaries if item.get("visualStatus") == "verified"]
+
+    if failed_items and not verified_items and not degraded_items:
+        return diffs, summaries, "failed"
+    if failed_items or degraded_items:
+        return diffs, summaries, "degraded"
+    if skipped_items and not verified_items:
+        return diffs, summaries, "skipped_by_mode"
+    if skipped_items or non_one_to_one:
+        return diffs, summaries, "partially_verified" if verified_items else "skipped_by_mode"
     return diffs, summaries, "verified"

@@ -1550,6 +1550,15 @@ export default function App() {
       if (resolvedVerifyEngine === 'local_ocr_preview' && finalVerdict === 'PASS') {
         finalVerdict = 'PENDING_RETEST';
       }
+      // A1-6: 客户端不得绕过后端引擎权威裁定写入 PASS
+      if (engineTask?.verdict === '存在异常') {
+        finalVerdict = 'FAIL';
+      } else if (
+        (engineTask?.verdict === '无法判定' || engineTask?.verdict === '需复核') &&
+        finalVerdict === 'PASS'
+      ) {
+        finalVerdict = 'PENDING_RETEST';
+      }
 
       const finalNotes = [
         input.notes,

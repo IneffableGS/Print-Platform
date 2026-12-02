@@ -19,6 +19,7 @@ from app.services.records import (
     assert_record_id,
     count_trashed_records,
     create_record,
+    evaluate_archive_verdict_floor,
     get_record,
     get_record_round_comparison,
     list_records,
@@ -29,6 +30,7 @@ from app.services.records import (
     update_record,
     update_record_evidence,
 )
+from app.services.pdf_compare.verdict_contract import verdict_rank
 from app.services.report_export import (
     build_export_html,
     build_export_markdown,
@@ -125,6 +127,39 @@ def post_verification_record(
         normalized["stats"] = stats
 
     operator = get_operator(request, fallback=normalized.get("reviewer") or "")
+    floor_check = evaluate_archive_verdict_floor(
+        session,
+        compare_task_id=normalized.get("compare_task_id"),
+        checks_snapshot=normalized.get("checks_snapshot"),
+        compare_diffs_snapshot=normalized.get("compare_diffs_snapshot"),
+        active_ignore_rules=rules,
+        policy_no=normalized.get("policy_no") or "",
+        product_name=normalized.get("product_name") or "",
+        old_name=normalized.get("old_pdf_file_name") or "",
+        new_name=normalized.get("new_pdf_file_name") or "",
+    )
+    if verdict_rank(normalized["verdict"]) < verdict_rank(floor_check["floorVerdict"]):
+        record_audit_log(
+            session,
+            operator=operator,
+            action="VERDICT_GUARDRAIL_BLOCKED",
+            target_type="verification_record",
+            target_id=normalized.get("policy_no") or "",
+            detail={
+                "requestedVerdict": normalized["verdict"],
+                "authoritativeFloor": floor_check["floorVerdict"],
+                "compareTaskId": normalized.get("compare_task_id"),
+                "reasons": floor_check["reasons"],
+            },
+        )
+        session.commit()
+        raise ApiError(
+            409,
+            "verdict_guardrail_violation",
+            f"裁定校验未通过：后端权威底线为 {floor_check['floorVerdict']}，禁止客户端降级提交 {normalized['verdict']}",
+            floor_check["reasons"],
+        )
+
     record = create_record(session, normalized)
 
     # Best-effort BBox screenshot cropping from server-stored pdf_compare PDFs
@@ -191,6 +226,44 @@ def patch_verification_record(
     assert_record_id(record_id)
     normalized = normalize_patch(request_body)
     operator = get_operator(request, fallback=str(normalized.get("reviewer") or ""))
+    if "verdict" in normalized:
+        existing = get_record(session, record_id, include_deleted=False)
+        if existing is None:
+            raise ApiError(404, "not_found", "未找到指定验证记录")
+        rules = get_active_ignore_rules(session)
+        floor_check = evaluate_archive_verdict_floor(
+            session,
+            compare_task_id=existing.get("compareTaskId"),
+            checks_snapshot=existing.get("checksSnapshot"),
+            compare_diffs_snapshot=existing.get("compareDiffsSnapshot"),
+            active_ignore_rules=rules,
+            policy_no=existing.get("policyNo") or "",
+            product_name=existing.get("productName") or "",
+            old_name=existing.get("oldPdfFileName") or "",
+            new_name=existing.get("newPdfFileName") or "",
+        )
+        if verdict_rank(normalized["verdict"]) < verdict_rank(floor_check["floorVerdict"]):
+            record_audit_log(
+                session,
+                operator=operator,
+                action="VERDICT_GUARDRAIL_BLOCKED",
+                target_type="verification_record",
+                target_id=existing.get("policyNo") or record_id,
+                detail={
+                    "recordId": record_id,
+                    "requestedVerdict": normalized["verdict"],
+                    "authoritativeFloor": floor_check["floorVerdict"],
+                    "compareTaskId": existing.get("compareTaskId"),
+                    "reasons": floor_check["reasons"],
+                },
+            )
+            session.commit()
+            raise ApiError(
+                409,
+                "verdict_guardrail_violation",
+                f"裁定校验未通过：后端权威底线为 {floor_check['floorVerdict']}，禁止修改为 {normalized['verdict']}",
+                floor_check["reasons"],
+            )
     record = update_record(session, record_id, normalized)
     if record is None:
         raise ApiError(404, "not_found", "未找到指定验证记录")

@@ -480,21 +480,98 @@ def _inside_tables(bbox: list[float], tables: list[dict[str, Any]]) -> bool:
     return False
 
 
-def _is_table_grid_line(item: dict[str, Any]) -> bool:
-    """仅过滤无填充、细线少段的低饱和度表格边框线，解除对表内印章/签字曲线等矢量图形的误跳过。"""
+def _is_achromatic_color(color_str: str, max_chroma: float = 0.15) -> bool:
+    raw = str(color_str or "").strip()
+    if not raw:
+        return True
+    try:
+        parts = [float(p) for p in raw.split(",") if p]
+    except ValueError:
+        return False
+    if len(parts) >= 3:
+        return (max(parts[:3]) - min(parts[:3])) < max_chroma
+    return True
+
+
+def _is_thin_neutral_segment(item: dict[str, Any]) -> bool:
+    bbox = item.get("bbox")
+    if not bbox or len(bbox) < 4:
+        return False
     width = float(item.get("width") or 0.0)
     n_items = int(item.get("items") or 0)
     fill_str = str(item.get("fill") or "").strip()
-    if width > 1.8 or n_items > 2 or fill_str:
-        return False
     stroke_str = str(item.get("stroke") or "").strip()
-    if stroke_str:
-        try:
-            parts = [float(p) for p in stroke_str.split(",") if p]
-        except ValueError:
-            return False
-        if len(parts) >= 3 and (max(parts[:3]) - min(parts[:3])) >= 0.25:
-            return False
+    if width > 1.8 or n_items > 2:
+        return False
+    if not fill_str:
+        return _is_achromatic_color(stroke_str, 0.25)
+    # Word filled-rectangle table border candidate: thin axis-aligned high-aspect-ratio neutral bar
+    if not _is_achromatic_color(fill_str, 0.15) or not _is_achromatic_color(stroke_str, 0.15):
+        return False
+    bw = max(0.0, float(bbox[2]) - float(bbox[0]))
+    bh = max(0.0, float(bbox[3]) - float(bbox[1]))
+    thickness = min(bw, bh)
+    length = max(bw, bh)
+    return thickness <= 1.8 and length >= 6.0 and (length / max(thickness, 0.05)) >= 8.0
+
+
+def _has_table_grid_context(
+    item: dict[str, Any],
+    *,
+    tables: list[dict[str, Any]],
+    all_drawings: list[dict[str, Any]],
+) -> bool:
+    bbox = item.get("bbox")
+    if not bbox or len(bbox) < 4:
+        return False
+    in_table = _inside_tables(bbox, tables)
+    # Count neighboring thin neutral segments that form corners/parallel grid lines
+    ix0, iy0, ix1, iy1 = float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3])
+    tol = 6.0
+    neighbors = 0
+    for other in all_drawings:
+        if other is item:
+            continue
+        ob = other.get("bbox")
+        if not ob or len(ob) < 4:
+            continue
+        if not _is_thin_neutral_segment(other):
+            continue
+        ox0, oy0, ox1, oy1 = float(ob[0]), float(ob[1]), float(ob[2]), float(ob[3])
+        if (ox1 + tol >= ix0 and ix1 + tol >= ox0) and (oy1 + tol >= iy0 and iy1 + tol >= oy0):
+            neighbors += 1
+            if neighbors >= 2:
+                return True
+    return in_table and neighbors >= 1
+
+
+def _is_table_grid_line(
+    item: dict[str, Any],
+    *,
+    tables: list[dict[str, Any]] | None = None,
+    all_drawings: list[dict[str, Any]] | None = None,
+) -> bool:
+    """过滤描边细格线及 Word 细长中性填充矩形表框，完整保留印章、彩色警示框、图文块等有意义矢量图形。"""
+    width = float(item.get("width") or 0.0)
+    n_items = int(item.get("items") or 0)
+    fill_str = str(item.get("fill") or "").strip()
+    if width > 1.8 or n_items > 2:
+        return False
+    if not fill_str:
+        stroke_str = str(item.get("stroke") or "").strip()
+        return _is_achromatic_color(stroke_str, 0.25)
+
+    # A1-3: Word-exported tables often use thin filled black/gray rectangles (`type='f'`, `h~0.48pt`).
+    if str(item.get("type") or "").strip().lower() not in {"", "f", "fs", "re"}:
+        return False
+    if not _is_thin_neutral_segment(item):
+        return False
+    if tables is not None or all_drawings is not None:
+        return _has_table_grid_context(
+            item,
+            tables=tables or [],
+            all_drawings=all_drawings or [],
+        )
     return True
 
 
@@ -508,12 +585,29 @@ def _diff_page_drawings(
     right_raw = list(new_page.get("drawings") or [])
     old_tables = list(old_page.get("tables") or [])
     new_tables = list(new_page.get("tables") or [])
-    # 当两侧均存在已识别表格时，仅跳过表格灰黑边框网格线，完整保留表内印章与徽标等非网格矢量
-    if old_tables and new_tables:
-        left = [item for item in left_raw if not (_inside_tables(item["bbox"], old_tables) and _is_table_grid_line(item))]
-        right = [item for item in right_raw if not (_inside_tables(item["bbox"], new_tables) and _is_table_grid_line(item))]
+    # 当存在已识别表格时，按单侧独立跳过表内中性细格线及有网格上下文的 Word 细长填充表框，
+    # 完整保留印章、徽标、彩色警示框、粗填充块等真实图形变化。
+    if old_tables:
+        left = [
+            item
+            for item in left_raw
+            if not (
+                _inside_tables(item["bbox"], old_tables)
+                and _is_table_grid_line(item, tables=old_tables, all_drawings=left_raw)
+            )
+        ]
     else:
         left = left_raw
+    if new_tables:
+        right = [
+            item
+            for item in right_raw
+            if not (
+                _inside_tables(item["bbox"], new_tables)
+                and _is_table_grid_line(item, tables=new_tables, all_drawings=right_raw)
+            )
+        ]
+    else:
         right = right_raw
     if not left and not right:
         return []

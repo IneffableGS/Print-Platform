@@ -12,6 +12,12 @@ from app.services.ignore_rules import (
     summarize_unexempted_diff_counts,
 )
 from app.services.pdf_compare.engine import compare_pdf_bytes
+from app.services.pdf_compare.verdict_contract import (
+    SUBSTANTIVE_DIFF_TYPES,
+    is_coverage_complete_for_pass,
+    resolve_standard_verdict,
+    verdict_rank,
+)
 from app.services.pdf_compare_store import new_task_id
 from app.services.s3_layout import ARCHIVE_NEW_PDF, ARCHIVE_OLD_PDF
 
@@ -621,6 +627,9 @@ def build_verification_payload_from_files(
 
     compare_result: dict[str, Any] | None = None
     compare_diffs: list[dict[str, Any]] = []
+    cov: dict[str, Any] = {}
+    uninspected_regions: list[dict[str, Any]] = []
+    standard_verdict = "PASS"
     product_name = ""
     applicant_name = ""
     prt_no = ""
@@ -646,6 +655,7 @@ def build_verification_payload_from_files(
             }
         ]
         base_verdict = "PENDING_RETEST" if not has_pages else "PASS"
+        standard_verdict = "REVIEW_REQUIRED" if not has_pages else "PASS"
         notes = (
             "批量：只核对新旧合同 PDF"
             if has_pages
@@ -680,15 +690,11 @@ def build_verification_payload_from_files(
         contract_version = f"old:{old_ver} / new:{new_ver}"
 
         compare_verdict = str(compare_result.get("verdict") or "无法判定")
-        cov = (compare_result.get("summary") or {}).get("coverage") or {}
-        coverage_complete = (
-            cov.get("text") in {"verified", "not_needed"}
-            and cov.get("tables") in {"not_present", "verified"}
-            and cov.get("images") in {"not_present", "verified"}
-            and cov.get("vectors") in {"not_present", "verified"}
-            and cov.get("visual") in {"not_present", "verified"}
-            and cov.get("ocr") in {"not_needed", "verified"}
-        )
+        summary_block = compare_result.get("summary") or {}
+        cov = summary_block.get("coverage") or {}
+        cov_comp = summary_block.get("coverageCompleteness") or {}
+        uninspected_regions = list(cov_comp.get("uninspectedRegions") or [])
+        coverage_complete = is_coverage_complete_for_pass(cov, uninspected_regions)
 
         checks, product_name, applicant_name, prt_no = _extract_core_checks(
             policy_no=policy_no,
@@ -716,8 +722,15 @@ def build_verification_payload_from_files(
             compare_result["diffs"] = compare_diffs
         active_compare_diffs = [d for d in compare_diffs if not bool(d.get("exempted"))]
         active_substantive = any(
-            d.get("diffType")
-            in {"business_content", "text", "numeric", "table_data", "graphic", "qr", "page_structure"}
+            (
+                d.get("diffType") in SUBSTANTIVE_DIFF_TYPES
+                or d.get("risk") == "high"
+            )
+            for d in active_compare_diffs
+            if (d.get("evidence") or {}).get("kind") != "undecodable_image_pair"
+        )
+        active_high_risk = any(
+            d.get("risk") == "high" and d.get("diffType") in SUBSTANTIVE_DIFF_TYPES
             for d in active_compare_diffs
         )
         active_needs_review = any(bool(d.get("needsReview")) for d in active_compare_diffs)
@@ -729,13 +742,25 @@ def build_verification_payload_from_files(
             not bool(c.get("exempted")) and c["status"] == "OLD_PLATFORM_DIFF"
             for c in checks
         )
-        if has_core_fail or (compare_verdict == "存在异常" and active_substantive):
+        integrity_failed = cov.get("integrity") == "failed"
+        standard_verdict = resolve_standard_verdict(
+            has_confirmed_fail=bool(
+                has_core_fail
+                or integrity_failed
+                or active_high_risk
+                or (compare_verdict == "存在异常" and active_substantive)
+            ),
+            is_incomplete=(compare_verdict == "无法判定"),
+            needs_review=bool(
+                has_core_warn
+                or compare_verdict == "需复核"
+                or active_needs_review
+                or not coverage_complete
+            ),
+        )
+        if standard_verdict == "FAIL":
             base_verdict = "FAIL"
-        elif (
-            has_core_warn
-            or compare_verdict == "无法判定"
-            or (compare_verdict == "需复核" and (active_needs_review or not coverage_complete))
-        ):
+        elif standard_verdict in {"INCOMPLETE", "REVIEW_REQUIRED"}:
             base_verdict = "PENDING_RETEST"
         else:
             base_verdict = "PASS"
@@ -749,10 +774,8 @@ def build_verification_payload_from_files(
         notes=notes,
     )
     final_verdict = str(final.get("verdict") or base_verdict)
-    if base_verdict == "FAIL":
-        verdict = "FAIL"
-    elif base_verdict == "PENDING_RETEST" and final_verdict == "PASS":
-        verdict = "PENDING_RETEST"
+    if verdict_rank(final_verdict) < verdict_rank(base_verdict):
+        verdict = base_verdict
     else:
         verdict = final_verdict
 
@@ -780,6 +803,9 @@ def build_verification_payload_from_files(
         "newPdfFileName": new_pdf_path.name or ARCHIVE_NEW_PDF,
         "newPdfPageCount": new_page_count,
         "verdict": verdict,
+        "standardVerdict": standard_verdict if verdict == base_verdict else ("FAIL" if verdict == "FAIL" else ("REVIEW_REQUIRED" if verdict == "PENDING_RETEST" else verdict)),
+        "coverage": cov,
+        "uninspectedRegions": uninspected_regions,
         "reviewer": reviewer,
         "notes": notes,
         "source": "BATCH_S3",
