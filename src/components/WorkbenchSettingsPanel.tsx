@@ -47,6 +47,15 @@ export interface AlertSettings {
   lastResult: AlertLastResult | null;
 }
 
+export interface LlmAssistSettings {
+  enabled: boolean;
+  modelScene: string;
+  timeoutSeconds: number;
+  maxDiffsPerTask: number;
+  maxChunksPerTask: number;
+  allowFallbackExtract: boolean;
+}
+
 export interface WorkbenchSettings {
   focusFields: string[];
   scheduleEnabled: boolean;
@@ -56,6 +65,7 @@ export interface WorkbenchSettings {
   oldSourceMode?: 'LOCAL_DIR' | 'S3_PREFIX';
   oldScanPrefix?: string;
   alerts: AlertSettings;
+  llmAssist?: LlmAssistSettings;
   updatedAt: string;
 }
 
@@ -80,7 +90,21 @@ interface SettingsSnapshot {
   smtpUsername: string;
   recipients: string[];
   pairingWaitingThreshold: number;
+  llmEnabled: boolean;
+  llmTimeoutSeconds: number;
+  llmMaxDiffsPerTask: number;
+  llmMaxChunksPerTask: number;
+  llmAllowFallbackExtract: boolean;
 }
+
+const DEFAULT_LLM_ASSIST: LlmAssistSettings = {
+  enabled: true,
+  modelScene: 'llm',
+  timeoutSeconds: 20,
+  maxDiffsPerTask: 30,
+  maxChunksPerTask: 12,
+  allowFallbackExtract: true,
+};
 
 const DEFAULT_ALERTS: AlertSettings = {
   enabled: false,
@@ -179,6 +203,11 @@ function makeDefaultSnapshot(): SettingsSnapshot {
     smtpUsername: '',
     recipients: [],
     pairingWaitingThreshold: 10,
+    llmEnabled: DEFAULT_LLM_ASSIST.enabled,
+    llmTimeoutSeconds: DEFAULT_LLM_ASSIST.timeoutSeconds,
+    llmMaxDiffsPerTask: DEFAULT_LLM_ASSIST.maxDiffsPerTask,
+    llmMaxChunksPerTask: DEFAULT_LLM_ASSIST.maxChunksPerTask,
+    llmAllowFallbackExtract: DEFAULT_LLM_ASSIST.allowFallbackExtract,
   };
 }
 
@@ -199,6 +228,7 @@ export function WorkbenchSettingsPanel({
   const [oldScanPrefix, setOldScanPrefix] = useState('');
 
   const [alerts, setAlerts] = useState<AlertSettings>(DEFAULT_ALERTS);
+  const [llmAssist, setLlmAssist] = useState<LlmAssistSettings>(DEFAULT_LLM_ASSIST);
   const [smtpPassword, setSmtpPassword] = useState('');
   const [showSmtpPassword, setShowSmtpPassword] = useState(false);
   const [recipientDraft, setRecipientDraft] = useState('');
@@ -258,6 +288,10 @@ export function WorkbenchSettingsPanel({
           ...settings.alerts,
           events: { ...DEFAULT_ALERTS.events, ...settings.alerts?.events },
         };
+        const mergedLlm: LlmAssistSettings = {
+          ...DEFAULT_LLM_ASSIST,
+          ...settings.llmAssist,
+        };
         setFocusFields(settings.focusFields);
         setScheduleEnabled(settings.scheduleEnabled);
         setScheduleTime(settings.scheduleTime || '08:00');
@@ -265,6 +299,7 @@ export function WorkbenchSettingsPanel({
         setOldSourceMode(resolvedMode);
         setOldScanPrefix(settings.oldScanPrefix || '');
         setAlerts(mergedAlerts);
+        setLlmAssist(mergedLlm);
         setSavedSnapshot({
           focusFields: [...settings.focusFields],
           scheduleEnabled: settings.scheduleEnabled,
@@ -279,6 +314,11 @@ export function WorkbenchSettingsPanel({
           smtpUsername: mergedAlerts.smtpUsername,
           recipients: [...mergedAlerts.recipients],
           pairingWaitingThreshold: mergedAlerts.pairingWaitingThreshold,
+          llmEnabled: mergedLlm.enabled,
+          llmTimeoutSeconds: mergedLlm.timeoutSeconds,
+          llmMaxDiffsPerTask: mergedLlm.maxDiffsPerTask,
+          llmMaxChunksPerTask: mergedLlm.maxChunksPerTask,
+          llmAllowFallbackExtract: mergedLlm.allowFallbackExtract,
         });
         const rulesRes = await apiJson<{ data?: { items?: IgnoreRule[] } }>('/api/v1/ignore-rules');
         if (!cancelled && rulesRes.response.ok && rulesRes.data?.data?.items) {
@@ -314,6 +354,11 @@ export function WorkbenchSettingsPanel({
     if (alerts.smtpUsername !== savedSnapshot.smtpUsername) n += 1;
     if (!sameSortedStrings(alerts.recipients, savedSnapshot.recipients)) n += 1;
     if (alerts.pairingWaitingThreshold !== savedSnapshot.pairingWaitingThreshold) n += 1;
+    if (llmAssist.enabled !== savedSnapshot.llmEnabled) n += 1;
+    if (llmAssist.timeoutSeconds !== savedSnapshot.llmTimeoutSeconds) n += 1;
+    if (llmAssist.maxDiffsPerTask !== savedSnapshot.llmMaxDiffsPerTask) n += 1;
+    if (llmAssist.maxChunksPerTask !== savedSnapshot.llmMaxChunksPerTask) n += 1;
+    if (llmAssist.allowFallbackExtract !== savedSnapshot.llmAllowFallbackExtract) n += 1;
     if (smtpPassword.trim().length > 0) n += 1;
     return n;
   }, [
@@ -324,6 +369,7 @@ export function WorkbenchSettingsPanel({
     oldSourceMode,
     oldScanPrefix,
     alerts,
+    llmAssist,
     smtpPassword,
     savedSnapshot,
   ]);
@@ -344,6 +390,14 @@ export function WorkbenchSettingsPanel({
       smtpUsername: savedSnapshot.smtpUsername,
       recipients: [...savedSnapshot.recipients],
       pairingWaitingThreshold: savedSnapshot.pairingWaitingThreshold,
+    }));
+    setLlmAssist((prev) => ({
+      ...prev,
+      enabled: savedSnapshot.llmEnabled,
+      timeoutSeconds: savedSnapshot.llmTimeoutSeconds,
+      maxDiffsPerTask: savedSnapshot.llmMaxDiffsPerTask,
+      maxChunksPerTask: savedSnapshot.llmMaxChunksPerTask,
+      allowFallbackExtract: savedSnapshot.llmAllowFallbackExtract,
     }));
     setSmtpPassword('');
     setRecipientError(null);
@@ -438,6 +492,7 @@ export function WorkbenchSettingsPanel({
           oldSourceMode,
           oldScanPrefix,
           alerts: alertsPayload,
+          llmAssist,
         }),
       });
       if (!response.ok || !data?.data?.settings) {
@@ -450,9 +505,14 @@ export function WorkbenchSettingsPanel({
         ...settings.alerts,
         events: { ...DEFAULT_ALERTS.events, ...settings.alerts?.events },
       };
+      const mergedLlm: LlmAssistSettings = {
+        ...DEFAULT_LLM_ASSIST,
+        ...settings.llmAssist,
+      };
       const resolvedMode: 'LOCAL_DIR' | 'S3_PREFIX' =
         settings.oldSourceMode === 'S3_PREFIX' ? 'S3_PREFIX' : 'LOCAL_DIR';
       setAlerts(mergedAlerts);
+      setLlmAssist(mergedLlm);
       setSmtpPassword('');
       setSavedSnapshot({
         focusFields: [...settings.focusFields],
@@ -468,6 +528,11 @@ export function WorkbenchSettingsPanel({
         smtpUsername: mergedAlerts.smtpUsername,
         recipients: [...mergedAlerts.recipients],
         pairingWaitingThreshold: mergedAlerts.pairingWaitingThreshold,
+        llmEnabled: mergedLlm.enabled,
+        llmTimeoutSeconds: mergedLlm.timeoutSeconds,
+        llmMaxDiffsPerTask: mergedLlm.maxDiffsPerTask,
+        llmMaxChunksPerTask: mergedLlm.maxChunksPerTask,
+        llmAllowFallbackExtract: mergedLlm.allowFallbackExtract,
       });
       onSaved?.(settings);
       setSavedNote('设置已保存并同步，定时与告警对后续任务生效。');
@@ -480,6 +545,7 @@ export function WorkbenchSettingsPanel({
     saving,
     focusFields,
     alerts,
+    llmAssist,
     smtpPassword,
     scheduleEnabled,
     scheduleTime,
@@ -1398,6 +1464,91 @@ export function WorkbenchSettingsPanel({
               <CtaArrowButton label="查看投递审计" onClick={openAudit} />
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* Section 5: Default-On Guardrailed Batch LLM Assist */}
+      <section
+        id="settings-llm-assist"
+        className="glass-panel scroll-mt-32"
+        aria-label="Batch LLM 辅助分析"
+      >
+        <div className="px-6 sm:px-8 py-5 flex flex-wrap items-start justify-between gap-4 border-b border-border-subtle">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h3 className="wb-subtitle">Batch LLM 辅助分析</h3>
+              <span className={`wb-badge ${llmAssist.enabled ? 'wb-badge-brand' : ''}`}>
+                {llmAssist.enabled ? '默认开启（只读建议）' : '已全局关闭'}
+              </span>
+            </div>
+            <p className="wb-meta">
+              仅提供只读辅助摘要与建议，不删除/降级任何确定性差异，不修改最终裁定（Deterministic-First）。
+            </p>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={llmAssist.enabled}
+            onClick={() => setLlmAssist((prev) => ({ ...prev, enabled: !prev.enabled }))}
+            className={`wb-switch ${llmAssist.enabled ? 'is-on' : ''}`}
+          >
+            <span className="wb-switch-knob" aria-hidden="true" />
+            <span>{llmAssist.enabled ? '已启用' : '已关闭'}</span>
+          </button>
+        </div>
+
+        <div className="px-6 sm:px-8 py-5 grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <label className="space-y-1.5 block">
+            <span className="wb-meta block">单次调用超时（秒）</span>
+            <input
+              type="number"
+              min={3}
+              max={120}
+              value={llmAssist.timeoutSeconds}
+              onChange={(e) =>
+                setLlmAssist((prev) => ({
+                  ...prev,
+                  timeoutSeconds: Math.max(3, Math.min(120, Number(e.target.value) || 20)),
+                }))
+              }
+              className="wb-input h-9 w-full px-3 wb-num text-[13.5px]"
+            />
+          </label>
+          <label className="space-y-1.5 block">
+            <span className="wb-meta block">最大输入差异数</span>
+            <input
+              type="number"
+              min={1}
+              max={200}
+              value={llmAssist.maxDiffsPerTask}
+              onChange={(e) =>
+                setLlmAssist((prev) => ({
+                  ...prev,
+                  maxDiffsPerTask: Math.max(1, Math.min(200, Number(e.target.value) || 30)),
+                }))
+              }
+              className="wb-input h-9 w-full px-3 wb-num text-[13.5px]"
+            />
+          </label>
+          <label className="space-y-1.5 block">
+            <span className="wb-meta block">允许文本块兜底抽取</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={llmAssist.allowFallbackExtract}
+              onClick={() =>
+                setLlmAssist((prev) => ({
+                  ...prev,
+                  allowFallbackExtract: !prev.allowFallbackExtract,
+                }))
+              }
+              className={`wb-switch ${llmAssist.allowFallbackExtract ? 'is-on' : ''}`}
+            >
+              <span className="wb-switch-knob" aria-hidden="true" />
+              <span>{llmAssist.allowFallbackExtract ? '允许兜底' : '禁用兜底'}</span>
+            </button>
+          </label>
         </div>
       </section>
 

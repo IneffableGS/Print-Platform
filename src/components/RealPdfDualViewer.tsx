@@ -14,6 +14,15 @@ import { PdfBBoxPct, PdfCompareDiff, PdfCompareTask } from '../types/pdfCompare'
 import { AnnotatedPdfCompareDiff } from '../utils/ignoreRules';
 import { GlassRadioGroup } from './GlassRadioGroup';
 import { apiUrl } from '../utils/api';
+import {
+  COVERAGE_STATUS_LABEL,
+  DOCUMENT_TYPE_LABELS,
+  LLM_ASSIST_STATUS_LABEL,
+  hasReflowOrMultiPageMatches,
+  isInformationalDiff,
+  resolveHeatmapPair,
+  shouldIncludeLocalComparisonDiffs,
+} from '../utils/pdfCompareHelpers';
 import { AiPageAuditState } from './PageElementsInspector';
 import { comparePageElements } from '../utils/pageElements';
 import {
@@ -338,6 +347,7 @@ interface ChangeCard {
   newText: string;
   exempted: boolean;
   exemptNote: string;
+  informational?: boolean;
   boxSide: 'old' | 'new';
   draft: QuickExemptDraft;
   aiHint?: string;
@@ -391,6 +401,7 @@ const ENGINE_TYPE_LABEL: Record<string, string> = {
   page_structure: '页面结构',
   layout: '版面',
   technical: '技术细节',
+  pdf_object: 'PDF 对象',
   undetermined: '待确认',
 };
 
@@ -482,7 +493,8 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
   const [rightZoom, setRightZoom] = useState(100);
   const [syncZoomOn, setSyncZoomOn] = useState(false);
   const [syncScrollOn, setSyncScrollOn] = useState(true);
-  const [viewMode, setViewMode] = useState<'side' | 'heatmap'>('side');
+  const [viewMode, setViewMode] = useState<'side' | 'reflow' | 'heatmap'>('side');
+  const [llmDrawerOpen, setLlmDrawerOpen] = useState(false);
   const [highlightOn, setHighlightOn] = useState(true);
   const [diffKind, setDiffKind] = useState<'all' | ChangeKind>('all');
   const [diffQuery, setDiffQuery] = useState('');
@@ -671,37 +683,40 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
         newText,
         exempted: Boolean(diff.exempted),
         exemptNote: diff.exempted ? diff.exemptRuleName || diff.exemptReason || '白名单' : '',
+        informational: isInformationalDiff(diff),
         boxSide: diff.oldBBox ? 'old' : 'new',
         draft: draftFromEngine(diff, page),
       });
     }
-    for (const cmp of allPageComparisons) {
-      for (const item of cmp.diffs) {
-        const key = normKey(item.pageNumber, item.oldValue || '', item.newValue || '');
-        if (seen.has(key)) continue;
-        seen.add(key);
-        const severity = severityOfRisk(item.severity, false);
-        cards.push({
-          id: `element:${item.id}`,
-          engineId: null,
-          page: item.pageNumber,
-          rightPage: item.pageNumber,
-          kind: elementKind(item.category),
-          typeLabel: ELEMENT_TYPE_LABEL[item.category] || item.elementLabel || '文本',
-          severityLabel: severity.label,
-          severityClass: severity.cls,
-          oldText: item.oldValue || '',
-          newText: item.newValue || '',
-          exempted: false,
-          exemptNote: '',
-          boxSide: 'old',
-          draft: {
-            name: `字段豁免 · ${item.elementLabel}`,
-            ruleType: 'field',
-            fieldKey: item.elementLabel,
-            reason: item.note || `忽略 ${item.elementLabel} 差异`,
-          },
-        });
+    if (shouldIncludeLocalComparisonDiffs(enginePhase, engineTask)) {
+      for (const cmp of allPageComparisons) {
+        for (const item of cmp.diffs) {
+          const key = normKey(item.pageNumber, item.oldValue || '', item.newValue || '');
+          if (seen.has(key)) continue;
+          seen.add(key);
+          const severity = severityOfRisk(item.severity, false);
+          cards.push({
+            id: `element:${item.id}`,
+            engineId: null,
+            page: item.pageNumber,
+            rightPage: item.pageNumber,
+            kind: elementKind(item.category),
+            typeLabel: ELEMENT_TYPE_LABEL[item.category] || item.elementLabel || '文本',
+            severityLabel: severity.label,
+            severityClass: severity.cls,
+            oldText: item.oldValue || '',
+            newText: item.newValue || '',
+            exempted: false,
+            exemptNote: '',
+            boxSide: 'old',
+            draft: {
+              name: `字段豁免 · ${item.elementLabel}`,
+              ruleType: 'field',
+              fieldKey: item.elementLabel,
+              reason: item.note || `忽略 ${item.elementLabel} 差异`,
+            },
+          });
+        }
       }
     }
     const hintedPages = new Set<number>();
@@ -820,10 +835,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
 
   const heatmapPair = useMemo(() => {
     if (!engineTask) return null;
-    const visual =
-      engineTask.visualPages?.find((item) => item.oldPage === currentPage && item.newPage === shownRightPage) ||
-      engineTask.visualPages?.find((item) => item.oldPage === currentPage) ||
-      engineTask.visualPages?.[0];
+    const visual = resolveHeatmapPair(engineTask.visualPages, currentPage, shownRightPage);
     if (!visual) return null;
     return {
       visual,
@@ -835,6 +847,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
         : '',
     };
   }, [engineTask, currentPage, shownRightPage]);
+  const reflowAvailable = hasReflowOrMultiPageMatches(engineTask);
 
   const renderPaneTools = (side: 'old' | 'new') => {
     const doc = side === 'old' ? oldPdf : newPdf;
@@ -935,11 +948,84 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
           </div>
         </div>
         <div className="min-h-0 flex-1 overflow-auto p-3">
-          {src ? (
+          {!visual ? (
+            <div className="rounded-[3px] border border-border-strong/75 bg-surface-0/40 p-4 space-y-1.5">
+              <p className="wb-data text-[13.5px] font-medium text-ink-800">
+                当前页（旧 P.{currentPage} / 新 P.{shownRightPage}）无可配准热力图
+              </p>
+              <p className="wb-meta">
+                跨页重排、分页不一致或非 1:1 匹配页面未生成像素热力图，请切回「双栏页对照」或「跨页重排流」核对。
+              </p>
+            </div>
+          ) : src ? (
             <img src={src} alt={caption} className="w-full border border-border-subtle bg-surface-0" />
           ) : (
             <p className="wb-meta">当前页没有{side === 'old' ? '配准前' : '配准后'}热力图。</p>
           )}
+        </div>
+      </section>
+    );
+  };
+
+  const renderReflowPane = (side: 'old' | 'new') => {
+    const doc = side === 'old' ? oldPdf : newPdf;
+    const activePage = side === 'old' ? currentPage : shownRightPage;
+    const pageMeta = doc?.pages.find((p) => p.pageNumber === activePage);
+    const rawText = (pageMeta?.fullText || pageMeta?.lines?.join('\n') || '').trim();
+    const matches = (engineTask?.pageMatches || []).filter((m) =>
+      side === 'old' ? m.oldPages.includes(activePage) || m.oldPage === activePage : m.newPages.includes(activePage) || m.newPage === activePage
+    );
+    return (
+      <section className="wb-bench-pane" aria-label={side === 'old' ? '基准重排流视图' : '新版重排流视图'}>
+        <div className="wb-pane-tools">
+          <div className="min-w-0">
+            <div className="wb-card-title text-[14px] text-ink-900 truncate">
+              {side === 'old' ? '基准逻辑流 · 打印服务商' : '新版逻辑流 · 打印平台'} · P.{activePage}
+            </div>
+            <div className="wb-meta truncate">
+              {matches.length > 0
+                ? matches
+                    .map((m) => `旧 P.${m.oldPages.join(',')} → 新 P.${m.newPages.join(',')} (${m.relation}, ${m.confident ? '已置信' : '需复核'})`)
+                    .join('；')
+                : '当前页未建立跨页映射或为孤立页'}
+            </div>
+          </div>
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto p-3.5 space-y-3">
+          {side === 'old' && (engineTask?.pageMatches?.length || 0) > 0 && (
+            <div className="wb-glass-well p-3 space-y-1.5">
+              <div className="wb-meta font-medium text-ink-800">页面关联拓扑（点击跳转对应页）</div>
+              <div className="flex flex-wrap gap-1.5">
+                {engineTask?.pageMatches.map((m, idx) => (
+                  <button
+                    key={`${m.relation}-${idx}`}
+                    type="button"
+                    className={`wb-badge ${m.confident ? 'wb-badge-brand' : 'wb-badge-warning'}`}
+                    onClick={() => {
+                      if (m.oldPage) setCurrentPage(m.oldPage);
+                      if (m.newPage) setRightPage(m.newPage);
+                    }}
+                    title={m.reason || ''}
+                  >
+                    旧 P.{m.oldPages.length ? m.oldPages.join('+') : '—'} → 新 P.{m.newPages.length ? m.newPages.join('+') : '—'}
+                    {!m.confident ? ' · 待复核' : ''}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {side === 'new' && engineTask?.summary?.logicalTables && (
+            <div className="wb-glass-well p-3 space-y-1">
+              <div className="wb-meta font-medium text-ink-800">跨页逻辑表核验</div>
+              <div className="wb-meta wb-num">
+                已匹配逻辑表 {engineTask.summary.logicalTables.matchedCount ?? 0} 张 ·
+                状态 {COVERAGE_STATUS_LABEL[engineTask.summary.logicalTables.coverage || ''] || engineTask.summary.logicalTables.coverage || '已核验'}
+              </div>
+            </div>
+          )}
+          <div className="rounded-[3px] border border-border-subtle bg-surface-0/75 p-3 text-[13px] leading-relaxed text-ink-800 whitespace-pre-wrap wb-data">
+            {rawText || '当前页暂无可读文本流（可能为扫描件或纯图像页）。'}
+          </div>
         </div>
       </section>
     );
@@ -955,13 +1041,21 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
             value={viewMode}
             onChange={(val) => setViewMode(val)}
             options={[
-              { value: 'side', label: '双屏并排' },
+              { value: 'side', label: '双栏页对照' },
+              {
+                value: 'reflow',
+                label: '跨页重排流',
+                disabled: !engineTask,
+                title: reflowAvailable
+                  ? '查看跨页重排窗口、非 1:1 页面映射拓扑与逻辑表核验状态'
+                  : '查看页间匹配拓扑与页面文本流',
+              },
               {
                 value: 'heatmap',
-                label: '热力叠加',
+                label: '视觉热力图',
                 disabled: !heatmapReady,
                 title: heatmapReady
-                  ? '配准前热力图在左，配准后在右。偏移不会被配准结果抹掉。'
+                  ? '配准前热力图在左，配准后在右。仅针对当前页配对展示。'
                   : '当前任务还没有视觉热力图',
               },
             ]}
@@ -1100,12 +1194,109 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
           </div>
         )}
 
+        {engineTask && (
+          <div className="px-4 sm:px-5 pb-3 space-y-2">
+            <div className="flex flex-wrap items-center gap-2 text-[12px]">
+              {engineTask.documentType && (
+                <span className="wb-badge wb-badge-brand">
+                  文档类型：{DOCUMENT_TYPE_LABELS[engineTask.documentType] || engineTask.documentType}
+                </span>
+              )}
+              {engineTask.documentIdentity?.documentKey && (
+                <span className="wb-badge wb-num">
+                  文档标识：{engineTask.documentIdentity.documentKey}
+                </span>
+              )}
+              {(['text', 'tables', 'vectors', 'images', 'visual', 'ocr', 'qr', 'objects'] as const).map((channel) => {
+                const rawStatus = engineTask.summary?.coverage?.[channel];
+                if (!rawStatus) return null;
+                const statusText = COVERAGE_STATUS_LABEL[rawStatus] || rawStatus;
+                const tone =
+                  rawStatus === 'verified'
+                    ? 'wb-badge-success'
+                    : rawStatus === 'partial'
+                      ? 'wb-badge-warning'
+                      : rawStatus === 'failed' || rawStatus === 'error'
+                        ? 'wb-badge-danger'
+                        : '';
+                const channelLabel: Record<string, string> = {
+                  text: '正文',
+                  tables: '表格',
+                  vectors: '矢量',
+                  images: '图像',
+                  visual: '视觉',
+                  ocr: 'OCR',
+                  qr: '二维码',
+                  objects: 'PDF对象',
+                };
+                return (
+                  <span key={channel} className={`wb-badge ${tone}`}>
+                    {channelLabel[channel]}：{statusText}
+                  </span>
+                );
+              })}
+              {engineTask.llmAssist && (
+                <button
+                  type="button"
+                  className="wb-badge wb-badge-brand cursor-pointer"
+                  aria-expanded={llmDrawerOpen}
+                  onClick={() => setLlmDrawerOpen((open) => !open)}
+                >
+                  AI 辅助分析：{LLM_ASSIST_STATUS_LABEL[engineTask.llmAssist.status] || engineTask.llmAssist.status}
+                  <ChevronDown className={`w-3 h-3 transition-transform ${llmDrawerOpen ? 'rotate-180' : ''}`} />
+                </button>
+              )}
+            </div>
+
+            {llmDrawerOpen && engineTask.llmAssist && (
+              <div className="wb-glass-well p-3.5 space-y-2 text-[13px]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium text-ink-900">
+                    AI 辅助分析（只读建议，不改裁定）
+                  </span>
+                  <span className="wb-meta wb-num">
+                    状态：{LLM_ASSIST_STATUS_LABEL[engineTask.llmAssist.status] || engineTask.llmAssist.status}
+                    {typeof engineTask.llmAssist.latencyMs === 'number' ? ` · ${engineTask.llmAssist.latencyMs}ms` : ''}
+                  </span>
+                </div>
+                {engineTask.llmAssist.summary && (
+                  <p className="text-ink-700 leading-relaxed">{engineTask.llmAssist.summary}</p>
+                )}
+                {(engineTask.llmAssist.suggestions?.length || 0) > 0 && (
+                  <ul className="space-y-1.5">
+                    {engineTask.llmAssist.suggestions?.map((item, idx) => (
+                      <li key={idx} className="rounded-[2px] border border-border-subtle bg-surface-0/70 px-2.5 py-1.5">
+                        <span className="wb-badge mr-2">{item.tag || 'LLM_SUGGESTION'}</span>
+                        <span className="text-ink-800">{item.summary || item.title || ''}</span>
+                        {item.quote ? <span className="block wb-meta mt-0.5">原件引用：{item.quote}</span> : null}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {(engineTask.llmAssist.conflicts?.length || 0) > 0 && (
+                  <div className="rounded-[2px] border border-warning-line bg-warning-soft/75 px-2.5 py-1.5 text-[12.5px] text-warning">
+                    存在 {engineTask.llmAssist.conflicts?.length} 条与确定性规则不一致的 AI 建议，系统已强制采信确定性裁定（deterministic_authoritative）。
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="wb-bench">
-          {viewMode === 'heatmap' ? renderHeatPane('old') : renderCanvasPane('old')}
+          {viewMode === 'heatmap'
+            ? renderHeatPane('old')
+            : viewMode === 'reflow'
+              ? renderReflowPane('old')
+              : renderCanvasPane('old')}
           <div className="wb-bench-split" aria-hidden="true">
             ||
           </div>
-          {viewMode === 'heatmap' ? renderHeatPane('new') : renderCanvasPane('new')}
+          {viewMode === 'heatmap'
+            ? renderHeatPane('new')
+            : viewMode === 'reflow'
+              ? renderReflowPane('new')
+              : renderCanvasPane('new')}
           <div className="wb-bench-split" aria-hidden="true">
             ||
           </div>
@@ -1189,6 +1380,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className={card.severityClass}>{card.severityLabel}</span>
+                          {card.informational && <span className="wb-badge">提示项</span>}
                           <span className="wb-badge">{card.typeLabel}</span>
                           <span className="wb-num text-[12.5px] text-ink-600">P.{card.page}</span>
                         </div>

@@ -348,6 +348,14 @@
   - `.wb-glider` 由纵向 `translateY` 改造为水平 `translate3d`（结合 CSS `--wb-radio-count` / `--wb-radio-index` 等分兜底与 `ResizeObserver` 动态实测选中标签宽度/偏移，天然支持任意数量与不等宽文案选项），呈现底部 `2px` 品牌蓝渐变发光滑条与向上渐隐柔光束，保留 `cubic-bezier(0.37, 1.95, 0.67, 1)` 灵动过渡并兼容 `prefers-reduced-motion: reduce` 与窄屏单行自适应。
 - **统一升级验收台账页内单选筛选与切换控件（`src/components/VerificationRecordsPanel.tsx`）**：将去重口径、时间范围、台账/回收站、来源轨道、风险等级、结论筛选及主工作区（核验明细/归档文件）共 7 处单选分段条统一替换为 `GlassRadioGroup`，消除同栏混用两套单选样式的割裂感，原有筛选联动与业务逻辑完全不变。
 
+### 2026-12-03 (Track B3 — Dual-Mode Document Workbench, Coverage Honesty & Guardrailed Batch LLM UI)
+
+- **文档类型切换与单次 AI 开关（`src/components/ThreeWayUploadPanel.tsx`、`src/App.tsx`）**：在「双版数据源」面板头栏接入紧凑 `GlassRadioGroup`（`自动识别 / 电子保单 / 产品说明书 / 通用文档`）与 `.wb-switch`（「AI 辅助」单次任务开关，默认由系统设置同步开启），复用冷白 Cut-Glass 面板规范与 `2-4px` 局部控制圆角，无序号大写眉标。
+- **双模对比工作台升级（`src/components/RealPdfDualViewer.tsx`、`src/utils/pdfCompareHelpers.ts`）**：
+  - 修复 `V-10`（移除热力图 `visualPages[0]` 越界回退，无当前页配对时在画布内展示诚实空态提示）与 `V-13`（后端引擎成功时抑制本地启发式 `allPageComparisons` 差异混入 `changeCards`）。
+  - 在 `GlassRadioGroup` 新增第 3 视图态「跨页重排流」（`reflow`），呈现页间关联拓扑标签（`旧 P.X -> 新 P.Y` 与置信态）及跨页逻辑表核验摘要；新增 `pdf_object`（`PDF 对象差异`）与 `提示项`（`low + informational`）差异标签；展示分通道覆盖度状态胶囊（正文/表格/矢量/图像/视觉/OCR/二维码/PDF对象）及可折叠只读 `.wb-glass-well`「AI 辅助分析（只读建议，不改裁定）」抽屉。
+- **通用文档标识归档与 Batch LLM 全局设置（`src/components/VerificationRecordsPanel.tsx`、`src/components/WorkbenchSettingsPanel.tsx`）**：验收台账列表与详情弹窗主标识升级为 `documentKey || policyNo` 并附文档类型 `.wb-badge`，支持产品说明书等无保单号文档完整归档；系统设置新增 `.glass-panel`「Batch LLM 辅助分析」配置区（全局开关、超时、最大差异数及兜底开关），同步绑定 `llmAssist` 脏状态检查与底部保存栏。
+
 ### 2026-11-27 (Batch Runtime Badges & Roadmap Follow-up Reminders Toggle)
 
 - **批量任务执行底座状态徽章（`src/components/BatchJobsPanel.tsx`、`src/types/batch.ts`）**：在「定时调度与执行底座」`.wb-glass-well` 内复用现有 `.wb-badge` / `.wb-badge-brand` 展示当前主库方言（`MySQL` / `SQLite`）与跑批隔离模式（`独立子进程池 · N 并发 · Ts 超时隔离`）。

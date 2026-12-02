@@ -503,6 +503,8 @@ export interface VerificationRecord {
   id: string;
   createdAt: string;
   updatedAt: string;
+  documentType?: string;
+  documentKey?: string;
   policyNo: string;
   prtNo: string;
   productName: string;

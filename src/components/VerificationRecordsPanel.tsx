@@ -12,6 +12,7 @@ import {
   VerificationVerdict,
   VerifyEngineSource,
 } from '../types/contract';
+import { DOCUMENT_TYPE_LABELS } from '../utils/pdfCompareHelpers';
 import {
   BookmarkCheck,
   CheckCircle2,
@@ -1398,7 +1399,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
             {/* Strict CSS Grid Column Header (Desktop lg+) */}
             <div className="hidden lg:grid wb-ledger-grid-head px-4 py-2.5 border-b border-border-subtle bg-surface-0/18 text-[12px] font-medium text-ink-500">
               <span />
-              <span>保单号与双端 PDF</span>
+              <span>文档标识与双端 PDF</span>
               <span>轮次与来源</span>
               <span>终验引擎与结论</span>
               <span>一致与差异</span>
@@ -1445,10 +1446,17 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                         />
                       </div>
 
-                      {/* Col 2: Policy No + Dual PDF Summary + Local OCR Warning */}
+                      {/* Col 2: Document Key / Policy No + Dual PDF Summary + Local OCR Warning */}
                       <div className="min-w-0">
-                        <div className="wb-data font-semibold text-[14px] text-ink-900 truncate">
-                          {rec.policyNo}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="wb-data font-semibold text-[14px] text-ink-900 truncate">
+                            {rec.documentKey || rec.policyNo || rec.id}
+                          </span>
+                          {rec.documentType && rec.documentType !== 'policy_contract' && (
+                            <span className="wb-badge wb-badge-brand">
+                              {DOCUMENT_TYPE_LABELS[rec.documentType] || rec.documentType}
+                            </span>
+                          )}
                         </div>
                         <div
                           className="mt-0.5 truncate wb-meta text-[12.5px] leading-snug"
@@ -1637,8 +1645,13 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
               <div className="min-w-0">
                 <div className="flex items-center gap-2.5 flex-wrap">
                   <span className="wb-data text-[17px] font-semibold text-ink-900">
-                    {selectedRecord.policyNo}
+                    {selectedRecord.documentKey || selectedRecord.policyNo || selectedRecord.id}
                   </span>
+                  {selectedRecord.documentType && (
+                    <span className="wb-badge wb-badge-brand">
+                      {DOCUMENT_TYPE_LABELS[selectedRecord.documentType] || selectedRecord.documentType}
+                    </span>
+                  )}
                   <span className="wb-badge wb-badge-brand wb-num">
                     第 {selectedRecord.roundNo ?? 1} 轮复测
                   </span>

@@ -10,7 +10,10 @@ export type PdfCompareDiffType =
   | 'page_structure'
   | 'layout'
   | 'technical'
+  | 'pdf_object'
   | 'undetermined';
+
+export type DocumentTypeOption = 'auto' | 'policy_contract' | 'product_manual' | 'generic_doc';
 
 export interface PdfBBoxPct {
   x: number;
@@ -42,6 +45,8 @@ export interface PdfCompareCoverage {
   visual: string;
   ocr: string;
   qr: string;
+  objects?: string;
+  integrity?: string;
   notes: string[];
 }
 
@@ -89,10 +94,76 @@ export interface PdfVisualPage {
   error?: string;
 }
 
+export interface PdfPolicyInfo {
+  policyId: string;
+  policyVersion?: string;
+  displayName?: string;
+  confidence?: number;
+  manualOverride?: boolean;
+}
+
+export interface PdfDocumentIdentity {
+  documentType: string;
+  documentKey: string;
+  displayTitle?: string;
+  policyNo?: string | null;
+  issuerCode?: string;
+  productCode?: string;
+  versionTag?: string;
+  confidence?: number;
+}
+
+export interface PdfLlmSuggestion {
+  diffId?: string;
+  title?: string;
+  summary?: string;
+  quote?: string;
+  tag?: string;
+  page?: number | null;
+  suggestedRisk?: string;
+}
+
+export interface PdfLlmConflict {
+  diffId?: string;
+  authority?: string;
+  reason?: string;
+  llmSuggestedRisk?: string;
+  deterministicRisk?: string;
+}
+
+export interface PdfLlmAssistResult {
+  enabled: boolean;
+  status: string;
+  mode?: string;
+  model?: string;
+  summary?: string;
+  suggestions?: PdfLlmSuggestion[];
+  conflicts?: PdfLlmConflict[];
+  warnings?: string[];
+  latencyMs?: number;
+}
+
 export interface PdfCompareTask {
   id: string;
   status: string;
   verdict: PdfCompareVerdict;
+  standardVerdict?: string;
+  engineVersion?: string;
+  documentType?: string;
+  policyInfo?: PdfPolicyInfo;
+  documentIdentity?: PdfDocumentIdentity;
+  coreChecks?: Array<{
+    fieldKey: string;
+    fieldLabel: string;
+    xmlValue?: string;
+    oldPdfValue: string;
+    newPdfValue: string;
+    oldPage?: number | null;
+    newPage?: number | null;
+    status: string;
+    note?: string;
+  }>;
+  llmAssist?: PdfLlmAssistResult;
   statement: string;
   createdAt: string;
   finishedAt: string | null;
@@ -109,6 +180,19 @@ export interface PdfCompareTask {
     highRiskCount: number;
     reviewCount: number;
     coverage: PdfCompareCoverage;
+    coverageCompleteness?: string;
+    logicalTables?: {
+      matchedCount?: number;
+      unmatchedOld?: number;
+      unmatchedNew?: number;
+      coverage?: string;
+      tables?: Array<Record<string, unknown>>;
+    };
+    globalReflow?: {
+      windowCount?: number;
+      crossPageParagraphs?: number;
+      movedParagraphs?: number;
+    };
   };
   pageMatches: PdfPageMatch[];
   diffs: PdfCompareDiff[];
@@ -128,5 +212,6 @@ export const DIFF_TYPE_LABEL: Record<PdfCompareDiffType, string> = {
   page_structure: '页面结构差异',
   layout: '版面差异',
   technical: '技术性差异',
+  pdf_object: 'PDF 对象差异',
   undetermined: '无法判定',
 };

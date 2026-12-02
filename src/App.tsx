@@ -50,7 +50,8 @@ import {
   normalizePath,
   tabFromPath,
 } from './workbenchRoutes';
-import { PdfCompareTask } from './types/pdfCompare';
+import { DocumentTypeOption, PdfCompareTask } from './types/pdfCompare';
+import { resolveArchiveIdentityPayload } from './utils/pdfCompareHelpers';
 import { RealPdfDualViewer } from './components/RealPdfDualViewer';
 import { AiPageAuditState } from './components/PageElementsInspector';
 import { MethodologyGuide } from './components/MethodologyGuide';
@@ -218,6 +219,8 @@ export default function App() {
   const [engineTask, setEngineTask] = useState<PdfCompareTask | null>(null);
   const [enginePhase, setEnginePhase] = useState<'idle' | 'running' | 'succeeded' | 'failed'>('idle');
   const [engineError, setEngineError] = useState<string | null>(null);
+  const [selectedDocumentType, setSelectedDocumentType] = useState<DocumentTypeOption>('auto');
+  const [taskLlmEnabled, setTaskLlmEnabled] = useState<boolean>(true);
   const engineToken = useRef(0);
   const [parseError, setParseError] = useState<string | null>(null);
   const [oldUpload, setOldUpload] = useState<PdfSlotProgress | null>(null);
@@ -392,6 +395,9 @@ export default function App() {
       .then(({ data }) => {
         const fields = data?.data?.settings?.focusFields;
         if (fields && fields.length > 0) setDefaultFocusKeys(fields);
+        if (typeof data?.data?.settings?.llmAssist?.enabled === 'boolean') {
+          setTaskLlmEnabled(data.data.settings.llmAssist.enabled);
+        }
         if (typeof data?.data?.adminTokenRequired === 'boolean') {
           setAdminTokenRequired(data.data.adminTokenRequired);
         }
@@ -550,6 +556,8 @@ export default function App() {
     const form = new FormData();
     form.append('old_pdf', oldFile, oldFile.name);
     form.append('new_pdf', newFile, newFile.name);
+    form.append('documentType', selectedDocumentType);
+    form.append('llmEnabled', String(taskLlmEnabled));
     let active = true;
     apiJson<{ data?: { task?: PdfCompareTask }; error?: { message?: string } }>(
       '/api/v1/pdf-compare/tasks',
@@ -580,7 +588,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [oldFile, newFile]);
+  }, [oldFile, newFile, selectedDocumentType, taskLlmEnabled]);
 
   const ingestPdf = async (side: 'old' | 'new', file: File) => {
     const setFile = side === 'old' ? setOldFile : setNewFile;
@@ -1480,14 +1488,20 @@ export default function App() {
     setSavingRecord(true);
     setRecordsError(null);
     try {
-      const policyNo = resolvePolicyContractNo({
+      const fallbackPolicyNo = resolvePolicyContractNo({
         oldPdf,
         newPdf,
         checks: threeWayResult.checks,
       });
-      if (!policyNo) {
+      const archiveIdentity = resolveArchiveIdentityPayload({
+        engineTask,
+        fallbackPolicyNo,
+        selectedDocumentType,
+      });
+      const { documentType, documentKey, policyNo } = archiveIdentity;
+      if (!documentKey) {
         throw new Error(
-          '未能解析保单合同号。请确认上传的 PDF 内容或文件名中包含保单合同号。'
+          '未能解析文档标识（保单号或产品说明书标识）。请确认上传的 PDF 内容或文件名完整。'
         );
       }
       const checksSnapshot = exemptApplied.checks.map((c) => ({
@@ -1522,8 +1536,12 @@ export default function App() {
         method: 'POST',
         headers: jsonHeaders(),
         body: JSON.stringify({
+          documentType,
+          documentKey,
           policyNo,
-          productName: currentSnapshotPreview.productName,
+          productName:
+            engineTask?.documentIdentity?.displayTitle ||
+            currentSnapshotPreview.productName,
           oldPdfFileName: currentSnapshotPreview.oldPdfFileName,
           newPdfFileName: currentSnapshotPreview.newPdfFileName,
           focusFields: input.focusFields,
@@ -1573,7 +1591,12 @@ export default function App() {
 
       const payload = {
         ...currentSnapshotPreview,
+        documentType,
+        documentKey,
         policyNo,
+        productName:
+          engineTask?.documentIdentity?.displayTitle ||
+          currentSnapshotPreview.productName,
         verdict: finalVerdict,
         reviewer: input.reviewer || formatOperatorDisplay(operatorIdentity),
         notes: finalNotes,
@@ -1908,6 +1931,10 @@ export default function App() {
                 parseError={parseError}
                 oldProgress={oldUpload}
                 newProgress={newUpload}
+                documentType={selectedDocumentType}
+                onChangeDocumentType={setSelectedDocumentType}
+                llmEnabled={taskLlmEnabled}
+                onToggleLlmEnabled={setTaskLlmEnabled}
                 onUploadOldPdf={handleUploadOldPdf}
                 onUploadNewPdf={handleUploadNewPdf}
                 onRetryOldPdf={() => {
@@ -2160,7 +2187,12 @@ export default function App() {
         {activeTab === 'settings' && (
           <ScrollReveal key="settings">
             <WorkbenchSettingsPanel
-              onSaved={(settings) => setDefaultFocusKeys(settings.focusFields)}
+              onSaved={(settings) => {
+                setDefaultFocusKeys(settings.focusFields);
+                if (settings.llmAssist) {
+                  setTaskLlmEnabled(settings.llmAssist.enabled);
+                }
+              }}
               onAdminTokenStatus={setAdminTokenRequired}
               onOpenAuditLogs={() => setAuditModalOpen(true)}
               onIgnoreRulesChanged={() => void fetchIgnoreRules()}

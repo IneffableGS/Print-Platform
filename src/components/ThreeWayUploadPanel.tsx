@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { UploadedPdfDoc } from '../types/contract';
+import { DocumentTypeOption } from '../types/pdfCompare';
+import { GlassRadioGroup } from './GlassRadioGroup';
 import {
   Upload,
   AlertCircle,
@@ -25,6 +27,10 @@ interface ThreeWayUploadPanelProps {
   onClearOldPdf: () => void;
   onClearNewPdf: () => void;
   onResetWorkspace: () => void;
+  documentType?: DocumentTypeOption;
+  onChangeDocumentType?: (next: DocumentTypeOption) => void;
+  llmEnabled?: boolean;
+  onToggleLlmEnabled?: (next: boolean) => void;
 }
 
 function UploadProgress({
@@ -94,6 +100,10 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
   onClearOldPdf,
   onClearNewPdf,
   onResetWorkspace,
+  documentType = 'auto',
+  onChangeDocumentType,
+  llmEnabled = true,
+  onToggleLlmEnabled,
 }) => {
   const [expanded, setExpanded] = useState(true);
   const [dragTarget, setDragTarget] = useState<'old' | 'new' | null>(null);
@@ -160,6 +170,32 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
           </div>
 
           <div className="flex items-center gap-2.5 flex-wrap">
+            {onChangeDocumentType && (
+              <GlassRadioGroup
+                ariaLabel="文档类型选择"
+                value={documentType}
+                onChange={onChangeDocumentType}
+                options={[
+                  { value: 'auto', label: '自动识别' },
+                  { value: 'policy_contract', label: '电子保单' },
+                  { value: 'product_manual', label: '产品说明书' },
+                  { value: 'generic_doc', label: '通用文档' },
+                ]}
+              />
+            )}
+            {onToggleLlmEnabled && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={llmEnabled}
+                onClick={() => onToggleLlmEnabled(!llmEnabled)}
+                className={`wb-switch ${llmEnabled ? 'is-on' : ''}`}
+                title="开启后由 Batch LLM 生成只读辅助分析，绝不改写确定性差异与裁定"
+              >
+                <span className="wb-switch-knob" aria-hidden="true" />
+                <span>AI 辅助</span>
+              </button>
+            )}
             {hasAnyCustomPdf && (
               <button type="button" onClick={onResetWorkspace} className="wb-btn-secondary">
                 清空
