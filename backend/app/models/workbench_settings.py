@@ -18,4 +18,5 @@ class WorkbenchSettingsRow(Base):
     old_source_mode: Mapped[str] = mapped_column(String(32), nullable=False, default="LOCAL_DIR")
     old_scan_prefix: Mapped[str] = mapped_column(String(300), nullable=False, default="")
     alerts_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    llm_assist_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     file_retention_days: Mapped[int] = mapped_column(Integer, nullable=False, default=7)

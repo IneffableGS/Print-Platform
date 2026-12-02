@@ -18,6 +18,7 @@ from app.services.ignore_rules import (
     summarize_unexempted_diff_counts,
 )
 from app.services.pdf_compare.engine import compare_pdf_bytes
+from app.services.pdf_compare.llm_triage import DEFAULT_LLM_ASSIST_CONFIG
 from app.services.pdf_compare.verdict_contract import (
     SUBSTANTIVE_DIFF_TYPES,
     is_coverage_complete_for_pass,
@@ -166,6 +167,10 @@ def build_verification_payload_from_files(
     focus_fields: list[str] | None = None,
     heatmap_root: Path | None = None,
     ignore_rules: list | None = None,
+    document_type: str | None = None,
+    llm_assist_config: dict[str, Any] | None = None,
+    llm_enabled: bool | None = None,
+    llm_client: Any = None,
 ) -> dict:
     del xml_path
     mode = resolve_mode(old_pdf_path, new_pdf_path)
@@ -224,6 +229,11 @@ def build_verification_payload_from_files(
             heatmap_dir=heatmap_dir,
             save_heatmaps_only_on_diff=True,
             include_page_texts=True,
+            document_type=document_type,
+            include_core_checks=True,
+            llm_assist_config=llm_assist_config or DEFAULT_LLM_ASSIST_CONFIG,
+            llm_enabled=llm_enabled,
+            llm_client=llm_client,
         )
         page_texts = compare_result.pop("_pageLineTexts", {})
         preflight = compare_result.get("preflight") or {}
@@ -387,4 +397,6 @@ def build_verification_payload_from_files(
         "compareTaskId": compare_result["id"] if compare_result else None,
         "compareResult": compare_result,
         "compareDiffs": compare_diffs,
+        "documentType": (compare_result or {}).get("documentType") or "policy_contract",
+        "llmAssist": (compare_result or {}).get("llmAssist"),
     }

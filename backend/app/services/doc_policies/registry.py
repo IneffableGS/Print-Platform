@@ -5,6 +5,7 @@ from __future__ import annotations
 from app.services.doc_policies.base import BaseDocumentPolicy
 from app.services.doc_policies.generic_doc import GenericDocPolicy
 from app.services.doc_policies.policy_contract import PolicyContractPolicy
+from app.services.doc_policies.product_manual import ProductManualPolicy
 
 _POLICIES: dict[str, BaseDocumentPolicy] = {}
 
@@ -23,6 +24,7 @@ def list_policies() -> list[BaseDocumentPolicy]:
 
 def _register_builtin_policies() -> None:
     register_policy(PolicyContractPolicy())
+    register_policy(ProductManualPolicy())
     register_policy(GenericDocPolicy())
 
 

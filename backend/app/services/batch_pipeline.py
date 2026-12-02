@@ -273,9 +273,10 @@ def process_policy_bundle(
             item.new_pdf_key = bundle.new_pdf_key
             old_pdf_name_snap = item.old_pdf_name or Path(bundle.old_pdf_key).name or ARCHIVE_OLD_PDF
             new_pdf_name_snap = item.new_pdf_name or Path(bundle.new_pdf_key).name or ARCHIVE_NEW_PDF
-            from app.services.workbench_settings import get_focus_fields
+            from app.services.workbench_settings import get_focus_fields, get_llm_assist_config
 
             focus_fields = get_focus_fields(session, settings)
+            llm_assist_cfg = get_llm_assist_config(session, settings)
             active_rules = get_active_ignore_rules(session)
             _commit_with_retry(session)
 
@@ -289,6 +290,7 @@ def process_policy_bundle(
             focus_fields=focus_fields,
             heatmap_root=heatmap_root,
             ignore_rules=active_rules,
+            llm_assist_config=llm_assist_cfg,
         )
         old_sha256 = _sha256_file(old_path) if old_path.is_file() else ""
         new_sha256 = _sha256_file(new_path) if new_path.is_file() else ""

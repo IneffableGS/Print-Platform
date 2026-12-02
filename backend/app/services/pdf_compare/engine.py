@@ -23,6 +23,7 @@ from app.services.pdf_compare.fusion import (
     dedupe_and_cluster_structural_diffs,
 )
 from app.services.pdf_compare.graphics import diff_graphics
+from app.services.pdf_compare.llm_triage import DEFAULT_LLM_ASSIST_CONFIG, run_batch_llm_assist
 from app.services.pdf_compare.match import match_pages
 from app.services.pdf_compare.objects import inspect_pdf_objects
 from app.services.pdf_compare.ocr_qr import apply_ocr_and_qr, diff_qr_pages, evaluate_qr_coverage
@@ -391,6 +392,8 @@ def _substantive(diff: dict[str, Any]) -> bool:
     kind = ev.get("kind")
     if kind == "undecodable_image_pair":
         return False
+    if diff.get("risk") == "low" and bool(ev.get("informational")):
+        return False
     if diff["diffType"] in _CONTENT_TYPES:
         return True
     if diff["diffType"] == "pdf_object":
@@ -564,6 +567,9 @@ def compare_pdf_bytes(
     include_page_texts: bool = False,
     document_type: str | None = None,
     include_core_checks: bool = False,
+    llm_assist_config: dict[str, Any] | None = None,
+    llm_enabled: bool | None = None,
+    llm_client: Any = None,
 ) -> dict[str, Any]:
     with ExitStack() as stack:
         identical_bytes = (
@@ -870,11 +876,25 @@ def compare_pdf_bytes(
                 new_line_pages,
                 policy_no=doc_identity.policy_no,
                 allow_both_absent_match=is_coverage_complete_for_pass(coverage, uninspected_regions) and verdict != "无法判定",
+                logical_tables=list(table_audit.get("matchedPairs") or []),
+            )
+
+        llm_assist: dict[str, Any] | None = None
+        if llm_assist_config is not None or llm_enabled is not None or llm_client is not None:
+            llm_assist = run_batch_llm_assist(
+                diffs,
+                policy_id=active_policy.policy_id,
+                old_doc=old_doc,
+                new_doc=new_doc,
+                core_checks=core_checks,
+                config=llm_assist_config or DEFAULT_LLM_ASSIST_CONFIG,
+                task_override=llm_enabled,
+                client=llm_client,
             )
 
         result: dict[str, Any] = {
             "id": task_id,
-            "engineVersion": "engine-v2.0-b1",
+            "engineVersion": "engine-v2.0-b2",
             "documentType": active_policy.policy_id,
             "policyInfo": policy_info.to_dict(),
             "documentIdentity": doc_identity.to_dict(),
@@ -947,6 +967,15 @@ def compare_pdf_bytes(
             result["coreChecks"] = core_checks
             if core_checks_meta:
                 result["coreChecksMeta"] = core_checks_meta
+        if llm_assist is not None:
+            result["llmAssist"] = llm_assist
+            result["summary"]["llmAssist"] = {
+                "enabled": llm_assist.get("enabled"),
+                "status": llm_assist.get("status"),
+                "model": llm_assist.get("model"),
+                "elapsedMs": llm_assist.get("elapsedMs"),
+                "fallbackReason": llm_assist.get("fallbackReason") or "",
+            }
         if include_page_texts:
             result["_pageLineTexts"] = {
                 "old": [

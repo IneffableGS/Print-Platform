@@ -17,6 +17,17 @@ from app.services.records import ApiError
 router = APIRouter(prefix="/pdf-compare")
 
 
+def _parse_optional_bool(raw: str | None) -> bool | None:
+    if raw is None or not str(raw).strip():
+        return None
+    norm = str(raw).strip().lower()
+    if norm in {"1", "true", "yes", "on"}:
+        return True
+    if norm in {"0", "false", "no", "off"}:
+        return False
+    return None
+
+
 @router.post("/tasks", status_code=201)
 def create_compare_task(
     request: Request,
@@ -26,11 +37,15 @@ def create_compare_task(
     document_type_query: str | None = Query(default=None, alias="documentType"),
     document_type_form: str | None = Form(default=None, alias="documentType"),
     document_type_snake: str | None = Form(default=None, alias="document_type"),
+    llm_enabled_query: str | None = Query(default=None, alias="llmEnabled"),
+    llm_enabled_form: str | None = Form(default=None, alias="llmEnabled"),
+    llm_enabled_snake: str | None = Form(default=None, alias="llm_enabled"),
     session: Session = Depends(get_session),
 ) -> JSONResponse:
     old_bytes = old_pdf.file.read()
     new_bytes = new_pdf.file.read()
     resolved_doc_type = document_type_form or document_type_snake or document_type_query
+    resolved_llm = _parse_optional_bool(llm_enabled_form or llm_enabled_snake or llm_enabled_query)
     if async_mode:
         task = enqueue_task(
             session,
@@ -41,6 +56,7 @@ def create_compare_task(
             old_bytes=old_bytes,
             new_bytes=new_bytes,
             document_type=resolved_doc_type,
+            llm_enabled=resolved_llm,
         )
         return JSONResponse(status_code=202, content={"data": {"task": task}})
     task = run_task(
@@ -51,6 +67,7 @@ def create_compare_task(
         old_bytes=old_bytes,
         new_bytes=new_bytes,
         document_type=resolved_doc_type,
+        llm_enabled=resolved_llm,
     )
     return JSONResponse(status_code=201, content={"data": {"task": task}})
 

@@ -70,6 +70,7 @@ _SQLITE_COLUMNS: list[tuple[str, str, str]] = [
     ("batch_job_items", "source_fingerprint", "VARCHAR(64) NOT NULL DEFAULT ''"),
     ("verification_records", "document_type", "VARCHAR(64) NOT NULL DEFAULT 'policy_contract'"),
     ("verification_records", "document_key", "VARCHAR(255) NOT NULL DEFAULT ''"),
+    ("workbench_settings", "llm_assist_json", "TEXT NOT NULL DEFAULT '{}'"),
 ]
 
 _MYSQL_COLUMNS: list[tuple[str, str, str]] = [
@@ -132,6 +133,7 @@ _MYSQL_COLUMNS: list[tuple[str, str, str]] = [
     ("batch_job_items", "source_fingerprint", "VARCHAR(64) NOT NULL DEFAULT ''"),
     ("verification_records", "document_type", "VARCHAR(64) NOT NULL DEFAULT 'policy_contract'"),
     ("verification_records", "document_key", "VARCHAR(255) NOT NULL DEFAULT ''"),
+    ("workbench_settings", "llm_assist_json", "JSON NULL"),
 ]
 
 

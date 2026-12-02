@@ -14,6 +14,7 @@ from app.services.doc_policies.policy_contract import (
     canonicalize_policy_field_value,
     extract_policy_core_checks,
 )
+from app.services.doc_policies.product_manual import ProductManualPolicy
 from app.services.doc_policies.registry import get_policy, list_policies, register_policy
 
 __all__ = [
@@ -24,6 +25,7 @@ __all__ = [
     "PolicyContractPolicy",
     "PolicyDiffContext",
     "PolicyInfo",
+    "ProductManualPolicy",
     "canonicalize_policy_field_value",
     "extract_policy_core_checks",
     "get_policy",

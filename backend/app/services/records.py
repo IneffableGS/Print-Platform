@@ -812,6 +812,7 @@ def evaluate_archive_verdict_floor(
             for d in active
             if str(d.get("diffType") or "") in SUBSTANTIVE_DIFF_TYPES
             and str((d.get("evidence") or {}).get("kind") or "") != "undecodable_image_pair"
+            and not (str(d.get("risk") or "") == "low" and bool((d.get("evidence") or {}).get("informational")))
         ]
         if high_subst:
             has_confirmed_fail = True

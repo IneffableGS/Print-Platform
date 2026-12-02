@@ -9,6 +9,10 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.models.workbench_settings import WorkbenchSettingsRow
 from app.services.final_verify import DEFAULT_CORE_FIELDS, LEGACY_DEFAULT_CORE_FIELDS
+from app.services.pdf_compare.llm_triage import (
+    DEFAULT_LLM_ASSIST_CONFIG,
+    normalize_llm_assist_config,
+)
 from app.services.records import ApiError
 
 SETTINGS_ID = "default"
@@ -215,6 +219,11 @@ def _old_source_mode(row: WorkbenchSettingsRow) -> str:
     return mode if mode in OLD_SOURCE_MODES else "LOCAL_DIR"
 
 
+def public_llm_assist(row: WorkbenchSettingsRow) -> dict[str, Any]:
+    raw = row.llm_assist_json if isinstance(getattr(row, "llm_assist_json", None), dict) else {}
+    return normalize_llm_assist_config(raw)
+
+
 def _public(row: WorkbenchSettingsRow) -> dict:
     return {
         "focusFields": list(row.focus_fields or []),
@@ -226,6 +235,7 @@ def _public(row: WorkbenchSettingsRow) -> dict:
         "oldScanPrefix": getattr(row, "old_scan_prefix", None) or "",
         "fileRetentionDays": _retention_days(row),
         "alerts": public_alerts(row),
+        "llmAssist": public_llm_assist(row),
         "updatedAt": row.updated_at.isoformat(),
     }
 
@@ -240,6 +250,9 @@ def ensure_settings(session: Session, settings: Settings) -> WorkbenchSettingsRo
             dirty = True
         if getattr(row, "alerts_json", None) is None:
             row.alerts_json = dict(DEFAULT_ALERTS)
+            dirty = True
+        if getattr(row, "llm_assist_json", None) is None:
+            row.llm_assist_json = dict(DEFAULT_LLM_ASSIST_CONFIG)
             dirty = True
         if getattr(row, "file_retention_days", None) is None:
             row.file_retention_days = _default_retention_days(settings)
@@ -267,11 +280,17 @@ def ensure_settings(session: Session, settings: Settings) -> WorkbenchSettingsRo
         old_source_mode=default_old_mode,
         old_scan_prefix=default_old_prefix,
         alerts_json=dict(DEFAULT_ALERTS),
+        llm_assist_json=dict(DEFAULT_LLM_ASSIST_CONFIG),
         file_retention_days=_default_retention_days(settings),
     )
     session.add(row)
     session.flush()
     return row
+
+
+def get_llm_assist_config(session: Session, settings: Settings) -> dict[str, Any]:
+    row = ensure_settings(session, settings)
+    return public_llm_assist(row)
 
 
 def get_focus_fields(session: Session, settings: Settings) -> list[str]:
@@ -331,6 +350,12 @@ def update_settings(session: Session, settings: Settings, payload: dict) -> Work
         if not isinstance(alerts_payload, dict):
             raise ApiError(400, "validation_error", "alerts 须为对象")
         row.alerts_json = _normalize_alerts_update(_alerts_raw(row), alerts_payload)
+    if "llmAssist" in payload:
+        llm_payload = payload.get("llmAssist")
+        if not isinstance(llm_payload, dict):
+            raise ApiError(400, "validation_error", "llmAssist 须为对象")
+        existing_llm = row.llm_assist_json if isinstance(getattr(row, "llm_assist_json", None), dict) else {}
+        row.llm_assist_json = normalize_llm_assist_config({**existing_llm, **llm_payload})
     row.updated_at = datetime.now(timezone.utc)
     session.flush()
     return row
