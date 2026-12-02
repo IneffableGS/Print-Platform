@@ -68,6 +68,11 @@ _FOOTNOTE_PREFIX_RE = re.compile(
     r"^(?:注\s*[：:0-9一二三四五六七八九十①-⑩]|附\s*注\s*[：:]?|说明\s*[：:]|备\s*注\s*[：:]|特别提示\s*[：:]?|重要提示\s*[：:]?|提示\s*[：:]|Note\s*[：:])",
     re.IGNORECASE,
 )
+_FOOTNOTE_LABEL_ONLY_RE = re.compile(
+    r"^(?:注|附\s*注|说明|备\s*注|特别提示|重要提示|提示|Note)\s*[：:]?$",
+    re.IGNORECASE,
+)
+_NUMBERED_TAIL_RE = re.compile(r"^\d+[.、．]")
 
 
 def _is_trailing_footnote_row(cells: list[str], prior_rows: list[list[str]]) -> bool:
@@ -75,18 +80,56 @@ def _is_trailing_footnote_row(cells: list[str], prior_rows: list[list[str]]) -> 
     if not non_empty or len(cells) < 2:
         return False
     unique_norm = set(non_empty)
-    if len(unique_norm) != 1:
+    raw_cells = [str(c or "").strip() for c in cells if c and str(c).strip()]
+    # Collapse PyMuPDF merged-row ghost duplicates where shorter cells are exact substrings of the longest cell.
+    longest_norm = max(non_empty, key=len)
+    if len(unique_norm) > 1 and all(item in longest_norm for item in unique_norm):
+        unique_norm = {longest_norm}
+        raw_first = max(raw_cells, key=len) if raw_cells else ""
+    else:
+        raw_first = raw_cells[0] if raw_cells else ""
+
+    if len(unique_norm) == 1:
+        if _FOOTNOTE_PREFIX_RE.match(raw_first):
+            return True
+        if (
+            _NUMBERED_TAIL_RE.match(raw_first)
+            and not amount_key(raw_first)
+            and not year_key(raw_first)
+            and prior_rows
+        ):
+            recent_prior = [
+                next((str(c or "").strip() for c in r if c and str(c).strip()), "")
+                for r in prior_rows[-3:]
+            ]
+            if any(_FOOTNOTE_PREFIX_RE.match(p) or _NUMBERED_TAIL_RE.match(p) for p in recent_prior if p):
+                return True
+        # Long prose merged across multiple table columns at the bottom (no numeric cell structure)
+        if len(raw_first) >= 28 and not amount_key(raw_first) and not year_key(raw_first):
+            prior_has_multi_col = any(
+                sum(1 for c in row if normalize_text(c)) >= 2
+                for row in prior_rows
+            )
+            if prior_has_multi_col:
+                return True
+        # Short wrapped tail fragment immediately following a single-cell merged prose footnote row above
+        if (
+            prior_rows
+            and not amount_key(raw_first)
+            and not year_key(raw_first)
+            and len(normalize_text(raw_first)) <= 28
+        ):
+            prev_non_empty = [normalize_text(c) for c in prior_rows[-1] if normalize_text(c)]
+            if prev_non_empty and len(set(prev_non_empty)) == 1 and len(prev_non_empty[0]) >= 28:
+                prev_raw = next((str(c or "").strip() for c in prior_rows[-1] if c and str(c).strip()), "")
+                if prev_raw and not amount_key(prev_raw) and not year_key(prev_raw):
+                    return True
         return False
-    raw_first = next((c.strip() for c in cells if c and c.strip()), "")
-    if _FOOTNOTE_PREFIX_RE.match(raw_first):
-        return True
-    # Long prose merged across multiple table columns at the bottom (no numeric cell structure)
-    if len(raw_first) >= 28 and not amount_key(raw_first) and not year_key(raw_first):
-        prior_has_multi_col = any(
-            sum(1 for c in row if normalize_text(c)) >= 2
-            for row in prior_rows
-        )
-        if prior_has_multi_col:
+
+    # Split-label footnote row (e.g. col0="注：", col1="1. 上述利益演示仅供参考...")
+    if len(raw_cells) == 2 and _FOOTNOTE_LABEL_ONLY_RE.match(raw_cells[0]):
+        body = raw_cells[1]
+        if not amount_key(body) and not year_key(body):
             return True
     return False
 
@@ -241,7 +284,60 @@ def _key_column(header: list[str], rows: list[list[str]]) -> int | None:
     return best_index
 
 
-def _from_finder(page: Any, strategy: str, rot_mat: Any = None) -> list[dict[str, Any]]:
+def _extract_single_row_continuation(
+    rows: list[list[Any]],
+    bbox: list[float],
+    cell_boxes: list[list[list[float] | None]],
+    *,
+    source: str,
+    page_height: float,
+) -> dict[str, Any] | None:
+    if source != "pymupdf-lines" or not bbox or len(bbox) < 4:
+        return None
+    kept_rows: list[list[str]] = []
+    kept_boxes: list[list[list[float] | None]] = []
+    for index, row in enumerate(rows):
+        cells = ["" if cell is None else str(cell).strip() for cell in row]
+        if not any(normalize_text(cell) for cell in cells):
+            continue
+        kept_rows.append(cells)
+        if index < len(cell_boxes):
+            kept_boxes.append(cell_boxes[index])
+    kept_rows, kept_boxes, trimmed_bbox, _ = _trim_table_bottom_and_footnotes(
+        kept_rows,
+        kept_boxes,
+        bbox,
+        source,
+    )
+    if len(kept_rows) != 1:
+        return None
+    width = len(kept_rows[0])
+    if width < 2:
+        return None
+    non_empty_cells = sum(1 for cell in kept_rows[0] if normalize_text(cell))
+    if non_empty_cells < 1:
+        return None
+    bw = float(trimmed_bbox[2]) - float(trimmed_bbox[0])
+    bh = float(trimmed_bbox[3]) - float(trimmed_bbox[1])
+    if bw < 80.0 or not (8.0 <= bh <= 96.0):
+        return None
+    return {
+        "bbox": trimmed_bbox,
+        "rows": kept_rows,
+        "cols": width,
+        "source": "pymupdf-lines-single-row",
+        "nearPageTop": bool(float(trimmed_bbox[1]) <= max(140.0, 0.22 * float(page_height or 842.0))),
+    }
+
+
+def _from_finder(
+    page: Any,
+    strategy: str,
+    rot_mat: Any = None,
+    *,
+    single_row_out: list[dict[str, Any]] | None = None,
+    page_height: float = 842.0,
+) -> list[dict[str, Any]]:
     try:
         found = page.find_tables(strategy=strategy)
     except Exception:
@@ -253,14 +349,20 @@ def _from_finder(page: Any, strategy: str, rot_mat: Any = None) -> list[dict[str
         except Exception:
             continue
         raw_cells = list(getattr(table, "cells", None) or [])
+        table_rows = list(getattr(table, "rows", None) or [])
         width = max((len(row) for row in extracted), default=0)
         boxes: list[list[list[float] | None]] = []
         if width and len(raw_cells) >= len(extracted) * width:
             for row_index in range(len(extracted)):
                 boxes.append([_bbox_of(raw_cells[row_index * width + col], rot_mat) for col in range(width)])
+        elif len(table_rows) == len(extracted):
+            for tbl_row in table_rows:
+                r_cells = list(getattr(tbl_row, "cells", None) or [])
+                boxes.append([_bbox_of(cell_rect, rot_mat) for cell_rect in r_cells])
+        tbl_bbox = _bbox_of(getattr(table, "bbox", None), rot_mat) or [0, 0, 0, 0]
         item = _as_table(
             extracted,
-            _bbox_of(getattr(table, "bbox", None), rot_mat) or [0, 0, 0, 0],
+            tbl_bbox,
             boxes,
             f"pymupdf-{strategy}",
         )
@@ -268,6 +370,16 @@ def _from_finder(page: Any, strategy: str, rot_mat: Any = None) -> list[dict[str
             if strategy == "text" and not _grid_is_data(item):
                 continue
             tables.append(item)
+        elif item is None and single_row_out is not None and strategy == "lines":
+            single_row = _extract_single_row_continuation(
+                extracted,
+                tbl_bbox,
+                boxes,
+                source=f"pymupdf-{strategy}",
+                page_height=page_height,
+            )
+            if single_row is not None:
+                single_row_out.append(single_row)
     return tables
 
 
@@ -404,18 +516,42 @@ def _filled_rows(table: dict[str, Any]) -> int:
     return _filled([table.get("header") or []] + list(table.get("rows") or []))
 
 
-def collect_page_tables(page: Any, blocks: list[dict[str, Any]], rot_mat: Any = None) -> tuple[list[dict[str, Any]], str]:
+def collect_page_tables_with_continuations(
+    page: Any,
+    blocks: list[dict[str, Any]],
+    rot_mat: Any = None,
+    *,
+    page_height: float = 842.0,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str]:
     try:
-        found = _from_finder(page, "lines", rot_mat=rot_mat)
+        single_row_regions: list[dict[str, Any]] = []
+        found = _from_finder(
+            page,
+            "lines",
+            rot_mat=rot_mat,
+            single_row_out=single_row_regions,
+            page_height=page_height,
+        )
         for grid in _from_blocks(blocks):
             if not any(_same_table_region(grid["bbox"], item["bbox"]) for item in found):
                 found.append(grid)
         text_blocks = [block for block in blocks if block.get("norm")]
         if not found and len(text_blocks) >= 4:
             found = _from_finder(page, "text", rot_mat=rot_mat)
-        return _merge(found), ""
+        merged = _merge(found)
+        dedup_single = [
+            region
+            for region in single_row_regions
+            if not any(_same_table_region(region["bbox"], tbl["bbox"]) for tbl in merged)
+        ]
+        return merged, dedup_single, ""
     except Exception as exc:
-        return [], type(exc).__name__
+        return [], [], type(exc).__name__
+
+
+def collect_page_tables(page: Any, blocks: list[dict[str, Any]], rot_mat: Any = None) -> tuple[list[dict[str, Any]], str]:
+    tables, _single_row, err = collect_page_tables_with_continuations(page, blocks, rot_mat=rot_mat)
+    return tables, err
 
 
 def supplement_pdfplumber(data: bytes, pages: list[dict[str, Any]]) -> None:

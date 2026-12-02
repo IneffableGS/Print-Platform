@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import statistics
 from typing import Any
 
 import cv2
@@ -14,7 +15,14 @@ from app.services.pdf_compare.graphics import (
     get_page_image_rects_fast,
 )
 from app.services.pdf_compare.layout import order_blocks_reading
-from app.services.pdf_compare.normalize import font_key, normalize_text
+from app.services.pdf_compare.normalize import (
+    BUSINESS_KV_LABEL_RE,
+    PAGE_FOOTER_RE,
+    font_key,
+    normalize_text,
+    normalize_text_with_pua,
+    summarize_pua_mappings,
+)
 from app.services.pdf_compare.session import (
     DocumentSession,
     PdfReadError,
@@ -22,7 +30,11 @@ from app.services.pdf_compare.session import (
     sha256_hex,
     transform_bbox,
 )
-from app.services.pdf_compare.tables import collect_page_tables, supplement_pdfplumber
+from app.services.pdf_compare.tables import (
+    collect_page_tables,
+    collect_page_tables_with_continuations,
+    supplement_pdfplumber,
+)
 
 _READABLE_CHAR = re.compile(
     r"[\u4e00-\u9fff0-9A-Za-z，。、；：！？（）()【】《》“”‘’·—\-%/@#.,:;+¥￥]"
@@ -91,7 +103,7 @@ def _span_payload(span: dict[str, Any], rot_mat: Any = None) -> dict[str, Any]:
 
 
 def _clauses_from_block(block_text: str, spans: list[dict[str, Any]], block_bbox: list[float]) -> list[dict[str, Any]]:
-    """按句读切分，并把字符区间映回 span，保留原始文字和坐标。"""
+    """按句读切分，并把字符区间映回 span，保留原始文字、坐标与 PUA 归一化证据。"""
     pieces: list[tuple[int, int, dict[str, Any]]] = []
     cursor = 0
     for span in spans:
@@ -109,12 +121,13 @@ def _clauses_from_block(block_text: str, spans: list[dict[str, Any]], block_bbox
             raw = block_text[start:end]
             clause_start = start
             start = end
-            if not normalize_text(raw):
-                continue
             used = [span for s0, s1, span in pieces if s1 > clause_start and s0 < end]
             non_ws = [span for span in used if span["text"].strip()] or used
-            bbox = _union_bbox([tuple(span["bbox"]) for span in used]) or block_bbox
             fonts = [span["font"] for span in non_ws if span["font"]]
+            norm_val, pua_mappings = normalize_text_with_pua(raw, fonts=fonts)
+            if not norm_val:
+                continue
+            bbox = _union_bbox([tuple(span["bbox"]) for span in used]) or block_bbox
             sizes = [float(span["size"]) for span in non_ws if span["size"]]
             font_keys = sorted({font_key(f) or f.lower() for f in fonts if font_key(f) or f})
             colors = sorted({f"#{int(span.get('color') or 0) & 0xFFFFFF:06x}" for span in non_ws})
@@ -122,20 +135,21 @@ def _clauses_from_block(block_text: str, spans: list[dict[str, Any]], block_bbox
                 bool(int(span.get("flags") or 0) & 16) or "bold" in str(span.get("font") or "").lower()
                 for span in non_ws
             )
-            clauses.append(
-                {
-                    "text": raw,
-                    "norm": normalize_text(raw),
-                    "bbox": bbox,
-                    "font": fonts[0] if fonts else "",
-                    "size": sizes[0] if sizes else 0,
-                    "fontKeys": font_keys,
-                    "sizeMin": min(sizes) if sizes else 0,
-                    "sizeMax": max(sizes) if sizes else 0,
-                    "colors": colors,
-                    "bold": has_bold,
-                }
-            )
+            entry: dict[str, Any] = {
+                "text": raw,
+                "norm": norm_val,
+                "bbox": bbox,
+                "font": fonts[0] if fonts else "",
+                "size": sizes[0] if sizes else 0,
+                "fontKeys": font_keys,
+                "sizeMin": min(sizes) if sizes else 0,
+                "sizeMax": max(sizes) if sizes else 0,
+                "colors": colors,
+                "bold": has_bold,
+            }
+            if pua_mappings:
+                entry["puaMappings"] = pua_mappings
+            clauses.append(entry)
     return clauses
 
 
@@ -374,7 +388,188 @@ def _page_visual_hash(
         return ""
 
 
-def _join_block_lines(raw_lines: list[dict[str, Any]], rot_mat: Any, fonts: set[str], block_bbox: list[float]) -> tuple[str, list[dict[str, Any]]]:
+_NEW_ITEM_OR_HEADING_RE = re.compile(
+    r"^(?:[一二三四五六七八九十百]+[、.．]|[(（][一二三四五六七八九十0-9]+[)）]|\d+[、.．]\s*|【|第[一二三四五六七八九十0-9]+[条章节款项]|注\s*[：:\d]|附\s*注|特别提示|重要提示|[➢➣➤•●▪■❑❖□✓☑✗\uf020-\uf0ff])"
+)
+_KV_FIELD_LINE_RE = re.compile(r"^\s*[\u4e00-\u9fffA-Za-z0-9（()）]{2,14}\s*[：:]\s*\S")
+_SENTENCE_END_CHARS = set("。！？；;：:!?)]】）")
+
+
+def _ends_hard_terminator(text: str) -> bool:
+    stripped = (text or "").rstrip()
+    if not stripped:
+        return True
+    last = stripped[-1]
+    if last in _SENTENCE_END_CHARS:
+        return True
+    if last == ".":
+        # Trailing decimal digits like '100.' rarely happen; treat sentence-ending '.' after letters/CJK as hard end.
+        return len(stripped) >= 2 and not stripped[-2].isdigit()
+    return False
+
+
+def _starts_new_structure(text: str) -> bool:
+    stripped = (text or "").lstrip()
+    if not stripped:
+        return True
+    return bool(
+        _NEW_ITEM_OR_HEADING_RE.match(stripped)
+        or BUSINESS_KV_LABEL_RE.match(stripped)
+        or _KV_FIELD_LINE_RE.match(stripped)
+    )
+
+
+def _spans_compatible(left_span: dict[str, Any] | None, right_span: dict[str, Any] | None) -> bool:
+    if not left_span or not right_span:
+        return True
+    ls = float(left_span.get("size") or 0.0)
+    rs = float(right_span.get("size") or 0.0)
+    if ls > 0 and rs > 0 and abs(ls - rs) > 1.2:
+        return False
+    lc = int(left_span.get("color") or 0) & 0xFFFFFF
+    rc = int(right_span.get("color") or 0) & 0xFFFFFF
+    if lc != rc:
+        return False
+    return True
+
+
+def _compute_adaptive_max_gap(positive_gaps: list[float], font_sizes: list[float]) -> float:
+    base_size = statistics.median(font_sizes) if font_sizes else 10.5
+    if positive_gaps:
+        med_gap = statistics.median(positive_gaps)
+        return min(2.4 * base_size, max(1.65 * base_size, 1.35 * med_gap))
+    return max(6.0, 0.65 * base_size)
+
+
+def _should_join_wrapped_lines(
+    prev_text: str,
+    prev_box: list[float],
+    prev_first_x0: float,
+    prev_span: dict[str, Any] | None,
+    next_text: str,
+    next_box: list[float],
+    next_span: dict[str, Any] | None,
+    *,
+    content_right: float | None,
+    min_wrap_w: float,
+    adaptive_max_gap: float,
+) -> bool:
+    if content_right is None:
+        return False
+    prev_w = float(prev_box[2]) - float(prev_box[0])
+    if prev_w < min_wrap_w:
+        return False
+    prev_size = float((prev_span or {}).get("size") or 10.5)
+    right_tol = max(2.8 * prev_size, 32.0)
+    if float(prev_box[2]) < content_right - right_tol:
+        return False
+    v_gap = float(next_box[1]) - float(prev_box[3])
+    if v_gap < -2.0 or v_gap > adaptive_max_gap:
+        return False
+    if _ends_hard_terminator(prev_text):
+        return False
+    if _starts_new_structure(next_text):
+        return False
+    if not _spans_compatible(prev_span, next_span):
+        return False
+    nx0 = float(next_box[0])
+    px0 = float(prev_box[0])
+    dx_last = nx0 - px0
+    dx_first = nx0 - float(prev_first_x0)
+    x_tol_back = -4.0 * prev_size
+    x_tol_fwd = 3.5 * prev_size
+    if not ((x_tol_back <= dx_last <= x_tol_fwd) or (x_tol_back <= dx_first <= x_tol_fwd)):
+        return False
+    return True
+
+
+def _block_visual_lines(
+    spans: list[dict[str, Any]],
+    fallback_bbox: list[float],
+    fallback_text: str,
+) -> list[dict[str, Any]]:
+    valid = [s for s in spans if s.get("text") and s.get("bbox")]
+    if not valid:
+        return [{"text": fallback_text, "bbox": list(fallback_bbox), "firstSpan": None, "lastSpan": None}]
+    lines: list[list[dict[str, Any]]] = []
+    for sp in valid:
+        sp_text = sp["text"]
+        has_nl = "\n" in sp_text
+        if not lines:
+            lines.append([sp])
+        else:
+            prev_sp = lines[-1][-1]
+            same_y = abs(float(sp["bbox"][1]) - float(lines[-1][0]["bbox"][1])) <= 3.5
+            if same_y and not prev_sp["text"].endswith("\n"):
+                lines[-1].append(sp)
+            else:
+                lines.append([sp])
+        if has_nl and not sp_text.endswith("\n"):
+            # Explicit intra-span newline still marks boundary only for subsequent spans
+            pass
+    out: list[dict[str, Any]] = []
+    for grp in lines:
+        non_ws = [s for s in grp if s["text"].strip()] or grp
+        lbox = _union_bbox([tuple(s["bbox"]) for s in grp]) or list(fallback_bbox)
+        ltxt = "".join(s["text"] for s in grp)
+        out.append(
+            {
+                "text": ltxt,
+                "bbox": lbox,
+                "firstSpan": non_ws[0] if non_ws else None,
+                "lastSpan": non_ws[-1] if non_ws else None,
+            }
+        )
+    return out
+
+
+def _estimate_page_line_gap(raw_blocks: list[dict[str, Any]], rot_mat: Any) -> float | None:
+    """Estimate page-level double/1.5x/single body line vertical spacing before intra-block line joining."""
+    lines_meta: list[tuple[list[float], float]] = []
+    sizes: list[float] = []
+    for raw in raw_blocks:
+        if int(raw.get("type") or 0) != 0:
+            continue
+        for line in raw.get("lines") or []:
+            lspans = [_span_payload(s, rot_mat=rot_mat) for s in (line.get("spans") or [])]
+            lspans = [s for s in lspans if s["text"].strip()]
+            if not lspans:
+                continue
+            lbox = _union_bbox([tuple(s["bbox"]) for s in lspans])
+            if not lbox:
+                continue
+            sz = max((float(s["size"]) for s in lspans if s["size"]), default=10.5)
+            lines_meta.append((lbox, sz))
+            sizes.append(sz)
+    if len(lines_meta) < 2:
+        return None
+    gaps: list[float] = []
+    for idx in range(1, len(lines_meta)):
+        pbox, psz = lines_meta[idx - 1]
+        nbox, nsz = lines_meta[idx]
+        if abs(psz - nsz) > 1.5:
+            continue
+        if (pbox[2] - pbox[0]) < 140.0:
+            continue
+        x_overlap = min(pbox[2], nbox[2]) - max(pbox[0], nbox[0])
+        if x_overlap <= 40.0:
+            continue
+        vg = float(nbox[1]) - float(pbox[3])
+        if 1.0 <= vg <= 2.4 * psz:
+            gaps.append(vg)
+    if not gaps:
+        return None
+    return _compute_adaptive_max_gap(gaps, sizes)
+
+
+def _join_block_lines(
+    raw_lines: list[dict[str, Any]],
+    rot_mat: Any,
+    fonts: set[str],
+    block_bbox: list[float],
+    *,
+    adaptive_max_gap: float | None = None,
+) -> tuple[str, list[dict[str, Any]]]:
     kept_lines: list[tuple[str, list[float], list[dict[str, Any]]]] = []
     for line in raw_lines:
         last_kept: dict[str, Any] | None = None
@@ -412,22 +607,225 @@ def _join_block_lines(raw_lines: list[dict[str, Any]], rot_mat: Any, fonts: set[
     for idx, (ltxt, lbox, lspans) in enumerate(kept_lines):
         if idx > 0:
             prev_txt, prev_box, prev_spans = kept_lines[idx - 1]
-            prev_stripped = prev_txt.rstrip()
-            line_size = max([float(s.get("size") or 0) for s in prev_spans] or [10.0])
+            prev_non_ws = [s for s in prev_spans if s["text"].strip()] or prev_spans
+            cur_non_ws = [s for s in lspans if s["text"].strip()] or lspans
+            line_size = max([float(s.get("size") or 0) for s in prev_non_ws] or [10.0])
             v_gap = float(lbox[1]) - float(prev_box[3])
+            max_gap = max(max(6.0, 0.6 * line_size), float(adaptive_max_gap or 0.0))
             is_wrapped_prose = (
                 block_w >= 160.0
                 and float(prev_box[2]) >= block_x0 + 0.82 * block_w
-                and bool(prev_stripped)
-                and prev_stripped[-1] not in "。！？；;：:)"
-                and v_gap <= max(6.0, 0.6 * line_size)
+                and not _ends_hard_terminator(prev_txt)
+                and not _starts_new_structure(ltxt)
+                and -2.0 <= v_gap <= max_gap
+                and _spans_compatible(prev_non_ws[-1] if prev_non_ws else None, cur_non_ws[0] if cur_non_ws else None)
             )
             if not is_wrapped_prose and spans_out:
                 spans_out[-1] = {**spans_out[-1], "text": spans_out[-1]["text"] + "\n"}
                 text_parts.append("\n")
+            elif is_wrapped_prose and spans_out:
+                prev_raw = spans_out[-1]["text"]
+                if (
+                    prev_raw
+                    and ltxt
+                    and prev_raw[-1].isascii()
+                    and prev_raw[-1].isalnum()
+                    and ltxt[0].isascii()
+                    and ltxt[0].isalnum()
+                ):
+                    spans_out[-1] = {**spans_out[-1], "text": prev_raw + " "}
+                    text_parts.append(" ")
         text_parts.append(ltxt)
         spans_out.extend(lspans)
     return "".join(text_parts), spans_out
+
+
+def _block_in_regions(bbox: list[float], regions: list[dict[str, Any]]) -> bool:
+    if not bbox or len(bbox) < 4 or not regions:
+        return False
+    bx0, by0, bx1, by1 = [float(v) for v in bbox[:4]]
+    cx = (bx0 + bx1) / 2.0
+    cy = (by0 + by1) / 2.0
+    area = max(1e-6, (bx1 - bx0) * (by1 - by0))
+    for reg in regions:
+        rb = reg.get("bbox")
+        if not rb or len(rb) < 4:
+            continue
+        rx0, ry0, rx1, ry1 = [float(v) for v in rb[:4]]
+        if rx0 - 3.0 <= cx <= rx1 + 3.0 and ry0 - 3.0 <= cy <= ry1 + 3.0:
+            return True
+        ix0, iy0 = max(bx0, rx0), max(by0, ry0)
+        ix1, iy1 = min(bx1, rx1), min(by1, ry1)
+        if ix1 > ix0 and iy1 > iy0 and ((ix1 - ix0) * (iy1 - iy0)) / area >= 0.45:
+            return True
+    return False
+
+
+def _is_eligible_prose_block(
+    block: dict[str, Any],
+    *,
+    excluded_regions: list[dict[str, Any]],
+    page_height: float,
+) -> bool:
+    bbox = block.get("bbox") or [0.0, 0.0, 0.0, 0.0]
+    if _block_in_regions(bbox, excluded_regions):
+        return False
+    text = str(block.get("text") or "")
+    norm = str(block.get("norm") or "")
+    if not norm:
+        return False
+    if PAGE_FOOTER_RE.fullmatch(norm):
+        return False
+    if page_height > 0 and (float(bbox[1]) < 0.05 * page_height or float(bbox[3]) > 0.94 * page_height):
+        # Protect running headers and footers from ever merging into body prose
+        if len(norm) <= 40:
+            return False
+    return True
+
+
+def _merge_two_prose_blocks(prev: dict[str, Any], nxt: dict[str, Any]) -> dict[str, Any]:
+    prev_spans = [dict(s) for s in (prev.get("spans") or [])]
+    nxt_spans = [dict(s) for s in (nxt.get("spans") or [])]
+    prev_text = str(prev.get("text") or "")
+    nxt_text = str(nxt.get("text") or "")
+    need_space = (
+        bool(prev_text)
+        and bool(nxt_text)
+        and prev_text[-1].isascii()
+        and prev_text[-1].isalnum()
+        and nxt_text[0].isascii()
+        and nxt_text[0].isalnum()
+    )
+    sep = " " if need_space else ""
+    if need_space and prev_spans:
+        prev_spans[-1]["text"] = prev_spans[-1]["text"] + " "
+    merged_text = prev_text + sep + nxt_text
+    merged_spans = prev_spans + nxt_spans
+    merged_bbox = _union_bbox([tuple(prev["bbox"]), tuple(nxt["bbox"])]) or list(prev["bbox"])
+    all_fonts = [str(s.get("font") or "") for s in merged_spans if s.get("font")]
+    merged_norm, pua_mappings = normalize_text_with_pua(merged_text, fonts=all_fonts)
+    merged: dict[str, Any] = {
+        "text": merged_text,
+        "norm": merged_norm,
+        "bbox": merged_bbox,
+        "spans": merged_spans,
+        "clauses": [],
+        "mergedSoftWrap": True,
+    }
+    if pua_mappings:
+        merged["puaMappings"] = pua_mappings
+    return merged
+
+
+def _merge_wrapped_prose_blocks(
+    blocks: list[dict[str, Any]],
+    *,
+    tables: list[dict[str, Any]],
+    single_row_tables: list[dict[str, Any]],
+    page_width: float,
+    page_height: float,
+) -> list[dict[str, Any]]:
+    """Reconstruct soft-wrapped cross-block prose paragraphs using adaptive page spacing & column margins."""
+    if len(blocks) < 2:
+        return blocks
+
+    excluded = list(tables) + list(single_row_tables)
+    annotated: list[tuple[int, dict[str, Any], bool, list[dict[str, Any]]]] = []
+    for idx, blk in enumerate(blocks):
+        elig = _is_eligible_prose_block(blk, excluded_regions=excluded, page_height=page_height)
+        vlines = _block_visual_lines(blk.get("spans") or [], blk.get("bbox") or [0, 0, 0, 0], blk.get("text") or "")
+        annotated.append((idx, blk, elig, vlines))
+
+    # Segment eligible prose into monotone vertical column runs so multi-column order switches never merge across columns.
+    runs: list[list[int]] = []
+    cur_run: list[int] = []
+    for pos, (_idx, blk, elig, vlines) in enumerate(annotated):
+        if not elig:
+            if cur_run:
+                runs.append(cur_run)
+                cur_run = []
+            continue
+        if not cur_run:
+            cur_run.append(pos)
+            continue
+        prev_pos = cur_run[-1]
+        p_last = annotated[prev_pos][3][-1]["bbox"]
+        c_first = vlines[0]["bbox"]
+        x_overlap = min(float(p_last[2]), float(c_first[2])) - max(float(p_last[0]), float(c_first[0]))
+        if float(c_first[1]) < float(p_last[1]) - 6.0 or x_overlap <= 10.0:
+            runs.append(cur_run)
+            cur_run = [pos]
+        else:
+            cur_run.append(pos)
+    if cur_run:
+        runs.append(cur_run)
+
+    merge_pairs: set[tuple[int, int]] = set()
+    for run in runs:
+        if len(run) < 2:
+            continue
+        col_left = min(float(annotated[p][3][0]["bbox"][0]) for p in run)
+        col_right = max(float(vl["bbox"][2]) for p in run for vl in annotated[p][3])
+        col_span = max(0.0, col_right - col_left)
+        min_wrap_w = max(165.0, 0.32 * page_width, 0.58 * col_span)
+        wide_rights = [
+            float(vl["bbox"][2])
+            for p in run
+            for vl in annotated[p][3]
+            if (float(vl["bbox"][2]) - float(vl["bbox"][0])) >= min_wrap_w
+        ]
+        if not wide_rights:
+            continue
+        content_right = max(wide_rights)
+
+        gaps: list[float] = []
+        sizes: list[float] = []
+        for k in range(1, len(run)):
+            p_last_vl = annotated[run[k - 1]][3][-1]
+            c_first_vl = annotated[run[k]][3][0]
+            psz = float((p_last_vl["lastSpan"] or {}).get("size") or 10.5)
+            nsz = float((c_first_vl["firstSpan"] or {}).get("size") or 10.5)
+            sizes.extend([psz, nsz])
+            vg = float(c_first_vl["bbox"][1]) - float(p_last_vl["bbox"][3])
+            if 1.0 <= vg <= 2.4 * max(psz, nsz, 10.0):
+                gaps.append(vg)
+        adaptive_max_gap = _compute_adaptive_max_gap(gaps, sizes)
+
+        for k in range(1, len(run)):
+            p_pos = run[k - 1]
+            c_pos = run[k]
+            p_vlines = annotated[p_pos][3]
+            c_vlines = annotated[c_pos][3]
+            p_last = p_vlines[-1]
+            p_first = p_vlines[0]
+            c_first = c_vlines[0]
+            if _should_join_wrapped_lines(
+                p_last["text"],
+                p_last["bbox"],
+                float(p_first["bbox"][0]),
+                p_last["lastSpan"],
+                c_first["text"],
+                c_first["bbox"],
+                c_first["firstSpan"],
+                content_right=content_right,
+                min_wrap_w=min_wrap_w,
+                adaptive_max_gap=adaptive_max_gap,
+            ):
+                merge_pairs.add((p_pos, c_pos))
+
+    if not merge_pairs:
+        return blocks
+
+    merged_out: list[dict[str, Any]] = []
+    pos = 0
+    while pos < len(annotated):
+        cur_blk = annotated[pos][1]
+        while (pos, pos + 1) in merge_pairs:
+            pos += 1
+            cur_blk = _merge_two_prose_blocks(cur_blk, annotated[pos][1])
+        merged_out.append(cur_blk)
+        pos += 1
+    return merged_out
 
 
 def extract_page(
@@ -478,9 +876,12 @@ def extract_page(
     page_width = round(float(rect.width), 2)
     page_height = round(float(rect.height), 2)
 
+    raw_blocks = list(text_dict.get("blocks") or [])
+    page_adaptive_gap = _estimate_page_line_gap(raw_blocks, rot_mat)
+
     blocks: list[dict[str, Any]] = []
     fonts: set[str] = set()
-    for raw in text_dict.get("blocks") or []:
+    for raw in raw_blocks:
         if int(raw.get("type") or 0) != 0:
             continue
         raw_bbox = raw.get("bbox")
@@ -488,20 +889,29 @@ def extract_page(
             block_bbox = transform_bbox(raw_bbox, rot_mat)
         else:
             block_bbox = [0.0, 0.0, 0.0, 0.0]
-        text, spans = _join_block_lines(raw.get("lines") or [], rot_mat, fonts, block_bbox)
-        if not spans or not normalize_text(text):
+        text, spans = _join_block_lines(
+            raw.get("lines") or [],
+            rot_mat,
+            fonts,
+            block_bbox,
+            adaptive_max_gap=page_adaptive_gap,
+        )
+        block_fonts = [s["font"] for s in spans if s.get("font")]
+        block_norm, block_pua = normalize_text_with_pua(text, fonts=block_fonts)
+        if not spans or not block_norm:
             continue
         if not raw_bbox:
             block_bbox = spans[0]["bbox"]
-        blocks.append(
-            {
-                "text": text,
-                "norm": normalize_text(text),
-                "bbox": block_bbox,
-                "spans": spans,
-                "clauses": _clauses_from_block(text, spans, block_bbox),
-            }
-        )
+        blk_entry: dict[str, Any] = {
+            "text": text,
+            "norm": block_norm,
+            "bbox": block_bbox,
+            "spans": spans,
+            "clauses": [],
+        }
+        if block_pua:
+            blk_entry["puaMappings"] = block_pua
+        blocks.append(blk_entry)
 
     blocks, column_count = order_blocks_reading(blocks, page_width, page_height)
     raw_text = "\n".join(block["text"] for block in blocks)
@@ -509,6 +919,8 @@ def extract_page(
     readable_ratio = readable_character_ratio(raw_text)
     garbled_native = _is_garbled_native_text(raw_text, compact_len, readable_ratio)
 
+    single_row_tables: list[dict[str, Any]] = []
+    pua_normalizations: list[dict[str, Any]] = []
     if garbled_native:
         # 损坏 ToUnicode/CMap 的乱码原生层不可采信，置空后强制交由 PaddleOCR 兜底
         blocks = []
@@ -521,11 +933,30 @@ def extract_page(
         tables: list[dict[str, Any]] = []
         table_error = ""
     else:
-        norm_text = normalize_text(raw_text)
+        tables, single_row_tables, table_error = collect_page_tables_with_continuations(
+            page,
+            blocks,
+            rot_mat=rot_mat,
+            page_height=page_height,
+        )
+        blocks = _merge_wrapped_prose_blocks(
+            blocks,
+            tables=tables,
+            single_row_tables=single_row_tables,
+            page_width=page_width,
+            page_height=page_height,
+        )
+        page_pua_events: list[dict[str, Any]] = []
+        for blk in blocks:
+            blk["clauses"] = _clauses_from_block(blk["text"], blk["spans"], blk["bbox"])
+            if blk.get("puaMappings"):
+                page_pua_events.extend(blk["puaMappings"])
+        pua_normalizations = summarize_pua_mappings(page_pua_events)
+        raw_text = "\n".join(block["text"] for block in blocks)
+        norm_text = "".join(block["norm"] for block in blocks)
         line_text = _build_line_text(blocks) if blocks else ""
         char_count = len(norm_text)
         text_extractable = char_count > 0
-        tables, table_error = collect_page_tables(page, blocks, rot_mat=rot_mat)
 
     uncovered_ratio, largest_uncovered, uncovered_boxes = _uncovered_image_stats(
         images,
@@ -588,7 +1019,9 @@ def extract_page(
         "error": error,
         "blocks": blocks,
         "tables": tables,
+        "singleRowTableRegions": single_row_tables,
         "tableError": table_error,
+        "puaNormalizations": pua_normalizations,
         "rawText": raw_text,
         "lineText": line_text,
         "normText": norm_text,
@@ -761,7 +1194,10 @@ def extract_document(data: bytes, *, session: DocumentSession | None = None) -> 
             for index, page in enumerate(doc)
         ]
         supplement_pdfplumber(data, pages)
-        for p in pages:
+        for idx, p in enumerate(pages):
+            prev_has_table = idx > 0 and bool(pages[idx - 1].get("tables") or pages[idx - 1].get("singleRowTableRegions"))
+            for reg in p.get("singleRowTableRegions") or []:
+                reg["precededByTable"] = prev_has_table
             refresh_page_features(p)
         enrich_document_graphics(data, pages)
         meta = doc.metadata or {}

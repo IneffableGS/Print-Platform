@@ -1,13 +1,21 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from rapidfuzz.distance import Levenshtein
 
 from app.services.pdf_compare.normalize import (
+    BUSINESS_KV_LABEL_RE,
+    INSURER_ENTITY_RE,
+    NEGATION_TOKEN_RE,
+    SUBSTANTIVE_TERM_RE,
+    extract_changed_spans,
     font_key,
+    is_page_footer,
     looks_business,
     normalize_text,
+    normalize_text_with_pua,
     tokens_differ,
 )
 
@@ -57,17 +65,128 @@ def _normalized_shift(
     return _shift(left, right)
 
 
-def _classify(old_text: str, new_text: str) -> tuple[str, str]:
+_QUOTED_TITLE_RE = re.compile(r"《[^》]{2,80}》")
+
+
+def _span_overlaps_entity_or_title(text_norm: str, start: int, end: int) -> str:
+    if not text_norm:
+        return ""
+    for m in INSURER_ENTITY_RE.finditer(text_norm):
+        if m.start() < end and start < m.end():
+            return "insurer_entity_change"
+    for m in _QUOTED_TITLE_RE.finditer(text_norm):
+        if m.start() < end and start < m.end():
+            return "quoted_title_change"
+    kv = BUSINESS_KV_LABEL_RE.match(text_norm)
+    if kv and end > kv.start():
+        return "business_kv_change"
+    return ""
+
+
+def _span_overlaps_substantive_term(text_norm: str, start: int, end: int) -> bool:
+    if not text_norm:
+        return False
+    for m in SUBSTANTIVE_TERM_RE.finditer(text_norm):
+        if end > start:
+            if m.start() < end and start < m.end():
+                return True
+        elif m.start() < start < m.end():
+            return True
+    return False
+
+
+def _classify_with_evidence(
+    old_text: str,
+    new_text: str,
+    *,
+    old_fonts: list[str] | set[str] | None = None,
+    new_fonts: list[str] | set[str] | None = None,
+) -> tuple[str, str, dict[str, Any]]:
+    old_norm, _ = normalize_text_with_pua(old_text, fonts=old_fonts)
+    new_norm, _ = normalize_text_with_pua(new_text, fonts=new_fonts)
+    spans = extract_changed_spans(old_text, new_text, old_fonts=old_fonts, new_fonts=new_fonts)
+    changed_chars = sum(max(len(s["old"]), len(s["new"])) for s in spans)
+
+    # 1. Pure page-number footer additions/deletions/updates are never high risk.
+    if (old_norm and new_norm and is_page_footer(old_norm) and is_page_footer(new_norm)) or (
+        not old_norm and new_norm and is_page_footer(new_norm)
+    ) or (old_norm and not new_norm and is_page_footer(old_norm)):
+        return (
+            "text",
+            "low",
+            {"changedSpans": spans, "changedChars": changed_chars, "riskReason": "page_number_footer"},
+        )
+
+    # 2. Numeric/date/ID/amount token mutation
     if tokens_differ(old_text, new_text):
-        return "numeric", "high"
-    if looks_business(old_text) or looks_business(new_text):
-        return "business_content", "high"
-    longer = max(len(normalize_text(old_text)), len(normalize_text(new_text)))
-    if longer >= 24:
-        return "text", "high"
-    if longer >= 8:
-        return "text", "medium"
-    return "text", "low"
+        return (
+            "numeric",
+            "high",
+            {"changedSpans": spans, "changedChars": changed_chars, "riskReason": "numeric_token_change"},
+        )
+
+    # 3. Inspect ACTUAL changed substrings & their immediate entities instead of the whole sentence.
+    substantive_reason = ""
+    if not old_norm or not new_norm:
+        present = old_norm or new_norm
+        if looks_business(present) or INSURER_ENTITY_RE.search(present) or SUBSTANTIVE_TERM_RE.search(present):
+            substantive_reason = "substantive_addition_or_deletion"
+    else:
+        for sp in spans:
+            c_old = sp["old"]
+            c_new = sp["new"]
+            oi1, oi2 = sp["oldSpan"]
+            ni1, ni2 = sp["newSpan"]
+            if NEGATION_TOKEN_RE.search(c_old) or NEGATION_TOKEN_RE.search(c_new):
+                substantive_reason = "negation_or_polarity_change"
+                break
+            if SUBSTANTIVE_TERM_RE.search(c_old) or SUBSTANTIVE_TERM_RE.search(c_new):
+                substantive_reason = "substantive_term_change"
+                break
+            if _span_overlaps_substantive_term(old_norm, oi1, oi2) or _span_overlaps_substantive_term(new_norm, ni1, ni2):
+                substantive_reason = "substantive_phrase_change"
+                break
+            old_ctx_reason = _span_overlaps_entity_or_title(old_norm, oi1, oi2)
+            if old_ctx_reason:
+                substantive_reason = old_ctx_reason
+                break
+            new_ctx_reason = _span_overlaps_entity_or_title(new_norm, ni1, ni2)
+            if new_ctx_reason:
+                substantive_reason = new_ctx_reason
+                break
+        if not substantive_reason and changed_chars >= 12 and (looks_business(old_norm) or looks_business(new_norm)):
+            substantive_reason = "substantive_business_rewrite"
+
+    if substantive_reason:
+        return (
+            "business_content",
+            "high",
+            {"changedSpans": spans, "changedChars": changed_chars, "riskReason": substantive_reason},
+        )
+
+    # 4. Length-grade strictly by actual changed_chars, NOT full unchanged clause length.
+    if changed_chars >= 24:
+        return (
+            "text",
+            "high",
+            {"changedSpans": spans, "changedChars": changed_chars, "riskReason": "major_text_edit"},
+        )
+    if changed_chars >= 6:
+        return (
+            "text",
+            "medium",
+            {"changedSpans": spans, "changedChars": changed_chars, "riskReason": "moderate_text_edit"},
+        )
+    return (
+        "text",
+        "low",
+        {"changedSpans": spans, "changedChars": changed_chars, "riskReason": "minor_non_substantive_edit"},
+    )
+
+
+def _classify(old_text: str, new_text: str) -> tuple[str, str]:
+    diff_type, risk, _ev = _classify_with_evidence(old_text, new_text)
+    return diff_type, risk
 
 
 def _make(
@@ -150,12 +269,68 @@ def _units(page: dict[str, Any], *, exclude_tables: bool = True) -> list[dict[st
     return [unit for unit in units if unit.get("norm") and not _inside_table(unit.get("bbox"), tables)]
 
 
-def _align(old_units: list[dict[str, Any]], new_units: list[dict[str, Any]]) -> list[tuple[str, int, int]]:
-    """阅读顺序上的条款对齐。返回 (equal|replace|delete|insert, old_index, new_index)。"""
+def _extract_unit_fields(unit: Any) -> tuple[str, str, list[float] | None, list[str]]:
+    if isinstance(unit, str):
+        return unit, normalize_text(unit), None, []
+    text = str(unit.get("text") or "")
+    norm = str(unit.get("norm") or normalize_text(text))
+    bbox = unit.get("bbox")
+    fonts: list[str] = []
+    if unit.get("font"):
+        fonts.append(str(unit["font"]))
+    for m in unit.get("puaMappings") or []:
+        if m.get("font"):
+            fonts.append(str(m["font"]))
+    return text, norm, bbox, fonts
+
+
+def _is_spatially_colocated(
+    lb: list[float] | None,
+    rb: list[float] | None,
+    old_size: tuple[float, float] | None,
+    new_size: tuple[float, float] | None,
+) -> bool:
+    if not lb or not rb or not old_size or not new_size:
+        return False
+    if old_size[0] <= 0 or old_size[1] <= 0 or new_size[0] <= 0 or new_size[1] <= 0:
+        return False
+    _dx, dy = _normalized_shift(lb, rb, old_size, new_size)
+    if dy > max(14.0, 0.02 * max(old_size[1], new_size[1])):
+        return False
+    lx0_n = float(lb[0]) / old_size[0]
+    lx1_n = float(lb[2]) / old_size[0]
+    rx0_n = float(rb[0]) / new_size[0]
+    rx1_n = float(rb[2]) / new_size[0]
+    x_overlap = min(lx1_n, rx1_n) - max(lx0_n, rx0_n)
+    return x_overlap > 0.0 or abs(lx0_n - rx0_n) <= 0.05
+
+
+def _shared_kv_prefix(left_text: str, right_text: str) -> bool:
+    ml = BUSINESS_KV_LABEL_RE.match(left_text or "")
+    mr = BUSINESS_KV_LABEL_RE.match(right_text or "")
+    if not ml or not mr:
+        return False
+    return normalize_text(ml.group(0)) == normalize_text(mr.group(0))
+
+
+def _align(
+    old_units: list[Any],
+    new_units: list[Any],
+    *,
+    old_size: tuple[float, float] | None = None,
+    new_size: tuple[float, float] | None = None,
+    is_one_to_one: bool = False,
+) -> list[tuple[str, int, int]]:
+    """阅读顺序上的条款对齐，带相似度门控与 1:1 同位兜底。返回 (match|replace|delete|insert, old_index, new_index)。"""
     if not old_units and not new_units:
         return []
-    old_norms = [unit["norm"] for unit in old_units]
-    new_norms = [unit["norm"] for unit in new_units]
+    old_meta = [_extract_unit_fields(unit) for unit in old_units]
+    new_meta = [_extract_unit_fields(unit) for unit in new_units]
+    old_norms = [item[1] for item in old_meta]
+    new_norms = [item[1] for item in new_meta]
+    old_footers = [is_page_footer(item[0]) for item in old_meta]
+    new_footers = [is_page_footer(item[0]) for item in new_meta]
+
     # 短文本用编辑距离矩阵，避免整页拼接后丢掉位置。
     rows = len(old_norms) + 1
     cols = len(new_norms) + 1
@@ -168,14 +343,33 @@ def _align(old_units: list[dict[str, Any]], new_units: list[dict[str, Any]]) -> 
         score[0][j] = score[0][j - 1] - 0.6
         back[0][j] = "insert"
     for i in range(1, rows):
+        ltxt, lnorm, lbox, _lf = old_meta[i - 1]
+        l_footer = old_footers[i - 1]
         for j in range(1, cols):
-            if old_norms[i - 1] == new_norms[j - 1]:
+            rtxt, rnorm, rbox, _rf = new_meta[j - 1]
+            if lnorm == rnorm:
                 match_gain = 1.0
+            elif l_footer != new_footers[j - 1]:
+                # 严禁把页脚页码与正文/表格数值强配为 replace（< -1.20 迫使拆为 delete + insert）
+                match_gain = -1.35
             else:
-                dist = Levenshtein.normalized_distance(old_norms[i - 1], new_norms[j - 1])
-                match_gain = 0.55 - dist
+                dist = Levenshtein.normalized_distance(lnorm, rnorm)
+                sim = 1.0 - dist
+                short_len = min(len(lnorm), len(rnorm))
+                long_len = max(len(lnorm), len(rnorm), 1)
+                len_ratio = long_len / float(max(1, short_len))
+                colocated = is_one_to_one and _is_spatially_colocated(lbox, rbox, old_size, new_size)
+                same_kv = _shared_kv_prefix(ltxt, rtxt)
+                if (colocated and len_ratio <= 4.0) or same_kv:
+                    match_gain = max(-0.40, 0.15 + 0.45 * sim)
+                else:
+                    min_sim = 0.45 if short_len < 6 else 0.35
+                    if sim < min_sim:
+                        match_gain = -1.35
+                    else:
+                        match_gain = 0.55 - dist
             choices = [
-                (score[i - 1][j - 1] + match_gain, "match" if old_norms[i - 1] == new_norms[j - 1] else "replace"),
+                (score[i - 1][j - 1] + match_gain, "match" if lnorm == rnorm else "replace"),
                 (score[i - 1][j] - 0.6, "delete"),
                 (score[i][j - 1] - 0.6, "insert"),
             ]
@@ -277,6 +471,74 @@ def _reconcile_shifted_exact_units(
     return out
 
 
+def _unit_fonts(unit: dict[str, Any] | None) -> list[str]:
+    if not unit:
+        return []
+    out: list[str] = []
+    if unit.get("font"):
+        out.append(str(unit["font"]))
+    for m in unit.get("puaMappings") or []:
+        if m.get("font"):
+            out.append(str(m["font"]))
+    return out
+
+
+def _build_text_op_diff(
+    op_kind: str,
+    left: dict[str, Any] | None,
+    right: dict[str, Any] | None,
+    old_page_no: int | None,
+    new_page_no: int | None,
+    old_size: tuple[float, float] | None,
+    new_size: tuple[float, float] | None,
+    method: str,
+    *,
+    from_split_merge: str = "",
+) -> dict[str, Any]:
+    old_text = str((left or {}).get("text") or "")
+    new_text = str((right or {}).get("text") or "")
+    diff_type, risk, cls_ev = _classify_with_evidence(
+        old_text,
+        new_text,
+        old_fonts=_unit_fonts(left),
+        new_fonts=_unit_fonts(right),
+    )
+    ev: dict[str, Any] = {"kind": op_kind, **cls_ev}
+    if left is not None:
+        ev["oldNorm"] = left.get("norm") or ""
+    if right is not None:
+        ev["newNorm"] = right.get("norm") or ""
+    if from_split_merge:
+        ev["fromSplitMerge"] = from_split_merge
+    pua_ev: dict[str, Any] = {}
+    if left and left.get("puaMappings"):
+        pua_ev["old"] = left["puaMappings"]
+    if right and right.get("puaMappings"):
+        pua_ev["new"] = right["puaMappings"]
+    if pua_ev:
+        ev["puaNormalizations"] = pua_ev
+
+    is_replace = op_kind == "replace"
+    needs_review = True if (from_split_merge or not is_replace) else (risk == "high")
+    confidence = 0.9 if is_replace else 0.88
+    return _make(
+        diff_type,
+        risk,
+        confidence,
+        needs_review,
+        old_page_no,
+        new_page_no,
+        old_text,
+        new_text,
+        (left or {}).get("bbox"),
+        (right or {}).get("bbox"),
+        old_size,
+        new_size,
+        method,
+        ev,
+    )
+
+
 def diff_matched_pages(
     old_pages: list[dict[str, Any]],
     new_pages: list[dict[str, Any]],
@@ -297,7 +559,7 @@ def diff_matched_pages(
             old_units = _units(old_page)
             new_units = _units(new_page)
             aligned_ops = _reconcile_shifted_exact_units(
-                _align(old_units, new_units),
+                _align(old_units, new_units, old_size=old_size, new_size=new_size, is_one_to_one=True),
                 old_units,
                 new_units,
                 old_size,
@@ -395,66 +657,45 @@ def diff_matched_pages(
                     right = new_units[j]
                     if left["norm"] == right["norm"]:
                         continue
-                    diff_type, risk = _classify(left["text"], right["text"])
                     diffs.append(
-                        _make(
-                            diff_type,
-                            risk,
-                            0.9,
-                            risk == "high",
+                        _build_text_op_diff(
+                            "replace",
+                            left,
+                            right,
                             old_page["pageNumber"],
                             new_page["pageNumber"],
-                            left["text"],
-                            right["text"],
-                            left.get("bbox"),
-                            right.get("bbox"),
                             old_size,
                             new_size,
                             method,
-                            {"kind": "replace", "oldNorm": left["norm"], "newNorm": right["norm"]},
                         )
                     )
                     continue
                 if op == "delete":
                     left = old_units[i]
-                    diff_type, risk = _classify(left["text"], "")
                     diffs.append(
-                        _make(
-                            diff_type,
-                            risk,
-                            0.88,
-                            True,
+                        _build_text_op_diff(
+                            "delete",
+                            left,
+                            None,
                             old_page["pageNumber"],
                             new_page["pageNumber"],
-                            left["text"],
-                            "",
-                            left.get("bbox"),
-                            None,
                             old_size,
                             new_size,
                             method,
-                            {"kind": "delete", "oldNorm": left["norm"]},
                         )
                     )
                     continue
                 right = new_units[j]
-                diff_type, risk = _classify("", right["text"])
                 diffs.append(
-                    _make(
-                        diff_type,
-                        risk,
-                        0.88,
-                        True,
+                    _build_text_op_diff(
+                        "insert",
+                        None,
+                        right,
                         old_page["pageNumber"],
                         new_page["pageNumber"],
-                        "",
-                        right["text"],
-                        None,
-                        right.get("bbox"),
                         old_size,
                         new_size,
                         method,
-                        {"kind": "insert", "newNorm": right["norm"]},
                     )
                 )
             continue
@@ -558,71 +799,57 @@ def diff_matched_pages(
                     if int(p_no) in new_map
                     for unit in _units(new_map[int(p_no)], exclude_tables=False)
                 ]
-                for op, i, j in _align([item[2] for item in old_stream], [item[2] for item in new_stream]):
+                for op, i, j in _align(
+                    [item[2] for item in old_stream],
+                    [item[2] for item in new_stream],
+                    is_one_to_one=False,
+                ):
                     if op == "replace":
                         op_no, o_sz, left = old_stream[i]
                         np_no, n_sz, right = new_stream[j]
                         if left["norm"] == right["norm"]:
                             continue
-                        diff_type, risk = _classify(left["text"], right["text"])
                         diffs.append(
-                            _make(
-                                diff_type,
-                                risk,
-                                0.9,
-                                True,
+                            _build_text_op_diff(
+                                "replace",
+                                left,
+                                right,
                                 op_no,
                                 np_no,
-                                left["text"],
-                                right["text"],
-                                left.get("bbox"),
-                                right.get("bbox"),
                                 o_sz,
                                 n_sz,
                                 method,
-                                {"kind": "replace", "oldNorm": left["norm"], "newNorm": right["norm"], "fromSplitMerge": relation},
+                                from_split_merge=relation,
                             )
                         )
                     elif op == "delete":
                         op_no, o_sz, left = old_stream[i]
-                        diff_type, risk = _classify(left["text"], "")
                         diffs.append(
-                            _make(
-                                diff_type,
-                                risk,
-                                0.88,
-                                True,
+                            _build_text_op_diff(
+                                "delete",
+                                left,
+                                None,
                                 op_no,
                                 pair.get("newPage"),
-                                left["text"],
-                                "",
-                                left.get("bbox"),
-                                None,
                                 o_sz,
                                 None,
                                 method,
-                                {"kind": "delete", "oldNorm": left["norm"], "fromSplitMerge": relation},
+                                from_split_merge=relation,
                             )
                         )
                     elif op == "insert":
                         np_no, n_sz, right = new_stream[j]
-                        diff_type, risk = _classify("", right["text"])
                         diffs.append(
-                            _make(
-                                diff_type,
-                                risk,
-                                0.88,
-                                True,
+                            _build_text_op_diff(
+                                "insert",
+                                None,
+                                right,
                                 pair.get("oldPage"),
                                 np_no,
-                                "",
-                                right["text"],
-                                None,
-                                right.get("bbox"),
                                 None,
                                 n_sz,
                                 method,
-                                {"kind": "insert", "newNorm": right["norm"], "fromSplitMerge": relation},
+                                from_split_merge=relation,
                             )
                         )
 

@@ -585,26 +585,28 @@ def _diff_page_drawings(
     right_raw = list(new_page.get("drawings") or [])
     old_tables = list(old_page.get("tables") or [])
     new_tables = list(new_page.get("tables") or [])
-    # 当存在已识别表格时，按单侧独立跳过表内中性细格线及有网格上下文的 Word 细长填充表框，
+    old_border_regions = old_tables + list(old_page.get("singleRowTableRegions") or [])
+    new_border_regions = new_tables + list(new_page.get("singleRowTableRegions") or [])
+    # 当存在已识别表格或单行续表边框区域时，按单侧独立跳过表内中性细格线及有网格上下文的 Word 细长填充表框，
     # 完整保留印章、徽标、彩色警示框、粗填充块等真实图形变化。
-    if old_tables:
+    if old_border_regions:
         left = [
             item
             for item in left_raw
             if not (
-                _inside_tables(item["bbox"], old_tables)
-                and _is_table_grid_line(item, tables=old_tables, all_drawings=left_raw)
+                _inside_tables(item["bbox"], old_border_regions)
+                and _is_table_grid_line(item, tables=old_border_regions, all_drawings=left_raw)
             )
         ]
     else:
         left = left_raw
-    if new_tables:
+    if new_border_regions:
         right = [
             item
             for item in right_raw
             if not (
-                _inside_tables(item["bbox"], new_tables)
-                and _is_table_grid_line(item, tables=new_tables, all_drawings=right_raw)
+                _inside_tables(item["bbox"], new_border_regions)
+                and _is_table_grid_line(item, tables=new_border_regions, all_drawings=right_raw)
             )
         ]
     else:

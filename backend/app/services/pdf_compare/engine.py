@@ -747,9 +747,29 @@ def compare_pdf_bytes(
         high_risk = sum(1 for diff in diffs if diff["risk"] == "high")
         review_count = sum(1 for diff in diffs if diff.get("needsReview"))
 
+        old_pua_mappings = [
+            {**entry, "page": int(page["pageNumber"])}
+            for page in (old_doc.get("pages") or [])
+            for entry in (page.get("puaNormalizations") or [])
+        ]
+        new_pua_mappings = [
+            {**entry, "page": int(page["pageNumber"])}
+            for page in (new_doc.get("pages") or [])
+            for entry in (page.get("puaNormalizations") or [])
+        ]
+        old_pua_count = sum(int(entry.get("count") or 0) for entry in old_pua_mappings)
+        new_pua_count = sum(int(entry.get("count") or 0) for entry in new_pua_mappings)
+        pua_summary = {
+            "totalCount": old_pua_count + new_pua_count,
+            "oldCount": old_pua_count,
+            "newCount": new_pua_count,
+            "oldMappings": old_pua_mappings,
+            "newMappings": new_pua_mappings,
+        }
+
         result: dict[str, Any] = {
             "id": task_id,
-            "engineVersion": "engine-v2.0-a1",
+            "engineVersion": "engine-v2.0-a2",
             "status": "succeeded",
             "verdict": verdict,
             "verdictCode": verdict_code,
@@ -784,6 +804,7 @@ def compare_pdf_bytes(
                 "detectionConfidence": det_summary,
                 "alignmentConfidence": align_summary,
                 "coverageCompleteness": cov_summary,
+                "puaNormalizations": pua_summary,
                 "comparisonScopes": {
                     "contentAndVisual": {
                         "text": coverage["text"],
