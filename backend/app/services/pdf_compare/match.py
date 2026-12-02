@@ -451,8 +451,8 @@ def match_pages(old_pages: list[dict[str, Any]], new_pages: list[dict[str, Any]]
             if (
                 j >= 2
                 and len(old_norms[i - 1]) >= 24
-                and len(new_norms[j - 2]) >= 12
-                and len(new_norms[j - 1]) >= 12
+                and len(new_norms[j - 2]) >= 6
+                and len(new_norms[j - 1]) >= 6
             ):
                 s_key = (i - 1, j - 2)
                 comb = split_cache.get(s_key)
@@ -462,7 +462,12 @@ def match_pages(old_pages: list[dict[str, Any]], new_pages: list[dict[str, Any]]
                 if comb >= DP_SPLIT_MERGE_MIN_SCORE:
                     s_a = scores[i - 1][j - 2]
                     s_b = scores[i - 1][j - 1]
-                    if max(s_a, s_b) < min(0.84, comb - 0.05):
+                    t_a = float((pair_info[i - 1][j - 2] or {}).get("textScore") or 0.0)
+                    t_b = float((pair_info[i - 1][j - 1] or {}).get("textScore") or 0.0)
+                    significant_gain = comb >= max(s_a, s_b) + 0.05 and (
+                        comb >= max(t_a, t_b) + 0.04 or max(s_a, s_b) < 0.84
+                    )
+                    if significant_gain and (max(s_a, s_b) < 0.84 or min(s_a, s_b) >= 0.25):
                         sp_val = dp[i - 1][j - 2] + (2.0 * comb - DP_SPLIT_MERGE_PENALTY)
                         if sp_val > best_val:
                             best_val = sp_val
@@ -472,8 +477,8 @@ def match_pages(old_pages: list[dict[str, Any]], new_pages: list[dict[str, Any]]
             if (
                 i >= 2
                 and len(new_norms[j - 1]) >= 24
-                and len(old_norms[i - 2]) >= 12
-                and len(old_norms[i - 1]) >= 12
+                and len(old_norms[i - 2]) >= 6
+                and len(old_norms[i - 1]) >= 6
             ):
                 mg_key = (i - 2, j - 1)
                 comb = merge_cache.get(mg_key)
@@ -483,7 +488,12 @@ def match_pages(old_pages: list[dict[str, Any]], new_pages: list[dict[str, Any]]
                 if comb >= DP_SPLIT_MERGE_MIN_SCORE:
                     s_a = scores[i - 2][j - 1]
                     s_b = scores[i - 1][j - 1]
-                    if max(s_a, s_b) < min(0.84, comb - 0.05):
+                    t_a = float((pair_info[i - 2][j - 1] or {}).get("textScore") or 0.0)
+                    t_b = float((pair_info[i - 1][j - 1] or {}).get("textScore") or 0.0)
+                    significant_gain = comb >= max(s_a, s_b) + 0.05 and (
+                        comb >= max(t_a, t_b) + 0.04 or max(s_a, s_b) < 0.84
+                    )
+                    if significant_gain and (max(s_a, s_b) < 0.84 or min(s_a, s_b) >= 0.25):
                         mg_val = dp[i - 2][j - 1] + (2.0 * comb - DP_SPLIT_MERGE_PENALTY)
                         if mg_val > best_val:
                             best_val = mg_val

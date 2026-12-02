@@ -27,7 +27,11 @@ from app.services.pdf_compare.semantic import (
     run_semantic_verification,
 )
 from app.services.pdf_compare.session import DocumentSession
-from app.services.pdf_compare.tables import collect_table_coverage, diff_tables
+from app.services.pdf_compare.tables import (
+    collect_table_coverage,
+    diff_tables,
+    diff_tables_with_audit,
+)
 from app.services.pdf_compare.text_diff import diff_matched_pages
 from app.services.pdf_compare.verdict_contract import (
     STANDARD_TO_ENGINE,
@@ -91,8 +95,17 @@ def _table_coverage(
     new_pages: list[dict[str, Any]],
     pairs: list[dict[str, Any]],
     notes: list[str],
+    *,
+    verified_old_tables: set[tuple[int, int]] | None = None,
+    verified_new_tables: set[tuple[int, int]] | None = None,
 ) -> str:
-    state, _uninspected, table_notes = collect_table_coverage(old_pages, new_pages, pairs)
+    state, _uninspected, table_notes = collect_table_coverage(
+        old_pages,
+        new_pages,
+        pairs,
+        verified_old_tables=verified_old_tables,
+        verified_new_tables=verified_new_tables,
+    )
     notes.extend(table_notes)
     return state
 
@@ -138,6 +151,8 @@ def _coverage(
     objects_state: str = "not_present",
     integrity_state: str = "not_present",
     identical_bytes: bool = False,
+    verified_old_tables: set[tuple[int, int]] | None = None,
+    verified_new_tables: set[tuple[int, int]] | None = None,
 ) -> dict[str, Any]:
     pages = list(old_doc.get("pages") or []) + list(new_doc.get("pages") or [])
     notes: list[str] = []
@@ -195,7 +210,14 @@ def _coverage(
     table_state = (
         ("verified" if any(p.get("tables") for p in pages) else "not_present")
         if identical_bytes and old_doc.get("ok")
-        else _table_coverage(old_doc.get("pages") or [], new_doc.get("pages") or [], pairs, notes)
+        else _table_coverage(
+            old_doc.get("pages") or [],
+            new_doc.get("pages") or [],
+            pairs,
+            notes,
+            verified_old_tables=verified_old_tables,
+            verified_new_tables=verified_new_tables,
+        )
     )
     vector_state = (
         ("verified" if any(p.get("drawingCount") for p in pages) else "not_present")
@@ -587,6 +609,10 @@ def compare_pdf_bytes(
 
         qr_uninspected: list[dict[str, Any]] = []
         table_uninspected: list[dict[str, Any]] = []
+        verified_old_tables: set[tuple[int, int]] | None = None
+        verified_new_tables: set[tuple[int, int]] | None = None
+        table_audit: dict[str, Any] = {}
+        reflow_audits: list[dict[str, Any]] = []
 
         if old_doc.get("ok") and new_doc.get("ok"):
             identical = identical_bytes
@@ -623,9 +649,26 @@ def compare_pdf_bytes(
                 pairs = match_pages(old_doc["pages"], new_doc["pages"])
                 qr_diffs = diff_qr_pages(old_doc["pages"], new_doc["pages"], pairs)
                 qr_state, qr_uninspected = evaluate_qr_coverage(old_doc["pages"], new_doc["pages"], pairs)
-                _, table_uninspected, _ = collect_table_coverage(old_doc["pages"], new_doc["pages"], pairs)
-                diffs = diff_matched_pages(old_doc["pages"], new_doc["pages"], pairs)
-                diffs.extend(diff_tables(old_doc["pages"], new_doc["pages"], pairs))
+                table_diffs, table_audit = diff_tables_with_audit(old_doc["pages"], new_doc["pages"], pairs)
+                verified_old_tables = table_audit.get("verifiedOldTables")
+                verified_new_tables = table_audit.get("verifiedNewTables")
+                _, table_uninspected, _ = collect_table_coverage(
+                    old_doc["pages"],
+                    new_doc["pages"],
+                    pairs,
+                    verified_old_tables=verified_old_tables,
+                    verified_new_tables=verified_new_tables,
+                )
+                diffs = diff_matched_pages(
+                    old_doc["pages"],
+                    new_doc["pages"],
+                    pairs,
+                    verified_old_table_boxes=table_audit.get("verifiedOldBoxes"),
+                    verified_new_table_boxes=table_audit.get("verifiedNewBoxes"),
+                    matched_table_pairs=table_audit.get("matchedPairs"),
+                    reflow_audit_out=reflow_audits,
+                )
+                diffs.extend(table_diffs)
 
             obj_diffs, objects_state, integrity_state, pdf_objects_summary = inspect_pdf_objects(
                 old_bytes,
@@ -709,6 +752,8 @@ def compare_pdf_bytes(
             objects_state=objects_state,
             integrity_state=integrity_state,
             identical_bytes=identical_bytes,
+            verified_old_tables=verified_old_tables,
+            verified_new_tables=verified_new_tables,
         )
         uninspected_regions = _collect_uninspected_regions(
             old_doc,
@@ -767,9 +812,22 @@ def compare_pdf_bytes(
             "newMappings": new_pua_mappings,
         }
 
+        logical_tables_summary = {
+            "logicalMode": bool(table_audit.get("logicalMode")),
+            "oldLogicalCount": int(table_audit.get("oldLogicalCount") or 0),
+            "newLogicalCount": int(table_audit.get("newLogicalCount") or 0),
+            "matchedLogicalCount": int(table_audit.get("matchedLogicalCount") or 0),
+            "stitchedLogicalCount": int(table_audit.get("stitchedLogicalCount") or 0),
+            "matchedPairs": list(table_audit.get("matchedPairs") or []),
+        }
+        global_reflow_summary = {
+            "windowCount": len(reflow_audits),
+            "windows": reflow_audits,
+        }
+
         result: dict[str, Any] = {
             "id": task_id,
-            "engineVersion": "engine-v2.0-a2",
+            "engineVersion": "engine-v2.0-a3",
             "status": "succeeded",
             "verdict": verdict,
             "verdictCode": verdict_code,
@@ -805,6 +863,8 @@ def compare_pdf_bytes(
                 "alignmentConfidence": align_summary,
                 "coverageCompleteness": cov_summary,
                 "puaNormalizations": pua_summary,
+                "logicalTables": logical_tables_summary,
+                "globalReflow": global_reflow_summary,
                 "comparisonScopes": {
                     "contentAndVisual": {
                         "text": coverage["text"],

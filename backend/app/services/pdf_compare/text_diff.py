@@ -18,6 +18,7 @@ from app.services.pdf_compare.normalize import (
     normalize_text_with_pua,
     tokens_differ,
 )
+from app.services.pdf_compare.reflow import diff_reflow_window, select_reflow_windows
 
 
 def _pct(bbox: list[float] | None, width: float, height: float) -> dict[str, float] | None:
@@ -543,14 +544,84 @@ def diff_matched_pages(
     old_pages: list[dict[str, Any]],
     new_pages: list[dict[str, Any]],
     pairs: list[dict[str, Any]],
+    *,
+    verified_old_table_boxes: dict[int, list[list[float]]] | None = None,
+    verified_new_table_boxes: dict[int, list[list[float]]] | None = None,
+    matched_table_pairs: list[dict[str, Any]] | None = None,
+    reflow_audit_out: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     old_map = _page_by_number(old_pages)
     new_map = _page_by_number(new_pages)
     diffs: list[dict[str, Any]] = []
     method = "pymupdf-text-block"
 
+    reflow_windows = select_reflow_windows(
+        old_pages,
+        new_pages,
+        pairs,
+        matched_table_pairs=matched_table_pairs,
+    )
+    old_to_new_hint: dict[int, int] = {}
+    new_to_old_hint: dict[int, int] = {}
     for pair in pairs:
+        if pair.get("oldPage") is not None and pair.get("newPage") is not None:
+            for opno in pair.get("oldPages") or [pair["oldPage"]]:
+                old_to_new_hint.setdefault(int(opno), int(pair["newPage"]))
+            for npno in pair.get("newPages") or [pair["newPage"]]:
+                new_to_old_hint.setdefault(int(npno), int(pair["oldPage"]))
+
+    covered_pairs: set[int] = set()
+    window_diffs_by_first: dict[int, list[dict[str, Any]]] = {}
+    for w in reflow_windows:
+        w_diffs, w_audit = diff_reflow_window(
+            old_map,
+            new_map,
+            w,
+            verified_old_boxes=verified_old_table_boxes,
+            verified_new_boxes=verified_new_table_boxes,
+            old_to_new_hint=old_to_new_hint,
+            new_to_old_hint=new_to_old_hint,
+            method=method,
+        )
+        if w_audit is None:
+            continue
+        p_indices = w["pairIndices"]
+        covered_pairs.update(p_indices)
+        window_diffs_by_first[p_indices[0]] = w_diffs
+        if reflow_audit_out is not None:
+            reflow_audit_out.append(w_audit)
+
+    for pair_idx, pair in enumerate(pairs):
         relation = pair["relation"]
+        if relation in {"uncertain", "split_candidate", "merge_candidate", "unreadable"}:
+            diffs.append(
+                _make(
+                    "undetermined" if relation == "uncertain" else "page_structure",
+                    "medium",
+                    round(float(pair.get("score") or 0.5), 2),
+                    True,
+                    pair.get("oldPage"),
+                    pair.get("newPage"),
+                    "",
+                    "",
+                    None,
+                    None,
+                    None,
+                    None,
+                    "pymupdf-page-match",
+                    {
+                        "kind": relation,
+                        "reason": pair["reason"],
+                        "oldPages": pair.get("oldPages") or [],
+                        "newPages": pair.get("newPages") or [],
+                        "score": pair.get("score"),
+                    },
+                )
+            )
+        if pair_idx in covered_pairs:
+            if pair_idx in window_diffs_by_first:
+                diffs.extend(window_diffs_by_first[pair_idx])
+            continue
         if relation == "one_to_one" and pair.get("confident"):
             old_page = old_map[pair["oldPage"]]
             new_page = new_map[pair["newPage"]]
@@ -752,106 +823,81 @@ def diff_matched_pages(
                     },
                 )
             )
-        elif relation in {"uncertain", "split_candidate", "merge_candidate", "unreadable"}:
-            diffs.append(
-                _make(
-                    "undetermined" if relation == "uncertain" else "page_structure",
-                    "medium",
-                    round(float(pair.get("score") or 0.5), 2),
-                    True,
-                    pair.get("oldPage"),
-                    pair.get("newPage"),
-                    "",
-                    "",
-                    None,
-                    None,
-                    None,
-                    None,
-                    "pymupdf-page-match",
-                    {
-                        "kind": relation,
-                        "reason": pair["reason"],
-                        "oldPages": pair.get("oldPages") or [],
-                        "newPages": pair.get("newPages") or [],
-                        "score": pair.get("score"),
-                    },
+        elif relation in {"split_candidate", "merge_candidate"}:
+            # Fallback only when Global Reflow hit _MAX_REFLOW_DP_CELLS cap
+            old_stream = [
+                (
+                    int(p_no),
+                    (float(old_map[int(p_no)]["width"]), float(old_map[int(p_no)]["height"])),
+                    unit,
                 )
-            )
-            if relation in {"split_candidate", "merge_candidate"}:
-                # A1-1: diff_tables skips non-1:1 pages, so NEVER drop table-region text on split/merge pages.
-                old_stream = [
-                    (
-                        int(p_no),
-                        (float(old_map[int(p_no)]["width"]), float(old_map[int(p_no)]["height"])),
-                        unit,
+                for p_no in (pair.get("oldPages") or [])
+                if int(p_no) in old_map
+                for unit in _units(old_map[int(p_no)], exclude_tables=False)
+            ]
+            new_stream = [
+                (
+                    int(p_no),
+                    (float(new_map[int(p_no)]["width"]), float(new_map[int(p_no)]["height"])),
+                    unit,
+                )
+                for p_no in (pair.get("newPages") or [])
+                if int(p_no) in new_map
+                for unit in _units(new_map[int(p_no)], exclude_tables=False)
+            ]
+            for op, i, j in _align(
+                [item[2] for item in old_stream],
+                [item[2] for item in new_stream],
+                is_one_to_one=False,
+            ):
+                if op == "replace":
+                    op_no, o_sz, left = old_stream[i]
+                    np_no, n_sz, right = new_stream[j]
+                    if left["norm"] == right["norm"]:
+                        continue
+                    diffs.append(
+                        _build_text_op_diff(
+                            "replace",
+                            left,
+                            right,
+                            op_no,
+                            np_no,
+                            o_sz,
+                            n_sz,
+                            method,
+                            from_split_merge=relation,
+                        )
                     )
-                    for p_no in (pair.get("oldPages") or [])
-                    if int(p_no) in old_map
-                    for unit in _units(old_map[int(p_no)], exclude_tables=False)
-                ]
-                new_stream = [
-                    (
-                        int(p_no),
-                        (float(new_map[int(p_no)]["width"]), float(new_map[int(p_no)]["height"])),
-                        unit,
+                elif op == "delete":
+                    op_no, o_sz, left = old_stream[i]
+                    diffs.append(
+                        _build_text_op_diff(
+                            "delete",
+                            left,
+                            None,
+                            op_no,
+                            pair.get("newPage"),
+                            o_sz,
+                            None,
+                            method,
+                            from_split_merge=relation,
+                        )
                     )
-                    for p_no in (pair.get("newPages") or [])
-                    if int(p_no) in new_map
-                    for unit in _units(new_map[int(p_no)], exclude_tables=False)
-                ]
-                for op, i, j in _align(
-                    [item[2] for item in old_stream],
-                    [item[2] for item in new_stream],
-                    is_one_to_one=False,
-                ):
-                    if op == "replace":
-                        op_no, o_sz, left = old_stream[i]
-                        np_no, n_sz, right = new_stream[j]
-                        if left["norm"] == right["norm"]:
-                            continue
-                        diffs.append(
-                            _build_text_op_diff(
-                                "replace",
-                                left,
-                                right,
-                                op_no,
-                                np_no,
-                                o_sz,
-                                n_sz,
-                                method,
-                                from_split_merge=relation,
-                            )
+                elif op == "insert":
+                    np_no, n_sz, right = new_stream[j]
+                    diffs.append(
+                        _build_text_op_diff(
+                            "insert",
+                            None,
+                            right,
+                            pair.get("oldPage"),
+                            np_no,
+                            None,
+                            n_sz,
+                            method,
+                            from_split_merge=relation,
                         )
-                    elif op == "delete":
-                        op_no, o_sz, left = old_stream[i]
-                        diffs.append(
-                            _build_text_op_diff(
-                                "delete",
-                                left,
-                                None,
-                                op_no,
-                                pair.get("newPage"),
-                                o_sz,
-                                None,
-                                method,
-                                from_split_merge=relation,
-                            )
-                        )
-                    elif op == "insert":
-                        np_no, n_sz, right = new_stream[j]
-                        diffs.append(
-                            _build_text_op_diff(
-                                "insert",
-                                None,
-                                right,
-                                pair.get("oldPage"),
-                                np_no,
-                                None,
-                                n_sz,
-                                method,
-                                from_split_merge=relation,
-                            )
-                        )
+                    )
 
     confident = [pair for pair in pairs if pair["relation"] == "one_to_one" and pair.get("confident")]
     ordered = sorted(confident, key=lambda pair: pair["oldPage"] or 0)

@@ -167,6 +167,55 @@ def _trim_table_bottom_and_footnotes(
     return rows_out, boxes_out, out_bbox, boundary_uncertain
 
 
+def _compact_sparse_columns(
+    header: list[str],
+    body: list[list[str]],
+    body_boxes: list[list[list[float] | None]],
+) -> tuple[list[str], list[list[str]], list[list[list[float] | None]]]:
+    """Collapse PyMuPDF merged-header ghost spacer columns that carry zero body cells."""
+    if not body:
+        return header, body, body_boxes
+    width = max(len(row) for row in body)
+    if width <= 2:
+        return header, body, body_boxes
+
+    body_active = [c for c in range(width) if any(normalize_text(row[c]) for row in body if c < len(row))]
+    if len(body_active) < 2 or len(body_active) >= width:
+        return header, body, body_boxes
+
+    active_norm_headers = [normalize_text(header[c]) for c in body_active if c < len(header) and normalize_text(header[c])]
+
+    def _is_ghost_spacer_header(hdr_raw: str) -> bool:
+        hn = normalize_text(hdr_raw)
+        if not hn:
+            return True
+        return any(hn == ah or hn in ah or ah.startswith(hn) for ah in active_norm_headers)
+
+    keep_cols: list[int] = []
+    for c in range(width):
+        if c in body_active:
+            keep_cols.append(c)
+        elif not _is_ghost_spacer_header(header[c] if c < len(header) else ""):
+            # Distinct named column (e.g. '备注') intentionally empty -> preserve!
+            keep_cols.append(c)
+
+    if len(keep_cols) >= width or len(keep_cols) < 2:
+        return header, body, body_boxes
+
+    new_header = [header[c] if c < len(header) else "" for c in keep_cols]
+    new_body = [[row[c] if c < len(row) else "" for c in keep_cols] for row in body]
+    new_boxes: list[list[list[float] | None]] = []
+    for rbox in body_boxes:
+        if not rbox:
+            new_boxes.append([])
+        elif len(rbox) == width:
+            new_boxes.append([rbox[c] for c in keep_cols])
+        else:
+            rlen = len(rbox)
+            new_boxes.append([rbox[min(rlen - 1, int(c * rlen / width))] for c in keep_cols])
+    return new_header, new_body, new_boxes
+
+
 def _as_table(rows: list[list[Any]], bbox: list[float], cell_boxes: list[list[list[float] | None]], source: str) -> dict[str, Any] | None:
     raw_rows = [list(r) for r in rows]
     merged_cells = False
@@ -245,6 +294,9 @@ def _as_table(rows: list[list[Any]], bbox: list[float], cell_boxes: list[list[li
     if not body:
         return None
     body_boxes = kept_boxes[1:] if header and any(normalize_text(cell) for cell in header) else kept_boxes
+    header, body, body_boxes = _compact_sparse_columns(header, body, body_boxes)
+    if len(header) < width:
+        merged_cells = True
     return {
         "bbox": trimmed_bbox,
         "header": header,
@@ -324,6 +376,7 @@ def _extract_single_row_continuation(
     return {
         "bbox": trimmed_bbox,
         "rows": kept_rows,
+        "cellBoxes": kept_boxes,
         "cols": width,
         "source": "pymupdf-lines-single-row",
         "nearPageTop": bool(float(trimmed_bbox[1]) <= max(140.0, 0.22 * float(page_height or 842.0))),
@@ -412,7 +465,12 @@ def _from_blocks(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     tables: list[dict[str, Any]] = []
     group: list[list[dict[str, Any]]] = []
     for row in rows:
-        if not group or len(row) == len(group[-1]):
+        if not group:
+            group.append(row)
+            continue
+        prev_bottom = max(cell["bbox"][3] for cell in group[-1])
+        cur_top = min(cell["bbox"][1] for cell in row)
+        if len(row) == len(group[-1]) and (cur_top - prev_bottom) <= 48.0:
             group.append(row)
             continue
         tables.extend(_grid_group(group))
@@ -533,7 +591,7 @@ def collect_page_tables_with_continuations(
             page_height=page_height,
         )
         for grid in _from_blocks(blocks):
-            if not any(_same_table_region(grid["bbox"], item["bbox"]) for item in found):
+            if not any(_same_table_region(grid["bbox"], item["bbox"]) for item in found + single_row_regions):
                 found.append(grid)
         text_blocks = [block for block in blocks if block.get("norm")]
         if not found and len(text_blocks) >= 4:
@@ -893,11 +951,196 @@ def _stitch_group(
     }
 
 
-def diff_tables(
+def _table_has_preceding_body(page: dict[str, Any], table_bbox: list[float]) -> bool:
+    """Return True if non-continuation prose/headings appear above table_bbox on the page."""
+    top_y = float(table_bbox[1])
+    page_h = float(page.get("height") or 842.0)
+    if top_y <= max(145.0, 0.22 * page_h):
+        return False
+    for blk in page.get("blocks") or []:
+        bb = blk.get("bbox")
+        if not bb or float(bb[3]) >= top_y - 2.0:
+            continue
+        if float(bb[1]) < 0.05 * page_h:
+            continue
+        txt = normalize_text(str(blk.get("text") or ""))
+        if not txt or len(txt) < 4:
+            continue
+        if re.fullmatch(r"(?:续表.*|（?续）?|表\d*续.*)", txt):
+            continue
+        return True
+    return False
+
+
+def _table_has_following_body(page: dict[str, Any], table_bbox: list[float]) -> bool:
+    """Return True if substantive non-footnote prose sits below table_bbox on the page."""
+    bot_y = float(table_bbox[3])
+    page_h = float(page.get("height") or 842.0)
+    for blk in page.get("blocks") or []:
+        bb = blk.get("bbox")
+        if not bb or float(bb[1]) <= bot_y + 4.0:
+            continue
+        if float(bb[3]) > 0.93 * page_h:
+            continue
+        txt = normalize_text(str(blk.get("text") or ""))
+        if not txt or len(txt) < 4:
+            continue
+        raw = str(blk.get("text") or "").strip()
+        if re.match(r"^第?\s*\d+\s*页", raw):
+            continue
+        return True
+    return False
+
+
+def _can_stitch_fragment(
+    prev_page: dict[str, Any],
+    prev_lt: dict[str, Any],
+    next_page: dict[str, Any],
+    frag: dict[str, Any],
+    *,
+    is_single_row: bool,
+) -> bool:
+    prev_pno = int(prev_lt["pages"][-1])
+    next_pno = int(next_page["pageNumber"])
+    if next_pno != prev_pno + 1:
+        return False
+    if not prev_lt.get("rows") or not frag.get("rows"):
+        return False
+    prev_cols = len(prev_lt["rows"][0])
+    next_cols = len(frag["rows"][0])
+    if prev_cols != next_cols or prev_cols < 2:
+        return False
+
+    prev_tail_frag = prev_lt["fragments"][-1]
+    if _table_has_following_body(prev_page, prev_tail_frag["bbox"]):
+        return False
+
+    if is_single_row:
+        if not frag.get("nearPageTop"):
+            return False
+        return not _table_has_preceding_body(next_page, frag["bbox"])
+
+    h1 = normalize_text(" ".join(prev_lt.get("header") or []))
+    h2 = normalize_text(" ".join(frag.get("header") or []))
+    if h1 and h2:
+        # Repeated header on continuation page
+        return (fuzz.ratio(h1, h2) / 100.0) >= 0.85
+
+    if h1 and not h2:
+        # Headless continuation on next page: require no unrelated intervening prose above
+        if _table_has_preceding_body(next_page, frag["bbox"]):
+            return False
+        kc = prev_lt.get("keyColumn")
+        if kc is not None and (
+            frag.get("keyColumn") == kc
+            or any(year_key(r[kc]) for r in frag["rows"] if kc < len(r))
+        ):
+            return True
+        page_h = float(next_page.get("height") or 842.0)
+        return float(frag["bbox"][1]) <= max(160.0, 0.25 * page_h)
+    return False
+
+
+def build_logical_tables(
+    pages: list[dict[str, Any]],
+    *,
+    allowed_pages: set[int] | None = None,
+) -> list[dict[str, Any]]:
+    """Build document-level logical tables by stitching repeated-header, headless, and 1-row continuations."""
+    pages_by_no = {int(p["pageNumber"]): p for p in pages}
+    logical_tables: list[dict[str, Any]] = []
+
+    for page in sorted(pages, key=lambda p: int(p["pageNumber"])):
+        pno = int(page["pageNumber"])
+        if allowed_pages is not None and pno not in allowed_pages:
+            continue
+        pg_size = _page_size(page)
+
+        frags: list[tuple[bool, int, dict[str, Any]]] = []
+        for idx, sr in enumerate(page.get("singleRowTableRegions") or []):
+            frags.append((True, idx, sr))
+        for idx, tbl in enumerate(page.get("tables") or []):
+            frags.append((False, idx, tbl))
+        frags.sort(key=lambda item: (float(item[2]["bbox"][1]), float(item[2]["bbox"][0])))
+
+        for f_pos, (is_sr, tidx, frag) in enumerate(frags):
+            rows = [list(r) for r in (frag.get("rows") or [])]
+            boxes = list(frag.get("cellBoxes") or [])
+            width = max((len(r) for r in rows), default=0)
+            stitched = False
+            if f_pos == 0 and logical_tables:
+                prev_lt = logical_tables[-1]
+                prev_pg = pages_by_no.get(int(prev_lt["pages"][-1]))
+                if prev_pg is not None and _can_stitch_fragment(prev_pg, prev_lt, page, frag, is_single_row=is_sr):
+                    for r_idx, row in enumerate(rows):
+                        padded_row = row + [""] * (len(prev_lt["header"]) - len(row))
+                        prev_lt["rows"].append(padded_row)
+                        if r_idx < len(boxes) and boxes[r_idx]:
+                            prev_lt["cellBoxes"].append(list(boxes[r_idx]))
+                        else:
+                            prev_lt["cellBoxes"].append([frag.get("bbox")] * len(padded_row))
+                        prev_lt["rowPages"].append(pno)
+                        prev_lt["rowPageSizes"].append(pg_size)
+                    prev_lt["fragments"].append(
+                        {
+                            "page": pno,
+                            "tableIndex": tidx,
+                            "isSingleRow": is_sr,
+                            "bbox": list(frag["bbox"]),
+                            "rowCount": len(rows),
+                            "boundaryUncertain": bool(frag.get("boundaryUncertain")),
+                        }
+                    )
+                    if pno not in prev_lt["pages"]:
+                        prev_lt["pages"].append(pno)
+                    prev_lt["hasMergedCells"] = bool(prev_lt.get("hasMergedCells") or frag.get("hasMergedCells"))
+                    prev_lt["boundaryUncertain"] = bool(prev_lt.get("boundaryUncertain") or frag.get("boundaryUncertain"))
+                    prev_lt["keyColumn"] = _key_column(prev_lt["header"], prev_lt["rows"])
+                    stitched = True
+
+            if stitched or is_sr:
+                continue
+
+            header = list(frag.get("header") or [""] * width)
+            row_boxes: list[list[list[float] | None]] = []
+            for r_idx, row in enumerate(rows):
+                if r_idx < len(boxes) and boxes[r_idx]:
+                    row_boxes.append(list(boxes[r_idx]))
+                else:
+                    row_boxes.append([frag.get("bbox")] * len(row))
+            logical_tables.append(
+                {
+                    "bbox": list(frag["bbox"]),
+                    "header": header,
+                    "rows": rows,
+                    "cellBoxes": row_boxes,
+                    "source": str(frag.get("source") or "pymupdf-lines"),
+                    "keyColumn": _key_column(header, rows),
+                    "hasMergedCells": bool(frag.get("hasMergedCells")),
+                    "boundaryUncertain": bool(frag.get("boundaryUncertain")),
+                    "rowPages": [pno] * len(rows),
+                    "rowPageSizes": [pg_size] * len(rows),
+                    "pages": [pno],
+                    "fragments": [
+                        {
+                            "page": pno,
+                            "tableIndex": tidx,
+                            "isSingleRow": False,
+                            "bbox": list(frag["bbox"]),
+                            "rowCount": len(rows),
+                            "boundaryUncertain": bool(frag.get("boundaryUncertain")),
+                        }
+                    ],
+                }
+            )
+    return logical_tables
+
+
+def diff_tables_with_audit(
     old_pages: list[dict[str, Any]],
     new_pages: list[dict[str, Any]],
     pairs: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     old_map = {int(page["pageNumber"]): page for page in old_pages}
     new_map = {int(page["pageNumber"]): page for page in new_pages}
     confident_pairs = [
@@ -906,20 +1149,220 @@ def diff_tables(
     pair_old_to_new = {int(p["oldPage"]): int(p["newPage"]) for p in confident_pairs}
     pair_new_to_old = {int(p["newPage"]): int(p["oldPage"]) for p in confident_pairs}
 
+    all_old_logical = build_logical_tables(old_pages)
+    all_new_logical = build_logical_tables(new_pages)
+    use_logical_mode = (
+        any(pair.get("relation") in {"split_candidate", "merge_candidate"} for pair in pairs)
+        or any(page.get("singleRowTableRegions") for page in list(old_pages) + list(new_pages))
+        or any(len(lt.get("pages") or []) > 1 for lt in all_old_logical + all_new_logical)
+    )
+
+    if use_logical_mode:
+        eligible_old: set[int] = set()
+        eligible_new: set[int] = set()
+        for pair in pairs:
+            rel = str(pair.get("relation") or "")
+            if (rel == "one_to_one" and pair.get("confident")) or rel in {"split_candidate", "merge_candidate"}:
+                for pno in pair.get("oldPages") or ([pair["oldPage"]] if pair.get("oldPage") is not None else []):
+                    eligible_old.add(int(pno))
+                for pno in pair.get("newPages") or ([pair["newPage"]] if pair.get("newPage") is not None else []):
+                    eligible_new.add(int(pno))
+
+        old_logical = [lt for lt in all_old_logical if set(lt["pages"]) & eligible_old]
+        new_logical = [lt for lt in all_new_logical if set(lt["pages"]) & eligible_new]
+        diffs: list[dict[str, Any]] = []
+        verified_old_tables: set[tuple[int, int]] = set()
+        verified_new_tables: set[tuple[int, int]] = set()
+        verified_old_boxes: dict[int, list[list[float]]] = {}
+        verified_new_boxes: dict[int, list[list[float]]] = {}
+        matched_pairs_audit: list[dict[str, Any]] = []
+        matched_old_idx: set[int] = set()
+        matched_new_idx: set[int] = set()
+
+        if old_logical and new_logical:
+            import numpy as np
+            from scipy.optimize import linear_sum_assignment
+
+            no, nn = len(old_logical), len(new_logical)
+            score_mat = np.full((no, nn), -1.0, dtype=np.float64)
+            base_mat = np.zeros((no, nn), dtype=np.float64)
+            for i, lt_o in enumerate(old_logical):
+                expected_new = {pair_old_to_new[p] for p in lt_o["pages"] if p in pair_old_to_new}
+                pos_o = i / float(max(1, no - 1)) if no > 1 else 0.0
+                for j, lt_n in enumerate(new_logical):
+                    base = _match_table_pair(lt_o, lt_n)
+                    base_mat[i, j] = base
+                    if base < 0.55:
+                        continue
+                    bonus = 0.0
+                    if expected_new and (set(lt_n["pages"]) & expected_new):
+                        bonus += 0.12
+                    elif len(old_pages) >= 12 and abs(int(lt_o["pages"][0]) - int(lt_n["pages"][0])) > 6:
+                        bonus -= 0.15
+                    pos_n = j / float(max(1, nn - 1)) if nn > 1 else 0.0
+                    bonus += 0.03 * (1.0 - abs(pos_o - pos_n))
+                    score_mat[i, j] = base + bonus
+
+            row_ind, col_ind = linear_sum_assignment(-score_mat)
+            for ri, ci in zip(row_ind.tolist(), col_ind.tolist()):
+                if base_mat[ri, ci] < 0.55 or score_mat[ri, ci] < 0.45:
+                    continue
+                matched_old_idx.add(ri)
+                matched_new_idx.add(ci)
+                lt_o = old_logical[ri]
+                lt_n = new_logical[ci]
+                o_lead = old_map[int(lt_o["pages"][0])]
+                n_lead = new_map[int(lt_n["pages"][0])]
+                one_diffs = _diff_one_table(o_lead, n_lead, lt_o, lt_n)
+                is_cross = len(lt_o["pages"]) > 1 or len(lt_n["pages"]) > 1 or lt_o["pages"] != lt_n["pages"]
+                for d in one_diffs:
+                    if is_cross:
+                        d.setdefault("evidence", {})["logicalTablePages"] = {
+                            "oldPages": list(lt_o["pages"]),
+                            "newPages": list(lt_n["pages"]),
+                        }
+                diffs.extend(one_diffs)
+
+                o_row_counts = [int(f.get("rowCount") or 0) for f in lt_o["fragments"]]
+                n_row_counts = [int(f.get("rowCount") or 0) for f in lt_n["fragments"]]
+                if (
+                    (len(lt_o["fragments"]) > 1 or len(lt_n["fragments"]) > 1)
+                    and (len(lt_o["fragments"]) != len(lt_n["fragments"]) or o_row_counts != n_row_counts)
+                    and not any(d["diffType"] == "table_data" for d in one_diffs)
+                    and all(int(p) in pair_old_to_new for p in lt_o["pages"])
+                    and all(int(p) in pair_new_to_old for p in lt_n["pages"])
+                ):
+                    matched_rows, _m, _a, _ro = _match_rows(lt_o, lt_n)
+                    crossed = any(
+                        pair_old_to_new.get(int(lt_o["rowPages"][li])) != int(lt_n["rowPages"][ri])
+                        for li, ri in matched_rows
+                    )
+                    if crossed:
+                        cont_boxes: list[dict[str, Any]] = []
+                        old_by_p = {int(f["page"]): f["bbox"] for f in lt_o["fragments"] if f.get("bbox")}
+                        new_by_p = {int(f["page"]): f["bbox"] for f in lt_n["fragments"] if f.get("bbox")}
+                        for o_p, o_box in old_by_p.items():
+                            n_p = pair_old_to_new.get(o_p)
+                            if n_p is None:
+                                continue
+                            n_box = new_by_p.get(n_p)
+                            cont_boxes.append(
+                                {
+                                    "oldPage": o_p,
+                                    "newPage": n_p,
+                                    "oldBBoxPdf": {"x0": o_box[0], "y0": o_box[1], "x1": o_box[2], "y1": o_box[3]},
+                                    "newBBoxPdf": (
+                                        {"x0": n_box[0], "y0": n_box[1], "x1": n_box[2], "y1": n_box[3]}
+                                        if n_box
+                                        else None
+                                    ),
+                                }
+                            )
+                        diffs.append(
+                            _make(
+                                "layout",
+                                "low",
+                                0.85,
+                                True,
+                                int(lt_o["pages"][0]),
+                                int(lt_n["pages"][0]),
+                                f"跨页续表 {len(lt_o['fragments'])} 页（{o_row_counts} 行）",
+                                f"跨页续表 {len(lt_n['fragments'])} 页（{n_row_counts} 行）",
+                                lt_o["fragments"][0]["bbox"],
+                                lt_n["fragments"][0]["bbox"],
+                                _page_size(o_lead),
+                                _page_size(n_lead),
+                                f"{lt_o['source']}-table",
+                                {
+                                    "kind": "table_pagination_shift",
+                                    "explainedContinuationBoxes": cont_boxes,
+                                },
+                            )
+                        )
+
+                for frag in lt_o["fragments"]:
+                    pno = int(frag["page"])
+                    if not frag.get("isSingleRow"):
+                        verified_old_tables.add((pno, int(frag["tableIndex"])))
+                    if not frag.get("boundaryUncertain"):
+                        verified_old_boxes.setdefault(pno, []).append(frag["bbox"])
+                for frag in lt_n["fragments"]:
+                    pno = int(frag["page"])
+                    if not frag.get("isSingleRow"):
+                        verified_new_tables.add((pno, int(frag["tableIndex"])))
+                    if not frag.get("boundaryUncertain"):
+                        verified_new_boxes.setdefault(pno, []).append(frag["bbox"])
+                matched_pairs_audit.append(
+                    {
+                        "oldPages": list(lt_o["pages"]),
+                        "newPages": list(lt_n["pages"]),
+                        "rowsOld": len(lt_o["rows"]),
+                        "rowsNew": len(lt_n["rows"]),
+                        "cols": len(lt_o["rows"][0]) if lt_o["rows"] else 0,
+                        "stitchedOld": len(lt_o["fragments"]) > 1,
+                        "stitchedNew": len(lt_n["fragments"]) > 1,
+                        "score": round(float(base_mat[ri, ci]), 4),
+                        "diffCount": len(one_diffs),
+                    }
+                )
+
+        # Unmatched logical tables emit missing/added_table and remain OUT of verified_*_tables
+        for i, lt_o in enumerate(old_logical):
+            if i in matched_old_idx:
+                continue
+            o_lead = old_map[int(lt_o["pages"][0])]
+            n_target_p = pair_old_to_new.get(int(lt_o["pages"][0])) or int(lt_o["pages"][0])
+            n_lead = new_map.get(n_target_p) or (new_pages[0] if new_pages else o_lead)
+            diffs.append(_table_presence(o_lead, n_lead, lt_o, None, "missing_table"))
+
+        for j, lt_n in enumerate(new_logical):
+            if j in matched_new_idx:
+                continue
+            n_lead = new_map[int(lt_n["pages"][0])]
+            o_target_p = pair_new_to_old.get(int(lt_n["pages"][0])) or int(lt_n["pages"][0])
+            o_lead = old_map.get(o_target_p) or (old_pages[0] if old_pages else n_lead)
+            diffs.append(_table_presence(o_lead, n_lead, None, lt_n, "added_table"))
+
+        audit = {
+            "logicalMode": True,
+            "oldLogicalCount": len(old_logical),
+            "newLogicalCount": len(new_logical),
+            "matchedLogicalCount": len(matched_pairs_audit),
+            "stitchedLogicalCount": sum(
+                1 for item in matched_pairs_audit if item["stitchedOld"] or item["stitchedNew"]
+            ),
+            "matchedPairs": matched_pairs_audit,
+            "verifiedOldTables": verified_old_tables,
+            "verifiedNewTables": verified_new_tables,
+            "verifiedOldBoxes": verified_old_boxes,
+            "verifiedNewBoxes": verified_new_boxes,
+        }
+        return diffs, audit
+
     old_groups = _find_continuation_groups(old_map, set(pair_old_to_new.keys()))
     new_groups = _find_continuation_groups(new_map, set(pair_new_to_old.keys()))
 
     skip_old: set[tuple[int, int]] = set()
     skip_new: set[tuple[int, int]] = set()
-    diffs: list[dict[str, Any]] = []
+    diffs = []
+    verified_old_tables = set()
+    verified_new_tables = set()
+    verified_old_boxes = {}
+    verified_new_boxes = {}
 
     def _run_stitched(o_grp, n_grp) -> None:
         o_stitch = _stitch_group(o_grp, old_map)
         n_stitch = _stitch_group(n_grp, new_map)
-        for p_no, tid, _t in o_grp:
+        for p_no, tid, tbl in o_grp:
             skip_old.add((p_no, tid))
-        for p_no, tid, _t in n_grp:
+            verified_old_tables.add((p_no, tid))
+            if not tbl.get("boundaryUncertain") and tbl.get("bbox"):
+                verified_old_boxes.setdefault(p_no, []).append(tbl["bbox"])
+        for p_no, tid, tbl in n_grp:
             skip_new.add((p_no, tid))
+            verified_new_tables.add((p_no, tid))
+            if not tbl.get("boundaryUncertain") and tbl.get("bbox"):
+                verified_new_boxes.setdefault(p_no, []).append(tbl["bbox"])
         o_lead = old_map[o_grp[0][0]]
         n_lead = new_map[n_grp[0][0]]
         stitched_diffs = _diff_one_table(o_lead, n_lead, o_stitch, n_stitch)
@@ -996,7 +1439,6 @@ def diff_tables(
             continue
         if any((pair_new_to_old[p], tid) in skip_old for p, tid, _ in n_grp):
             continue
-        # Handle new multi-page continuation vs single old table
         mapped_old_first = pair_new_to_old.get(n_grp[0][0])
         if mapped_old_first and mapped_old_first in old_map:
             o_tbls = list(old_map[mapped_old_first].get("tables") or [])
@@ -1009,9 +1451,39 @@ def diff_tables(
         new_no = int(pair["newPage"])
         old_page = old_map[old_no]
         new_page = new_map[new_no]
+        for tid, tbl in enumerate(old_page.get("tables") or []):
+            verified_old_tables.add((old_no, tid))
+            if not tbl.get("boundaryUncertain") and tbl.get("bbox"):
+                verified_old_boxes.setdefault(old_no, []).append(tbl["bbox"])
+        for tid, tbl in enumerate(new_page.get("tables") or []):
+            verified_new_tables.add((new_no, tid))
+            if not tbl.get("boundaryUncertain") and tbl.get("bbox"):
+                verified_new_boxes.setdefault(new_no, []).append(tbl["bbox"])
         sl = {tid for p, tid in skip_old if p == old_no}
         sr = {tid for p, tid in skip_new if p == new_no}
         diffs.extend(_diff_page_tables(old_page, new_page, skip_left=sl, skip_right=sr))
+
+    audit = {
+        "logicalMode": False,
+        "oldLogicalCount": sum(len(old_map[p].get("tables") or []) for p in pair_old_to_new),
+        "newLogicalCount": sum(len(new_map[p].get("tables") or []) for p in pair_new_to_old),
+        "matchedLogicalCount": len(verified_old_tables),
+        "stitchedLogicalCount": 1 if (skip_old or skip_new) else 0,
+        "matchedPairs": [],
+        "verifiedOldTables": verified_old_tables,
+        "verifiedNewTables": verified_new_tables,
+        "verifiedOldBoxes": verified_old_boxes,
+        "verifiedNewBoxes": verified_new_boxes,
+    }
+    return diffs, audit
+
+
+def diff_tables(
+    old_pages: list[dict[str, Any]],
+    new_pages: list[dict[str, Any]],
+    pairs: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    diffs, _audit = diff_tables_with_audit(old_pages, new_pages, pairs)
     return diffs
 
 
@@ -1019,8 +1491,11 @@ def collect_table_coverage(
     old_pages: list[dict[str, Any]],
     new_pages: list[dict[str, Any]],
     pairs: list[dict[str, Any]],
+    *,
+    verified_old_tables: set[tuple[int, int]] | None = None,
+    verified_new_tables: set[tuple[int, int]] | None = None,
 ) -> tuple[str, list[dict[str, Any]], list[str]]:
-    """Honest A1-1 table coverage accounting: skipped/non-1:1 tables never masquerade as verified."""
+    """Honest A1-1 + A3-2 table coverage accounting: only genuinely diffed/matched tables count as verified."""
     old_rel_by_page: dict[int, tuple[str, bool]] = {}
     new_rel_by_page: dict[int, tuple[str, bool]] = {}
     for pair in pairs:
@@ -1038,7 +1513,10 @@ def collect_table_coverage(
     skipped_tables = 0
     error_pages = 0
 
-    for side, pages, rel_map in (("old", old_pages, old_rel_by_page), ("new", new_pages, new_rel_by_page)):
+    for side, pages, rel_map, verified_set in (
+        ("old", old_pages, old_rel_by_page, verified_old_tables),
+        ("new", new_pages, new_rel_by_page, verified_new_tables),
+    ):
         for page in pages:
             pno = int(page["pageNumber"])
             tables = list(page.get("tables") or [])
@@ -1056,16 +1534,16 @@ def collect_table_coverage(
             if not tables:
                 continue
             rel, conf = rel_map.get(pno, ("unpaired", False))
-            if rel == "one_to_one" and conf:
-                verified_tables += len(tables)
-                total_tables += len(tables)
-                continue
-            total_tables += len(tables)
-            skipped_tables += len(tables)
-            # missing / added pages already emit whole-page structural diffs; split/merge are unverified
-            # regions requiring REVIEW_REQUIRED (not INDETERMINATE), whereas uncertain/unreadable block.
-            blocking = rel in {"uncertain", "unreadable", "unpaired"}
             for tidx, tbl in enumerate(tables):
+                total_tables += 1
+                is_verified = (rel == "one_to_one" and conf) or (
+                    verified_set is not None and (pno, tidx) in verified_set
+                )
+                if is_verified:
+                    verified_tables += 1
+                    continue
+                skipped_tables += 1
+                blocking = rel in {"uncertain", "unreadable", "unpaired"}
                 uninspected.append(
                     {
                         "side": side,
