@@ -1,0 +1,6 @@
+任务：{taskType}
+标题：{title}
+
+{articleContent}
+
+{pageImage}

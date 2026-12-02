@@ -106,7 +106,7 @@ def compare_page(body: dict = Body(...)) -> JSONResponse:
 @router.post("/page-audits")
 @router.post("/one-click-page")
 def one_click_page(body: dict = Body(...)) -> JSONResponse:
-    """一键核对：单页识别（旧/新图）+ 语义核对，走 one_click 场景。"""
+    """兼容入口：单页识别 + 语义核对，串联 recognize 与 audit。"""
     page_number = body.get("pageNumber")
     old_image = body.get("oldImageBase64")
     new_image = body.get("newImageBase64")

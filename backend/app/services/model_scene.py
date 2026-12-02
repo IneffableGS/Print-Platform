@@ -4,10 +4,11 @@ Protocol per handbook:
 1) POST getToken with clientKey / clientSec / autoFlush
 2) POST /api/domain/call/{domainCode} with token + appId headers
 
-Three workbench buttons map to three scenes:
-- recognize  → 本页 AI 识别
-- audit      → 本页 AI 语义核对
-- one_click  → 一键核对（全页识别 + 全页核对编排所用场景）
+Workbench AI uses two scenes only:
+- recognize  → 页图结构化识别
+- audit      → 纯文本裁定（页级核对 / 终验 / 可选措辞复核）
+
+「本页核对」「全部页核对」由本系统编排 recognize + audit，不再单独建合包场景。
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ import urllib.error
 import urllib.request
 from typing import Any, Literal
 
-SceneTask = Literal["recognize", "audit", "one_click"]
+SceneTask = Literal["recognize", "audit"]
 
 logger = logging.getLogger(__name__)
 
@@ -37,13 +38,11 @@ _MAX_CONTENT_LIMIT = 48000
 _TASK_ENV = {
     "recognize": ("MODEL_DOMAIN_RECOGNIZE", "MODEL_VERSION_RECOGNIZE"),
     "audit": ("MODEL_DOMAIN_AUDIT", "MODEL_VERSION_AUDIT"),
-    "one_click": ("MODEL_DOMAIN_ONE_CLICK", "MODEL_VERSION_ONE_CLICK"),
 }
 
 _TASK_LABEL = {
-    "recognize": "本页AI识别",
-    "audit": "本页AI语义核对",
-    "one_click": "一键核对",
+    "recognize": "页图识别",
+    "audit": "文本裁定",
 }
 
 
@@ -184,7 +183,7 @@ def scene_config(task: SceneTask) -> dict[str, str]:
 
 
 def status() -> dict[str, Any]:
-    scenes = {task: scene_config(task) for task in ("recognize", "audit", "one_click")}
+    scenes = {task: scene_config(task) for task in ("recognize", "audit")}
     return {
         "configured": configured(),
         "model": model_name(),
@@ -347,8 +346,13 @@ def prompt_params(
     system_instruction: str,
     user_parts: list[dict[str, Any]],
     task: SceneTask = "recognize",
+    title: str | None = None,
 ) -> list[dict[str, str]]:
-    """Build promptParams; keys must match scene template {paramname}."""
+    """Build promptParams; keys must match scene template {paramname}.
+
+    ``title`` is the short label substituted into ``{title}``. When omitted, the
+    first line of the article is used so older callers keep working.
+    """
     texts: list[str] = []
     images: list[str] = []
     for part in user_parts:
@@ -359,14 +363,19 @@ def prompt_params(
         if isinstance(url, str) and url:
             images.append(url)
     article = "\n".join(piece for piece in [system_instruction, *texts] if piece).strip()
-    title = next((line.strip() for line in article.splitlines() if line.strip()), "保险合同页面")
+    title_value = (title or "").strip()
+    if not title_value:
+        title_value = next(
+            (line.strip() for line in article.splitlines() if line.strip()),
+            "保险合同页面",
+        )
     params = [
         {"key": "taskType", "value": task},
-        {"key": "title", "value": title[:80]},
+        {"key": "title", "value": title_value[:80]},
         {"key": "articleContent", "value": _clip_article(article)},
         {
             "key": "articleRefineContentLength",
-            "value": _env("MODEL_CONTENT_LENGTH") or "200",
+            "value": _env("MODEL_CONTENT_LENGTH") or "8000",
         },
     ]
     # Audit scene is text-only; skip images unless explicitly allowed.
@@ -417,12 +426,13 @@ def complete(
     system_instruction: str,
     user_parts: list[dict[str, Any]],
     task: SceneTask = "recognize",
+    title: str | None = None,
 ) -> str:
     if not configured():
         raise ModelSceneError("私有化模型平台未配置")
     if task not in _TASK_ENV:
         raise ModelSceneError(f"未知场景任务：{task}")
-    params = prompt_params(system_instruction, user_parts, task)
+    params = prompt_params(system_instruction, user_parts, task, title=title)
     token = _ensure_token()
     try:
         return _invoke(token, params, task)

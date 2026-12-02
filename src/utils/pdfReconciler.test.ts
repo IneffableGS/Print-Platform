@@ -282,3 +282,84 @@ test('reconcileThreeWay normalizes semantically identical PayIntv and Years and 
     );
   }
 });
+
+test('reconcileThreeWay prefers plan-table PayIntv over product-guide option lists', () => {
+  // Regression: 8808128326495588 — schedule says 年交, brochure lists 一次交清、3年交…
+  const parsed = parseInsuranceXml(SAMPLE_XML_RAW);
+  const pages: PdfPageData[] = [
+    {
+      pageNumber: 6,
+      lines: [
+        '险种名称 每期保险费 保险期间 交费年期 交费频率',
+        '瑞众常青树（多倍6.0版）重大疾 RMB20000.00 RMB1879.20 终身 5年 年交',
+      ],
+      fullText:
+        '险种名称 每期保险费 保险期间 交费年期 交费频率\n瑞众常青树（多倍6.0版）重大疾 RMB20000.00 RMB1879.20 终身 5年 年交',
+      items: [],
+    },
+    {
+      pageNumber: 10,
+      lines: [
+        '主附险代码 险种名称 基本保险金额（元）/份数 保障期间 每期保险费（元） 交费年期 交费频率',
+        '111522 瑞众常青树（多倍6.0版）重大疾病保险 RMB20000.00 终身 RMB1879.20 5年 年交',
+        '交费方式： 银行自动转账 柜面代收 其他 年金开始领取日： 被保险人年满22周岁后的首个保单周年日',
+      ],
+      fullText:
+        '主附险代码 险种名称 基本保险金额（元）/份数 保障期间 每期保险费（元） 交费年期 交费频率\n111522 瑞众常青树（多倍6.0版）重大疾病保险 RMB20000.00 终身 RMB1879.20 5年 年交\n交费方式： 银行自动转账 柜面代收 其他 年金开始领取日： 被保险人年满22周岁后的首个保单周年日',
+      items: [],
+    },
+    {
+      pageNumber: 19,
+      lines: [
+        '投保范围：0周岁（须出生满28日）至60周岁。',
+        '保险期间：终身。',
+        ' 交费方式：一次交清、3年交、5年交、6年交、10年交、15年交、18年交、20年交、25年交、30年交。',
+      ],
+      fullText:
+        '投保范围：0周岁（须出生满28日）至60周岁。\n保险期间：终身。\n 交费方式：一次交清、3年交、5年交、6年交、10年交、15年交、18年交、20年交、25年交、30年交。',
+      items: [],
+    },
+  ];
+
+  const res = reconcileThreeWay(parsed, SAMPLE_XML_RAW, pages, pages);
+  const payIntv = res.checks.find((c) => c.fieldKey === 'PayIntv');
+  assert.equal(payIntv?.oldPdfValue, '年交');
+  assert.equal(payIntv?.newPdfValue, '年交');
+  assert.equal(payIntv?.page, 6);
+});
+
+test('reconcileThreeWay PDF-PDF (no XML) treats format-equivalent values as MATCH but keeps real ContNo mismatches', () => {
+  const parsed = parseInsuranceXml(SAMPLE_XML_RAW);
+  const oldP: PdfPageData[] = [
+    {
+      pageNumber: 1,
+      lines: [
+        '保单合同号: 2026509234238988',
+        '基本保险金额: RMB100000.00',
+        '证件有效期限： 长期',
+      ],
+      fullText: '保单合同号: 2026509234238988 基本保险金额: RMB100000.00 证件有效期限： 长期',
+      items: [],
+    },
+  ];
+  const newP: PdfPageData[] = [
+    {
+      pageNumber: 1,
+      lines: [
+        '保单合同号: 8808128326495588',
+        '基本保险金额: 100000.00',
+        '证件有效期限： 3000-01-01',
+      ],
+      fullText: '保单合同号: 8808128326495588 基本保险金额: 100000.00 证件有效期限： 3000-01-01',
+      items: [],
+    },
+  ];
+
+  const res = reconcileThreeWay(parsed, '', oldP, newP);
+  const contNo = res.checks.find((c) => c.fieldKey === 'ContNo');
+  const amnt = res.checks.find((c) => c.fieldKey === 'Amnt');
+  const validDate = res.checks.find((c) => c.fieldKey === 'InsuredIdTypeValidDate');
+  assert.equal(contNo?.status, 'NEW_PLATFORM_ERR');
+  assert.equal(amnt?.status, 'MATCH');
+  assert.equal(validDate?.status, 'MATCH');
+});

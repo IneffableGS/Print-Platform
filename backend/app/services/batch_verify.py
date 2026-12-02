@@ -434,15 +434,17 @@ def _extract_field_from_pages(
                         if acc_m:
                             return acc_m.group(1).strip(), page_no
 
+    def _is_product_guide_option_list(s: str) -> bool:
+        norm = _norm(s)
+        return bool(
+            re.search(r"^[一二三四五六七八九十]+、", norm)
+            or ("、" in norm and ("年交" in norm or "一次交清" in norm))
+        )
+
     for page_no, text in pages:
         for line in text.splitlines():
-            norm_l = _norm(line)
-            if (
-                field_key in ("PayIntv", "Years", "PayYears")
-                and (
-                    re.search(r"^[一二三四五六七八九十]+、", norm_l)
-                    or ("、" in norm_l and ("年交" in norm_l or "一次交清" in norm_l))
-                )
+            if field_key in ("PayIntv", "Years", "PayYears") and _is_product_guide_option_list(
+                line
             ):
                 continue
             for rx in patterns:
@@ -454,8 +456,17 @@ def _extract_field_from_pages(
                     ):
                         return val, page_no
         for rx in patterns:
-            match = re.search(rx, text)
-            if match and match.group(1):
+            for match in re.finditer(rx, text):
+                if not match.group(1):
+                    continue
+                # fullText hits must use the same option-list skip as line scans
+                line_start = text.rfind("\n", 0, match.start()) + 1
+                line_end = text.find("\n", match.start())
+                hit_line = text[line_start : None if line_end < 0 else line_end]
+                if field_key in ("PayIntv", "Years", "PayYears") and _is_product_guide_option_list(
+                    hit_line
+                ):
+                    continue
                 val = re.sub(r"[。，、；.,;]+$", "", match.group(1).strip())
                 if val and not re.fullmatch(
                     r"[(（]?空白[)）]?|以下空白|本栏以下空白|无|[-—/]+", _norm(val)

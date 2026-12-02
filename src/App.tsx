@@ -1293,172 +1293,45 @@ export default function App() {
   };
 
   const handleOneClickVerify = async () => {
-    // Without AI 基座: keep local orchestration (全页识别 + 全页核对).
-    if (!modelPlatformConfigured) {
-      await handleBatchRecognizePending();
-      await new Promise<void>((resolve) => {
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-      });
-      const latestOld = oldPdfRef.current;
-      const latestNew = newPdfRef.current;
-      const maxPages = Math.max(
-        latestOld?.pageCount ?? 0,
-        latestNew?.pageCount ?? 0,
-        0
-      );
-      if (maxPages === 0) return;
-      setOcrInProgress({
-        active: true,
-        current: 0,
-        total: maxPages,
-        label: '正在逐页语义核对',
-      });
-      try {
-        for (let page = 1; page <= maxPages; page += 1) {
-          const oldEl = latestOld?.pages.find((p) => p.pageNumber === page)
-            ?.elements;
-          const newEl = latestNew?.pages.find((p) => p.pageNumber === page)
-            ?.elements;
-          setOcrInProgress({
-            active: true,
-            current: page,
-            total: maxPages,
-            label: `正在语义核对第 ${page} 页`,
-          });
-          if (oldEl && newEl) {
-            await runAiPageAuditWithElements(page, oldEl, newEl);
-          }
-        }
-        setVerifySettled(true);
-      } finally {
-        setOcrInProgress({ active: false, current: 0, total: 0, label: '' });
-      }
-      return;
-    }
-
-    // With AI 基座: 一键核对 → one_click 场景（每页识别+核对）。
-    const maxPages = Math.max(oldPdf?.pageCount ?? 0, newPdf?.pageCount ?? 0, 0);
-    if (maxPages === 0) return;
-
+    // 全部页核对 = 全页识别后逐页 audit，与本页核对同一编排；不再走合包 one_click 场景。
     setOcrError(null);
+    await handleBatchRecognizePending();
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    });
+    const latestOld = oldPdfRef.current;
+    const latestNew = newPdfRef.current;
+    const maxPages = Math.max(
+      latestOld?.pageCount ?? 0,
+      latestNew?.pageCount ?? 0,
+      0
+    );
+    if (maxPages === 0) return;
     setOcrInProgress({
       active: true,
       current: 0,
       total: maxPages,
-      label: '一键核对：提交 AI 基座场景',
+      label: '正在逐页语义核对',
     });
-
     try {
-      const { renderPdfPageToBase64Image } = await import('./utils/pdfBrowser');
-      let workingOld = oldPdf;
-      let workingNew = newPdf;
-
       for (let page = 1; page <= maxPages; page += 1) {
+        const oldEl = latestOld?.pages.find((p) => p.pageNumber === page)
+          ?.elements;
+        const newEl = latestNew?.pages.find((p) => p.pageNumber === page)
+          ?.elements;
         setOcrInProgress({
           active: true,
           current: page,
           total: maxPages,
-          label: `一键核对第 ${page} 页`,
+          label: `正在语义核对第 ${page} 页`,
         });
-
-        let oldImageBase64: string | undefined;
-        let newImageBase64: string | undefined;
-        let mimeType = 'image/jpeg';
-        if (workingOld && page <= workingOld.pageCount) {
-          const rendered = await renderPdfPageToBase64Image(
-            workingOld.arrayBuffer,
-            page
-          );
-          oldImageBase64 = rendered.base64;
-          mimeType = rendered.mimeType;
-        }
-        if (workingNew && page <= workingNew.pageCount) {
-          const rendered = await renderPdfPageToBase64Image(
-            workingNew.arrayBuffer,
-            page
-          );
-          newImageBase64 = rendered.base64;
-          mimeType = rendered.mimeType;
-        }
-        if (!oldImageBase64 && !newImageBase64) continue;
-
-        const oldEl = workingOld?.pages.find((p) => p.pageNumber === page)
-          ?.elements;
-        const newEl = workingNew?.pages.find((p) => p.pageNumber === page)
-          ?.elements;
-
-        const { response, data } = await apiJson<{
-          data?: {
-            oldResult?: VisionPageRecognitionResult;
-            newResult?: VisionPageRecognitionResult;
-            aiAudit?: AiPageAuditState['result'];
-            modelUsed?: string;
-            providerUsed?: string;
-          };
-          error?: { message?: string };
-        }>('/api/v1/pdf/page-audits', {
-          method: 'POST',
-          headers: jsonHeaders(),
-          body: JSON.stringify({
-            pageNumber: page,
-            oldImageBase64,
-            newImageBase64,
-            mimeType,
-            sectionHint: oldEl?.sectionName || newEl?.sectionName || '',
-            oldElements: oldEl,
-            newElements: newEl,
-            engine: 'model_scene',
-            xmlSummary: {
-              contNo: parsedData.lcCont.contNo,
-              prtNo: parsedData.lcCont.prtNo,
-              appntName: parsedData.lcCont.appntName,
-              insuredName: parsedData.lcInsured.insuredName,
-              riskName: parsedData.lcPol.riskName,
-              amnt: parsedData.lcPol.amnt,
-              prem: parsedData.lcPol.prem,
-            },
-          }),
-        });
-
-        if (!response.ok || !data?.data) {
-          throw new Error(data?.error?.message || `第 ${page} 页一键核对失败`);
-        }
-
-        const payload = data.data;
-        if (payload.oldResult && workingOld) {
-          workingOld = applyVisionResultToDoc(
-            workingOld,
-            page,
-            payload.oldResult
-          );
-          setOldPdf(workingOld);
-        }
-        if (payload.newResult && workingNew) {
-          workingNew = applyVisionResultToDoc(
-            workingNew,
-            page,
-            payload.newResult
-          );
-          setNewPdf(workingNew);
-        }
-        if (payload.aiAudit) {
-          setAiAuditMap((prev) => ({
-            ...prev,
-            [page]: { loading: false, result: payload.aiAudit },
-          }));
-        }
-        if (payload.modelUsed) {
-          const tag = payload.providerUsed
-            ? `${payload.providerUsed} (${payload.modelUsed})`
-            : String(payload.modelUsed);
-          setUsedVisionModels((prev) =>
-            prev.includes(tag) ? prev : [...prev, tag]
-          );
+        if (oldEl && newEl) {
+          await runAiPageAuditWithElements(page, oldEl, newEl);
         }
       }
       setVerifySettled(true);
     } catch (err) {
-      setOcrError(err instanceof Error ? err.message : '一键核对失败');
+      setOcrError(err instanceof Error ? err.message : '全部页核对失败');
     } finally {
       setOcrInProgress({ active: false, current: 0, total: 0, label: '' });
     }

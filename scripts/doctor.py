@@ -64,7 +64,6 @@ AI_DOMAIN_KEYS = (
     "MODEL_DOMAIN",
     "MODEL_DOMAIN_RECOGNIZE",
     "MODEL_DOMAIN_AUDIT",
-    "MODEL_DOMAIN_ONE_CLICK",
 )
 AI_KEYS = AI_CORE_KEYS + ("MODEL_DOMAIN",)
 TRACKED_KEYS = ("DATABASE_URL", "STATIC_DIR") + S3_KEYS + AI_KEYS
@@ -427,7 +426,7 @@ def run_pre(args: argparse.Namespace) -> int:
     else:
         missing_ai = [key for key in AI_CORE_KEYS if not configured.get(key)]
         if not ai_domain_ok:
-            missing_ai.append("MODEL_DOMAIN|MODEL_DOMAIN_RECOGNIZE|AUDIT|ONE_CLICK")
+            missing_ai.append("MODEL_DOMAIN|MODEL_DOMAIN_RECOGNIZE|MODEL_DOMAIN_AUDIT")
         findings.append(
             Finding(
                 "info",

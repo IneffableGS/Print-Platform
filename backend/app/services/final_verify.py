@@ -4,6 +4,7 @@ import json
 import logging
 from typing import Any
 
+from app.prompts import render
 from app.services.vision import VisionServiceError, configured, complete, ModelSceneError
 
 logger = logging.getLogger(__name__)
@@ -59,6 +60,19 @@ def parse_core_fields(raw: str | list[str] | None) -> list[str]:
         return [str(x).strip() for x in raw if str(x).strip()] or list(DEFAULT_CORE_FIELDS)
     parts = [p.strip() for p in str(raw).split(",") if p.strip()]
     return parts or list(DEFAULT_CORE_FIELDS)
+
+
+def _map_final_verdict(raw: str) -> str | None:
+    verdict = raw.strip().upper()
+    if verdict in {"PASS", "FAIL", "PENDING_RETEST"}:
+        return verdict
+    if verdict == "CONSISTENT":
+        return "PASS"
+    if verdict == "CRITICAL_DIFF":
+        return "FAIL"
+    if verdict == "MINOR_DIFF":
+        return "PENDING_RETEST"
+    return None
 
 
 def _rule_final(checks: list[dict[str, Any]], focus: list[str]) -> dict[str, Any]:
@@ -136,22 +150,22 @@ def final_verify_with_ai(
         "exemptedCount": exempted_count,
         "notes": notes,
     }
-    prompt = (
-        "你是保险电子保单终验质检专家。请只针对 focusFields 列出的核心字段做最终裁定。\n"
-        "输入为规则比对后的 checks（含 xml/old/new 与 status）。\n"
-        "若关注字段存在合同号/投保人/被保人/保额/保费/险种等关键冲突 → verdict=FAIL；\n"
-        "仅措辞类轻微差异 → verdict=PENDING_RETEST；全部关注字段可接受 → verdict=PASS。\n"
-        "严格输出 JSON："
-        '{"verdict":"PASS|FAIL|PENDING_RETEST","summary":"","fieldFindings":[{"fieldKey":"","result":"","note":""}]}\n'
-        f"输入：\n{json.dumps(payload, ensure_ascii=False)}"
-    )
-    system_instruction = (
-        "只根据输入 checks 判断，不得编造数值。重点核对 focusFields。"
-        "只输出 JSON，不要 Markdown。"
+    rendered = render(
+        "final_verify",
+        policy_no=policy_no.strip() or "未编号",
+        payload=json.dumps(payload, ensure_ascii=False),
     )
     try:
-        raw = complete(system_instruction, [{"type": "text", "text": prompt}], task="audit")
-    except (ModelSceneError, VisionServiceError, Exception) as exc:
+        raw = complete(
+            "",
+            [{"type": "text", "text": rendered.body}],
+            task="audit",
+            title=rendered.title,
+        )
+        from app.services.vision import _parse_json, _unwrap_scene_fields
+
+        parsed = _unwrap_scene_fields(_parse_json(raw))
+    except (ModelSceneError, VisionServiceError, ValueError, json.JSONDecodeError, Exception) as exc:
         logger.warning("AI final verify unavailable, falling back to rules: %s", exc)
         fallback = _rule_final(checks, focus)
         fallback["summary"] = f"AI 终验不可用，已降级规则终验：{exc}"
@@ -160,21 +174,15 @@ def final_verify_with_ai(
         fallback["aiError"] = str(exc)[:500]
         return fallback
 
-    from app.services.vision import _parse_json, _unwrap_scene_fields
-
-    parsed = _unwrap_scene_fields(_parse_json(raw))
     data = parsed if isinstance(parsed, dict) else {}
-    verdict = str(data.get("verdict") or "").upper()
-    if verdict not in {"PASS", "FAIL", "PENDING_RETEST"}:
-        # Map scene-style verdicts
-        if verdict in {"CONSISTENT"}:
-            verdict = "PASS"
-        elif verdict in {"CRITICAL_DIFF", "FAIL"}:
-            verdict = "FAIL"
-        elif verdict in {"MINOR_DIFF"}:
-            verdict = "PENDING_RETEST"
-        else:
-            verdict = _rule_final(checks, focus)["verdict"]
+    verdict = _map_final_verdict(str(data.get("verdict") or ""))
+    if verdict is None:
+        fallback = _rule_final(checks, focus)
+        fallback["summary"] = "AI 终验未返回有效结论，已降级规则终验。"
+        fallback["engine"] = "rules-fallback"
+        fallback["verifyEngine"] = "rule_fallback"
+        fallback["aiUsed"] = False
+        return fallback
     summary = str(data.get("summary") or "AI 终验完成")
     if verdict in {"PASS", "PENDING_RETEST"} and any(
         str(c.get("fieldKey") or "") in _HARD_CRITICAL_FIELDS

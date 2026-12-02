@@ -27,7 +27,6 @@ def _configure(monkeypatch):
         "CUSTOM_VISION_BASE_URL",
         "MODEL_DOMAIN_RECOGNIZE",
         "MODEL_DOMAIN_AUDIT",
-        "MODEL_DOMAIN_ONE_CLICK",
         "MODEL_ARTICLE_LIMIT",
         "MODEL_DISABLE_BUILTIN",
     ):
@@ -296,7 +295,6 @@ def test_vision_health_reports_model_platform(monkeypatch):
     monkeypatch.setenv("MODEL_NAME", "GLM-5.3-Flash")
     monkeypatch.setenv("MODEL_DOMAIN_RECOGNIZE", "scene-recognize")
     monkeypatch.setenv("MODEL_DOMAIN_AUDIT", "scene-audit")
-    monkeypatch.setenv("MODEL_DOMAIN_ONE_CLICK", "scene-one-click")
     with TestClient(create_app(Settings())) as client:
         response = client.get("/api/v1/pdf/vision-health")
     body = response.json()["data"]
@@ -306,23 +304,22 @@ def test_vision_health_reports_model_platform(monkeypatch):
     assert body["visionConfigured"] is True
     assert body["recognizePrefer"] == "model_scene"
     assert body["recognizeFallback"] == "none"
-    assert body["sceneButtons"]["recognize"] == "本页 AI 识别"
-    assert body["sceneButtons"]["audit"] == "本页 AI 语义核对"
-    assert body["sceneButtons"]["one_click"] == "一键核对"
+    assert body["sceneButtons"]["recognize"] == "页图识别"
+    assert body["sceneButtons"]["audit"] == "文本裁定"
+    assert "one_click" not in body["sceneButtons"]
     assert body["scenes"]["recognize"]["domain"] == "scene-recognize"
     assert body["scenes"]["audit"]["domain"] == "scene-audit"
-    assert body["scenes"]["one_click"]["domain"] == "scene-one-click"
+    assert "one_click" not in body["scenes"]
+    assert body["orchestration"]["allPagesVerify"] == ["recognize", "audit"]
     assert "grokConfigured" not in body
 
 
-def test_three_scene_domains_routed_by_button_task(monkeypatch):
+def test_two_scene_domains_and_page_verify_chains_recognize_then_audit(monkeypatch):
     _configure(monkeypatch)
     monkeypatch.setenv("MODEL_DOMAIN_RECOGNIZE", "scene-recognize")
     monkeypatch.setenv("MODEL_DOMAIN_AUDIT", "scene-audit")
-    monkeypatch.setenv("MODEL_DOMAIN_ONE_CLICK", "scene-one-click")
     monkeypatch.setenv("MODEL_VERSION_RECOGNIZE", "1.0")
     monkeypatch.setenv("MODEL_VERSION_AUDIT", "1.0")
-    monkeypatch.setenv("MODEL_VERSION_ONE_CLICK", "1.0")
     seen: list[str] = []
 
     def fake_urlopen(request, timeout=0):
@@ -330,11 +327,7 @@ def test_three_scene_domains_routed_by_button_task(monkeypatch):
             return _Body({"data": {"token": "platform-token", "ttl": 86400}})
         body = json.loads(request.data.decode())
         seen.append(body["domainCode"])
-        assert body["domainCode"] in {
-            "scene-recognize",
-            "scene-audit",
-            "scene-one-click",
-        }
+        assert body["domainCode"] in {"scene-recognize", "scene-audit"}
         task = next(p["value"] for p in body["promptParams"] if p["key"] == "taskType")
         if body["domainCode"] == "scene-recognize":
             assert task == "recognize"
@@ -350,48 +343,19 @@ def test_three_scene_domains_routed_by_button_task(monkeypatch):
                     },
                 }
             )
-        if body["domainCode"] == "scene-audit":
-            assert task == "audit"
-            assert not any(p["key"].startswith("pageImage") for p in body["promptParams"])
-            return _Body(
-                {
-                    "code": 1,
-                    "data": {
-                        "content": json.dumps(
-                            {
-                                "pageNumber": 1,
-                                "verdict": "CONSISTENT",
-                                "summary": "一致",
-                                "keyFindings": [],
-                                "templateFixSuggestion": "",
-                            },
-                            ensure_ascii=False,
-                        )
-                    },
-                }
-            )
-        assert task == "one_click"
+        assert task == "audit"
+        assert not any(p["key"].startswith("pageImage") for p in body["promptParams"])
         return _Body(
             {
                 "code": 1,
                 "data": {
                     "content": json.dumps(
                         {
-                            "oldRecognition": {
-                                "sectionName": "封面",
-                                "fullText": "旧",
-                            },
-                            "newRecognition": {
-                                "sectionName": "封面",
-                                "fullText": "新",
-                            },
-                            "audit": {
-                                "pageNumber": 1,
-                                "verdict": "MINOR_DIFF",
-                                "summary": "措辞差异",
-                                "keyFindings": ["用词不同"],
-                                "templateFixSuggestion": "",
-                            },
+                            "pageNumber": 1,
+                            "verdict": "MINOR_DIFF",
+                            "summary": "措辞差异",
+                            "keyFindings": ["用词不同"],
+                            "templateFixSuggestion": "",
                         },
                         ensure_ascii=False,
                     )
@@ -432,9 +396,17 @@ def test_three_scene_domains_routed_by_button_task(monkeypatch):
     assert r2.status_code == 200
     assert r3.status_code == 200
     assert r3.json()["data"]["aiAudit"]["verdict"] == "MINOR_DIFF"
-    assert r3.json()["data"]["sceneTask"] == "one_click"
-    assert seen == ["scene-recognize", "scene-audit", "scene-one-click"]
-
+    assert r3.json()["data"]["sceneTask"] == "recognize+audit"
+    assert r3.json()["data"]["oldResult"]["fullText"] == "识别结果"
+    assert r3.json()["data"]["newResult"]["fullText"] == "识别结果"
+    # recognize-page + compare-page + one-click-page：
+    # 旧图与 recognize-page 同页同图会命中缓存，因此只再调一次 recognize（新图）+ audit
+    assert seen == [
+        "scene-recognize",
+        "scene-audit",
+        "scene-recognize",
+        "scene-audit",
+    ]
 
 def test_scene_is_unconfigured_without_credentials(monkeypatch):
     for key in (

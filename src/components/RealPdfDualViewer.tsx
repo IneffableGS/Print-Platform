@@ -12,7 +12,6 @@ import {
 } from '../types/contract';
 import { PdfBBoxPct, PdfCompareDiff, PdfCompareTask } from '../types/pdfCompare';
 import { AnnotatedPdfCompareDiff } from '../utils/ignoreRules';
-import { QuickExemptControl } from './QuickExemptControl';
 import { GlassRadioGroup } from './GlassRadioGroup';
 import { apiUrl } from '../utils/api';
 import { AiPageAuditState } from './PageElementsInspector';
@@ -72,6 +71,14 @@ const PdfCanvasView: React.FC<PdfCanvasViewProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const localScrollRef = useRef<HTMLDivElement | null>(null);
   const wheelLock = useRef(0);
+  const panRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    originLeft: number;
+    originTop: number;
+  } | null>(null);
+  const [panning, setPanning] = useState(false);
   const [renderError, setRenderError] = useState<string | null>(null);
   const [rendering, setRendering] = useState<boolean>(false);
   const [viewport, setViewport] = useState({ w: 0, h: 0 });
@@ -86,6 +93,22 @@ const PdfCanvasView: React.FC<PdfCanvasViewProps> = ({
     if (scrollRef) {
       (scrollRef as React.MutableRefObject<HTMLDivElement | null>).current = node;
     }
+  };
+
+  const endPan = (pointerId?: number) => {
+    const pan = panRef.current;
+    if (!pan) return;
+    if (pointerId != null && pan.pointerId !== pointerId) return;
+    const node = localScrollRef.current;
+    if (node?.hasPointerCapture(pan.pointerId)) {
+      try {
+        node.releasePointerCapture(pan.pointerId);
+      } catch {
+        /* already released */
+      }
+    }
+    panRef.current = null;
+    setPanning(false);
   };
 
   useEffect(() => {
@@ -183,11 +206,40 @@ const PdfCanvasView: React.FC<PdfCanvasViewProps> = ({
         <div
           ref={setScrollNode}
           onScroll={onScroll}
-          onMouseDown={onFocus}
-          className="relative flex-1 min-h-0 bg-surface-2/60 flex items-center justify-center p-1.5 overflow-auto"
+          onPointerDown={(event) => {
+            onFocus?.();
+            if (event.button !== 0) return;
+            if ((event.target as HTMLElement | null)?.closest?.('.wb-diff-box')) return;
+            const node = localScrollRef.current;
+            if (!node) return;
+            panRef.current = {
+              pointerId: event.pointerId,
+              startX: event.clientX,
+              startY: event.clientY,
+              originLeft: node.scrollLeft,
+              originTop: node.scrollTop,
+            };
+            node.setPointerCapture(event.pointerId);
+            setPanning(true);
+            event.preventDefault();
+          }}
+          onPointerMove={(event) => {
+            const pan = panRef.current;
+            const node = localScrollRef.current;
+            if (!pan || pan.pointerId !== event.pointerId || !node) return;
+            node.scrollLeft = pan.originLeft - (event.clientX - pan.startX);
+            node.scrollTop = pan.originTop - (event.clientY - pan.startY);
+          }}
+          onPointerUp={(event) => endPan(event.pointerId)}
+          onPointerCancel={(event) => endPan(event.pointerId)}
+          className={`relative flex-1 min-h-0 bg-surface-2/60 flex items-center justify-center p-1.5 overflow-auto ${
+            panning ? 'cursor-grabbing select-none' : 'cursor-grab'
+          }`}
+          style={{ touchAction: 'none' }}
+          title="按住左键拖拽平移画布"
         >
           {rendering && (
-            <div className="absolute inset-0 bg-white/55 backdrop-blur-xs flex items-center justify-center text-[13px] text-ink-600 z-10 wb-num">
+            <div className="absolute inset-0 bg-white/55 backdrop-blur-xs flex items-center justify-center text-[13px] text-ink-600 z-10 wb-num pointer-events-none">
               正在渲染 {label} 第 {clampedPage} 页...
             </div>
           )}
@@ -195,6 +247,7 @@ const PdfCanvasView: React.FC<PdfCanvasViewProps> = ({
             <canvas
               ref={canvasRef}
               aria-label={`${label} 第 ${clampedPage} 页画布`}
+              draggable={false}
               className={`h-auto shadow-xs border border-border-subtle bg-surface-0 ${bare ? '' : 'max-w-full'}`}
             />
             {highlights.length > 0 && (
@@ -244,7 +297,7 @@ interface RealPdfDualViewerProps {
   engineTask?: PdfCompareTask | null;
   enginePhase?: 'idle' | 'running' | 'succeeded' | 'failed';
   engineError?: string | null;
-  visionConfigured: boolean;
+  visionConfigured?: boolean;
   modelPlatformConfigured: boolean;
   modelPlatformModel: string;
   visionProviders: DomesticVisionProviderInfo[];
@@ -257,7 +310,7 @@ interface RealPdfDualViewerProps {
   ocrError: string | null;
   aiAuditMap: Record<number, AiPageAuditState>;
   onSelectDiff: (id: string) => void;
-  onRecognizeSinglePage: (pageNumber: number) => void;
+  onRecognizeSinglePage?: (pageNumber: number) => void;
   onVerifySinglePage: (pageNumber: number) => void;
   onOneClickVerify: () => void;
   onSaveVerificationRecord?: () => void;
@@ -401,7 +454,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
   engineTask = null,
   enginePhase = 'idle',
   engineError = null,
-  visionConfigured,
+  visionConfigured: _visionConfigured,
   modelPlatformConfigured: _modelPlatformConfigured,
   modelPlatformModel: _modelPlatformModel,
   visionProviders: _visionProviders,
@@ -409,12 +462,12 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
   ocrError,
   aiAuditMap,
   onSelectDiff,
-  onRecognizeSinglePage,
+  onRecognizeSinglePage: _onRecognizeSinglePage,
   onVerifySinglePage,
   onOneClickVerify,
   onSaveVerificationRecord,
   onGoToRecords,
-  onQuickExempt,
+  onQuickExempt: _onQuickExempt,
   focusFields,
   onToggleFocusField,
   onActivePageChange,
@@ -716,11 +769,6 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
     return () => window.clearTimeout(timer);
   }, [pulseId, pulseNonce, currentPage, shownRightPage, leftZoom, rightZoom, engineTask]);
 
-  const currentOldPage = oldPdf?.pages.find((p) => p.pageNumber === currentPage);
-  const currentNewPage = newPdf?.pages.find((p) => p.pageNumber === shownRightPage);
-  const pageNeedsImageOcr = Boolean(
-    currentOldPage?.elements?.needsVisionOcr || currentNewPage?.elements?.needsVisionOcr
-  );
   const currentPageMeta = allPageComparisons.find((cmp) => cmp.pageNumber === currentPage);
 
   const isFieldDiff = (chk: ThreeWayFieldCheck) => {
@@ -1090,17 +1138,6 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                   onChange={setHighlightOn}
                 />
               </div>
-              {pageNeedsImageOcr && (
-                <button
-                  type="button"
-                  className="wb-btn-secondary h-8 w-full"
-                  disabled={ocrInProgress.active}
-                  onClick={() => onRecognizeSinglePage(currentPage)}
-                >
-                  {ocrInProgress.active ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ScanText className="w-3.5 h-3.5" />}
-                  <span>{`识别本页图像${visionConfigured ? '' : '（本地 OCR）'}`}</span>
-                </button>
-              )}
             </div>
             <div ref={listRef} className="wb-bench-list-body">
               {visibleCards.length === 0 ? (
@@ -1181,13 +1218,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                       {card.aiHint && <p className="wb-meta text-ink-700">AI 核验建议：{card.aiHint}</p>}
                       {card.exempted ? (
                         <p className="wb-meta">已标记 exempted{card.exemptNote ? ` · ${card.exemptNote}` : ''}</p>
-                      ) : (
-                        onQuickExempt && (
-                          <div onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
-                            <QuickExemptControl draft={card.draft} onSubmit={onQuickExempt} compact />
-                          </div>
-                        )
-                      )}
+                      ) : null}
                     </div>
                   );
                 })
@@ -1316,27 +1347,15 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                             ) : chk.status === 'NEW_PLATFORM_ERR' || chk.status === 'BOTH_DIFF' ? (
                               <span className="wb-badge wb-badge-danger">双方不一致</span>
                             ) : chk.status === 'OLD_PLATFORM_DIFF' ? (
-                              <span className="wb-badge wb-badge-warning">格式/字典差异</span>
+                              <span className="wb-badge wb-badge-warning">
+                                {/未检出/.test(chk.note || '') ? '单侧未检出' : '格式/字典差异'}
+                              </span>
                             ) : chk.status === 'XML_ONLY' ? (
                               <span className="wb-badge">待上传PDF</span>
                             ) : (
                               <span className="wb-badge wb-badge-warning">均未检出</span>
                             )}
                           </div>
-                          {isErr && onQuickExempt && (
-                            <div onClick={(event) => event.stopPropagation()}>
-                              <QuickExemptControl
-                                draft={{
-                                  name: `字段豁免 · ${chk.fieldLabel}`,
-                                  ruleType: 'field',
-                                  fieldKey: chk.fieldKey,
-                                  reason: `忽略字段 ${chk.fieldLabel} (${chk.fieldKey}) 差异`,
-                                }}
-                                onSubmit={onQuickExempt}
-                                compact
-                              />
-                            </div>
-                          )}
                         </div>
                         {chk.note ? <div className="wb-matrix-note">{chk.note}</div> : null}
                       </td>

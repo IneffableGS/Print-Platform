@@ -5,9 +5,9 @@ import re
 from collections import OrderedDict
 from typing import Any
 
+from app.prompts import prompt_revision, render
 from app.services.model_scene import (
     ModelSceneError,
-    SceneTask,
     complete,
     configured,
     model_name,
@@ -18,6 +18,7 @@ from app.services.model_scene import (
 logger = logging.getLogger(__name__)
 
 MAX_BATCH_PAGES = 4
+_AUDIT_VERDICTS = {"CONSISTENT", "MINOR_DIFF", "CRITICAL_DIFF"}
 _CACHE: OrderedDict[str, dict[str, Any]] = OrderedDict()
 _CACHE_LIMIT = 200
 
@@ -96,9 +97,13 @@ def vision_health() -> dict[str, Any]:
         "maxBatchPages": MAX_BATCH_PAGES,
         "scenes": scene.get("scenes") or {},
         "sceneButtons": {
-            "recognize": "本页 AI 识别",
-            "audit": "本页 AI 语义核对",
-            "one_click": "一键核对",
+            "recognize": "页图识别",
+            "audit": "文本裁定",
+        },
+        "orchestration": {
+            "pageVerify": ["recognize", "audit"],
+            "allPagesVerify": ["recognize", "audit"],
+            "finalVerify": ["audit"],
         },
     }
 
@@ -175,7 +180,24 @@ def _cache_set(key: str, value: dict[str, Any]) -> None:
 def _cache_key(page_number: int, image_base64: str) -> tuple[str, str]:
     cleaned = re.sub(r"^data:image/\w+;base64,", "", image_base64)
     digest = hashlib.sha256(cleaned.encode("utf-8")).hexdigest()
-    return cleaned, f"{page_number}:{digest}"
+    return cleaned, f"{page_number}:{digest}:{prompt_revision()}"
+
+
+def _section_line(section_hint: str) -> str:
+    hint = section_hint.strip()
+    return f"参考章节分类：{hint}" if hint else "未提供章节分类。"
+
+
+def _xml_for_model(xml_summary: dict | None) -> dict[str, str] | None:
+    """Drop blank XML fields. The product does not do three-way XML comparison."""
+    if not isinstance(xml_summary, dict):
+        return None
+    kept = {
+        str(key): text
+        for key, value in xml_summary.items()
+        if (text := str(value or "").strip())
+    }
+    return kept or None
 
 
 def _normalize_page(page_number: int, data: dict[str, Any], hint: str, provider: str, model: str, trace: list, note: str) -> dict[str, Any]:
@@ -208,21 +230,20 @@ def _recognize_via_model_scene(
         if vector_text_hint
         else "该页PDF矢量文本极少或为空（纯图片/扫描页），请完整识别画面内全部内容。"
     )
-    prompt = "\n".join(
-        [
-            f"你是一位资深保险合同单证质检与文档结构化识别专家。请完整识别第 {page_number} 页电子保单合同图片中的全部可见文字、表格、键值对以及视觉元素。",
-            f"参考章节分类：{section_hint}" if section_hint else "",
-            hint_block,
-            "请严格输出一个纯 JSON 对象，包含 pageNumber、sectionName、pageCode、headings、keyValues、tables、visualElements、paragraphs、fullText。",
-        ]
+    rendered = render(
+        "recognize",
+        page_number=str(page_number),
+        section_line=_section_line(section_hint),
+        hint_block=hint_block,
     )
     raw = complete(
-        "你是中国保险电子保单全要素视觉识别引擎。严格输出忠实于图像内容的 JSON，严禁编造保单号、身份证号或金额。不要输出 Markdown。",
+        "",
         [
             {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{cleaned}"}},
-            {"type": "text", "text": prompt},
+            {"type": "text", "text": rendered.body},
         ],
         task="recognize",
+        title=rendered.title,
     )
     parsed = _unwrap_scene_fields(_parse_json(raw))
     data = parsed if isinstance(parsed, dict) else {}
@@ -331,7 +352,7 @@ def recognize_batch(pages: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _normalize_audit(page_number: int, data: dict[str, Any], provider: str, model: str, trace: list[dict[str, Any]]) -> dict[str, Any]:
-    verdict = data.get("verdict") if data.get("verdict") in {"CONSISTENT", "MINOR_DIFF", "CRITICAL_DIFF"} else "MINOR_DIFF"
+    verdict = data.get("verdict") if data.get("verdict") in _AUDIT_VERDICTS else "MINOR_DIFF"
     confidence = data.get("confidence") if data.get("confidence") in {"high", "medium", "low"} else None
     return {
         "pageNumber": data.get("pageNumber") or page_number,
@@ -363,35 +384,37 @@ def audit_page(page_number: int, old_elements: dict | None, new_elements: dict |
             "excerpt": str(elements.get("fullText") or "")[:1500],
         }
 
-    payload = {
+    payload: dict[str, Any] = {
         "pageNumber": page_number,
-        "xmlSummary": xml_summary or {},
         "oldPage": compact(old_elements),
         "newPage": compact(new_elements),
     }
-    prompt = (
-        f"请对第 {page_number} 页电子保单的打印服务商与打印平台元素识别结果与 XML 承保数据进行单页语义核对。\n"
-        "定责：CRITICAL_DIFF=保单合同号/投保人/被保人/保额/保费/险种等关键冲突；"
-        "MINOR_DIFF=措辞或非关键差异；CONSISTENT=关键字段语义一致。\n"
-        "严格输出 JSON："
-        '{"pageNumber": %s, "verdict": "CONSISTENT | MINOR_DIFF | CRITICAL_DIFF",'
-        ' "summary": "", "keyFindings": [], "fieldFindings": [], "templateFixSuggestion": "", "confidence": "high|medium|low"}'
-        f"\n输入数据：\n{json.dumps(payload, ensure_ascii=False)}"
-    ) % page_number
-    system_instruction = (
-        "你是保险打印平台质量审查专家。只根据输入的 oldPage/newPage/xmlSummary 判断，"
-        "不得编造数值。只输出 JSON，不要 Markdown。"
+    xml_kept = _xml_for_model(xml_summary)
+    if xml_kept:
+        payload["xmlSummary"] = xml_kept
+    rendered = render(
+        "page_audit",
+        page_number=str(page_number),
+        payload=json.dumps(payload, ensure_ascii=False),
     )
-    user_parts = [{"type": "text", "text": prompt}]
 
     _require_model_scene()
     try:
-        raw = complete(system_instruction, user_parts, task="audit")
+        raw = complete(
+            "",
+            [{"type": "text", "text": rendered.body}],
+            task="audit",
+            title=rendered.title,
+        )
+        parsed = _unwrap_scene_fields(_parse_json(raw))
     except ModelSceneError as exc:
         status_code = 503 if exc.http_status in {401, 403} else 502
         raise VisionServiceError(str(exc), status_code, False, []) from exc
-    parsed = _unwrap_scene_fields(_parse_json(raw))
+    except (ValueError, json.JSONDecodeError) as exc:
+        raise VisionServiceError(f"AI 基座返回无法解析：{exc}", 502, False, []) from exc
     data = parsed if isinstance(parsed, dict) else {}
+    if data.get("verdict") not in _AUDIT_VERDICTS:
+        raise VisionServiceError("AI 基座未返回有效核对结论", 502, False, [])
     model = model_name()
     return _normalize_audit(
         page_number,
@@ -421,202 +444,59 @@ def one_click_verify_page(
     section_hint: str = "",
     engine: str | None = None,
 ) -> dict[str, Any]:
-    """一键核对场景：同一页完成识别（可含双图）+ 语义核对。
-
-    Prefer MODEL_DOMAIN_ONE_CLICK. If the platform returns only recognition or
-    only audit fields, fall back to chaining recognize + audit scenes.
-    """
+    """兼容入口：单页识别 + 语义核对，只串联 recognize / audit 两个场景。"""
     engine_name = (engine or "").strip().lower()
     mime = mime_type or "image/jpeg"
-    model = model_name()
-    trace_base = {
-        "providerId": "ai-model-platform",
-        "providerName": "AI 基座平台",
-        "model": model,
-        "status": "SUCCESS",
-        "sceneTask": "one_click",
+    use_scene = configured() and engine_name in {
+        "",
+        "model_scene",
+        "ai-base",
+        "ai_base",
+        "one_click",
     }
+    if not use_scene:
+        _require_model_scene()
+        raise VisionServiceError("AI 基座未启用。", 503, False, [])
 
-    def compact(elements: dict | None) -> dict | None:
-        if not isinstance(elements, dict):
-            return None
-        key_values = elements.get("keyValues") if isinstance(elements.get("keyValues"), list) else []
-        return {
-            "sectionName": elements.get("sectionName"),
-            "pageCode": elements.get("pageCode"),
-            "keyValues": key_values[:40],
-            "excerpt": str(elements.get("fullText") or "")[:1200],
-        }
-
-    use_scene = configured() and engine_name in {"", "model_scene", "ai-base", "ai_base", "one_click"}
-    if use_scene:
-        user_parts: list[dict[str, Any]] = []
+    old_result = None
+    new_result = None
+    try:
         if old_image_base64:
-            cleaned_old, _ = _cache_key(page_number, old_image_base64)
-            user_parts.append(
-                {
-                    "type": "image_url",
-                    "image_url": {"url": f"data:{mime};base64,{cleaned_old}"},
-                }
+            old_result = recognize_page(
+                page_number,
+                old_image_base64,
+                mime,
+                str((old_elements or {}).get("fullText") or ""),
+                section_hint,
+                "model_scene",
             )
         if new_image_base64:
-            cleaned_new, _ = _cache_key(page_number + 10_000, new_image_base64)
-            user_parts.append(
-                {
-                    "type": "image_url",
-                    "image_url": {"url": f"data:{mime};base64,{cleaned_new}"},
-                }
-            )
-        payload = {
-            "pageNumber": page_number,
-            "sectionHint": section_hint,
-            "xmlSummary": xml_summary or {},
-            "oldPageHint": compact(old_elements),
-            "newPageHint": compact(new_elements),
-        }
-        prompt = (
-            f"这是「一键核对」任务：对第 {page_number} 页先做结构化识别，再做打印服务商与打印平台语义核对。"
-            f"{'参考章节：' + section_hint if section_hint else ''}\n"
-            "若有两张图：第一张=打印服务商 PDF 页，第二张=打印平台 PDF 页。\n"
-            "严格输出一个 JSON：\n"
-            "{\n"
-            '  "oldRecognition": {pageNumber, sectionName, pageCode, headings, keyValues, tables, visualElements, paragraphs, fullText},\n'
-            '  "newRecognition": {pageNumber, sectionName, pageCode, headings, keyValues, tables, visualElements, paragraphs, fullText},\n'
-            '  "audit": {pageNumber, verdict: CONSISTENT|MINOR_DIFF|CRITICAL_DIFF, summary, keyFindings, fieldFindings, templateFixSuggestion, confidence}\n'
-            "}\n"
-            f"上下文：\n{json.dumps(payload, ensure_ascii=False)}"
-        )
-        scene_error: Exception | None = None
-        data: dict[str, Any] = {}
-        try:
-            raw = complete(
-                "你是保险电子保单一键核对引擎。先忠实识别页图，再给出语义核对结论。"
-                "严禁编造保单合同号/金额。只输出 JSON。",
-                [*user_parts, {"type": "text", "text": prompt}],
-                task="one_click",
-            )
-            parsed = _unwrap_scene_fields(_parse_json(raw))
-            data = parsed if isinstance(parsed, dict) else {}
-        except ModelSceneError as exc:
-            scene_error = exc
-            logger.warning("one_click scene call failed, will chain recognize+audit: %s", exc)
-        except (ValueError, json.JSONDecodeError) as exc:
-            scene_error = exc
-            logger.warning("one_click scene parse failed, will chain recognize+audit: %s", exc)
-
-        old_rec = data.get("oldRecognition") if isinstance(data.get("oldRecognition"), dict) else None
-        new_rec = data.get("newRecognition") if isinstance(data.get("newRecognition"), dict) else None
-        audit_raw = data.get("audit") if isinstance(data.get("audit"), dict) else None
-
-        # Flat response fallback: treat whole object as recognition for the side that has an image.
-        if not old_rec and not new_rec and any(
-            key in data for key in ("fullText", "keyValues", "sectionName")
-        ):
-            if old_image_base64 and not new_image_base64:
-                old_rec = data
-            elif new_image_base64 and not old_image_base64:
-                new_rec = data
-            elif old_image_base64:
-                old_rec = data
-
-        if not audit_raw and data.get("verdict") in {
-            "CONSISTENT",
-            "MINOR_DIFF",
-            "CRITICAL_DIFF",
-        }:
-            audit_raw = data
-
-        old_result = None
-        new_result = None
-        if old_rec:
-            old_result = _normalize_page(
+            new_result = recognize_page(
                 page_number,
-                old_rec,
+                new_image_base64,
+                mime,
+                str((new_elements or {}).get("fullText") or ""),
                 section_hint,
-                "AI 基座平台",
-                model,
-                [{**trace_base, "side": "old"}],
-                f"一键核对·打印服务商页识别 [{model}]",
+                "model_scene",
             )
-            old_result["ocrEngineType"] = "model_scene"
-        if new_rec:
-            new_result = _normalize_page(
-                page_number,
-                new_rec,
-                section_hint,
-                "AI 基座平台",
-                model,
-                [{**trace_base, "side": "new"}],
-                f"一键核对·打印平台页识别 [{model}]",
-            )
-            new_result["ocrEngineType"] = "model_scene"
-
-        audit = (
-            _normalize_audit(
-                page_number,
-                audit_raw,
-                "AI 基座平台",
-                model,
-                [trace_base],
-            )
-            if audit_raw
-            else None
+        audit = audit_page(
+            page_number,
+            old_result or old_elements,
+            new_result or new_elements,
+            xml_summary,
+            "model_scene",
         )
+    except ModelSceneError as exc:
+        status_code = 503 if exc.http_status in {401, 403} else 502
+        raise VisionServiceError(str(exc), status_code, False, []) from exc
 
-        # Chain fallback when one_click scene only partially answered.
-        need_chain = (
-            (old_image_base64 and not old_result)
-            or (new_image_base64 and not new_result)
-            or not audit
-        )
-        if need_chain:
-            try:
-                if old_image_base64 and not old_result:
-                    old_result = recognize_page(
-                        page_number,
-                        old_image_base64,
-                        mime,
-                        str((old_elements or {}).get("fullText") or ""),
-                        section_hint,
-                        "model_scene",
-                    )
-                if new_image_base64 and not new_result:
-                    new_result = recognize_page(
-                        page_number,
-                        new_image_base64,
-                        mime,
-                        str((new_elements or {}).get("fullText") or ""),
-                        section_hint,
-                        "model_scene",
-                    )
-                if not audit:
-                    audit = audit_page(
-                        page_number,
-                        old_result or old_elements,
-                        new_result or new_elements,
-                        xml_summary,
-                        "model_scene",
-                    )
-            except (ModelSceneError, VisionServiceError) as chain_exc:
-                if scene_error is not None:
-                    raise VisionServiceError(
-                        f"一键核对失败（场景：{scene_error}；串联：{chain_exc}）",
-                        502,
-                        False,
-                        [],
-                    ) from chain_exc
-                raise
-
-        return {
-            "pageNumber": page_number,
-            "oldResult": old_result,
-            "newResult": new_result,
-            "aiAudit": audit,
-            "providerUsed": "AI 基座平台",
-            "modelUsed": model,
-            "sceneTask": "one_click",
-            "oneClickFallback": bool(scene_error) or need_chain,
-        }
-
-    _require_model_scene()
-    raise VisionServiceError("AI 基座未启用。", 503, False, [])
+    return {
+        "pageNumber": page_number,
+        "oldResult": old_result,
+        "newResult": new_result,
+        "aiAudit": audit,
+        "providerUsed": "AI 基座平台",
+        "modelUsed": model_name(),
+        "sceneTask": "recognize+audit",
+        "oneClickFallback": True,
+    }

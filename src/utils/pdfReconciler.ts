@@ -204,8 +204,13 @@ const CORE_FIELD_SPECS: FieldSpec[] = [
     ],
     severity: 'minor',
     category: 'ENUM_CONVERSION_ERROR',
-    oldExpectedAlias: (v) =>
-      v.startsWith('3000') || v.startsWith('9999') ? ['长期'] : [],
+    oldExpectedAlias: (v) => {
+      const n = normalizeForMatch(v);
+      if (n === '长期' || n.startsWith('3000') || n.startsWith('9999')) {
+        return ['长期', '3000-01-01', '9999-12-31', '9999-01-01'];
+      }
+      return [];
+    },
   },
   {
     fieldKey: 'RiskName',
@@ -364,6 +369,14 @@ function isHighEntropyToken(val: string): boolean {
 function canonicalizeFieldValue(fieldKey: string, val: string): string {
   const norm = normalizeForMatch(val).replace(/[。，、；.,;]+$/, '');
   if (!norm) return '';
+  if (fieldKey === 'Amnt') {
+    const m = norm.match(/([0-9,]+\.\d{2})/);
+    if (m) return m[1].replace(/,/g, '');
+  }
+  if (fieldKey === 'ShiftPremAndPrem') {
+    const m = norm.match(/([0-9,]+\.\d{2})/);
+    if (m) return m[1].replace(/,/g, '');
+  }
   if (fieldKey === 'PayIntv') {
     if (['一次交清', '趸交', '一次缴清', '一次性交清', '0'].includes(norm)) {
       return '一次交清';
@@ -412,6 +425,91 @@ function canonicalizeFieldValue(fieldKey: string, val: string): string {
   return norm;
 }
 
+/** PDF↔PDF（无 XML）时，判断两侧抽取值是否仅为字典/格式差异 */
+function areSemanticallyEquivalent(
+  fieldKey: string,
+  leftRaw: string,
+  rightRaw: string,
+  aliasOf: (seed: string) => string[]
+): boolean {
+  const left = canonicalizeFieldValue(fieldKey, leftRaw);
+  const right = canonicalizeFieldValue(fieldKey, rightRaw);
+  if (!left || !right) return false;
+  if (left === right) return true;
+  const leftAliases = aliasOf(leftRaw).map((a) => canonicalizeFieldValue(fieldKey, a));
+  const rightAliases = aliasOf(rightRaw).map((a) => canonicalizeFieldValue(fieldKey, a));
+  return (
+    leftAliases.includes(right) ||
+    rightAliases.includes(left) ||
+    leftAliases.some((a) => a && rightAliases.includes(a))
+  );
+}
+
+/** Product guides enumerate options like "交费方式：一次交清、3年交、5年交…" — not the selected value. */
+function isProductGuideOptionListText(text: string): boolean {
+  const compact = text.replace(/\s+/g, '');
+  return (
+    /^[一二三四五六七八九十]+、/.test(compact) ||
+    (/[、，]/.test(compact) && /年交|一次交清/.test(compact))
+  );
+}
+
+function lineContainingMatch(fullText: string, matchIndex: number): string {
+  const lineStart = fullText.lastIndexOf('\n', Math.max(0, matchIndex - 1)) + 1;
+  const lineEnd = fullText.indexOf('\n', matchIndex);
+  return fullText.slice(lineStart, lineEnd === -1 ? undefined : lineEnd);
+}
+
+/** Prefer insurance-plan tables (交费频率) over brochure "交费方式：" option lists. */
+function extractPayIntvFromPlanTable(pages: PdfPageData[]): { value: string; page: number } | null {
+  for (const p of pages) {
+    for (let i = 0; i < p.lines.length; i++) {
+      if (/交费(?:频率|方式)/.test(p.lines[i]) && !/[。；]/.test(p.lines[i])) {
+        if (isProductGuideOptionListText(p.lines[i])) continue;
+        for (let j = i; j <= Math.min(i + 5, p.lines.length - 1); j++) {
+          const candidateLine = p.lines[j];
+          if (isProductGuideOptionListText(candidateLine)) continue;
+          if (j === i && !/一次交清|趸交|年交|半年交|季交|月交/.test(candidateLine)) continue;
+          // Ignore unchecked checkbox options like "□一次交清"
+          const cleanedLine = candidateLine.replace(
+            /□\s*(?:一次交清|趸交|年交|半年交|季交|月交|其他[_—\s]*)/g,
+            ' '
+          );
+          const piMatch = cleanedLine.match(
+            /(?:^|\s|[✓✔☑√R]|年)(一次交清|趸交|年交|半年交|季交|月交)(?=\s|$)/
+          );
+          if (piMatch) {
+            return { value: piMatch[1].trim(), page: p.pageNumber };
+          }
+        }
+      }
+    }
+  }
+  // Fallback: infer from tabular PayYears if PayYears is "一次交清"/"趸交" or "N年" in plan table
+  for (const p of pages) {
+    for (let i = 0; i < p.lines.length; i++) {
+      if (
+        /交费(?:期间|年期)/.test(p.lines[i]) &&
+        /险种名称|基本保险金额|每期保险费/.test(
+          p.lines.slice(Math.max(0, i - 2), i + 2).join(' ')
+        )
+      ) {
+        for (let j = i + 1; j <= Math.min(i + 5, p.lines.length - 1); j++) {
+          const candidateLine = p.lines[j];
+          if (/一次交清|趸交/.test(candidateLine)) {
+            return { value: '一次交清', page: p.pageNumber };
+          }
+          if (/(?:^|\s)(?:[0-9]{1,2}\s*年)\s*(年交|半年交|季交|月交)?/.test(candidateLine)) {
+            const m = candidateLine.match(/(?:^|\s)[0-9]{1,2}\s*年\s*(年交|半年交|季交|月交)?/);
+            return { value: m && m[1] ? m[1] : '年交', page: p.pageNumber };
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
 function extractValueFromPdfPages(
   pages: PdfPageData[],
   xmlVal: string,
@@ -420,7 +518,13 @@ function extractValueFromPdfPages(
   const normXml = normalizeForMatch(xmlVal);
   const aliases = spec.oldExpectedAlias ? spec.oldExpectedAlias(xmlVal) : [];
 
-  // 1. Anchored regex label pattern search FIRST across reconstructed lines (skip placeholder blanks & empty beneficiary template rows)
+  // PayIntv: plan-table 交费频率 before free-form "交费方式：" labels (avoids product-guide enums)
+  if (spec.fieldKey === 'PayIntv') {
+    const fromTable = extractPayIntvFromPlanTable(pages);
+    if (fromTable) return fromTable;
+  }
+
+  // 1. Anchored regex label pattern search across reconstructed lines (skip placeholder blanks & empty beneficiary template rows)
   let placeholderMatch: { value: string; page: number } | null = null;
   for (const p of pages) {
     for (const line of p.lines) {
@@ -430,13 +534,10 @@ function extractValueFromPdfPages(
       ) {
         continue;
       }
-      const compactLine = line.replace(/\s+/g, '');
       if (
         (spec.fieldKey === 'PayIntv' || spec.fieldKey === 'Years' || spec.fieldKey === 'PayYears') &&
-        (/^[一二三四五六七八九十]+、/.test(compactLine) ||
-          (/[、，]/.test(compactLine) && /年交|一次交清/.test(compactLine)))
+        isProductGuideOptionListText(line)
       ) {
-        // Skip product guide option lists like "三、交费方式：一次交清、3 年交、5 年交..."
         continue;
       }
       for (const rx of spec.labelPatterns) {
@@ -451,11 +552,19 @@ function extractValueFromPdfPages(
         }
       }
     }
-    // Also check fullText for multi-token label matches
+    // Also check fullText for multi-token label matches (same option-list skip as lines)
     for (const rx of spec.labelPatterns) {
-      const m = p.fullText.match(rx);
-      if (m && m[1]) {
+      const re = new RegExp(rx.source, rx.flags.includes('g') ? rx.flags : `${rx.flags}g`);
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(p.fullText)) !== null) {
+        if (!m[1]) continue;
         const val = m[1].trim().replace(/[。，、；.,;]+$/, '');
+        if (
+          (spec.fieldKey === 'PayIntv' || spec.fieldKey === 'Years' || spec.fieldKey === 'PayYears') &&
+          isProductGuideOptionListText(lineContainingMatch(p.fullText, m.index))
+        ) {
+          continue;
+        }
         if (
           spec.fieldKey === 'InsuredIdTypeValidDate' &&
           val === '长期' &&
@@ -472,7 +581,7 @@ function extractValueFromPdfPages(
     }
   }
 
-  // 2. Tabular layout extraction for Amnt, PayYears, Years, PayIntv, RiskName (header line -> data row below)
+  // 2. Tabular layout extraction for Amnt, PayYears, Years, RiskName (header line -> data row below)
   if (spec.fieldKey === 'Amnt') {
     for (const p of pages) {
       for (let i = 0; i < p.lines.length; i++) {
@@ -535,42 +644,6 @@ function extractValueFromPdfPages(
               (allPeriods.length === 1 && /一次交清|趸交/.test(candidateLine))
             ) {
               return { value: allPeriods[0], page: p.pageNumber };
-            }
-          }
-        }
-      }
-    }
-  }
-
-  if (spec.fieldKey === 'PayIntv') {
-    for (const p of pages) {
-      for (let i = 0; i < p.lines.length; i++) {
-        if (/交费(?:频率|方式)/.test(p.lines[i]) && !/[。；]/.test(p.lines[i])) {
-          for (let j = i; j <= Math.min(i + 5, p.lines.length - 1); j++) {
-            const candidateLine = p.lines[j];
-            if (j === i && !/一次交清|趸交|年交|半年交|季交|月交/.test(candidateLine)) continue;
-            // Ignore unchecked checkbox options like "□一次交清"
-            const cleanedLine = candidateLine.replace(/□\s*(?:一次交清|趸交|年交|半年交|季交|月交|其他[_—\s]*)/g, ' ');
-            const piMatch = cleanedLine.match(/(?:^|\s|[✓✔☑√R]|年)(一次交清|趸交|年交|半年交|季交|月交)(?=\s|$)/);
-            if (piMatch) {
-              return { value: piMatch[1].trim(), page: p.pageNumber };
-            }
-          }
-        }
-      }
-    }
-    // Fallback: infer from tabular PayYears if PayYears is "一次交清"/"趸交" or "N年" in plan table
-    for (const p of pages) {
-      for (let i = 0; i < p.lines.length; i++) {
-        if (/交费(?:期间|年期)/.test(p.lines[i]) && /险种名称|基本保险金额|每期保险费/.test(p.lines.slice(Math.max(0, i - 2), i + 2).join(' '))) {
-          for (let j = i + 1; j <= Math.min(i + 5, p.lines.length - 1); j++) {
-            const candidateLine = p.lines[j];
-            if (/一次交清|趸交/.test(candidateLine)) {
-              return { value: '一次交清', page: p.pageNumber };
-            }
-            if (/(?:^|\s)(?:[0-9]{1,2}\s*年)\s*(年交|半年交|季交|月交)?/.test(candidateLine)) {
-              const m = candidateLine.match(/(?:^|\s)[0-9]{1,2}\s*年\s*(年交|半年交|季交|月交)?/);
-              return { value: (m && m[1]) ? m[1] : '年交', page: p.pageNumber };
             }
           }
         }
@@ -701,9 +774,16 @@ export function reconcileThreeWay(
 
     if (!hasXml) {
       if (oldPages.length > 0 && newPages.length > 0) {
+        const aliasSeed = (seed: string) =>
+          spec.oldExpectedAlias ? spec.oldExpectedAlias(seed) : [];
         if (normOld !== '' && normOld === normNew) {
           status = 'MATCH';
           note = '打印服务商PDF与打印平台PDF核对一致';
+        } else if (
+          areSemanticallyEquivalent(spec.fieldKey, oldRes.value, newRes.value, aliasSeed)
+        ) {
+          status = 'MATCH';
+          note = `打印服务商与打印平台取值语义一致（已归一格式差异：${oldRes.value} ≈ ${newRes.value}）`;
         } else if (normOld === '' && normNew === '') {
           status = 'BOTH_DIFF';
           note = '打印服务商与打印平台PDF均未检出该字段，无法判定一致';
@@ -713,9 +793,6 @@ export function reconcileThreeWay(
         } else if (normOld === '' && normNew !== '') {
           status = 'OLD_PLATFORM_DIFF';
           note = `打印服务商PDF未检出该字段（打印平台为 ${newRes.value}）`;
-        } else if (aliases.includes(normOld)) {
-          status = 'OLD_PLATFORM_DIFF';
-          note = `打印服务商PDF(${oldRes.value})与打印平台PDF(${newRes.value})存在字典格式差异`;
         } else {
           status = 'NEW_PLATFORM_ERR';
           note = `打印平台PDF(${newRes.value})与打印服务商PDF(${oldRes.value})不一致`;

@@ -68,18 +68,20 @@ start.bat
 
 共用：`MODEL_BASE_URL`（须以 `/api/domain/call/` 结尾）、`MODEL_TOKEN_URL`、`MODEL_APP_ID`、`MODEL_CLIENT_KEY`、`MODEL_CLIENT_SEC`。默认回落：`MODEL_DOMAIN`、`MODEL_VERSION`。
 
-三个工作台按钮对应三个场景（可分别覆盖 domain/version）：
+只保留两个场景（可分别覆盖 domain/version）：
 
-| 按钮 | 场景 task | 环境变量 | 接口 |
+| 用途 | 场景 task | 环境变量 | 接口 |
 |---|---|---|---|
-| 本页 AI 识别 | `recognize` | `MODEL_DOMAIN_RECOGNIZE` / `MODEL_VERSION_RECOGNIZE` | `POST /api/v1/pdf/recognize-page` |
-| 本页 AI 语义核对 | `audit` | `MODEL_DOMAIN_AUDIT` / `MODEL_VERSION_AUDIT` | `POST /api/v1/pdf/compare-page` |
-| 一键核对 | `one_click` | `MODEL_DOMAIN_ONE_CLICK` / `MODEL_VERSION_ONE_CLICK` | `POST /api/v1/pdf/one-click-page` |
+| 页图识别 | `recognize` | `MODEL_DOMAIN_RECOGNIZE` / `MODEL_VERSION_RECOGNIZE` | `POST /api/v1/pdf/recognize-page` |
+| 文本裁定（页级核对 / 终验） | `audit` | `MODEL_DOMAIN_AUDIT` / `MODEL_VERSION_AUDIT` | `POST /api/v1/pdf/compare-page`、`POST /api/v1/pdf/final-verifications` |
 
-- 识别 / 一键核对：浏览器渲页图后传 `pageImage`（可用 `MODEL_IMAGE_PARAM` 改名），不上传 PDF 文件。
-- 语义核对：只传结构化文本（`articleContent`），不传图。
-- `promptParams` 的 key 必须与场景提示词里 `{paramname}` 一致；场景角色默认「用户」。
-- 失败直接返回错误，不回退外部大模型。
+工作台「本页核对」「全部页核对」由本系统编排 `recognize` + `audit`，不再维护第三个合包场景。`POST /api/v1/pdf/one-click-page` 仅作兼容入口，内部同样串联这两个场景。
+
+- 识别：浏览器渲页图后传 `pageImage`（可用 `MODEL_IMAGE_PARAM` 改名），不上传 PDF 文件。
+- 语义核对 / 终验：只传结构化文本（`articleContent`），不传图。空的 `xmlSummary` 不送进模型。
+- 瑞博士场景提示词只保留占位符壳，文件在 `backend/app/prompts/scenes/`。任务说明保存在 `backend/app/prompts/tasks/`，调用时整段写入 `articleContent`。写法见 `docs/ai-base-scene-prompts.md`。
+- `promptParams` 的 key 必须与场景壳里的 `{paramname}` 一致；场景角色选「用户」。`title` 用短标题，不用角色句。
+- 失败直接返回错误，不回退外部大模型。页级核对拿不到合法 verdict 时返回错误，不把缺结论记成轻微差异。终验拿不到合法结论时降级规则。
 
 模型只通过 AI 基座调用 GLM-5.3-Flash。不调用公有云或其他外部大模型。必须通过环境变量配置 `MODEL_BASE_URL` / `MODEL_TOKEN_URL` / 凭证，以及 `MODEL_DOMAIN` 或分场景 `MODEL_DOMAIN_*`（源码不内置地址与密钥）。终验在基座不可用时降级为规则，不改走外部模型。
 
