@@ -147,7 +147,33 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
               <span className="wb-meta mr-2">打印平台</span>
               {newPdf.fileName} · {newPdf.pageCount} 页 · {formatFileSize(newPdf.fileSize)}
             </p>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-2 flex-wrap shrink-0">
+              {onChangeDocumentType && (
+                <GlassRadioGroup
+                  ariaLabel="紧凑模式文档类型切换"
+                  value={documentType}
+                  onChange={onChangeDocumentType}
+                  options={[
+                    { value: 'auto', label: '自动识别' },
+                    { value: 'policy_contract', label: '电子保单' },
+                    { value: 'product_manual', label: '产品说明书' },
+                    { value: 'generic_doc', label: '通用文档' },
+                  ]}
+                />
+              )}
+              {onToggleLlmEnabled && (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={llmEnabled}
+                  onClick={() => onToggleLlmEnabled(!llmEnabled)}
+                  className={`wb-switch ${llmEnabled ? 'is-on' : ''}`}
+                  title="开启后由 Batch LLM 生成只读辅助分析，绝不改写确定性差异与裁定"
+                >
+                  <span className="wb-switch-knob" aria-hidden="true" />
+                  <span>AI 辅助</span>
+                </button>
+              )}
               <button type="button" className="wb-btn-secondary" onClick={() => setExpanded(true)}>
                 更换 / 展开上传区
               </button>

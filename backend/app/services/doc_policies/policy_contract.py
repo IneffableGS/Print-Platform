@@ -532,8 +532,14 @@ class PolicyContractPolicy(BaseDocumentPolicy):
             if kw in sample
         )
         score = min(1.0, 0.28 * strong_hits + 0.10 * medium_hits)
-        if "产品说明书" in sample and strong_hits == 0:
-            score = max(0.0, score - 0.35)
+        if "产品说明书" in sample:
+            concrete_contract_hits = sum(
+                1
+                for kw in ("保险合同编号", "投保单印刷号", "投保人姓名：", "被保险人姓名：", "保单号：", "电子保单号：")
+                if kw in sample
+            )
+            if concrete_contract_hits == 0:
+                score = max(0.0, score - 0.50)
         return round(score, 4)
 
     def extract_document_identity(

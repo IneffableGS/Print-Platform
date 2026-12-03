@@ -121,14 +121,23 @@ def final_verify_with_ai(
     checks_snapshot: list[dict[str, Any]],
     focus_fields: list[str] | None = None,
     policy_no: str = "",
+    document_type: str = "policy_contract",
+    document_key: str = "",
     notes: str = "",
 ) -> dict[str, Any]:
     """Final verification focusing on selected core fields.
 
     Prefer AI base audit scene; fall back to deterministic rule check.
     """
-    focus = parse_core_fields(focus_fields)
     checks = [c for c in checks_snapshot if isinstance(c, dict)]
+    if document_type != "policy_contract":
+        if isinstance(focus_fields, list) and focus_fields:
+            focus = [str(f).strip() for f in focus_fields if isinstance(f, str) and f.strip()]
+        else:
+            focus = [str(c.get("fieldKey") or "") for c in checks if c.get("fieldKey")]
+    else:
+        focus = parse_core_fields(focus_fields)
+    effective_key = (document_key or policy_no).strip()
     focused = [c for c in checks if str(c.get("fieldKey") or "") in focus] or checks
     active_focused = [c for c in focused if not bool(c.get("exempted"))]
     exempted_count = len(focused) - len(active_focused)
@@ -144,6 +153,8 @@ def final_verify_with_ai(
         return _rule_final(checks, focus)
 
     payload = {
+        "documentType": document_type,
+        "documentKey": effective_key,
         "policyNo": policy_no,
         "focusFields": focus,
         "checks": active_focused,
@@ -152,7 +163,7 @@ def final_verify_with_ai(
     }
     rendered = render(
         "final_verify",
-        policy_no=policy_no.strip() or "未编号",
+        policy_no=effective_key or "未编号",
         payload=json.dumps(payload, ensure_ascii=False),
     )
     try:

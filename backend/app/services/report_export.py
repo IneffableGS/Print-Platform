@@ -27,7 +27,31 @@ _ENGINE_TEXT = {
 
 
 def _escape(value: object) -> str:
-    return html.escape("" if value is None else str(value))
+    return html.escape("" if value is None else str(value), quote=True)
+
+
+def _safe_csv_cell(value: object) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return str(value)
+    text = str(value).replace("\r", " ").replace("\n", " ")
+    stripped = text.lstrip(" \t\x0b\x0c")
+    if text[:1] in ("=", "+", "-", "@", "\t", "\r") or stripped[:1] in ("=", "+", "-", "@"):
+        return f"'{text}"
+    return text
+
+
+def _safe_md_cell(value: object, *, max_len: int | None = None) -> str:
+    text = "" if value is None else str(value)
+    text = (
+        text.replace("\r", " ")
+        .replace("\n", " ")
+        .replace("|", "/")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+    )
+    return text[:max_len] if max_len is not None else text
 
 
 def _load_evidence_bytes(settings: Settings, rel_path: str | None) -> tuple[str, bytes] | None:
@@ -196,10 +220,10 @@ def _render_html_report(
             f"<span class='badge {verdict_cls}'>{_escape(_VERDICT_TEXT.get(verdict, verdict))}</span>"
             f"</div>"
             f"<div class='kpis'>"
-            f"<span>一致：{stats.get('matchedCount', 0)}</span>"
-            f"<span>有效差异：{stats.get('diffCount', 0)}</span>"
-            f"<span>致命：{stats.get('blockerCount', 0)}</span>"
-            f"<span>白名单豁免：{stats.get('exemptedCount', 0)}</span>"
+            f"<span>一致：{int(stats.get('matchedCount') or 0)}</span>"
+            f"<span>有效差异：{int(stats.get('diffCount') or 0)}</span>"
+            f"<span>致命：{int(stats.get('blockerCount') or 0)}</span>"
+            f"<span>白名单豁免：{int(stats.get('exemptedCount') or 0)}</span>"
             f"</div>"
             f"<table><thead><tr><th>核心字段</th><th>打印服务商 PDF</th><th>打印平台 PDF</th><th>结论</th><th>局部现场截图</th></tr></thead>"
             f"<tbody>{''.join(check_rows)}</tbody></table>"
@@ -257,12 +281,12 @@ def build_export_markdown(records: list[dict[str, Any]]) -> bytes:
         doc_type = str(rec.get("documentType") or "policy_contract")
         doc_key = str(rec.get("documentKey") or rec.get("policyNo") or "")
         lines = [
-            f"# 对比验证归档记录 ({rec.get('id')})",
+            f"# 对比验证归档记录 ({_safe_md_cell(rec.get('id'))})",
             "",
-            f"- **文档类型**: {doc_type} | **文档标识**: {doc_key} | **保单合同号**: {rec.get('policyNo')} | **复测轮次**: 第 {rec.get('roundNo') or 1} 轮",
-            f"- **验证时间**: {rec.get('createdAt')} | **终验引擎**: {engine}",
-            f"- **最终结论**: {_VERDICT_TEXT.get(verdict, verdict)} | **审核人**: {rec.get('reviewer')}",
-            f"- **审核备注**: {rec.get('notes') or '无'}",
+            f"- **文档类型**: {_safe_md_cell(doc_type)} | **文档标识**: {_safe_md_cell(doc_key)} | **保单合同号**: {_safe_md_cell(rec.get('policyNo'))} | **复测轮次**: 第 {int(rec.get('roundNo') or 1)} 轮",
+            f"- **验证时间**: {_safe_md_cell(rec.get('createdAt'))} | **终验引擎**: {_safe_md_cell(engine)}",
+            f"- **最终结论**: {_safe_md_cell(_VERDICT_TEXT.get(verdict, verdict))} | **审核人**: {_safe_md_cell(rec.get('reviewer'))}",
+            f"- **审核备注**: {_safe_md_cell(rec.get('notes') or '无')}",
             "",
             "| 字段名 | 旧PDF值 | 新PDF值 | 比对结论 | 截图索引 |",
             "| --- | --- | --- | --- | --- |",
@@ -273,7 +297,7 @@ def build_export_markdown(records: list[dict[str, Any]]) -> bytes:
             status = "已豁免" if chk.get("exempted") else chk.get("status")
             crops = ", ".join(x for x in (chk.get("evidenceOldPath"), chk.get("evidenceNewPath")) if x) or "-"
             lines.append(
-                f"| {chk.get('fieldLabel')} | {chk.get('oldPdfValue') or '-'} | {chk.get('newPdfValue') or '-'} | {status} | {crops} |"
+                f"| {_safe_md_cell(chk.get('fieldLabel'))} | {_safe_md_cell(chk.get('oldPdfValue') or '-')} | {_safe_md_cell(chk.get('newPdfValue') or '-')} | {_safe_md_cell(status)} | {_safe_md_cell(crops)} |"
             )
         compare_diffs = [d for d in (rec.get("compareDiffsSnapshot") or []) if isinstance(d, dict)]
         if compare_diffs:
@@ -294,10 +318,10 @@ def build_export_markdown(records: list[dict[str, Any]]) -> bytes:
                 tag = "已豁免" if d.get("exempted") else str(d.get("risk") or "low")
                 crops = ", ".join(x for x in (d.get("evidenceOldPath"), d.get("evidenceNewPath")) if x)
                 ev_summary = f"kind={ev.get('kind') or '-'}" + (f"; {crops}" if crops else "; 结构化证据")
-                o_val = str(d.get("oldText") or "-").replace("|", "/").replace("\n", " ")[:120]
-                n_val = str(d.get("newText") or "-").replace("|", "/").replace("\n", " ")[:120]
+                o_val = _safe_md_cell(d.get("oldText") or "-", max_len=120)
+                n_val = _safe_md_cell(d.get("newText") or "-", max_len=120)
                 lines.append(
-                    f"| {d.get('id') or '-'} | {d.get('diffType') or 'text'} | {tag} | {scope} | {o_val} | {n_val} | {ev_summary} |"
+                    f"| {_safe_md_cell(d.get('id') or '-')} | {_safe_md_cell(d.get('diffType') or 'text')} | {_safe_md_cell(tag)} | {_safe_md_cell(scope)} | {o_val} | {n_val} | {_safe_md_cell(ev_summary)} |"
                 )
         blocks.append("\n".join(lines))
     return "\n\n---\n\n".join(blocks).encode("utf-8")
@@ -346,24 +370,24 @@ def build_export_zip(settings: Settings, records: list[dict[str, Any]]) -> bytes
                         crop_paths.add(val)
         writer.writerow(
             [
-                rec.get("id") or "",
-                rec.get("policyNo") or "",
-                rec.get("roundNo") or 1,
-                rec.get("previousRecordId") or "",
-                _VERDICT_TEXT.get(str(rec.get("verdict")), str(rec.get("verdict") or "")),
-                _ENGINE_TEXT.get(str(rec.get("verifyEngine")), str(rec.get("verifyEngine") or "")),
-                rec.get("source") or "MANUAL",
-                rec.get("reviewer") or "",
-                rec.get("createdAt") or "",
-                stats.get("totalChecks", 0),
-                stats.get("matchedCount", 0),
-                stats.get("diffCount", 0),
-                stats.get("blockerCount", 0),
-                stats.get("exemptedCount", 0),
+                _safe_csv_cell(rec.get("id") or ""),
+                _safe_csv_cell(rec.get("policyNo") or ""),
+                int(rec.get("roundNo") or 1),
+                _safe_csv_cell(rec.get("previousRecordId") or ""),
+                _safe_csv_cell(_VERDICT_TEXT.get(str(rec.get("verdict")), str(rec.get("verdict") or ""))),
+                _safe_csv_cell(_ENGINE_TEXT.get(str(rec.get("verifyEngine")), str(rec.get("verifyEngine") or ""))),
+                _safe_csv_cell(rec.get("source") or "MANUAL"),
+                _safe_csv_cell(rec.get("reviewer") or ""),
+                _safe_csv_cell(rec.get("createdAt") or ""),
+                int(stats.get("totalChecks", 0) or 0),
+                int(stats.get("matchedCount", 0) or 0),
+                int(stats.get("diffCount", 0) or 0),
+                int(stats.get("blockerCount", 0) or 0),
+                int(stats.get("exemptedCount", 0) or 0),
                 len(crop_paths),
-                (rec.get("notes") or "").replace("\n", " "),
-                rec.get("documentType") or "policy_contract",
-                rec.get("documentKey") or rec.get("policyNo") or "",
+                _safe_csv_cell(rec.get("notes") or ""),
+                _safe_csv_cell(rec.get("documentType") or "policy_contract"),
+                _safe_csv_cell(rec.get("documentKey") or rec.get("policyNo") or ""),
             ]
         )
     csv_bytes = ("\ufeff" + csv_buf.getvalue()).encode("utf-8")
@@ -373,6 +397,8 @@ def build_export_zip(settings: Settings, records: list[dict[str, Any]]) -> bytes
     diff_writer.writerow(
         [
             "记录编号",
+            "文档类型",
+            "文档身份标识",
             "保单合同号",
             "差异ID",
             "差异类型",
@@ -388,6 +414,8 @@ def build_export_zip(settings: Settings, records: list[dict[str, Any]]) -> bytes
         ]
     )
     for rec in records:
+        rec_doc_type = rec.get("documentType") or "policy_contract"
+        rec_doc_key = rec.get("documentKey") or rec.get("policyNo") or ""
         for d in rec.get("compareDiffsSnapshot") or []:
             if not isinstance(d, dict):
                 continue
@@ -395,19 +423,21 @@ def build_export_zip(settings: Settings, records: list[dict[str, Any]]) -> bytes
             crops = ";".join(x for x in (d.get("evidenceOldPath"), d.get("evidenceNewPath")) if x)
             diff_writer.writerow(
                 [
-                    rec.get("id") or "",
-                    rec.get("policyNo") or "",
-                    d.get("id") or "",
-                    d.get("diffType") or "",
-                    d.get("risk") or "",
-                    d.get("oldPage") if d.get("oldPage") is not None else "DOCUMENT",
-                    d.get("newPage") if d.get("newPage") is not None else "DOCUMENT",
+                    _safe_csv_cell(rec.get("id") or ""),
+                    _safe_csv_cell(rec_doc_type),
+                    _safe_csv_cell(rec_doc_key),
+                    _safe_csv_cell(rec.get("policyNo") or ""),
+                    _safe_csv_cell(d.get("id") or ""),
+                    _safe_csv_cell(d.get("diffType") or ""),
+                    _safe_csv_cell(d.get("risk") or ""),
+                    _safe_csv_cell(d.get("oldPage") if d.get("oldPage") is not None else "DOCUMENT"),
+                    _safe_csv_cell(d.get("newPage") if d.get("newPage") is not None else "DOCUMENT"),
                     "Y" if d.get("exempted") else "N",
-                    d.get("method") or "",
-                    ev.get("kind") or "",
-                    str(d.get("oldText") or "").replace("\n", " ")[:400],
-                    str(d.get("newText") or "").replace("\n", " ")[:400],
-                    crops,
+                    _safe_csv_cell(d.get("method") or ""),
+                    _safe_csv_cell(ev.get("kind") or ""),
+                    _safe_csv_cell(str(d.get("oldText") or "")[:400]),
+                    _safe_csv_cell(str(d.get("newText") or "")[:400]),
+                    _safe_csv_cell(crops),
                 ]
             )
     diff_csv_bytes = ("\ufeff" + diff_csv_buf.getvalue()).encode("utf-8")

@@ -186,6 +186,8 @@ def build_verification_payload_from_files(
     cov: dict[str, Any] = {}
     uninspected_regions: list[dict[str, Any]] = []
     standard_verdict = "PASS"
+    doc_type = str(document_type or "policy_contract")
+    doc_key = policy_no
     product_name = ""
     applicant_name = ""
     prt_no = ""
@@ -257,14 +259,28 @@ def build_verification_payload_from_files(
         uninspected_regions = list(cov_comp.get("uninspectedRegions") or [])
         coverage_complete = is_coverage_complete_for_pass(cov, uninspected_regions)
 
-        checks, product_name, applicant_name, prt_no = _extract_core_checks(
-            policy_no=policy_no,
-            old_bytes=old_bytes,
-            new_bytes=new_bytes,
-            old_pages_override=page_texts.get("old"),
-            new_pages_override=page_texts.get("new"),
-            allow_both_absent_match=coverage_complete and compare_verdict != "无法判定",
-        )
+        doc_type = str(compare_result.get("documentType") or document_type or "policy_contract")
+        doc_identity = compare_result.get("documentIdentity") if isinstance(compare_result.get("documentIdentity"), dict) else {}
+        doc_key = str(doc_identity.get("documentKey") or policy_no).strip() or policy_no
+
+        if doc_type != "policy_contract" and isinstance(compare_result.get("coreChecks"), list):
+            checks = [c for c in compare_result["coreChecks"] if isinstance(c, dict)]
+            product_name = str(doc_identity.get("displayTitle") or "") or "-"
+            applicant_name = "-"
+            prt_no = "-"
+            for c in checks:
+                if c.get("fieldKey") == "ProductName":
+                    product_name = str(c.get("newPdfValue") or c.get("oldPdfValue") or product_name)
+                    break
+        else:
+            checks, product_name, applicant_name, prt_no = _extract_core_checks(
+                policy_no=policy_no,
+                old_bytes=old_bytes,
+                new_bytes=new_bytes,
+                old_pages_override=page_texts.get("old"),
+                new_pages_override=page_texts.get("new"),
+                allow_both_absent_match=coverage_complete and compare_verdict != "无法判定",
+            )
         # Release raw PDF buffers promptly to keep peak batch memory bounded.
         old_bytes = b""
         new_bytes = b""
@@ -272,7 +288,7 @@ def build_verification_payload_from_files(
         if ignore_rules:
             checks, compare_diffs, _ = apply_ignore_rules(
                 ignore_rules,
-                policy_no=policy_no,
+                policy_no=policy_no or doc_key,
                 product_name=product_name,
                 old_name=old_pdf_path.name or ARCHIVE_OLD_PDF,
                 new_name=new_pdf_path.name or ARCHIVE_NEW_PDF,
@@ -289,6 +305,7 @@ def build_verification_payload_from_files(
             )
             for d in active_compare_diffs
             if (d.get("evidence") or {}).get("kind") != "undecodable_image_pair"
+            and not (str(d.get("risk") or "") == "low" and bool((d.get("evidence") or {}).get("informational")))
         )
         active_high_risk = any(
             d.get("risk") == "high" and d.get("diffType") in SUBSTANTIVE_DIFF_TYPES
@@ -397,6 +414,7 @@ def build_verification_payload_from_files(
         "compareTaskId": compare_result["id"] if compare_result else None,
         "compareResult": compare_result,
         "compareDiffs": compare_diffs,
-        "documentType": (compare_result or {}).get("documentType") or "policy_contract",
+        "documentType": doc_type,
+        "documentKey": doc_key,
         "llmAssist": (compare_result or {}).get("llmAssist"),
     }

@@ -51,7 +51,10 @@ import {
   tabFromPath,
 } from './workbenchRoutes';
 import { DocumentTypeOption, PdfCompareTask } from './types/pdfCompare';
-import { resolveArchiveIdentityPayload } from './utils/pdfCompareHelpers';
+import {
+  mapEngineCoreChecksToThreeWay,
+  resolveArchiveIdentityPayload,
+} from './utils/pdfCompareHelpers';
 import { RealPdfDualViewer } from './components/RealPdfDualViewer';
 import { AiPageAuditState } from './components/PageElementsInspector';
 import { MethodologyGuide } from './components/MethodologyGuide';
@@ -464,20 +467,43 @@ export default function App() {
     );
   }, [hasUploadedPdf, parsedData, oldPdf, newPdf]);
 
-  const activePolicyNo = useMemo(
-    () =>
-      resolvePolicyContractNo({
-        oldPdf,
-        newPdf,
-        checks: threeWayResult.checks,
-      }),
-    [oldPdf, newPdf, threeWayResult.checks]
+  const usingEngineCoreChecks = Boolean(
+    enginePhase === 'succeeded' &&
+      engineTask &&
+      engineTask.documentType &&
+      engineTask.documentType !== 'policy_contract'
   );
 
+  const activeSourceChecks = useMemo(
+    () =>
+      usingEngineCoreChecks && engineTask
+        ? mapEngineCoreChecksToThreeWay(engineTask)
+        : threeWayResult.checks,
+    [usingEngineCoreChecks, engineTask, threeWayResult.checks]
+  );
+
+  const activePolicyNo = useMemo(() => {
+    if (engineTask?.documentIdentity) {
+      return engineTask.documentIdentity.policyNo || '';
+    }
+    return resolvePolicyContractNo({
+      oldPdf,
+      newPdf,
+      checks: activeSourceChecks,
+    });
+  }, [engineTask, oldPdf, newPdf, activeSourceChecks]);
+
   const activeProductName = useMemo(() => {
-    const riskCheck = threeWayResult.checks.find((c) => c.fieldKey === 'RiskName');
-    return riskCheck?.newPdfValue || riskCheck?.oldPdfValue || '';
-  }, [threeWayResult.checks]);
+    const riskCheck = activeSourceChecks.find(
+      (c) => c.fieldKey === 'RiskName' || c.fieldKey === 'ProductName'
+    );
+    return (
+      engineTask?.documentIdentity?.displayTitle ||
+      riskCheck?.newPdfValue ||
+      riskCheck?.oldPdfValue ||
+      ''
+    );
+  }, [engineTask, activeSourceChecks]);
 
   const exemptApplied = useMemo(
     () =>
@@ -489,7 +515,7 @@ export default function App() {
           oldFileName: oldPdf?.fileName,
           newFileName: newPdf?.fileName,
         },
-        threeWayResult.checks,
+        activeSourceChecks,
         engineTask?.diffs || []
       ),
     [
@@ -498,7 +524,7 @@ export default function App() {
       activeProductName,
       oldPdf?.fileName,
       newPdf?.fileName,
-      threeWayResult.checks,
+      activeSourceChecks,
       engineTask?.diffs,
     ]
   );
@@ -528,10 +554,38 @@ export default function App() {
     [exemptApplied.checks]
   );
 
-  const diffs = useMemo(
-    () => threeWayResult.diffs.filter((d) => !exemptedFieldKeys.has(d.fieldKey)),
-    [threeWayResult.diffs, exemptedFieldKeys]
-  );
+  const diffs = useMemo(() => {
+    if (usingEngineCoreChecks) {
+      return exemptApplied.checks
+        .filter(
+          (chk) =>
+            !chk.exempted &&
+            (chk.status === 'NEW_PLATFORM_ERR' ||
+              chk.status === 'BOTH_DIFF' ||
+              chk.status === 'OLD_PLATFORM_DIFF')
+        )
+        .map((chk): ContractFieldDiff => ({
+          id: `diff-${chk.fieldKey}`,
+          fieldKey: chk.fieldKey,
+          fieldLabel: chk.fieldLabel,
+          page: chk.page,
+          xmlXPath: chk.xmlXPath,
+          severity: chk.status === 'OLD_PLATFORM_DIFF' ? 'major' : 'blocker',
+          category: 'FALLBACK_EMPTY_FIELD',
+          xmlValue: chk.xmlValue,
+          oldPlatformValue: chk.oldPdfValue,
+          newPlatformValue: chk.newPdfValue,
+          bbox: { x: 0, y: 0, w: 0, h: 0 },
+          rootCause: chk.note || '核对字段存在差异',
+          fixRecommendation: '请人工复核新旧版产品文档差异',
+          impactAnalysis: '非电子保单策略字段差异',
+          vtsPatch: '',
+          xslfoPatch: '',
+          javaPatch: '',
+        }));
+    }
+    return threeWayResult.diffs.filter((d) => !exemptedFieldKeys.has(d.fieldKey));
+  }, [usingEngineCoreChecks, exemptApplied.checks, threeWayResult.diffs, exemptedFieldKeys]);
   const stats = useMemo(() => calculateDiffStats(diffs), [diffs]);
   const headlineDiffCount =
     enginePhase === 'succeeded' && effectiveEngineTask
@@ -558,10 +612,11 @@ export default function App() {
     form.append('new_pdf', newFile, newFile.name);
     form.append('documentType', selectedDocumentType);
     form.append('llmEnabled', String(taskLlmEnabled));
+    const controller = new AbortController();
     let active = true;
     apiJson<{ data?: { task?: PdfCompareTask }; error?: { message?: string } }>(
       '/api/v1/pdf-compare/tasks',
-      { method: 'POST', body: form }
+      { method: 'POST', body: form, signal: controller.signal }
     )
       .then(({ response, data }) => {
         if (!active || token !== engineToken.current) return;
@@ -581,12 +636,14 @@ export default function App() {
       })
       .catch((err: unknown) => {
         if (!active || token !== engineToken.current) return;
+        if (err instanceof DOMException && err.name === 'AbortError') return;
         setEnginePhase('failed');
         setEngineTask(null);
         setEngineError(err instanceof Error ? err.message : '后端比对失败，结论为无法判定');
       });
     return () => {
       active = false;
+      controller.abort();
     };
   }, [oldFile, newFile, selectedDocumentType, taskLlmEnabled]);
 
@@ -1433,19 +1490,30 @@ export default function App() {
             ? 'PASS'
             : 'FAIL';
 
-    const policyNo = resolvePolicyContractNo({
+    const fallbackPolicyNo = resolvePolicyContractNo({
       oldPdf,
       newPdf,
       checks,
     });
+    const archiveIdentity = resolveArchiveIdentityPayload({
+      engineTask: effectiveEngineTask,
+      fallbackPolicyNo,
+      selectedDocumentType,
+    });
     const prtCheck = checks.find((c) => c.fieldKey === 'PrtNo');
-    const riskCheck = checks.find((c) => c.fieldKey === 'RiskName');
-    const appntCheck = checks.find((c) => c.fieldKey === 'AppntName');
+    const riskCheck = checks.find((c) => c.fieldKey === 'RiskName' || c.fieldKey === 'ProductName');
+    const appntCheck = checks.find((c) => c.fieldKey === 'AppntName' || c.fieldKey === 'InsurerName');
 
     return {
-      policyNo,
+      documentType: archiveIdentity.documentType,
+      documentKey: archiveIdentity.documentKey,
+      policyNo: archiveIdentity.policyNo,
       prtNo: prtCheck?.newPdfValue || prtCheck?.oldPdfValue || '',
-      productName: riskCheck?.newPdfValue || riskCheck?.oldPdfValue || '',
+      productName:
+        effectiveEngineTask?.documentIdentity?.displayTitle ||
+        riskCheck?.newPdfValue ||
+        riskCheck?.oldPdfValue ||
+        '',
       applicantName: appntCheck?.newPdfValue || appntCheck?.oldPdfValue || '',
       mode: currentVerificationMode,
       xmlFileName: '',
@@ -1856,29 +1924,35 @@ export default function App() {
 
           const blockerTotal =
             enginePhase === 'succeeded' && effectiveEngineTask
-              ? Math.max(stats.blocker, effectiveEngineTask.summary.highRiskCount)
+              ? usingEngineCoreChecks
+                ? effectiveEngineTask.summary.highRiskCount
+                : Math.max(stats.blocker, effectiveEngineTask.summary.highRiskCount)
               : stats.blocker;
           const majorAndSealCount =
-            stats.major +
-            [...(oldPdf?.pages || []), ...(newPdf?.pages || [])].filter(
-              (p) =>
-                p.elements?.recognitionMode === 'SEAL_PAGE' ||
-                p.elements?.recognitionMode === 'HYBRID_PENDING'
-            ).length;
+            enginePhase === 'succeeded' && effectiveEngineTask && usingEngineCoreChecks
+              ? effectiveEngineTask.diffs.filter((d) => !d.exempted && d.risk === 'medium').length
+              : stats.major +
+                [...(oldPdf?.pages || []), ...(newPdf?.pages || [])].filter(
+                  (p) =>
+                    p.elements?.recognitionMode === 'SEAL_PAGE' ||
+                    p.elements?.recognitionMode === 'HYBRID_PENDING'
+                ).length;
 
           const verdictBadge = !hasUploadedPdf
             ? { label: '待上传', cls: 'wb-badge', toneText: 'text-ink-600' }
             : !isDualReady
               ? { label: '单边预核对', cls: 'wb-badge wb-badge-warning', toneText: 'text-warning' }
-              : blockerTotal > 0 || headlineDiffCount > 0
+              : blockerTotal > 0 || headlineDiffCount > 0 || effectiveEngineTask?.verdict === '存在异常'
                 ? {
-                    label: blockerTotal > 0 ? '严禁上线 · 致命' : '严禁上线',
+                    label: blockerTotal > 0 ? '严禁上线 · 致命' : '存在差异',
                     cls: 'wb-badge wb-badge-danger',
                     toneText: 'text-danger',
                   }
-                : currentSnapshotPreview.hasLocalOcrPreview
-                  ? { label: '待复核', cls: 'wb-badge wb-badge-warning', toneText: 'text-warning' }
-                  : { label: '通过', cls: 'wb-badge wb-badge-success', toneText: 'text-success' };
+                : effectiveEngineTask?.verdict === '需复核' || effectiveEngineTask?.verdict === '无法判定'
+                  ? { label: effectiveEngineTask.verdict, cls: 'wb-badge wb-badge-warning', toneText: 'text-warning' }
+                  : currentSnapshotPreview.hasLocalOcrPreview
+                    ? { label: '待复核', cls: 'wb-badge wb-badge-warning', toneText: 'text-warning' }
+                    : { label: '通过', cls: 'wb-badge wb-badge-success', toneText: 'text-success' };
 
           const coreMatchRate =
             currentSnapshotPreview.stats.totalChecks > 0

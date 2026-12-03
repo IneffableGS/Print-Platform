@@ -12,7 +12,7 @@ import {
   VerificationVerdict,
   VerifyEngineSource,
 } from '../types/contract';
-import { DOCUMENT_TYPE_LABELS } from '../utils/pdfCompareHelpers';
+import { DOCUMENT_TYPE_LABELS, recordGroupKey } from '../utils/pdfCompareHelpers';
 import {
   BookmarkCheck,
   CheckCircle2,
@@ -66,6 +66,8 @@ interface VerificationRecordsPanelProps {
   saveFormOpen: boolean;
   onToggleSaveForm: (open: boolean) => void;
   currentSnapshotPreview: {
+    documentType?: string;
+    documentKey?: string;
     policyNo: string;
     prtNo: string;
     productName: string;
@@ -444,7 +446,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
   const roundsByPolicy = useMemo(() => {
     const map = new Map<string, VerificationRecord[]>();
     for (const rec of records) {
-      const key = (rec.policyNo || rec.id).trim();
+      const key = recordGroupKey(rec);
       const arr = map.get(key) || [];
       arr.push(rec);
       map.set(key, arr);
@@ -488,7 +490,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
     const seen = new Set<string>();
     const latest: VerificationRecord[] = [];
     for (const rec of sortedForDedup) {
-      const key = (rec.policyNo || rec.id).trim();
+      const key = recordGroupKey(rec);
       if (seen.has(key)) continue;
       seen.add(key);
       latest.push(rec);
@@ -503,6 +505,8 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
     if (!needle) return true;
     const hay = [
       rec.id,
+      rec.documentType,
+      rec.documentKey,
       rec.policyNo,
       rec.prtNo,
       rec.productName,
@@ -696,12 +700,15 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
         : rec.verifyEngine === 'local_ocr_preview'
           ? '本地 OCR 预览（仅本地 OCR 预览，不作为双版本一致结论）'
           : '规则降级终验';
+    const docLabel = DOCUMENT_TYPE_LABELS[rec.documentType || 'policy_contract'] || rec.documentType || '电子保单';
+    const displayKey = rec.documentKey || rec.policyNo || rec.id;
+    const safeFileKey = displayKey.replace(/[\\/:*?"<>|]/g, '_');
     const lines = [
-      `# 电子保单对比验证归档记录 (${rec.id})`,
+      `# 文档双版核验归档记录 (${rec.id})`,
       '',
       `- **验证时间**: ${new Date(rec.createdAt).toLocaleString('zh-CN')}`,
-      `- **保单合同号**: ${rec.policyNo} | **印刷号**: ${rec.prtNo || '-'}`,
-      `- **险种名称**: ${rec.productName || '-'} | **投保人**: ${rec.applicantName || '-'}`,
+      `- **文档类型**: ${docLabel} | **文档标识**: ${displayKey} | **保单合同号**: ${rec.policyNo || '-'} | **印刷号**: ${rec.prtNo || '-'}`,
+      `- **险种/产品名称**: ${rec.productName || '-'} | **投保人**: ${rec.applicantName || '-'}`,
       `- **比对模式**: ${modeInfo.label}`,
       `- **最终结论**: ${rec.verdict} | **终验引擎**: ${engineText} | **审核人**: ${rec.reviewer}`,
       `- **打印服务商 PDF**: ${rec.oldPdfFileName || '(未上传)'} (${rec.oldPdfPageCount} 页)`,
@@ -724,14 +731,14 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `验证记录_${rec.policyNo}_${rec.id}.md`;
+    a.download = `验证记录_${safeFileKey}_${rec.id}.md`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
     recordExportAuditEvent({
       count: 1,
-      policyNos: [rec.policyNo],
+      policyNos: [displayKey],
       format: 'markdown',
     });
   };
@@ -848,12 +855,17 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 wb-glass-well p-4">
             <div className="space-y-1">
-              <span className="wb-meta block">保单合同号 / 投保人</span>
+              <span className="wb-meta block">文档标识 / 产品或投保人</span>
               <span className="wb-data font-semibold text-ink-900">
-                {currentSnapshotPreview.policyNo}
+                {currentSnapshotPreview.documentKey || currentSnapshotPreview.policyNo || '待命名'}
               </span>{' '}
+              {currentSnapshotPreview.documentType && (
+                <span className="wb-badge wb-badge-brand mr-1">
+                  {DOCUMENT_TYPE_LABELS[currentSnapshotPreview.documentType] || currentSnapshotPreview.documentType}
+                </span>
+              )}
               <span className="text-ink-500">
-                ({currentSnapshotPreview.applicantName || '-'})
+                ({currentSnapshotPreview.productName || currentSnapshotPreview.applicantName || '-'})
               </span>
             </div>
             <div className="space-y-1">
@@ -977,7 +989,12 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
             </button>
             <button
               type="submit"
-              disabled={saving || focusFields.length === 0}
+              disabled={
+                saving ||
+                ((!currentSnapshotPreview.documentType ||
+                  currentSnapshotPreview.documentType === 'policy_contract') &&
+                  focusFields.length === 0)
+              }
               className="wb-btn-primary"
             >
               {saving ? (
@@ -1269,7 +1286,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
             <table className="wb-table">
               <thead>
                 <tr>
-                  <th>保单合同号</th>
+                  <th>文档标识</th>
                   <th>打印服务商 PDF</th>
                   <th>打印平台 PDF</th>
                   <th>结论</th>
@@ -1284,7 +1301,12 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                     onClick={() => setSelectedId(rec.id)}
                   >
                     <td className="wb-data font-medium text-ink-900 whitespace-nowrap">
-                      {rec.policyNo || '—'}
+                      <span>{rec.documentKey || rec.policyNo || '—'}</span>
+                      {rec.documentType && rec.documentType !== 'policy_contract' && (
+                        <span className="wb-badge wb-badge-brand ml-1.5">
+                          {DOCUMENT_TYPE_LABELS[rec.documentType] || rec.documentType}
+                        </span>
+                      )}
                     </td>
                     <td className="break-all wb-data text-[13.5px] text-ink-700">
                       {rec.oldPdfFileName
@@ -1409,9 +1431,10 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
             <div className="divide-y divide-border-subtle max-h-[540px] overflow-y-auto">
               {filteredRecords.map((rec) => {
                 const checked = selectedExportIds.includes(rec.id);
-                const policyRounds = roundsByPolicy.get((rec.policyNo || rec.id).trim()) || [rec];
+                const groupKey = recordGroupKey(rec);
+                const policyRounds = roundsByPolicy.get(groupKey) || [rec];
                 const hasMultiRound = policyRounds.length > 1 || (rec.roundNo ?? 1) > 1;
-                const isExpanded = Boolean(expandedPolicies[rec.policyNo]);
+                const isExpanded = Boolean(expandedPolicies[groupKey]);
                 const olderRounds = policyRounds.filter((item) => item.id !== rec.id);
                 const isLocalOcr = resolveRecordEngine(rec) === 'local_ocr_preview';
 
@@ -1429,7 +1452,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                         <input
                           type="checkbox"
                           checked={checked}
-                          aria-label={`选择保单合同号 ${rec.policyNo}`}
+                          aria-label={`选择文档 ${rec.documentKey || rec.policyNo || rec.id}`}
                           className="h-4 w-4 shrink-0 accent-[var(--color-brand-600)]"
                           onChange={(e) => {
                             if (e.target.checked) {
@@ -1538,7 +1561,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                               onClick={() =>
                                 setExpandedPolicies((prev) => ({
                                   ...prev,
-                                  [rec.policyNo]: !prev[rec.policyNo],
+                                  [groupKey]: !prev[groupKey],
                                 }))
                               }
                               aria-expanded={isExpanded}
@@ -1561,7 +1584,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                             onClick={() => void handleDelete(rec.id)}
                             className="wb-btn-danger-ghost h-7 px-2 text-[12px] shrink-0"
                             title="移入回收站"
-                            aria-label={`移入回收站 ${rec.policyNo}`}
+                            aria-label={`移入回收站 ${rec.documentKey || rec.policyNo || rec.id}`}
                           >
                             {deletingId === rec.id ? (
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />

@@ -5,11 +5,13 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import re
+import threading
 import time
 from datetime import datetime, timezone
 from typing import Any, Protocol
 
-from app.prompts import render_policy_prompt
+from app.prompts import render, render_policy_prompt
 from app.services.pdf_compare.normalize import normalize_text
 
 logger = logging.getLogger(__name__)
@@ -21,8 +23,41 @@ DEFAULT_LLM_ASSIST_CONFIG: dict[str, Any] = {
     "timeoutSeconds": 8.0,
     "maxRetries": 1,
     "tokenBudget": 6000,
+    "allowFallbackExtract": True,
     "allowExternalModel": False,
 }
+
+_CANONICAL_KEYS = tuple(DEFAULT_LLM_ASSIST_CONFIG.keys())
+_VALID_SUGGESTED_RISKS = frozenset({"low", "medium", "high"})
+_ALLOWED_SHORT_FALLBACK_RE = re.compile(r"(?:\d{2,4}[-年/]\d{1,2}|[Vv]\s*\d+(?:\.\d+)+|\d{5,8})")
+_LLM_SEMAPHORE_LOCK = threading.Lock()
+_LLM_SEMAPHORES: dict[int, threading.BoundedSemaphore] = {}
+
+
+def _get_concurrency_guard(limit: int) -> threading.BoundedSemaphore:
+    n = max(1, min(8, int(limit)))
+    with _LLM_SEMAPHORE_LOCK:
+        sem = _LLM_SEMAPHORES.get(n)
+        if sem is None:
+            sem = threading.BoundedSemaphore(n)
+            _LLM_SEMAPHORES[n] = sem
+        return sem
+
+
+def _coerce_bool(val: Any, default: bool) -> bool:
+    if val is None:
+        return default
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        return bool(val)
+    if isinstance(val, str):
+        norm = val.strip().lower()
+        if norm in {"false", "0", "no", "off", ""}:
+            return False
+        if norm in {"true", "1", "yes", "on"}:
+            return True
+    return default
 
 
 class BatchLlmClient(Protocol):
@@ -75,12 +110,15 @@ class ModelSceneBatchLlmClient:
                 title=title,
             )
 
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            fut = pool.submit(_invoke)
-            try:
-                raw = fut.result(timeout=max(0.5, float(timeout_seconds)))
-            except FutureTimeout as exc:
-                raise TimeoutError(f"LLM assist timeout after {timeout_seconds}s") from exc
+        pool = ThreadPoolExecutor(max_workers=1)
+        fut = pool.submit(_invoke)
+        try:
+            raw = fut.result(timeout=max(0.5, float(timeout_seconds)))
+        except FutureTimeout as exc:
+            fut.cancel()
+            raise TimeoutError(f"LLM assist timeout after {timeout_seconds}s") from exc
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
         parsed = _parse_json(raw)
         if not isinstance(parsed, dict):
             raise ValueError("LLM assist response is not a JSON object")
@@ -88,8 +126,12 @@ class ModelSceneBatchLlmClient:
 
 
 def normalize_llm_assist_config(raw: dict[str, Any] | None) -> dict[str, Any]:
-    cfg = {**DEFAULT_LLM_ASSIST_CONFIG, **(raw or {})}
-    cfg["enabled"] = bool(cfg.get("enabled", True))
+    src = raw if isinstance(raw, dict) else {}
+    cfg: dict[str, Any] = {
+        k: src.get(k, DEFAULT_LLM_ASSIST_CONFIG[k])
+        for k in _CANONICAL_KEYS
+    }
+    cfg["enabled"] = _coerce_bool(cfg.get("enabled"), True)
     try:
         cfg["maxBatchSize"] = max(1, min(50, int(cfg.get("maxBatchSize") or 12)))
     except (TypeError, ValueError):
@@ -110,7 +152,8 @@ def normalize_llm_assist_config(raw: dict[str, Any] | None) -> dict[str, Any]:
         cfg["tokenBudget"] = max(500, min(32000, int(cfg.get("tokenBudget") or 6000)))
     except (TypeError, ValueError):
         cfg["tokenBudget"] = 6000
-    cfg["allowExternalModel"] = bool(cfg.get("allowExternalModel", False))
+    cfg["allowFallbackExtract"] = _coerce_bool(cfg.get("allowFallbackExtract"), True)
+    cfg["allowExternalModel"] = _coerce_bool(cfg.get("allowExternalModel"), False)
     return cfg
 
 
@@ -269,189 +312,255 @@ def run_batch_llm_assist(
     fallback_reason = ""
     status = "completed"
     parsed: dict[str, Any] = {}
+    sem = _get_concurrency_guard(int(cfg["maxConcurrency"]))
 
-    if scoped_items:
-        prompt_obj, prompt_hash = render_policy_prompt(
-            policy_id,
-            "triage",
-            version=1,
-            payload=json.dumps({"policyId": policy_id, "diffs": scoped_items}, ensure_ascii=False),
-        )
-        attempts = 1 + int(cfg["maxRetries"])
-        last_exc: Exception | None = None
-        for _ in range(attempts):
+    try:
+        if scoped_items:
             try:
-                parsed = active_client.run_json_task(
-                    title=prompt_obj.title,
-                    prompt_body=prompt_obj.body,
-                    timeout_seconds=float(cfg["timeoutSeconds"]),
+                prompt_obj, prompt_hash = render_policy_prompt(
+                    policy_id,
+                    "triage",
+                    version=1,
+                    payload=json.dumps({"policyId": policy_id, "diffs": scoped_items}, ensure_ascii=False),
                 )
-                last_exc = None
-                break
-            except TimeoutError as exc:
-                last_exc = exc
-                status = "degraded_timeout"
-            except Exception as exc:  # noqa: BLE001
-                last_exc = exc
-                status = "degraded_error"
-        if last_exc is not None:
-            fallback_reason = f"LLM 辅助分诊失败（{type(last_exc).__name__}），已完整保留确定性比对结果"
-            elapsed_ms = round((time.monotonic() - t0) * 1000.0, 2)
-            return {
-                "enabled": True,
-                "status": status,
-                "model": model_id,
-                "modelVersion": model_ver,
-                "calledAt": called_at,
-                "elapsedMs": elapsed_ms,
-                "inputScope": {
-                    "diffCountSent": len(scoped_items),
-                    "diffCountTotal": len(diff_snapshot),
-                    "policyId": policy_id,
-                },
-                "promptHash": prompt_hash,
-                "clusters": [],
-                "summary": "",
-                "diffNotes": {},
-                "suggestions": [],
-                "extractedCheckCandidates": [],
-                "conflicts": [],
-                "fallbackReason": fallback_reason,
-            }
-
-    old_full_norm = _doc_full_norm(old_doc)
-    new_full_norm = _doc_full_norm(new_doc)
-    diff_by_id = {str(d.get("id")): d for d in diff_snapshot if d.get("id")}
-
-    clusters_out: list[dict[str, Any]] = []
-    for raw_c in parsed.get("clusters") or []:
-        if not isinstance(raw_c, dict):
-            continue
-        valid_ids = [str(did) for did in (raw_c.get("diffIds") or []) if str(did) in diff_by_id]
-        clusters_out.append(
-            {
-                "clusterId": str(raw_c.get("clusterId") or f"C{len(clusters_out)+1}")[:24],
-                "theme": str(raw_c.get("theme") or "")[:120],
-                "diffIds": valid_ids,
-                "explanation": str(raw_c.get("explanation") or "")[:400],
-            }
-        )
-
-    diff_notes: dict[str, str] = {}
-    for did, note in (parsed.get("diffNotes") or {}).items():
-        if str(did) in diff_by_id and isinstance(note, str) and note.strip():
-            diff_notes[str(did)] = note.strip()[:300]
-
-    conflicts: list[dict[str, Any]] = []
-    # Record any attempt by LLM to suppress/dismiss a deterministic diff
-    for raw_c in parsed.get("conflicts") or []:
-        if isinstance(raw_c, dict):
-            did = str(raw_c.get("diffId") or "")
-            conflicts.append(
-                {
-                    "diffId": did,
-                    "llmClaim": str(raw_c.get("claim") or raw_c.get("reason") or "")[:240],
-                    "deterministicRisk": (diff_by_id.get(did) or {}).get("risk"),
-                    "resolution": "deterministic_authoritative",
-                }
-            )
-    for did in parsed.get("dismissDiffIds") or []:
-        s_did = str(did)
-        if s_did in diff_by_id:
-            conflicts.append(
-                {
-                    "diffId": s_did,
-                    "llmClaim": "suggested_dismiss",
-                    "deterministicRisk": diff_by_id[s_did].get("risk"),
-                    "resolution": "deterministic_authoritative",
-                }
-            )
-
-    suggestions: list[dict[str, Any]] = []
-    for raw_s in parsed.get("suggestions") or []:
-        if not isinstance(raw_s, dict):
-            continue
-        quote = str(raw_s.get("quote") or "").strip()
-        side = str(raw_s.get("side") or "new").lower()
-        target_norm = old_full_norm if side == "old" else new_full_norm
-        q_norm = normalize_text(quote)
-        quote_verified = bool(q_norm and len(q_norm) >= 4 and q_norm in target_norm)
-        suggestions.append(
-            {
-                "status": "LLM_SUGGESTION",
-                "claim": str(raw_s.get("claim") or "")[:240],
-                "quote": quote[:200],
-                "side": side if side in {"old", "new"} else "new",
-                "suggestedRisk": str(raw_s.get("suggestedRisk") or "medium"),
-                "quoteVerified": quote_verified,
-                "authoritative": False,
-            }
-        )
-
-    # Optional fallback extraction on missing coreChecks using exact-quote validation
-    extracted_candidates: list[dict[str, Any]] = []
-    if missing_checks and status == "completed":
-        try:
-            old_snip = "\n".join(str(p.get("lineText") or p.get("rawText") or "") for p in (old_doc.get("pages") or [])[:4])[:2200]
-            new_snip = "\n".join(str(p.get("lineText") or p.get("rawText") or "") for p in (new_doc.get("pages") or [])[:4])[:2200]
-            ext_prompt, _ = render_policy_prompt(
-                policy_id,
-                "extract_fallback",
-                version=1,
-                payload=json.dumps(
-                    {
-                        "missingFieldKeys": [c.get("fieldKey") for c in missing_checks],
-                        "oldSnippet": old_snip,
-                        "newSnippet": new_snip,
+            except FileNotFoundError:
+                prompt_obj = render(
+                    "triage",
+                    payload=json.dumps({"policyId": policy_id, "diffs": scoped_items}, ensure_ascii=False),
+                )
+                prompt_hash = ""
+            attempts = 1 + int(cfg["maxRetries"])
+            last_exc: Exception | None = None
+            for _ in range(attempts):
+                try:
+                    with sem:
+                        candidate = active_client.run_json_task(
+                            title=prompt_obj.title,
+                            prompt_body=prompt_obj.body,
+                            timeout_seconds=float(cfg["timeoutSeconds"]),
+                        )
+                    if not isinstance(candidate, dict):
+                        raise ValueError("LLM assist response is not a JSON object")
+                    parsed = candidate
+                    last_exc = None
+                    break
+                except TimeoutError as exc:
+                    last_exc = exc
+                    status = "degraded_timeout"
+                except Exception as exc:  # noqa: BLE001
+                    last_exc = exc
+                    status = "degraded_error"
+            if last_exc is not None:
+                fallback_reason = f"LLM 辅助分诊失败（{type(last_exc).__name__}），已完整保留确定性比对结果"
+                elapsed_ms = round((time.monotonic() - t0) * 1000.0, 2)
+                return {
+                    "enabled": True,
+                    "status": status,
+                    "model": model_id,
+                    "modelVersion": model_ver,
+                    "calledAt": called_at,
+                    "elapsedMs": elapsed_ms,
+                    "inputScope": {
+                        "diffCountSent": len(scoped_items),
+                        "diffCountTotal": len(diff_snapshot),
+                        "policyId": policy_id,
                     },
-                    ensure_ascii=False,
-                ),
+                    "promptHash": prompt_hash,
+                    "clusters": [],
+                    "summary": "",
+                    "diffNotes": {},
+                    "suggestions": [],
+                    "extractedCheckCandidates": [],
+                    "conflicts": [],
+                    "fallbackReason": fallback_reason,
+                }
+
+        old_full_norm = _doc_full_norm(old_doc)
+        new_full_norm = _doc_full_norm(new_doc)
+        diff_by_id = {str(d.get("id")): d for d in diff_snapshot if d.get("id")}
+
+        raw_clusters = parsed.get("clusters")
+        clusters_list = raw_clusters if isinstance(raw_clusters, list) else []
+        clusters_out: list[dict[str, Any]] = []
+        for raw_c in clusters_list[:20]:
+            if not isinstance(raw_c, dict):
+                continue
+            raw_dids = raw_c.get("diffIds")
+            did_list = raw_dids if isinstance(raw_dids, list) else []
+            valid_ids = [str(did) for did in did_list[:50] if str(did) in diff_by_id]
+            clusters_out.append(
+                {
+                    "clusterId": str(raw_c.get("clusterId") or f"C{len(clusters_out)+1}")[:24],
+                    "theme": str(raw_c.get("theme") or "")[:120],
+                    "diffIds": valid_ids,
+                    "explanation": str(raw_c.get("explanation") or "")[:400],
+                }
             )
-            ext_parsed = active_client.run_json_task(
-                title=ext_prompt.title,
-                prompt_body=ext_prompt.body,
-                timeout_seconds=float(cfg["timeoutSeconds"]),
-            )
-            for item in ext_parsed.get("findings") or []:
-                if not isinstance(item, dict):
+
+        raw_notes = parsed.get("diffNotes")
+        notes_dict = raw_notes if isinstance(raw_notes, dict) else {}
+        diff_notes: dict[str, str] = {}
+        for did, note in list(notes_dict.items())[:len(scoped_items) + 10]:
+            if str(did) in diff_by_id and isinstance(note, str) and note.strip():
+                diff_notes[str(did)] = note.strip()[:300]
+
+        conflicts: list[dict[str, Any]] = []
+        raw_conflicts = parsed.get("conflicts")
+        if isinstance(raw_conflicts, list):
+            for raw_c in raw_conflicts[:50]:
+                if isinstance(raw_c, dict):
+                    did = str(raw_c.get("diffId") or "")[:64]
+                    conflicts.append(
+                        {
+                            "diffId": did,
+                            "llmClaim": str(raw_c.get("claim") or raw_c.get("reason") or "")[:240],
+                            "deterministicRisk": (diff_by_id.get(did) or {}).get("risk"),
+                            "resolution": "deterministic_authoritative",
+                        }
+                    )
+        raw_dismiss = parsed.get("dismissDiffIds")
+        if isinstance(raw_dismiss, list):
+            for did in raw_dismiss[:50]:
+                s_did = str(did)
+                if s_did in diff_by_id and len(conflicts) < 50:
+                    conflicts.append(
+                        {
+                            "diffId": s_did,
+                            "llmClaim": "suggested_dismiss",
+                            "deterministicRisk": diff_by_id[s_did].get("risk"),
+                            "resolution": "deterministic_authoritative",
+                        }
+                    )
+
+        suggestions: list[dict[str, Any]] = []
+        raw_suggestions = parsed.get("suggestions")
+        if isinstance(raw_suggestions, list):
+            for raw_s in raw_suggestions[:20]:
+                if not isinstance(raw_s, dict):
                     continue
-                quote = str(item.get("quote") or "").strip()
-                side = str(item.get("side") or "new").lower()
-                q_norm = normalize_text(quote)
+                quote = str(raw_s.get("quote") or "").strip()
+                side = str(raw_s.get("side") or "new").lower()
                 target_norm = old_full_norm if side == "old" else new_full_norm
-                verified = bool(q_norm and len(q_norm) >= 2 and q_norm in target_norm)
-                extracted_candidates.append(
+                q_norm = normalize_text(quote)
+                quote_verified = bool(q_norm and len(q_norm) >= 6 and q_norm in target_norm)
+                raw_risk = str(raw_s.get("suggestedRisk") or "medium").lower().strip()
+                safe_risk = raw_risk if raw_risk in _VALID_SUGGESTED_RISKS else "medium"
+                suggestions.append(
                     {
-                        "fieldKey": str(item.get("fieldKey") or ""),
+                        "status": "LLM_SUGGESTION",
+                        "claim": str(raw_s.get("claim") or "")[:240],
+                        "quote": quote[:200],
                         "side": side if side in {"old", "new"} else "new",
-                        "quote": quote[:160],
-                        "quoteVerified": verified,
-                        "status": "VERIFIED_QUOTE_CANDIDATE" if verified else "LLM_SUGGESTION",
+                        "suggestedRisk": safe_risk,
+                        "quoteVerified": quote_verified,
+                        "authoritative": False,
                     }
                 )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("LLM fallback core-check extraction skipped: %s", exc)
 
-    elapsed_ms = round((time.monotonic() - t0) * 1000.0, 2)
-    return {
-        "enabled": True,
-        "status": status,
-        "model": model_id,
-        "modelVersion": model_ver,
-        "calledAt": called_at,
-        "elapsedMs": elapsed_ms,
-        "inputScope": {
-            "diffCountSent": len(scoped_items),
-            "diffCountTotal": len(diff_snapshot),
-            "policyId": policy_id,
-            "scopedDiffIds": [item["id"] for item in scoped_items],
-        },
-        "promptHash": prompt_hash,
-        "clusters": clusters_out,
-        "summary": str(parsed.get("summary") or "")[:500],
-        "diffNotes": diff_notes,
-        "suggestions": suggestions,
-        "extractedCheckCandidates": extracted_candidates,
-        "conflicts": conflicts,
-        "fallbackReason": fallback_reason,
-    }
+        # Optional fallback extraction on missing coreChecks using exact-quote validation
+        extracted_candidates: list[dict[str, Any]] = []
+        missing_key_set = {str(c.get("fieldKey") or "") for c in missing_checks if c.get("fieldKey")}
+        if cfg.get("allowFallbackExtract", True) and missing_checks and status == "completed":
+            try:
+                old_snip = "\n".join(str(p.get("lineText") or p.get("rawText") or "") for p in (old_doc.get("pages") or [])[:4])[:2200]
+                new_snip = "\n".join(str(p.get("lineText") or p.get("rawText") or "") for p in (new_doc.get("pages") or [])[:4])[:2200]
+                old_snip_norm = normalize_text(old_snip)
+                new_snip_norm = normalize_text(new_snip)
+                try:
+                    ext_prompt, _ = render_policy_prompt(
+                        policy_id,
+                        "extract_fallback",
+                        version=1,
+                        payload=json.dumps(
+                            {
+                                "missingFieldKeys": [c.get("fieldKey") for c in missing_checks],
+                                "oldSnippet": old_snip,
+                                "newSnippet": new_snip,
+                            },
+                            ensure_ascii=False,
+                        ),
+                    )
+                except FileNotFoundError:
+                    ext_prompt = None
+                if ext_prompt is not None:
+                    with sem:
+                        ext_parsed = active_client.run_json_task(
+                            title=ext_prompt.title,
+                            prompt_body=ext_prompt.body,
+                            timeout_seconds=float(cfg["timeoutSeconds"]),
+                        )
+                    raw_findings = ext_parsed.get("findings") if isinstance(ext_parsed, dict) else []
+                    if isinstance(raw_findings, list):
+                        for item in raw_findings[:20]:
+                            if not isinstance(item, dict):
+                                continue
+                            f_key = str(item.get("fieldKey") or "")[:64]
+                            if missing_key_set and f_key not in missing_key_set:
+                                continue
+                            quote = str(item.get("quote") or "").strip()
+                            side = str(item.get("side") or "new").lower()
+                            q_norm = normalize_text(quote)
+                            snip_norm = old_snip_norm if side == "old" else new_snip_norm
+                            min_len_ok = len(q_norm) >= 4 or bool(_ALLOWED_SHORT_FALLBACK_RE.search(quote))
+                            verified = bool(q_norm and min_len_ok and q_norm in snip_norm)
+                            extracted_candidates.append(
+                                {
+                                    "fieldKey": f_key,
+                                    "side": side if side in {"old", "new"} else "new",
+                                    "quote": quote[:160],
+                                    "quoteVerified": verified,
+                                    "status": "VERIFIED_QUOTE_CANDIDATE" if verified else "LLM_SUGGESTION",
+                                }
+                            )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("LLM fallback core-check extraction skipped: %s", exc)
+
+        summary_val = parsed.get("summary")
+        safe_summary = summary_val[:500] if isinstance(summary_val, str) else str(summary_val or "")[:500]
+        elapsed_ms = round((time.monotonic() - t0) * 1000.0, 2)
+        return {
+            "enabled": True,
+            "status": status,
+            "model": model_id,
+            "modelVersion": model_ver,
+            "calledAt": called_at,
+            "elapsedMs": elapsed_ms,
+            "inputScope": {
+                "diffCountSent": len(scoped_items),
+                "diffCountTotal": len(diff_snapshot),
+                "policyId": policy_id,
+                "scopedDiffIds": [item["id"] for item in scoped_items],
+            },
+            "promptHash": prompt_hash,
+            "clusters": clusters_out,
+            "summary": safe_summary,
+            "diffNotes": diff_notes,
+            "suggestions": suggestions,
+            "extractedCheckCandidates": extracted_candidates,
+            "conflicts": conflicts,
+            "fallbackReason": fallback_reason,
+        }
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("LLM batch assist failed safely: %s", exc, exc_info=True)
+        elapsed_ms = round((time.monotonic() - t0) * 1000.0, 2)
+        return {
+            "enabled": True,
+            "status": "degraded_error",
+            "model": model_id,
+            "modelVersion": model_ver,
+            "calledAt": called_at,
+            "elapsedMs": elapsed_ms,
+            "inputScope": {
+                "diffCountSent": len(scoped_items),
+                "diffCountTotal": len(diff_snapshot),
+                "policyId": policy_id,
+            },
+            "promptHash": prompt_hash,
+            "clusters": [],
+            "summary": "",
+            "diffNotes": {},
+            "suggestions": [],
+            "extractedCheckCandidates": [],
+            "conflicts": [],
+            "fallbackReason": f"LLM 辅助分析异常降级（{type(exc).__name__}），已完整保留确定性比对结果",
+        }

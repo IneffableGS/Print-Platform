@@ -66,12 +66,24 @@ def _sample_text(doc: dict[str, Any], max_pages: int = 5) -> str:
     return "\n".join(txt for _pno, txt in _doc_text_pages(doc)[:max_pages] if txt)
 
 
-def _find_snippet(pages: list[tuple[int, str]], pattern: re.Pattern[str]) -> tuple[str, int]:
+_CLAUSE_BOOK_RE = re.compile(r"《([^》]{2,80}条款[^》]{0,20})》")
+
+
+def _find_snippet(
+    pages: list[tuple[int, str]],
+    pattern: re.Pattern[str],
+    *,
+    capture_line: bool = False,
+) -> tuple[str, int]:
     for pno, text in pages:
         for line in text.splitlines():
             m = pattern.search(line)
             if m:
-                snippet = (m.group(1) if m.lastindex else m.group(0)).strip()
+                if capture_line:
+                    snippet = normalize_text(line)
+                else:
+                    raw = next((g for g in m.groups() if g), m.group(0))
+                    snippet = (raw or "").strip()
                 if snippet:
                     return snippet[:160], pno
     return "", 1
@@ -128,15 +140,17 @@ def _looks_pure_demo_persona_change(
 ) -> bool:
     if not changed_spans:
         return False
-    combined_ctx = f"{old_text} {new_text}"
+    old_norm = normalize_text(old_text)
+    new_norm = normalize_text(new_text)
+    combined_ctx = f"{old_norm} {new_norm}"
     has_slot_ctx = bool(re.search(r"(?:被保险人|投保人|示例)[：:]", combined_ctx))
     # Never downgrade if insurer entity or formal clause title is modified
     for s in changed_spans:
         if (
-            _spans_overlap_pattern(old_text, s.get("oldSpan"), INSURER_ENTITY_RE)
-            or _spans_overlap_pattern(new_text, s.get("newSpan"), INSURER_ENTITY_RE)
-            or _spans_overlap_pattern(old_text, s.get("oldSpan"), _TITLE_BOOK_RE)
-            or _spans_overlap_pattern(new_text, s.get("newSpan"), _TITLE_BOOK_RE)
+            _spans_overlap_pattern(old_norm, s.get("oldSpan"), INSURER_ENTITY_RE)
+            or _spans_overlap_pattern(new_norm, s.get("newSpan"), INSURER_ENTITY_RE)
+            or _spans_overlap_pattern(old_norm, s.get("oldSpan"), _TITLE_BOOK_RE)
+            or _spans_overlap_pattern(new_norm, s.get("newSpan"), _TITLE_BOOK_RE)
         ):
             return False
 
@@ -146,8 +160,8 @@ def _looks_pure_demo_persona_change(
         raw_n = normalize_text(str(s.get("new") or ""))
         if not raw_o and not raw_n:
             continue
-        o_seg = _expand_persona_token(old_text, s.get("oldSpan"), raw_o)
-        n_seg = _expand_persona_token(new_text, s.get("newSpan"), raw_n)
+        o_seg = _expand_persona_token(old_norm, s.get("oldSpan"), raw_o)
+        n_seg = _expand_persona_token(new_norm, s.get("newSpan"), raw_n)
         if any(ch.isdigit() for ch in o_seg + n_seg + raw_o + raw_n):
             return False
         if _NON_PERSONA_STOPWORDS.search(raw_o + raw_n) or _NON_PERSONA_STOPWORDS.search(o_seg + n_seg):
@@ -255,23 +269,26 @@ class ProductManualPolicy(BaseDocumentPolicy):
         logical_tables: list[dict[str, Any]] | None = None,
     ) -> tuple[list[dict[str, Any]], dict[str, str]]:
         del policy_no
-        specs: list[tuple[str, str, re.Pattern[str]]] = [
-            ("InsurerName", "公司主体名称", INSURER_ENTITY_RE),
-            ("ProductName", "产品说明书名称", _TITLE_BOOK_RE),
-            ("ClauseReference", "对应条款名称", _TITLE_BOOK_RE),
-            ("EligibilityCondition", "投保条件与计算假设", _ASSUMPTION_RE),
-            ("BenefitScope", "保险责任", _COVERAGE_RE),
-            ("Exclusions", "责任免除", _EXCLUSION_RE),
-            ("PayoutFormula", "给付比例与公式", _PAYOUT_RE),
-            ("DisclaimerNote", "风险提示与免责声明", _REGULATORY_RE),
-            ("VersionOrFiling", "产品版本号或备案标识", _VERSION_RE),
+        specs: list[tuple[str, str, re.Pattern[str], bool]] = [
+            ("InsurerName", "公司主体名称", INSURER_ENTITY_RE, False),
+            ("ProductName", "产品说明书名称", _TITLE_BOOK_RE, False),
+            ("ClauseReference", "对应条款名称", _CLAUSE_BOOK_RE, False),
+            ("EligibilityCondition", "投保条件与计算假设", _ASSUMPTION_RE, True),
+            ("BenefitScope", "保险责任", _COVERAGE_RE, True),
+            ("Exclusions", "责任免除", _EXCLUSION_RE, True),
+            ("PayoutFormula", "给付比例与公式", _PAYOUT_RE, True),
+            ("DisclaimerNote", "风险提示与免责声明", _REGULATORY_RE, True),
+            ("VersionOrFiling", "产品版本号或备案标识", _VERSION_RE, False),
         ]
         checks: list[dict[str, Any]] = []
         meta: dict[str, str] = {}
 
-        for field_key, field_label, pattern in specs:
-            old_val, old_page = _find_snippet(old_page_texts, pattern)
-            new_val, new_page = _find_snippet(new_page_texts, pattern)
+        for field_key, field_label, pattern, capture_line in specs:
+            old_val, old_page = _find_snippet(old_page_texts, pattern, capture_line=capture_line)
+            new_val, new_page = _find_snippet(new_page_texts, pattern, capture_line=capture_line)
+            if field_key == "ClauseReference" and not old_val and not new_val:
+                old_val, old_page = _find_snippet(old_page_texts, _TITLE_BOOK_RE, capture_line=False)
+                new_val, new_page = _find_snippet(new_page_texts, _TITLE_BOOK_RE, capture_line=False)
             if field_key == "ProductName":
                 meta["productName"] = new_val or old_val
             elif field_key == "InsurerName":
@@ -341,6 +358,8 @@ class ProductManualPolicy(BaseDocumentPolicy):
         ev = copy.deepcopy(diff.get("evidence") or {})
         old_text = str(diff.get("oldText") or "")
         new_text = str(diff.get("newText") or "")
+        old_norm = normalize_text(old_text)
+        new_norm = normalize_text(new_text)
         orig_risk = str(diff.get("risk") or "medium")
         changed_spans = list(ev.get("changedSpans") or [])
         if not changed_spans and dtype in {"text", "business_content", "numeric"}:
@@ -359,8 +378,8 @@ class ProductManualPolicy(BaseDocumentPolicy):
             return {"risk": "high", "needsReview": True, "evidence": ev}
 
         insurer_overlap = any(
-            _spans_overlap_pattern(old_text, s.get("oldSpan"), INSURER_ENTITY_RE)
-            or _spans_overlap_pattern(new_text, s.get("newSpan"), INSURER_ENTITY_RE)
+            _spans_overlap_pattern(old_norm, s.get("oldSpan"), INSURER_ENTITY_RE)
+            or _spans_overlap_pattern(new_norm, s.get("newSpan"), INSURER_ENTITY_RE)
             for s in changed_spans
         )
         if (
@@ -374,8 +393,8 @@ class ProductManualPolicy(BaseDocumentPolicy):
             return {"risk": "high", "needsReview": True, "evidence": ev}
 
         title_overlap = any(
-            _spans_overlap_pattern(old_text, s.get("oldSpan"), _TITLE_BOOK_RE)
-            or _spans_overlap_pattern(new_text, s.get("newSpan"), _TITLE_BOOK_RE)
+            _spans_overlap_pattern(old_norm, s.get("oldSpan"), _TITLE_BOOK_RE)
+            or _spans_overlap_pattern(new_norm, s.get("newSpan"), _TITLE_BOOK_RE)
             for s in changed_spans
         )
         if _TITLE_BOOK_RE.search(full_joined) and (
@@ -389,8 +408,14 @@ class ProductManualPolicy(BaseDocumentPolicy):
             ev["policyRiskReason"] = "条款或产品正式名称变更强制维持高风险"
             return {"risk": "high", "needsReview": True, "evidence": ev}
 
-        # 2) Pure pagination footer downgrade (Decision 4)
-        if is_page_footer(old_text) or is_page_footer(new_text):
+        # 2) Pure pagination footer downgrade (Decision 4) — require every non-empty side be a footer
+        old_nonempty = bool(old_text.strip())
+        new_nonempty = bool(new_text.strip())
+        if (
+            (old_nonempty or new_nonempty)
+            and (not old_nonempty or is_page_footer(old_text))
+            and (not new_nonempty or is_page_footer(new_text))
+        ):
             ev.setdefault("originalRisk", orig_risk)
             ev["policyCategory"] = "pagination_footer"
             ev["policyRiskReason"] = "纯页码重编/删除降级为低风险提示并保留审计证据"
@@ -411,11 +436,17 @@ class ProductManualPolicy(BaseDocumentPolicy):
             ev["policyRiskReason"] = "保险责任或责任免除条款变更强制维持高风险"
             return {"risk": "high", "needsReview": True, "evidence": ev}
 
+        version_overlap = any(
+            _spans_overlap_pattern(old_norm, s.get("oldSpan"), _VERSION_RE)
+            or _spans_overlap_pattern(new_norm, s.get("newSpan"), _VERSION_RE)
+            for s in changed_spans
+        ) or bool(_VERSION_RE.search(changed_joined))
+
         if _REGULATORY_RE.search(full_joined) or dtype == "numeric" or (
             changed_spans and any(any(ch.isdigit() for ch in f"{s.get('old','')}{s.get('new','')}") for s in changed_spans)
         ):
             # Check pure version tag change (`V1.0` -> `V2.0`, `第1版` -> `第2版`) without benefit/money numbers
-            if _VERSION_RE.search(full_joined) and not _PAYOUT_RE.search(changed_joined) and not _ASSUMPTION_RE.search(changed_joined):
+            if version_overlap and not _PAYOUT_RE.search(changed_joined) and not _ASSUMPTION_RE.search(changed_joined):
                 ev.setdefault("originalRisk", orig_risk)
                 ev["policyCategory"] = "product_version"
                 ev["policyRiskReason"] = "产品版本号变更至少保留中风险复核"

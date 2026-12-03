@@ -98,8 +98,8 @@ export interface PdfPolicyInfo {
   policyId: string;
   policyVersion?: string;
   displayName?: string;
-  confidence?: number;
-  manualOverride?: boolean;
+  detectionConfidence?: number;
+  detectedBy?: string;
 }
 
 export interface PdfDocumentIdentity {
@@ -113,22 +113,28 @@ export interface PdfDocumentIdentity {
   confidence?: number;
 }
 
+export interface PdfLlmCluster {
+  clusterId?: string;
+  theme?: string;
+  diffIds?: string[];
+  explanation?: string;
+}
+
 export interface PdfLlmSuggestion {
-  diffId?: string;
-  title?: string;
-  summary?: string;
+  status?: string;
+  claim?: string;
   quote?: string;
-  tag?: string;
-  page?: number | null;
+  side?: string;
   suggestedRisk?: string;
+  quoteVerified?: boolean;
+  authoritative?: boolean;
 }
 
 export interface PdfLlmConflict {
   diffId?: string;
-  authority?: string;
-  reason?: string;
-  llmSuggestedRisk?: string;
+  llmClaim?: string;
   deterministicRisk?: string;
+  resolution?: string;
 }
 
 export interface PdfLlmAssistResult {
@@ -136,11 +142,17 @@ export interface PdfLlmAssistResult {
   status: string;
   mode?: string;
   model?: string;
+  modelVersion?: string;
+  calledAt?: string;
+  elapsedMs?: number;
   summary?: string;
+  clusters?: PdfLlmCluster[];
+  diffNotes?: Record<string, string>;
   suggestions?: PdfLlmSuggestion[];
+  extractedCheckCandidates?: Array<Record<string, unknown>>;
   conflicts?: PdfLlmConflict[];
   warnings?: string[];
-  latencyMs?: number;
+  fallbackReason?: string;
 }
 
 export interface PdfCompareTask {
@@ -180,18 +192,18 @@ export interface PdfCompareTask {
     highRiskCount: number;
     reviewCount: number;
     coverage: PdfCompareCoverage;
-    coverageCompleteness?: string;
+    coverageCompleteness?: Record<string, unknown> | string;
     logicalTables?: {
-      matchedCount?: number;
-      unmatchedOld?: number;
-      unmatchedNew?: number;
-      coverage?: string;
-      tables?: Array<Record<string, unknown>>;
+      logicalMode?: boolean;
+      oldLogicalCount?: number;
+      newLogicalCount?: number;
+      stitchedLogicalCount?: number;
+      matchedLogicalCount?: number;
+      matchedPairs?: Array<Record<string, unknown>>;
     };
     globalReflow?: {
       windowCount?: number;
-      crossPageParagraphs?: number;
-      movedParagraphs?: number;
+      windows?: Array<Record<string, unknown>>;
     };
   };
   pageMatches: PdfPageMatch[];

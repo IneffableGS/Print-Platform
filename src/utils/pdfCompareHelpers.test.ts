@@ -7,6 +7,8 @@ import {
   hasReflowOrMultiPageMatches,
   isInformationalDiff,
   LLM_ASSIST_STATUS_LABEL,
+  mapEngineCoreChecksToThreeWay,
+  recordGroupKey,
   resolveArchiveIdentityPayload,
   resolveHeatmapPair,
   shouldIncludeLocalComparisonDiffs,
@@ -66,11 +68,12 @@ function makeMinimalTask(overrides: Partial<PdfCompareTask> = {}): PdfCompareTas
   };
 }
 
-test('V-10: resolveHeatmapPair returns null instead of falling back to visualPages[0]', () => {
+test('V-10: resolveHeatmapPair strictly requires exact oldPage + shownRightPage match', () => {
   const visualPages = [
     { oldPage: 1, newPage: 1, heatmapAfter: '/h1.png' },
   ];
   assert.equal(resolveHeatmapPair(visualPages, 1, 1)?.heatmapAfter, '/h1.png');
+  assert.equal(resolveHeatmapPair(visualPages, 1, 2), null);
   assert.equal(resolveHeatmapPair(visualPages, 3, 2), null);
   assert.equal(resolveHeatmapPair([], 1, 1), null);
 });
@@ -82,11 +85,14 @@ test('V-13: shouldIncludeLocalComparisonDiffs is false when authoritative backen
   assert.equal(shouldIncludeLocalComparisonDiffs('failed', null), true);
 });
 
-test('pdf_object label, informational pill, coverage & LLM status helpers', () => {
+test('pdf_object label, informational pill, canonical coverage & LLM status helpers', () => {
   assert.equal(formatDiffTypeLabel('pdf_object'), 'PDF 对象差异');
   assert.equal(DOCUMENT_TYPE_LABELS.product_manual, '产品说明书');
-  assert.equal(COVERAGE_STATUS_LABEL.unverified, '未核验');
+  assert.equal(COVERAGE_STATUS_LABEL.partially_verified, '部分核验');
+  assert.equal(COVERAGE_STATUS_LABEL.skipped_by_mode, '按模式跳过');
+  assert.equal(COVERAGE_STATUS_LABEL.degraded, '已降级');
   assert.equal(LLM_ASSIST_STATUS_LABEL.degraded_unconfigured, '未配置大模型（已平滑降级）');
+  assert.equal(LLM_ASSIST_STATUS_LABEL.skipped_no_complex_diffs, '无复杂差异已跳过');
   assert.equal(isInformationalDiff({ risk: 'low', evidence: { informational: true } }), true);
   assert.equal(isInformationalDiff({ risk: 'high', evidence: { informational: true } }), false);
 });
@@ -96,13 +102,13 @@ test('hasReflowOrMultiPageMatches detects reflow windows or non-1:1 matches', ()
   const withReflow = makeMinimalTask({
     summary: {
       ...makeMinimalTask().summary,
-      globalReflow: { windowCount: 1, crossPageParagraphs: 2, movedParagraphs: 0 },
+      globalReflow: { windowCount: 1, windows: [] },
     },
   });
   assert.equal(hasReflowOrMultiPageMatches(withReflow), true);
 });
 
-test('resolveArchiveIdentityPayload supports product manuals without policyNo', () => {
+test('resolveArchiveIdentityPayload supports product manuals without leaking fallbackPolicyNo', () => {
   const manualTask = makeMinimalTask({
     documentType: 'product_manual',
     documentIdentity: {
@@ -111,9 +117,46 @@ test('resolveArchiveIdentityPayload supports product manuals without policyNo', 
       policyNo: null,
     },
   });
-  assert.deepEqual(resolveArchiveIdentityPayload({ engineTask: manualTask }), {
+  assert.deepEqual(
+    resolveArchiveIdentityPayload({
+      engineTask: manualTask,
+      fallbackPolicyNo: '9999111122223333',
+    }),
+    {
+      documentType: 'product_manual',
+      documentKey: 'RZ:111107:瑞众一号版',
+      policyNo: '',
+    },
+  );
+});
+
+test('mapEngineCoreChecksToThreeWay & recordGroupKey map non-policy checks and ledger keys cleanly', () => {
+  const manualTask = makeMinimalTask({
     documentType: 'product_manual',
-    documentKey: 'RZ:111107:瑞众一号版',
-    policyNo: '',
+    coreChecks: [
+      {
+        fieldKey: 'InsurerName',
+        fieldLabel: '公司主体名称',
+        oldPdfValue: '华夏人寿保险股份有限公司',
+        newPdfValue: '瑞众人寿保险有限责任公司',
+        oldPage: 1,
+        newPage: 1,
+        status: 'NEW_PLATFORM_ERR',
+        note: '不一致',
+      },
+    ],
   });
+  const mapped = mapEngineCoreChecksToThreeWay(manualTask);
+  assert.equal(mapped.length, 1);
+  assert.equal(mapped[0].id, 'engine-check:InsurerName');
+  assert.equal(mapped[0].status, 'NEW_PLATFORM_ERR');
+  assert.equal(
+    recordGroupKey({
+      id: 'VR-1',
+      documentType: 'product_manual',
+      documentKey: 'RZ:111107:瑞众一号版',
+      policyNo: '',
+    }),
+    'product_manual::RZ:111107:瑞众一号版',
+  );
 });

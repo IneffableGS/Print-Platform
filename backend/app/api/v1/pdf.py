@@ -170,10 +170,12 @@ def final_verify(
         )
     focus = body.get("focusFields")
     policy_no = str(body.get("policyNo") or "")
+    document_type = str(body.get("documentType") or "policy_contract").strip() or "policy_contract"
+    document_key = str(body.get("documentKey") or policy_no).strip()
     rules = get_active_ignore_rules(session)
     filtered_checks, _, _ = apply_ignore_rules(
         rules,
-        policy_no=policy_no,
+        policy_no=policy_no or document_key,
         product_name=str(body.get("productName") or ""),
         old_name=str(body.get("oldPdfFileName") or ""),
         new_name=str(body.get("newPdfFileName") or ""),
@@ -183,6 +185,8 @@ def final_verify(
         checks_snapshot=filtered_checks,
         focus_fields=focus if isinstance(focus, list) else None,
         policy_no=policy_no,
+        document_type=document_type,
+        document_key=document_key,
         notes=str(body.get("notes") or ""),
     )
     return JSONResponse(content={"data": {"finalVerify": result}})

@@ -307,6 +307,8 @@ def ensure_schema(engine: Engine) -> None:
                     "ix_verification_records_previous_record_id",
                     "previous_record_id",
                 ),
+                ("verification_records", "ix_verification_records_document_type", "document_type"),
+                ("verification_records", "ix_verification_records_document_key", "document_key"),
                 ("batch_job_items", "ix_batch_job_items_pairing_state", "pairing_state"),
                 ("ignore_rules", "ix_ignore_rules_rule_type", "rule_type"),
                 ("ignore_rules", "ix_ignore_rules_enabled", "enabled"),
@@ -322,4 +324,5 @@ def ensure_schema(engine: Engine) -> None:
                         text(f"CREATE INDEX {index_name} ON {table_name} ({col_name})")
                     )
             if "verification_records" in tables:
+                _backfill_document_identity(conn)
                 _backfill_round_chains(conn)

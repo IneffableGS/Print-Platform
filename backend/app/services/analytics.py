@@ -259,9 +259,11 @@ def build_analytics_overview(
     )
 
     if dedup_by_contract:
-        dedup_map: dict[str, VerificationRecordRow] = {}
+        dedup_map: dict[tuple[str, str], VerificationRecordRow] = {}
         for row in window_rows:
-            key = (row.policy_no or row.id).strip()
+            doc_type = (getattr(row, "document_type", None) or "policy_contract").strip() or "policy_contract"
+            doc_key = (getattr(row, "document_key", None) or row.policy_no or row.id).strip()
+            key = (doc_type, doc_key)
             if key not in dedup_map:
                 dedup_map[key] = row
         scoped_rows = list(dedup_map.values())

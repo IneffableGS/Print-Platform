@@ -108,6 +108,31 @@ def post_verification_record(
 ) -> JSONResponse:
     normalized = normalize_create(request_body)
     rules = get_active_ignore_rules(session)
+
+    compare_task_id = normalized.get("compare_task_id")
+    task_row = session.get(PdfCompareTaskRow, compare_task_id) if compare_task_id else None
+    if compare_task_id and task_row is None:
+        raise ApiError(400, "validation_error", f"关联的比对任务不存在：{compare_task_id}")
+
+    # Always strip client-forged exemption metadata before server rules or persistence
+    from app.services.records import _strip_client_exemptions
+
+    normalized["checks_snapshot"] = _strip_client_exemptions(normalized.get("checks_snapshot"))
+    if task_row is not None and isinstance(task_row.result_json, dict):
+        # Authoritative server diffs override client-submitted compareDiffsSnapshot
+        normalized["compare_diffs_snapshot"] = _strip_client_exemptions(
+            list(task_row.result_json.get("diffs") or [])
+        )
+        if task_row.result_json.get("documentType") in {"policy_contract", "product_manual", "generic_doc"}:
+            normalized["document_type"] = str(task_row.result_json["documentType"])
+        doc_ident = task_row.result_json.get("documentIdentity")
+        if isinstance(doc_ident, dict) and doc_ident.get("documentKey") and not normalized.get("document_key"):
+            normalized["document_key"] = str(doc_ident["documentKey"])[:255]
+    else:
+        normalized["compare_diffs_snapshot"] = _strip_client_exemptions(
+            normalized.get("compare_diffs_snapshot")
+        )
+
     if rules:
         filtered_checks, filtered_diffs, _ = apply_ignore_rules(
             rules,
@@ -148,7 +173,7 @@ def post_verification_record(
             operator=operator,
             action="VERDICT_GUARDRAIL_BLOCKED",
             target_type="verification_record",
-            target_id=normalized.get("policy_no") or "",
+            target_id=normalized.get("document_key") or normalized.get("policy_no") or "",
             detail={
                 "requestedVerdict": normalized["verdict"],
                 "authoritativeFloor": floor_check["floorVerdict"],
@@ -167,48 +192,34 @@ def post_verification_record(
     record = create_record(session, normalized)
 
     # Best-effort BBox screenshot cropping from server-stored pdf_compare PDFs
-    compare_task_id = normalized.get("compare_task_id")
-    if compare_task_id:
-        task_row = session.get(PdfCompareTaskRow, compare_task_id)
-        if task_row is not None:
-            settings: Settings = request.app.state.settings
-            old_path = Path(task_row.old_path) if task_row.old_path else None
-            new_path = Path(task_row.new_path) if task_row.new_path else None
-            diffs_src = record.get("compareDiffsSnapshot") or []
-            if not diffs_src and isinstance(task_row.result_json, dict):
-                diffs_src = list(task_row.result_json.get("diffs") or [])
-                if rules and diffs_src:
-                    _, diffs_src, _ = apply_ignore_rules(
-                        rules,
-                        policy_no=record["policyNo"],
-                        product_name=record["productName"],
-                        old_name=record["oldPdfFileName"],
-                        new_name=record["newPdfFileName"],
-                        compare_diffs=diffs_src,
-                    )
-            updated_checks, updated_diffs, _ = crop_record_evidence(
-                settings,
-                record_id=record["id"],
-                old_pdf=old_path,
-                new_pdf=new_path,
-                checks_snapshot=record.get("checksSnapshot"),
-                compare_diffs=diffs_src,
-            )
-            updated = update_record_evidence(
-                session,
-                record["id"],
-                checks_snapshot=updated_checks,
-                compare_diffs_snapshot=updated_diffs,
-            )
-            if updated is not None:
-                record = updated
+    if task_row is not None:
+        settings: Settings = request.app.state.settings
+        old_path = Path(task_row.old_path) if task_row.old_path else None
+        new_path = Path(task_row.new_path) if task_row.new_path else None
+        diffs_src = record.get("compareDiffsSnapshot") or []
+        updated_checks, updated_diffs, _ = crop_record_evidence(
+            settings,
+            record_id=record["id"],
+            old_pdf=old_path,
+            new_pdf=new_path,
+            checks_snapshot=record.get("checksSnapshot"),
+            compare_diffs=diffs_src,
+        )
+        updated = update_record_evidence(
+            session,
+            record["id"],
+            checks_snapshot=updated_checks,
+            compare_diffs_snapshot=updated_diffs,
+        )
+        if updated is not None:
+            record = updated
 
     record_audit_log(
         session,
         operator=operator,
         action="ARCHIVE_RECORD",
         target_type="verification_record",
-        target_id=record["policyNo"],
+        target_id=record.get("documentKey") or record["policyNo"],
         detail={
             "recordId": record["id"],
             "roundNo": record.get("roundNo", 1),

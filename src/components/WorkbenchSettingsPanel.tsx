@@ -49,11 +49,13 @@ export interface AlertSettings {
 
 export interface LlmAssistSettings {
   enabled: boolean;
-  modelScene: string;
+  maxBatchSize: number;
+  maxConcurrency: number;
   timeoutSeconds: number;
-  maxDiffsPerTask: number;
-  maxChunksPerTask: number;
+  maxRetries: number;
+  tokenBudget: number;
   allowFallbackExtract: boolean;
+  allowExternalModel: boolean;
 }
 
 export interface WorkbenchSettings {
@@ -92,18 +94,19 @@ interface SettingsSnapshot {
   pairingWaitingThreshold: number;
   llmEnabled: boolean;
   llmTimeoutSeconds: number;
-  llmMaxDiffsPerTask: number;
-  llmMaxChunksPerTask: number;
+  llmMaxBatchSize: number;
   llmAllowFallbackExtract: boolean;
 }
 
 const DEFAULT_LLM_ASSIST: LlmAssistSettings = {
   enabled: true,
-  modelScene: 'llm',
-  timeoutSeconds: 20,
-  maxDiffsPerTask: 30,
-  maxChunksPerTask: 12,
+  maxBatchSize: 12,
+  maxConcurrency: 2,
+  timeoutSeconds: 8,
+  maxRetries: 1,
+  tokenBudget: 6000,
   allowFallbackExtract: true,
+  allowExternalModel: false,
 };
 
 const DEFAULT_ALERTS: AlertSettings = {
@@ -205,8 +208,7 @@ function makeDefaultSnapshot(): SettingsSnapshot {
     pairingWaitingThreshold: 10,
     llmEnabled: DEFAULT_LLM_ASSIST.enabled,
     llmTimeoutSeconds: DEFAULT_LLM_ASSIST.timeoutSeconds,
-    llmMaxDiffsPerTask: DEFAULT_LLM_ASSIST.maxDiffsPerTask,
-    llmMaxChunksPerTask: DEFAULT_LLM_ASSIST.maxChunksPerTask,
+    llmMaxBatchSize: DEFAULT_LLM_ASSIST.maxBatchSize,
     llmAllowFallbackExtract: DEFAULT_LLM_ASSIST.allowFallbackExtract,
   };
 }
@@ -316,8 +318,7 @@ export function WorkbenchSettingsPanel({
           pairingWaitingThreshold: mergedAlerts.pairingWaitingThreshold,
           llmEnabled: mergedLlm.enabled,
           llmTimeoutSeconds: mergedLlm.timeoutSeconds,
-          llmMaxDiffsPerTask: mergedLlm.maxDiffsPerTask,
-          llmMaxChunksPerTask: mergedLlm.maxChunksPerTask,
+          llmMaxBatchSize: mergedLlm.maxBatchSize,
           llmAllowFallbackExtract: mergedLlm.allowFallbackExtract,
         });
         const rulesRes = await apiJson<{ data?: { items?: IgnoreRule[] } }>('/api/v1/ignore-rules');
@@ -356,8 +357,7 @@ export function WorkbenchSettingsPanel({
     if (alerts.pairingWaitingThreshold !== savedSnapshot.pairingWaitingThreshold) n += 1;
     if (llmAssist.enabled !== savedSnapshot.llmEnabled) n += 1;
     if (llmAssist.timeoutSeconds !== savedSnapshot.llmTimeoutSeconds) n += 1;
-    if (llmAssist.maxDiffsPerTask !== savedSnapshot.llmMaxDiffsPerTask) n += 1;
-    if (llmAssist.maxChunksPerTask !== savedSnapshot.llmMaxChunksPerTask) n += 1;
+    if (llmAssist.maxBatchSize !== savedSnapshot.llmMaxBatchSize) n += 1;
     if (llmAssist.allowFallbackExtract !== savedSnapshot.llmAllowFallbackExtract) n += 1;
     if (smtpPassword.trim().length > 0) n += 1;
     return n;
@@ -395,8 +395,7 @@ export function WorkbenchSettingsPanel({
       ...prev,
       enabled: savedSnapshot.llmEnabled,
       timeoutSeconds: savedSnapshot.llmTimeoutSeconds,
-      maxDiffsPerTask: savedSnapshot.llmMaxDiffsPerTask,
-      maxChunksPerTask: savedSnapshot.llmMaxChunksPerTask,
+      maxBatchSize: savedSnapshot.llmMaxBatchSize,
       allowFallbackExtract: savedSnapshot.llmAllowFallbackExtract,
     }));
     setSmtpPassword('');
@@ -530,8 +529,7 @@ export function WorkbenchSettingsPanel({
         pairingWaitingThreshold: mergedAlerts.pairingWaitingThreshold,
         llmEnabled: mergedLlm.enabled,
         llmTimeoutSeconds: mergedLlm.timeoutSeconds,
-        llmMaxDiffsPerTask: mergedLlm.maxDiffsPerTask,
-        llmMaxChunksPerTask: mergedLlm.maxChunksPerTask,
+        llmMaxBatchSize: mergedLlm.maxBatchSize,
         llmAllowFallbackExtract: mergedLlm.allowFallbackExtract,
       });
       onSaved?.(settings);
@@ -1500,32 +1498,32 @@ export function WorkbenchSettingsPanel({
 
         <div className="px-6 sm:px-8 py-5 grid grid-cols-1 sm:grid-cols-3 gap-4">
           <label className="space-y-1.5 block">
-            <span className="wb-meta block">单次调用超时（秒）</span>
+            <span className="wb-meta block">单次调用超时（秒，1–60）</span>
             <input
               type="number"
-              min={3}
-              max={120}
+              min={1}
+              max={60}
               value={llmAssist.timeoutSeconds}
               onChange={(e) =>
                 setLlmAssist((prev) => ({
                   ...prev,
-                  timeoutSeconds: Math.max(3, Math.min(120, Number(e.target.value) || 20)),
+                  timeoutSeconds: Math.max(1, Math.min(60, Number(e.target.value) || 8)),
                 }))
               }
               className="wb-input h-9 w-full px-3 wb-num text-[13.5px]"
             />
           </label>
           <label className="space-y-1.5 block">
-            <span className="wb-meta block">最大输入差异数</span>
+            <span className="wb-meta block">最大输入差异数（1–50）</span>
             <input
               type="number"
               min={1}
-              max={200}
-              value={llmAssist.maxDiffsPerTask}
+              max={50}
+              value={llmAssist.maxBatchSize}
               onChange={(e) =>
                 setLlmAssist((prev) => ({
                   ...prev,
-                  maxDiffsPerTask: Math.max(1, Math.min(200, Number(e.target.value) || 30)),
+                  maxBatchSize: Math.max(1, Math.min(50, Number(e.target.value) || 12)),
                 }))
               }
               className="wb-input h-9 w-full px-3 wb-num text-[13.5px]"

@@ -49,9 +49,10 @@ def _render_raw(raw: str, source_name: str, **tokens: str) -> RenderedPrompt:
 
 def render(name: str, **tokens: str) -> RenderedPrompt:
     """Fill ``<<token>>`` slots. JSON braces in the prompt are left untouched."""
-    path = _TASKS / f"{name}.txt"
-    if not path.is_file():
-        raise FileNotFoundError(f"缺少任务提示词：{path.name}")
+    safe_name = re.sub(r"[^A-Za-z0-9_-]", "", name or "")
+    path = (_TASKS / f"{safe_name}.txt").resolve()
+    if not safe_name or not path.is_relative_to(_TASKS.resolve()) or not path.is_file():
+        raise FileNotFoundError(f"缺少任务提示词：{name}")
     return _render_raw(path.read_text(encoding="utf-8"), path.name, **tokens)
 
 
@@ -109,7 +110,8 @@ def prompt_revision() -> str:
 
 
 def scene_shell(name: str) -> str:
-    path = _SCENES / f"{name}.txt"
-    if not path.is_file():
-        raise FileNotFoundError(f"缺少场景壳：{path.name}")
+    safe_name = re.sub(r"[^A-Za-z0-9_-]", "", name or "")
+    path = (_SCENES / f"{safe_name}.txt").resolve()
+    if not safe_name or not path.is_relative_to(_SCENES.resolve()) or not path.is_file():
+        raise FileNotFoundError(f"缺少场景壳：{name}")
     return path.read_text(encoding="utf-8").strip()

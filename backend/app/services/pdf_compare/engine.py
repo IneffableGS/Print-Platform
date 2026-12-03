@@ -881,20 +881,33 @@ def compare_pdf_bytes(
 
         llm_assist: dict[str, Any] | None = None
         if llm_assist_config is not None or llm_enabled is not None or llm_client is not None:
-            llm_assist = run_batch_llm_assist(
-                diffs,
-                policy_id=active_policy.policy_id,
-                old_doc=old_doc,
-                new_doc=new_doc,
-                core_checks=core_checks,
-                config=llm_assist_config or DEFAULT_LLM_ASSIST_CONFIG,
-                task_override=llm_enabled,
-                client=llm_client,
-            )
+            try:
+                llm_assist = run_batch_llm_assist(
+                    diffs,
+                    policy_id=active_policy.policy_id,
+                    old_doc=old_doc,
+                    new_doc=new_doc,
+                    core_checks=core_checks,
+                    config=llm_assist_config or DEFAULT_LLM_ASSIST_CONFIG,
+                    task_override=llm_enabled,
+                    client=llm_client,
+                )
+            except Exception as exc:  # noqa: BLE001
+                llm_assist = {
+                    "enabled": True,
+                    "status": "degraded_error",
+                    "fallbackReason": f"LLM 辅助分析异常降级（{type(exc).__name__}），确定性比对结果完整保留",
+                    "clusters": [],
+                    "summary": "",
+                    "diffNotes": {},
+                    "suggestions": [],
+                    "extractedCheckCandidates": [],
+                    "conflicts": [],
+                }
 
         result: dict[str, Any] = {
             "id": task_id,
-            "engineVersion": "engine-v2.0-b2",
+            "engineVersion": "engine-v2.0-b3",
             "documentType": active_policy.policy_id,
             "policyInfo": policy_info.to_dict(),
             "documentIdentity": doc_identity.to_dict(),

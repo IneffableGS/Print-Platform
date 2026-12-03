@@ -44,7 +44,9 @@ def create_compare_task(
 ) -> JSONResponse:
     old_bytes = old_pdf.file.read()
     new_bytes = new_pdf.file.read()
-    resolved_doc_type = document_type_form or document_type_snake or document_type_query
+    resolved_doc_type = (document_type_form or document_type_snake or document_type_query or "").strip() or None
+    if resolved_doc_type is not None and resolved_doc_type not in {"auto", "policy_contract", "product_manual", "generic_doc"}:
+        raise ApiError(400, "validation_error", "documentType 必须为 auto / policy_contract / product_manual / generic_doc 之一")
     resolved_llm = _parse_optional_bool(llm_enabled_form or llm_enabled_snake or llm_enabled_query)
     if async_mode:
         task = enqueue_task(
@@ -109,8 +111,13 @@ def read_compare_report(task_id: str, session: Session = Depends(get_session)) -
         "data": {
             "report": {
                 "taskId": task.get("id"),
+                "engineVersion": task.get("engineVersion"),
+                "documentType": task.get("documentType"),
+                "policyInfo": task.get("policyInfo"),
+                "documentIdentity": task.get("documentIdentity"),
                 "status": task.get("status"),
                 "verdict": task.get("verdict"),
+                "standardVerdict": task.get("standardVerdict"),
                 "statement": task.get("statement"),
                 "createdAt": task.get("createdAt"),
                 "finishedAt": task.get("finishedAt"),
@@ -118,6 +125,8 @@ def read_compare_report(task_id: str, session: Session = Depends(get_session)) -
                 "preflight": task.get("preflight") or {},
                 "pageMatches": task.get("pageMatches") or [],
                 "diffs": task.get("diffs") or [],
+                "coreChecks": task.get("coreChecks") or [],
+                "llmAssist": task.get("llmAssist"),
                 "visualPages": task.get("visualPages") or [],
                 "summary": summary,
                 "coverage": summary.get("coverage") or {},

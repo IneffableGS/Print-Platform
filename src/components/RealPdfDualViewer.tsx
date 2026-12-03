@@ -517,6 +517,10 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
   }, [maxPages, currentPage]);
 
   useEffect(() => {
+    if (!engineTask && viewMode !== 'side') setViewMode('side');
+  }, [engineTask, viewMode]);
+
+  useEffect(() => {
     onActivePageChange?.(currentPage);
   }, [currentPage, onActivePageChange]);
 
@@ -1003,7 +1007,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                     className={`wb-badge ${m.confident ? 'wb-badge-brand' : 'wb-badge-warning'}`}
                     onClick={() => {
                       if (m.oldPage) setCurrentPage(m.oldPage);
-                      if (m.newPage) setRightPage(m.newPage);
+                      setRightPage(m.newPage ?? null);
                     }}
                     title={m.reason || ''}
                   >
@@ -1018,8 +1022,8 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
             <div className="wb-glass-well p-3 space-y-1">
               <div className="wb-meta font-medium text-ink-800">跨页逻辑表核验</div>
               <div className="wb-meta wb-num">
-                已匹配逻辑表 {engineTask.summary.logicalTables.matchedCount ?? 0} 张 ·
-                状态 {COVERAGE_STATUS_LABEL[engineTask.summary.logicalTables.coverage || ''] || engineTask.summary.logicalTables.coverage || '已核验'}
+                已匹配逻辑表 {engineTask.summary.logicalTables.matchedLogicalCount ?? 0} 张（基准 {engineTask.summary.logicalTables.oldLogicalCount ?? 0} / 新版 {engineTask.summary.logicalTables.newLogicalCount ?? 0}）·
+                状态 {COVERAGE_STATUS_LABEL[engineTask.summary.coverage?.tables || ''] || engineTask.summary.coverage?.tables || '未知'}
               </div>
             </div>
           )}
@@ -1214,7 +1218,11 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                 const tone =
                   rawStatus === 'verified'
                     ? 'wb-badge-success'
-                    : rawStatus === 'partial'
+                    : rawStatus === 'partially_verified' ||
+                        rawStatus === 'partial_gm' ||
+                        rawStatus === 'partial' ||
+                        rawStatus === 'degraded' ||
+                        rawStatus === 'skipped_by_mode'
                       ? 'wb-badge-warning'
                       : rawStatus === 'failed' || rawStatus === 'error'
                         ? 'wb-badge-danger'
@@ -1256,26 +1264,49 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                   </span>
                   <span className="wb-meta wb-num">
                     状态：{LLM_ASSIST_STATUS_LABEL[engineTask.llmAssist.status] || engineTask.llmAssist.status}
-                    {typeof engineTask.llmAssist.latencyMs === 'number' ? ` · ${engineTask.llmAssist.latencyMs}ms` : ''}
+                    {typeof engineTask.llmAssist.elapsedMs === 'number' ? ` · ${engineTask.llmAssist.elapsedMs}ms` : ''}
                   </span>
                 </div>
+                {engineTask.llmAssist.fallbackReason && (
+                  <p className="wb-meta text-ink-600">{engineTask.llmAssist.fallbackReason}</p>
+                )}
                 {engineTask.llmAssist.summary && (
                   <p className="text-ink-700 leading-relaxed">{engineTask.llmAssist.summary}</p>
+                )}
+                {(engineTask.llmAssist.clusters?.length || 0) > 0 && (
+                  <div className="space-y-1">
+                    {engineTask.llmAssist.clusters?.map((cl, idx) => (
+                      <div key={cl.clusterId || idx} className="rounded-[2px] border border-border-subtle bg-surface-0/70 px-2.5 py-1.5">
+                        <span className="wb-badge wb-badge-brand mr-2">{cl.theme || cl.clusterId || `聚类 ${idx + 1}`}</span>
+                        <span className="text-ink-800">{cl.explanation || ''}</span>
+                      </div>
+                    ))}
+                  </div>
                 )}
                 {(engineTask.llmAssist.suggestions?.length || 0) > 0 && (
                   <ul className="space-y-1.5">
                     {engineTask.llmAssist.suggestions?.map((item, idx) => (
                       <li key={idx} className="rounded-[2px] border border-border-subtle bg-surface-0/70 px-2.5 py-1.5">
-                        <span className="wb-badge mr-2">{item.tag || 'LLM_SUGGESTION'}</span>
-                        <span className="text-ink-800">{item.summary || item.title || ''}</span>
+                        <span className="wb-badge mr-1.5">{item.status || 'LLM_SUGGESTION'}</span>
+                        <span className={`wb-badge mr-2 ${item.quoteVerified ? 'wb-badge-success' : 'wb-badge-warning'}`}>
+                          {item.quoteVerified ? '原文已核验' : '原文未核验'}
+                        </span>
+                        <span className="text-ink-800">{item.claim || ''}</span>
                         {item.quote ? <span className="block wb-meta mt-0.5">原件引用：{item.quote}</span> : null}
                       </li>
                     ))}
                   </ul>
                 )}
                 {(engineTask.llmAssist.conflicts?.length || 0) > 0 && (
-                  <div className="rounded-[2px] border border-warning-line bg-warning-soft/75 px-2.5 py-1.5 text-[12.5px] text-warning">
-                    存在 {engineTask.llmAssist.conflicts?.length} 条与确定性规则不一致的 AI 建议，系统已强制采信确定性裁定（deterministic_authoritative）。
+                  <div className="rounded-[2px] border border-warning-line bg-warning-soft/75 px-2.5 py-1.5 text-[12.5px] text-warning space-y-1">
+                    <div>
+                      存在 {engineTask.llmAssist.conflicts?.length} 条与确定性规则不一致的 AI 建议，系统已强制采信确定性裁定（deterministic_authoritative）。
+                    </div>
+                    {engineTask.llmAssist.conflicts?.slice(0, 3).map((cf, idx) => (
+                      <div key={idx} className="text-[12px] opacity-90">
+                        {cf.diffId ? `[${cf.diffId}] ` : ''}{cf.llmClaim || 'suggested_dismiss'} → 确定性风险：{cf.deterministicRisk || '—'}
+                      </div>
+                    ))}
                   </div>
                 )}
               </div>

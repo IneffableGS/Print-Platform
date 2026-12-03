@@ -201,10 +201,12 @@ def normalize_create(payload: object) -> dict:
         raise ApiError(400, "validation_error", "请求参数不合法", ["请求体必须为 JSON 对象"])
     errors: list[str] = []
     document_type = _clip(payload.get("documentType") or "policy_contract", 64).strip() or "policy_contract"
+    if document_type not in {"policy_contract", "product_manual", "generic_doc"}:
+        errors.append("documentType 必须为 policy_contract / product_manual / generic_doc 之一")
     raw_policy_no = _clip(payload.get("policyNo"), SHORT).strip()
     raw_doc_key = _clip(payload.get("documentKey"), 255).strip()
     document_key = raw_doc_key or raw_policy_no
-    policy_no = raw_policy_no or raw_doc_key[:SHORT]
+    policy_no = raw_policy_no or (raw_doc_key[:SHORT] if document_type == "policy_contract" else "")
     if not policy_no and not document_key:
         errors.append("policyNo 或 documentKey 不能同时为空")
     verdict = payload.get("verdict")
@@ -367,7 +369,7 @@ def create_record(session: Session, payload: dict) -> dict:
     doc_type = str(payload.get("document_type") or "policy_contract").strip() or "policy_contract"
     doc_key = str(payload.get("document_key") or policy_no).strip()
     if doc_type == "policy_contract":
-        chain_cond = or_(
+        chain_cond = (VerificationRecordRow.document_type == "policy_contract") & or_(
             VerificationRecordRow.document_key == doc_key,
             VerificationRecordRow.policy_no == policy_no,
         )
@@ -589,7 +591,7 @@ def get_record_round_comparison(session: Session, record_id: str) -> dict | None
     doc_type = getattr(row, "document_type", None) or "policy_contract"
     doc_key = getattr(row, "document_key", None) or row.policy_no
     if doc_type == "policy_contract":
-        chain_cond = or_(
+        chain_cond = (VerificationRecordRow.document_type == "policy_contract") & or_(
             VerificationRecordRow.document_key == doc_key,
             VerificationRecordRow.policy_no == row.policy_no,
         )
@@ -797,7 +799,13 @@ def evaluate_archive_verdict_floor(
     if needs_review:
         reasons.append("存在未豁免老版本字段/版式差异待复核")
 
-    def _inspect_diffs(diffs: list[dict[str, Any]], *, source_label: str, engine_verdict: str | None = None) -> None:
+    def _inspect_diffs(
+        diffs: list[dict[str, Any]],
+        *,
+        source_label: str,
+        engine_verdict: str | None = None,
+        trust_informational: bool = False,
+    ) -> None:
         nonlocal has_confirmed_fail, is_incomplete, needs_review, blocking_count
         active = [d for d in diffs if not bool(d.get("exempted"))]
         high_subst = [
@@ -805,14 +813,22 @@ def evaluate_archive_verdict_floor(
             for d in active
             if str(d.get("risk") or "") == "high"
             and str(d.get("diffType") or "") in SUBSTANTIVE_DIFF_TYPES
-            and str((d.get("evidence") or {}).get("kind") or "") != "undecodable_image_pair"
+            and (
+                not trust_informational
+                or str((d.get("evidence") or {}).get("kind") or "") != "undecodable_image_pair"
+            )
         ]
         substantive_any = [
             d
             for d in active
             if str(d.get("diffType") or "") in SUBSTANTIVE_DIFF_TYPES
-            and str((d.get("evidence") or {}).get("kind") or "") != "undecodable_image_pair"
-            and not (str(d.get("risk") or "") == "low" and bool((d.get("evidence") or {}).get("informational")))
+            and (
+                not trust_informational
+                or (
+                    str((d.get("evidence") or {}).get("kind") or "") != "undecodable_image_pair"
+                    and not (str(d.get("risk") or "") == "low" and bool((d.get("evidence") or {}).get("informational")))
+                )
+            )
         ]
         if high_subst:
             has_confirmed_fail = True
@@ -822,13 +838,16 @@ def evaluate_archive_verdict_floor(
             has_confirmed_fail = True
             blocking_count += len(substantive_any)
             reasons.append(f"{source_label}后端裁定为存在异常且仍有未豁免实质差异")
+        elif not trust_informational and substantive_any:
+            needs_review = True
+            reasons.append(f"{source_label}存在 {len(substantive_any)} 项未豁免实质差异待复核")
         if any(bool(d.get("needsReview")) for d in active):
             needs_review = True
 
-    _inspect_diffs(clean_diffs, source_label="归档差异快照")
-
     task_row = session.get(PdfCompareTaskRow, compare_task_id) if compare_task_id else None
-    if task_row is not None:
+    if task_row is None:
+        _inspect_diffs(clean_diffs, source_label="归档差异快照", trust_informational=False)
+    else:
         res = task_row.result_json if isinstance(task_row.result_json, dict) else {}
         summary = res.get("summary") if isinstance(res.get("summary"), dict) else {}
         cov = summary.get("coverage") if isinstance(summary.get("coverage"), dict) else {}
@@ -856,7 +875,12 @@ def evaluate_archive_verdict_floor(
                 new_name=new_name,
                 compare_diffs=task_diffs,
             )
-        _inspect_diffs(task_diffs, source_label=f"比对任务 {compare_task_id} ", engine_verdict=engine_v)
+        _inspect_diffs(
+            task_diffs,
+            source_label=f"比对任务 {compare_task_id}",
+            engine_verdict=engine_v,
+            trust_informational=True,
+        )
 
         if engine_std == "REVIEW_REQUIRED" or (cov and not is_coverage_complete_for_pass(cov, uninspected)):
             needs_review = True
