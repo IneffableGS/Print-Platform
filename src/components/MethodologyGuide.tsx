@@ -200,7 +200,7 @@ if __name__ == "__main__":
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5 text-[14.5px] leading-[1.72]">
-          <div className="bg-danger-soft/52 backdrop-blur-md border border-danger-line p-5 rounded-none space-y-3">
+          <div className="bg-danger-soft/72 border border-danger-line p-5 rounded-none space-y-3">
             <div className="wb-card-title text-danger flex items-center gap-2">
               <AlertOctagon className="w-4 h-4 text-danger shrink-0" />
               <span>常见误区：使用 ImageMagick / Pixelmatch 直接比对两份PDF图片</span>
@@ -221,7 +221,7 @@ if __name__ == "__main__":
             </ul>
           </div>
 
-          <div className="bg-success-soft/52 backdrop-blur-md border border-success-line p-5 rounded-none space-y-3">
+          <div className="bg-success-soft/72 border border-success-line p-5 rounded-none space-y-3">
             <div className="wb-card-title text-success flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-success shrink-0" />
               <span>正确实践：多层次比对引擎 (推荐企业级路线)</span>
@@ -236,8 +236,8 @@ if __name__ == "__main__":
                 ：对现金价值表跨页行列、二维码载荷及电子签章图元单独执行坐标配准核验。
               </li>
               <li>
-                <strong>第 3 层：视觉差异热力图辅助展示</strong>
-                ：基于页图像配准后叠加语义识别与热力图，辅助复核人直观确认版式一致。
+                <strong>第 3 层：视觉像素差异高亮辅助展示</strong>
+                ：基于淡化原稿底图叠加红/蓝像素差异高亮（左保留对齐前位移，右聚焦对齐后残差），辅助复核人直观确认版式与图形一致。
               </li>
             </ul>
           </div>

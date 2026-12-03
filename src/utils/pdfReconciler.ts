@@ -902,9 +902,9 @@ export function reconcileThreeWay(
         fixRecommendation: `核对打印平台模板字段 ${spec.fieldKey} 的数据源绑定路径，并保持与打印服务商一致的字典转换与宽度自适应规则。`,
         impactAnalysis:
           spec.severity === 'blocker'
-            ? '致命阻断(Blocker)：核心保单凭据数据在打印服务商与打印平台间不一致，直接影响合同法律效力与理赔核验，严禁上线。'
+            ? '高风险致命差异(Blocker)：核心保单凭据数据在打印服务商与打印平台间不一致，直接影响合同法律效力与理赔核验，核验不通过。'
             : spec.severity === 'major'
-            ? '严重缺陷(Major)：违反保单凭证规范或影响佣金/单证核销，上线前必须修复。'
+            ? '中风险严重差异(Major)：违反保单凭证规范或影响佣金/单证核销，需优先修复。'
             : '轻微格式差异(Minor)：建议对齐打印服务商字典格式化规范以提升客户体验。',
         vtsPatch: `[Field: ${spec.fieldKey}]\nDataSource = "${parsedXml.control.xmlDataSource}"\nXPath = "${spec.xmlXPath}"\nAutoTruncate = False`,
         xslfoPatch: `<fo:block><xsl:value-of select="${spec.xmlXPath}"/></fo:block>`,

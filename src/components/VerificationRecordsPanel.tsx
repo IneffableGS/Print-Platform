@@ -1135,10 +1135,10 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                     className="wb-filter-select"
                   >
                     <option value="ALL">全部</option>
-                    <option value="PASS">通过</option>
-                    <option value="BLOCKER">严禁上线</option>
-                    <option value="MAJOR">严重</option>
-                    <option value="MINOR">轻微</option>
+                    <option value="PASS">无风险（一致）</option>
+                    <option value="BLOCKER">高风险（致命）</option>
+                    <option value="MAJOR">中风险（严重）</option>
+                    <option value="MINOR">低风险（轻微）</option>
                   </select>
                 </label>
 
@@ -1583,7 +1583,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                         aria-hidden={!isExpanded}
                       >
                         <div className="wb-collapse-inner">
-                          <div className="ml-8 mr-4 mb-2 border border-border-subtle bg-surface-0/36 backdrop-blur-sm divide-y divide-border-subtle">
+                          <div className="ml-8 mr-4 mb-2 border border-border-subtle bg-surface-0/64 divide-y divide-border-subtle">
                             {olderRounds.map((hist) => (
                               <button
                                 key={hist.id}
@@ -1734,7 +1734,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>
                   <strong>仅本地 OCR 预览，不作为双版本一致结论</strong>
-                  ：该记录包含纯图片页在浏览器内执行的 Tesseract 本地 OCR 结果，请结合人工核验或配置 AI 基座平台复核后再作上线裁定。
+                  ：该记录包含纯图片页在浏览器内执行的 Tesseract 本地 OCR 结果，请结合人工核验或配置 AI 基座平台复核后再确认核验结论。
                 </span>
               </div>
             )}
@@ -1830,7 +1830,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                   )}
                 </div>
                 {selectedRecord.notes && (
-                  <div className="sm:col-span-2 rounded-none bg-surface-0/36 backdrop-blur-sm border border-border-subtle p-2.5 text-ink-700">
+                  <div className="sm:col-span-2 rounded-none bg-surface-0/64 border border-border-subtle p-2.5 text-ink-700">
                     <strong className="text-ink-900">备注说明：</strong>
                     {selectedRecord.notes}
                   </div>

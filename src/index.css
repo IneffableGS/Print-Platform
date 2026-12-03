@@ -140,62 +140,62 @@
   --space-card-pad: 1.5rem;
   --space-sheet-pad: 2rem;
 
-  /* Architectural Cut-Glass System (high-transparency calibrated tiers) */
-  --glass-blur-xs: blur(8px) saturate(145%);
-  --glass-blur-sm: blur(12px) saturate(155%);
-  --glass-blur-md: blur(16px) saturate(170%);
-  --glass-blur-lg: blur(22px) saturate(185%);
-  --glass-blur-panel: blur(22px) saturate(185%);
+  /* Architectural Cut-Glass System (calibrated single-layer refraction) */
+  --glass-blur-xs: blur(6px) saturate(130%);
+  --glass-blur-sm: blur(8px) saturate(135%);
+  --glass-blur-md: blur(10px) saturate(140%);
+  --glass-blur-lg: blur(12px) saturate(145%);
+  --glass-blur-panel: blur(12px) saturate(145%);
 
   --glass-bg-panel: linear-gradient(
     135deg,
-    rgba(255, 255, 255, 0.34) 0%,
-    rgba(235, 244, 255, 0.16) 100%
+    rgba(255, 255, 255, 0.42) 0%,
+    rgba(235, 244, 255, 0.24) 100%
   );
   --glass-bg-subcard: linear-gradient(
     135deg,
-    rgba(255, 255, 255, 0.28) 0%,
-    rgba(238, 246, 255, 0.14) 100%
+    rgba(255, 255, 255, 0.58) 0%,
+    rgba(238, 246, 255, 0.38) 100%
   );
   --glass-bg-subcard-hover: linear-gradient(
     135deg,
-    rgba(255, 255, 255, 0.44) 0%,
-    rgba(236, 244, 255, 0.24) 100%
+    rgba(255, 255, 255, 0.74) 0%,
+    rgba(236, 244, 255, 0.52) 100%
   );
   --glass-bg-well: linear-gradient(
     135deg,
-    rgba(232, 242, 255, 0.22) 0%,
-    rgba(244, 249, 255, 0.12) 100%
+    rgba(234, 243, 255, 0.44) 0%,
+    rgba(246, 250, 255, 0.28) 100%
   );
   --glass-bg-button: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.44) 0%,
-    rgba(238, 246, 255, 0.24) 100%
+    rgba(255, 255, 255, 0.64) 0%,
+    rgba(238, 246, 255, 0.44) 100%
   );
   --glass-bg-button-hover: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.66) 0%,
-    rgba(238, 246, 255, 0.42) 100%
+    rgba(255, 255, 255, 0.82) 0%,
+    rgba(238, 246, 255, 0.62) 100%
   );
-  --glass-bg-button-active: rgba(226, 238, 255, 0.48);
+  --glass-bg-button-active: rgba(226, 238, 255, 0.62);
   --glass-bg-tray: transparent;
   --glass-bg-sheet: var(--glass-bg-panel);
   --glass-bg-card: var(--glass-bg-subcard);
   --glass-bg-elevated: var(--glass-bg-panel);
   --glass-bg-nav: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.44) 0%,
-    rgba(240, 247, 255, 0.26) 100%
+    rgba(255, 255, 255, 0.52) 0%,
+    rgba(240, 247, 255, 0.34) 100%
   );
   --glass-bg-nav-scrolled: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.68) 0%,
-    rgba(242, 248, 255, 0.48) 100%
+    rgba(255, 255, 255, 0.74) 0%,
+    rgba(242, 248, 255, 0.56) 100%
   );
   --glass-bg-modal: linear-gradient(
     135deg,
-    rgba(255, 255, 255, 0.76) 0%,
-    rgba(240, 247, 255, 0.60) 100%
+    rgba(255, 255, 255, 0.82) 0%,
+    rgba(240, 247, 255, 0.68) 100%
   );
 
   /* Crisp hairline edges + directional top/left specular lips */
@@ -298,8 +298,6 @@ body {
   margin: 0;
   min-height: 100vh;
   background-color: #f2f7fe;
-  background-image: linear-gradient(155deg, #eef5fe 0%, #f6faff 52%, #f2f7fe 100%);
-  background-attachment: fixed;
   color: var(--color-ink-700);
   font-family: var(--font-sans);
   font-size: var(--text-body);
@@ -312,10 +310,10 @@ body {
 }
 
 /* ============================================================================
-   Optical Depth-of-Field 3-Layer Refractive Grid Substrate
-   1. Base cool-white gradient + 2 drifting cobalt/sky radial glows + 2% grain
+   Optical Depth-of-Field 3-Layer Refractive Grid Substrate (Zero Live-Blur)
+   1. Base cool-white gradient + static dual cobalt/sky radial glows
    2. Sharp 80px hairline + 7px intersection crosshairs (asymmetric focus masks)
-   3. Defocused 80px bokeh grid (blur 3.2px, offset masks) + clean fadeout zones
+   3. Pre-feathered 80px soft-focus bokeh grid (offset masks) + clean fadeout zones
    ============================================================================ */
 .wb-optical-backdrop {
   position: fixed;
@@ -323,70 +321,27 @@ body {
   z-index: -1;
   pointer-events: none;
   overflow: hidden;
-  isolation: isolate;
+  contain: strict;
+  background: linear-gradient(155deg, #eef5fe 0%, #f6faff 52%, #f2f7fe 100%);
 }
 
 .wb-optical-glows {
   position: absolute;
-  inset: -12%;
+  inset: 0;
   pointer-events: none;
-}
-
-.wb-optical-glows::before,
-.wb-optical-glows::after {
-  content: "";
-  position: absolute;
-  border-radius: 50%;
-  pointer-events: none;
-  will-change: transform;
-}
-
-.wb-optical-glows::before {
-  top: -6%;
-  left: -4%;
-  width: min(62vw, 860px);
-  height: min(56vh, 580px);
-  background: radial-gradient(
-    ellipse at center,
-    rgba(37, 99, 235, 0.16) 0%,
-    rgba(59, 130, 246, 0.08) 46%,
-    transparent 74%
-  );
-  filter: blur(95px);
-  animation: wb-glow-drift-a 28s ease-in-out infinite alternate;
-}
-
-.wb-optical-glows::after {
-  right: -6%;
-  bottom: 4%;
-  width: min(58vw, 820px);
-  height: min(58vh, 620px);
-  background: radial-gradient(
-    ellipse at center,
-    rgba(56, 189, 248, 0.15) 0%,
-    rgba(37, 99, 235, 0.075) 48%,
-    transparent 74%
-  );
-  filter: blur(110px);
-  animation: wb-glow-drift-b 34s ease-in-out infinite alternate;
-}
-
-@keyframes wb-glow-drift-a {
-  0% {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  100% {
-    transform: translate3d(5%, 4%, 0) scale(1.06);
-  }
-}
-
-@keyframes wb-glow-drift-b {
-  0% {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  100% {
-    transform: translate3d(-5%, -4%, 0) scale(1.05);
-  }
+  background:
+    radial-gradient(
+      ellipse 48% 44% at 20% 18%,
+      rgba(37, 99, 235, 0.12) 0%,
+      rgba(59, 130, 246, 0.055) 42%,
+      transparent 74%
+    ),
+    radial-gradient(
+      ellipse 46% 46% at 80% 78%,
+      rgba(56, 189, 248, 0.11) 0%,
+      rgba(37, 99, 235, 0.05) 44%,
+      transparent 74%
+    );
 }
 
 /* Layer 2: Sharp Focus 80px Hairline Grid + 7px Intersection Crosshairs */
@@ -412,17 +367,34 @@ body {
   mask-composite: add, add;
 }
 
-/* Layer 3: Defocused Bokeh 80px Grid (aligned, 1.5px stroke, blur 3.2px, offset masks) */
+/* Layer 3: Pre-Feathered Soft-Focus 80px Bokeh Grid (aligned, offset masks, zero live blur) */
 .wb-optical-grid-bokeh {
   position: absolute;
-  inset: -16px;
+  inset: 0;
   pointer-events: none;
   background-image:
-    linear-gradient(to right, rgba(37, 99, 235, 0.16) 1.5px, transparent 1.5px),
-    linear-gradient(to bottom, rgba(37, 99, 235, 0.16) 1.5px, transparent 1.5px);
+    linear-gradient(
+      to right,
+      rgba(37, 99, 235, 0.11) 0px,
+      rgba(37, 99, 235, 0.05) 1.5px,
+      rgba(37, 99, 235, 0.015) 3.5px,
+      transparent 5px,
+      transparent 76.5px,
+      rgba(37, 99, 235, 0.015) 78px,
+      rgba(37, 99, 235, 0.05) 79.5px
+    ),
+    linear-gradient(
+      to bottom,
+      rgba(37, 99, 235, 0.11) 0px,
+      rgba(37, 99, 235, 0.05) 1.5px,
+      rgba(37, 99, 235, 0.015) 3.5px,
+      transparent 5px,
+      transparent 76.5px,
+      rgba(37, 99, 235, 0.015) 78px,
+      rgba(37, 99, 235, 0.05) 79.5px
+    );
   background-size: 80px 80px;
-  background-position: 16px 16px;
-  filter: blur(3.2px);
+  background-position: 0 0;
   -webkit-mask-image:
     radial-gradient(ellipse 32% 28% at 34% 22%, rgba(0, 0, 0, 0.85) 0%, rgba(0, 0, 0, 0.35) 52%, transparent 78%),
     radial-gradient(ellipse 30% 34% at 68% 34%, rgba(0, 0, 0, 0.78) 0%, rgba(0, 0, 0, 0.30) 50%, transparent 78%),
@@ -440,20 +412,8 @@ body {
   mask-composite: add, add, add;
 }
 
-/* Ultra-fine 2% fractalNoise anti-banding grain */
-.wb-optical-noise {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  opacity: 0.02;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E");
-  background-repeat: repeat;
-}
-
 .wb-upload-track {
-  background: rgba(219, 234, 254, 0.34);
-  backdrop-filter: blur(8px) saturate(150%);
-  -webkit-backdrop-filter: blur(8px) saturate(150%);
+  background: rgba(219, 234, 254, 0.46);
   border: 0;
   border-radius: 0;
   box-shadow: inset 0 1px 2px rgba(11, 18, 32, 0.05);
@@ -494,29 +454,16 @@ body {
     --space-block: 1.375rem;
     --space-card-pad: 1.125rem;
     --space-sheet-pad: 1.125rem;
-    --glass-blur-xs: blur(6px) saturate(140%);
-    --glass-blur-sm: blur(8px) saturate(145%);
-    --glass-blur-md: blur(11px) saturate(150%);
-    --glass-blur-lg: blur(16px) saturate(160%);
-    --glass-blur-panel: blur(14px) saturate(155%);
-  }
-
-  body {
-    background-attachment: scroll;
-  }
-
-  .wb-optical-glows::before,
-  .wb-optical-glows::after {
-    filter: blur(62px);
-  }
-
-  .wb-optical-grid-bokeh {
-    filter: blur(2px);
+    --glass-blur-xs: blur(4px) saturate(125%);
+    --glass-blur-sm: blur(6px) saturate(130%);
+    --glass-blur-md: blur(8px) saturate(135%);
+    --glass-blur-lg: blur(10px) saturate(140%);
+    --glass-blur-panel: blur(8px) saturate(135%);
   }
 
   .wb-login-card {
-    -webkit-backdrop-filter: blur(20px) saturate(165%);
-    backdrop-filter: blur(20px) saturate(165%);
+    -webkit-backdrop-filter: blur(12px) saturate(145%);
+    backdrop-filter: blur(12px) saturate(145%);
   }
 }
 
@@ -672,11 +619,11 @@ body {
 .wb-topbar.is-scrolled {
   background: linear-gradient(
     180deg,
-    rgba(244, 249, 255, 0.80) 0%,
-    rgba(238, 245, 254, 0.66) 100%
+    rgba(244, 249, 255, 0.84) 0%,
+    rgba(238, 245, 254, 0.72) 100%
   );
-  -webkit-backdrop-filter: blur(18px) saturate(165%);
-  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(12px) saturate(145%);
+  backdrop-filter: blur(12px) saturate(145%);
   border-bottom-color: rgba(15, 23, 42, 0.08);
   box-shadow: 0 6px 20px -12px rgba(11, 18, 32, 0.09);
 }
@@ -726,7 +673,7 @@ body {
 .wb-topbar-title {
   font-family: var(--font-display);
   font-weight: 400;
-  font-size: 22px;
+  font-size: 19px;
   line-height: 1.1;
   letter-spacing: 0.02em;
   color: var(--color-ink-900);
@@ -748,7 +695,7 @@ body {
   }
 
   .wb-topbar-title {
-    font-size: 18px;
+    font-size: 17px;
   }
 }
 
@@ -759,7 +706,7 @@ body {
   }
 
   .wb-topbar-title {
-    font-size: 16px;
+    font-size: 15px;
   }
 }
 
@@ -876,11 +823,9 @@ select:disabled {
   border-radius: 3px;
   background: linear-gradient(
     160deg,
-    rgba(255, 255, 255, 0.56) 0%,
-    rgba(235, 244, 255, 0.34) 100%
+    rgba(255, 255, 255, 0.72) 0%,
+    rgba(235, 244, 255, 0.48) 100%
   );
-  -webkit-backdrop-filter: blur(10px) saturate(165%);
-  backdrop-filter: blur(10px) saturate(165%);
   color: var(--color-brand-600);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.90),
@@ -1065,19 +1010,17 @@ select:disabled {
   border-radius: 0;
   background: linear-gradient(
     135deg,
-    rgba(255, 255, 255, 0.44) 0%,
-    rgba(240, 247, 255, 0.24) 100%
+    rgba(255, 255, 255, 0.56) 0%,
+    rgba(240, 247, 255, 0.36) 100%
   );
-  -webkit-backdrop-filter: var(--glass-blur-sm);
-  backdrop-filter: var(--glass-blur-sm);
   transition: background 180ms ease, box-shadow 180ms ease;
 }
 
 .wb-hairline-cell:hover {
   background: linear-gradient(
     135deg,
-    rgba(255, 255, 255, 0.62) 0%,
-    rgba(238, 246, 255, 0.36) 100%
+    rgba(255, 255, 255, 0.74) 0%,
+    rgba(238, 246, 255, 0.52) 100%
   );
 }
 
@@ -1126,11 +1069,11 @@ select:disabled {
 .wb-collage-card {
   background: linear-gradient(
     135deg,
-    rgba(255, 255, 255, 0.44) 0%,
-    rgba(235, 244, 255, 0.22) 100%
+    rgba(255, 255, 255, 0.48) 0%,
+    rgba(235, 244, 255, 0.28) 100%
   );
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
-  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(12px) saturate(145%);
+  backdrop-filter: blur(12px) saturate(145%);
   border: 0;
   border-radius: 0;
   box-shadow:
@@ -1159,9 +1102,9 @@ select:disabled {
 
 .wb-collage-caption {
   border-radius: 2px;
-  background: rgba(255, 255, 255, 0.64);
-  -webkit-backdrop-filter: blur(14px) saturate(170%);
-  backdrop-filter: blur(14px) saturate(170%);
+  background: rgba(255, 255, 255, 0.72);
+  -webkit-backdrop-filter: blur(8px) saturate(140%);
+  backdrop-filter: blur(8px) saturate(140%);
   border: 0;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.92),
@@ -1183,8 +1126,6 @@ select:disabled {
   position: relative;
   border-radius: 0;
   background: var(--glass-bg-subcard);
-  -webkit-backdrop-filter: var(--glass-blur-md);
-  backdrop-filter: var(--glass-blur-md);
   border: 0;
   box-shadow: var(--glass-shadow-card);
   transition:
@@ -1498,15 +1439,15 @@ select:disabled {
    ============================================================================ */
 .wb-glass-backdrop {
   background: color-mix(in srgb, var(--color-ink-900) 24%, rgba(30, 58, 138, 0.12));
-  -webkit-backdrop-filter: blur(12px) saturate(150%);
-  backdrop-filter: blur(12px) saturate(150%);
+  -webkit-backdrop-filter: blur(6px) saturate(130%);
+  backdrop-filter: blur(6px) saturate(130%);
   animation: wb-fade-in 180ms ease-out;
 }
 
 .wb-glass-modal {
   background: var(--glass-bg-modal);
-  -webkit-backdrop-filter: blur(28px) saturate(185%);
-  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
+  backdrop-filter: blur(16px) saturate(150%);
   border: 0;
   border-radius: 4px;
   box-shadow: var(--glass-shadow-lg);
@@ -1518,8 +1459,6 @@ select:disabled {
   position: relative;
   border-radius: 0;
   background: var(--glass-bg-well);
-  -webkit-backdrop-filter: var(--glass-blur-sm);
-  backdrop-filter: var(--glass-blur-sm);
   border: 0;
   box-shadow: var(--glass-shadow-well);
   transition: background 200ms ease, box-shadow 200ms ease;
@@ -1528,8 +1467,8 @@ select:disabled {
 .wb-account-chip {
   border-radius: 3px;
   background: var(--glass-bg-nav);
-  -webkit-backdrop-filter: var(--glass-blur-lg);
-  backdrop-filter: var(--glass-blur-lg);
+  -webkit-backdrop-filter: var(--glass-blur-sm);
+  backdrop-filter: var(--glass-blur-sm);
   box-shadow: var(--glass-shadow-nav);
 }
 
@@ -1719,8 +1658,6 @@ select:disabled {
 .wb-btn-raised,
 .wb-btn-secondary {
   background: var(--glass-bg-button);
-  -webkit-backdrop-filter: blur(12px) saturate(160%);
-  backdrop-filter: blur(12px) saturate(160%);
   color: var(--color-ink-900);
   border: 0;
   box-shadow: var(--glass-shadow-button);
@@ -1814,9 +1751,7 @@ select:disabled {
   gap: 3px;
   padding: 3px;
   border-radius: 3px;
-  background: rgba(232, 241, 254, 0.28);
-  -webkit-backdrop-filter: var(--glass-blur-xs);
-  backdrop-filter: var(--glass-blur-xs);
+  background: rgba(232, 241, 254, 0.48);
   border: 0;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.65),
@@ -1833,9 +1768,7 @@ select:disabled {
   padding: 0 12px;
   border: 0;
   border-radius: 3px;
-  background: rgba(255, 255, 255, 0.28);
-  -webkit-backdrop-filter: blur(8px) saturate(145%);
-  backdrop-filter: blur(8px) saturate(145%);
+  background: rgba(255, 255, 255, 0.54);
   color: var(--color-ink-700);
   font-size: 13.5px;
   font-weight: 500;
@@ -2089,9 +2022,7 @@ select.wb-input,
 textarea.wb-input {
   height: 42px;
   border-radius: 3px;
-  background: rgba(255, 255, 255, 0.34);
-  -webkit-backdrop-filter: blur(10px) saturate(150%);
-  backdrop-filter: blur(10px) saturate(150%);
+  background: rgba(255, 255, 255, 0.58);
   color: var(--color-ink-900);
   padding: 0 14px;
   font-size: var(--text-control);
@@ -2206,11 +2137,11 @@ select.wb-input {
   border-radius: 0;
   background: linear-gradient(
     135deg,
-    rgba(255, 255, 255, 0.36) 0%,
-    rgba(235, 244, 255, 0.18) 100%
+    rgba(255, 255, 255, 0.42) 0%,
+    rgba(235, 244, 255, 0.24) 100%
   );
-  -webkit-backdrop-filter: blur(26px) saturate(185%);
-  backdrop-filter: blur(26px) saturate(185%);
+  -webkit-backdrop-filter: blur(16px) saturate(155%);
+  backdrop-filter: blur(16px) saturate(155%);
   border: 0;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.95),
@@ -2247,9 +2178,7 @@ select.wb-input {
   min-height: 24px;
   padding: 2px 9px;
   border-radius: 2px;
-  background: rgba(255, 255, 255, 0.34);
-  -webkit-backdrop-filter: blur(6px) saturate(140%);
-  backdrop-filter: blur(6px) saturate(140%);
+  background: rgba(255, 255, 255, 0.58);
   border: 1px solid rgba(15, 23, 42, 0.075);
   color: var(--color-ink-700);
   font-family: var(--font-mono);
@@ -2301,8 +2230,6 @@ select.wb-input {
   overflow: hidden;
   border-radius: 0;
   background: var(--glass-bg-card);
-  -webkit-backdrop-filter: var(--glass-blur-md);
-  backdrop-filter: var(--glass-blur-md);
   border: 0;
   box-shadow: var(--glass-shadow-card);
 }
@@ -2477,8 +2404,6 @@ select.wb-input {
   overflow-x: auto;
   border-radius: 0;
   background: var(--glass-bg-subcard);
-  -webkit-backdrop-filter: var(--glass-blur-sm);
-  backdrop-filter: var(--glass-blur-sm);
   border: 0;
   box-shadow: var(--glass-shadow-card);
 }
@@ -2495,8 +2420,6 @@ select.wb-input {
   padding: 10px 16px;
   border-radius: 3px;
   background: var(--glass-bg-button);
-  -webkit-backdrop-filter: blur(12px) saturate(160%);
-  backdrop-filter: blur(12px) saturate(160%);
   color: var(--color-ink-800);
   font-size: 14px;
   font-weight: 500;
@@ -3171,9 +3094,7 @@ select.wb-input {
   align-items: center;
   height: 38px;
   border-radius: 3px;
-  background: rgba(255, 255, 255, 0.34);
-  -webkit-backdrop-filter: blur(10px) saturate(150%);
-  backdrop-filter: blur(10px) saturate(150%);
+  background: rgba(255, 255, 255, 0.58);
   box-shadow:
     inset 0 1px 2px rgba(11, 18, 32, 0.035),
     inset 0 0 0 1px rgba(255, 255, 255, 0.56),
@@ -3467,6 +3388,18 @@ select.wb-input {
   box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.06);
 }
 
+.wb-diff-block-old {
+  color: var(--color-danger);
+  background: var(--color-danger-soft);
+  box-shadow: inset 0 0 0 1px var(--color-danger-line);
+}
+
+.wb-diff-block-new {
+  color: var(--color-brand-700);
+  background: var(--color-brand-50);
+  box-shadow: inset 0 0 0 1px var(--color-brand-200);
+}
+
 .wb-kpi-hit {
   display: block;
   width: 100%;
@@ -3535,9 +3468,7 @@ select.wb-input {
     width: 62% !important;
   }
 
-  .wb-live-dot,
-  .wb-optical-glows::before,
-  .wb-optical-glows::after {
+  .wb-live-dot {
     animation: none !important;
   }
 

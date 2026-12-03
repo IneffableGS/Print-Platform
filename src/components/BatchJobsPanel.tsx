@@ -1397,7 +1397,7 @@ export function BatchJobsPanel({
                             return (
                               <div
                                 key={f.id}
-                                className={`wb-row space-y-1 bg-surface-0/32 backdrop-blur-sm ${focused ? 'bg-brand-50/55 ring-1 ring-brand-600/25' : ''}`}
+                                className={`wb-row space-y-1 bg-surface-0/60 ${focused ? 'bg-brand-50/65 ring-1 ring-brand-600/25' : ''}`}
                               >
                                 <div className="flex flex-wrap items-center gap-2">
                                   <span className={`wb-data ${focused ? 'text-brand-700' : 'text-ink-900'}`}>
@@ -1454,7 +1454,7 @@ export function BatchJobsPanel({
                       <div className="space-y-1.5">
                         <h4 className="wb-meta text-ink-900">该合同执行事件 ({itemDetail.events.length})</h4>
                         {itemDetail.events.map((ev) => (
-                          <div key={ev.id} className="wb-row bg-surface-0/30 backdrop-blur-sm flex flex-wrap items-center gap-2">
+                          <div key={ev.id} className="wb-row bg-surface-0/60 flex flex-wrap items-center gap-2">
                             <span className="wb-meta">{formatTime(ev.at)}</span>
                             <span className="wb-badge">{STAGE_LABEL[ev.stage] || ev.stage}</span>
                             <span className="wb-data flex-1 min-w-0">{ev.message}</span>

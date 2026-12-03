@@ -425,7 +425,7 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
               ))}
             </ul>
           )}
-          <div className="text-[13px] text-brand-900 bg-surface-0/38 backdrop-blur-sm rounded-none p-3 border border-brand-100/80">
+          <div className="text-[13px] text-brand-900 bg-surface-0/65 rounded-none p-3 border border-brand-100/80">
             <strong>模板建议：</strong>
             {aiAudit.result.templateFixSuggestion}
           </div>
@@ -605,10 +605,10 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
                         </span>
                       </div>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 wb-data">
-                        <div className="p-3 rounded-none bg-surface-2/36 backdrop-blur-sm border border-border-subtle text-ink-900 break-all">
+                        <div className="p-3 rounded-none bg-surface-2/65 border border-border-subtle text-ink-900 break-all">
                           旧版: {d.oldValue}
                         </div>
-                        <div className="p-3 rounded-none bg-danger-soft/54 backdrop-blur-sm border border-danger-line text-danger break-all">
+                        <div className="p-3 rounded-none bg-danger-soft/72 border border-danger-line text-danger break-all">
                           新版: {d.newValue}
                         </div>
                       </div>

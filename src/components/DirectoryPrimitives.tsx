@@ -8,7 +8,6 @@ export const OpticalDepthBackdrop: React.FC = () => (
     <div className="wb-optical-glows" />
     <div className="wb-optical-grid-sharp" />
     <div className="wb-optical-grid-bokeh" />
-    <div className="wb-optical-noise" />
   </div>
 );
 
@@ -91,7 +90,7 @@ export const ScrollReveal: React.FC<{
 export const DirectoryEdgeScrims: React.FC = () => (
   <div
     aria-hidden="true"
-    className="pointer-events-none fixed inset-x-0 z-30 top-0 h-14 max-sm:h-8 backdrop-blur-[1.5px] max-sm:backdrop-filter-none"
+    className="pointer-events-none fixed inset-x-0 z-30 top-0 h-14 max-sm:h-8"
     style={{
       backgroundImage:
         'linear-gradient(to bottom, color-mix(in srgb, var(--bg) 62%, transparent), color-mix(in srgb, var(--bg) 22%, transparent), transparent)',
@@ -327,7 +326,7 @@ export const WorkbenchStepsStrip: React.FC<{
     >
       {steps.map((step) => (
         <li key={step.index} className="wb-step-item">
-          <span className="wb-mono inline-grid place-items-center h-6 min-w-7 px-1.5 rounded-[2px] bg-brand-50/48 backdrop-blur-sm text-[12px] font-semibold tracking-wider text-brand-700 shrink-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.72),0_0_0_1px_rgba(37,99,235,0.16)]">
+          <span className="wb-mono inline-grid place-items-center h-6 min-w-7 px-1.5 rounded-[2px] bg-brand-50/75 text-[12px] font-semibold tracking-wider text-brand-700 shrink-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.72),0_0_0_1px_rgba(37,99,235,0.16)]">
             {step.index}
           </span>
           <div className="min-w-0 space-y-1.5">
@@ -424,7 +423,7 @@ export const DirectoryCollage: React.FC<{
             }}
             className="wb-collage-card absolute top-1/2 left-1/2 block w-[228px] p-[6px] text-left outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
           >
-            <div className="aspect-[16/10] w-full rounded-none bg-surface-0/36 backdrop-blur-md border border-white/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.55)] p-3 flex flex-col justify-between overflow-hidden">
+            <div className="aspect-[16/10] w-full rounded-none bg-surface-0/64 border border-white/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.55)] p-3 flex flex-col justify-between overflow-hidden">
               <div className="flex items-center justify-between gap-2">
                 <span className="wb-card-title text-[14px] text-ink-900 truncate">
                   {card.subtitle}

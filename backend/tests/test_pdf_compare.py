@@ -1,6 +1,7 @@
 import io
 from pathlib import Path
 
+import numpy as np
 import pymupdf
 import pytest
 from fastapi.testclient import TestClient
@@ -8,6 +9,7 @@ from fastapi.testclient import TestClient
 from app.core.config import Settings
 from app.main import create_app
 from app.services.pdf_compare.engine import compare_pdf_bytes
+from app.services.pdf_compare.visual import _diff_highlight
 
 SAMPLE_PDF = (
     Path(__file__).resolve().parent
@@ -1075,4 +1077,48 @@ def test_calibrated_confidence_factors_semantic_guardrail_and_final_verify_hard_
     )
     assert fv["verdict"] == "FAIL"
     assert "确定性护栏" in fv["summary"]
+
+
+def test_diff_highlight_identical_pages_produce_soft_grayscale():
+    page = np.full((80, 80, 3), 255, dtype=np.uint8)
+    page[20:40, 20:50] = (0, 0, 0)
+
+    out = _diff_highlight(page, page.copy())
+
+    assert out.shape == page.shape
+    assert np.all(out[:, :, 0] == out[:, :, 1])
+    assert np.all(out[:, :, 1] == out[:, :, 2])
+    assert np.all(out[0:10, 0:10] == 255)
+    assert 135 <= int(out[30, 30, 0]) <= 160
+
+
+def test_diff_highlight_marks_removed_red_and_added_blue_without_purple():
+    blank = np.full((100, 100, 3), 255, dtype=np.uint8)
+    with_rect = blank.copy()
+    with_rect[30:50, 30:60] = (0, 0, 0)
+
+    removed_img = _diff_highlight(with_rect, blank)
+    px_removed = removed_img[40, 45]
+    assert int(px_removed[2]) > int(px_removed[0]) and int(px_removed[2]) > int(px_removed[1])
+    assert np.all(removed_img[5, 5] == 255)
+
+    added_img = _diff_highlight(blank, with_rect)
+    px_added = added_img[40, 45]
+    assert int(px_added[0]) > int(px_added[2]) and int(px_added[0]) > int(px_added[1])
+    assert np.all(added_img[5, 5] == 255)
+
+
+def test_diff_highlight_iso_luminance_hue_change_uses_orange():
+    left = np.full((80, 80, 3), 255, dtype=np.uint8)
+    right = np.full((80, 80, 3), 255, dtype=np.uint8)
+    # 相同亮度近似色：BGR 红色与 BGR 蓝色（gray ~ 76 vs 29 -> 构造同灰度纯色测试色相变化）
+    # gray = 0.114*B + 0.587*G + 0.299*R；(0, 85, 168) -> ~100, (255, 121, 0) -> ~100
+    left[20:45, 20:45] = (0, 85, 168)
+    right[20:45, 20:45] = (255, 121, 0)
+
+    out = _diff_highlight(left, right)
+    px = out[32, 32]
+    # 亮橙色 #F97316 (BGR: 22, 115, 249): R > G > B
+    assert int(px[2]) > int(px[1]) > int(px[0])
+
 

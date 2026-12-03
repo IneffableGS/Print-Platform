@@ -207,7 +207,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             {ssoNotice && (
               <div
                 role="status"
-                className="flex items-start gap-2.5 rounded-[3px] border border-warning-line/70 bg-warning-soft/65 backdrop-blur-sm px-3.5 py-3 text-warning wb-meta text-[13.5px] leading-relaxed"
+                className="flex items-start gap-2.5 rounded-[3px] border border-warning-line/70 bg-warning-soft/80 px-3.5 py-3 text-warning wb-meta text-[13.5px] leading-relaxed"
               >
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{ssoNotice}</span>
@@ -232,7 +232,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             {submitError && (
               <div
                 role="alert"
-                className="flex items-start gap-2.5 rounded-[3px] border border-danger-line/75 bg-danger-soft/68 backdrop-blur-sm px-4 py-3 text-danger wb-meta text-[13.5px] leading-relaxed"
+                className="flex items-start gap-2.5 rounded-[3px] border border-danger-line/75 bg-danger-soft/82 px-4 py-3 text-danger wb-meta text-[13.5px] leading-relaxed"
               >
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{submitError}</span>

@@ -19,11 +19,8 @@ import { comparePageElements } from '../utils/pageElements';
 import {
   ZoomIn,
   ZoomOut,
-  ScanText,
   Loader2,
   AlertTriangle,
-  Sparkles,
-  BookmarkCheck,
   ChevronDown,
 } from 'lucide-react';
 
@@ -239,7 +236,7 @@ const PdfCanvasView: React.FC<PdfCanvasViewProps> = ({
           title="按住左键拖拽平移画布"
         >
           {rendering && (
-            <div className="absolute inset-0 bg-white/55 backdrop-blur-xs flex items-center justify-center text-[13px] text-ink-600 z-10 wb-num pointer-events-none">
+            <div className="absolute inset-0 bg-white/75 flex items-center justify-center text-[13px] text-ink-600 z-10 wb-num pointer-events-none">
               正在渲染 {label} 第 {clampedPage} 页...
             </div>
           )}
@@ -482,7 +479,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
   const [rightZoom, setRightZoom] = useState(100);
   const [syncZoomOn, setSyncZoomOn] = useState(false);
   const [syncScrollOn, setSyncScrollOn] = useState(true);
-  const [viewMode, setViewMode] = useState<'side' | 'heatmap'>('side');
+  const [viewMode, setViewMode] = useState<'side' | 'diff'>('side');
   const [highlightOn, setHighlightOn] = useState(true);
   const [diffKind, setDiffKind] = useState<'all' | ChangeKind>('all');
   const [diffQuery, setDiffQuery] = useState('');
@@ -498,7 +495,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
   const scrollLock = useRef(false);
   const syncScrollOnRef = useRef(syncScrollOn);
   syncScrollOnRef.current = syncScrollOn;
-  const heatmapReady = Boolean(engineTask?.visualPages?.length);
+  const diffVisualReady = Boolean(engineTask?.visualPages?.length);
 
   useEffect(() => {
     if (currentPage > maxPages) setCurrentPage(1);
@@ -818,7 +815,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
     document.getElementById('compare-workbench')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
-  const heatmapPair = useMemo(() => {
+  const diffVisualPair = useMemo(() => {
     if (!engineTask) return null;
     const visual =
       engineTask.visualPages?.find((item) => item.oldPage === currentPage && item.newPage === shownRightPage) ||
@@ -917,28 +914,70 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
     );
   };
 
-  const renderHeatPane = (side: 'old' | 'new') => {
-    const src = side === 'old' ? heatmapPair?.before : heatmapPair?.after;
-    const visual = heatmapPair?.visual;
+  const renderDiffPane = (side: 'old' | 'new') => {
+    const src = side === 'old' ? diffVisualPair?.before : diffVisualPair?.after;
+    const visual = diffVisualPair?.visual;
+    const zoom = side === 'old' ? leftZoom : rightZoom;
     const caption =
       side === 'old'
-        ? `配准前热力图 · SSIM ${visual?.ssimBefore ?? '—'}`
-        : `配准后热力图 · SSIM ${visual?.ssimAfter ?? '—'} · 位移 ${visual?.shiftDx ?? 0},${visual?.shiftDy ?? 0}`;
+        ? `SSIM ${visual?.ssimBefore ?? '—'} · 保留整页偏移`
+        : `SSIM ${visual?.ssimAfter ?? '—'} · 位移 ${visual?.shiftDx ?? 0}, ${visual?.shiftDy ?? 0}`;
     return (
-      <section className="wb-bench-pane" aria-label={caption}>
+      <section
+        className={`wb-bench-pane ${focusSide === side ? 'is-focus' : ''}`}
+        aria-label={side === 'old' ? '对齐前像素差异高亮' : '对齐后像素差异高亮'}
+        onMouseDown={() => setFocusSide(side)}
+      >
         <div className="wb-pane-tools">
           <div className="min-w-0">
             <div className="wb-card-title text-[14px] text-ink-900 truncate">
-              {side === 'old' ? '打印服务商 · 配准前' : '打印平台 · 配准后'}
+              {side === 'old' ? '对齐前 · 像素差异高亮' : '对齐后 · 像素差异高亮'}
             </div>
-            <div className="wb-meta truncate">{caption}</div>
+            <div className="wb-meta wb-num truncate">{caption}</div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <div className="wb-seg h-8 items-center gap-0.5 px-0.5">
+              <button
+                type="button"
+                className="wb-chip h-7 w-7 p-0"
+                aria-label={side === 'old' ? '缩小对齐前差异高亮图' : '缩小对齐后差异高亮图'}
+                onClick={() => setPaneZoom(side, zoom - 15)}
+              >
+                <ZoomOut className="w-3.5 h-3.5" />
+              </button>
+              <span className="w-12 text-center wb-num text-[13px] font-medium text-ink-800">{zoom}%</span>
+              <button
+                type="button"
+                className="wb-chip h-7 w-7 p-0"
+                aria-label={side === 'old' ? '放大对齐前差异高亮图' : '放大对齐后差异高亮图'}
+                onClick={() => setPaneZoom(side, zoom + 15)}
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <button
+              type="button"
+              className="wb-btn-secondary h-8 px-2.5 text-[13px]"
+              onClick={() => setPaneZoom(side, 100)}
+            >
+              适应宽度
+            </button>
           </div>
         </div>
-        <div className="min-h-0 flex-1 overflow-auto p-3">
+        <div
+          ref={side === 'old' ? leftScrollRef : rightScrollRef}
+          onScroll={() => syncScroll(side === 'old' ? 'left' : 'right')}
+          className="min-h-0 flex-1 overflow-auto bg-surface-2/60 p-3"
+        >
           {src ? (
-            <img src={src} alt={caption} className="w-full border border-border-subtle bg-surface-0" />
+            <img
+              src={src}
+              alt={caption}
+              style={{ width: `${zoom}%`, maxWidth: 'none' }}
+              className="block h-auto mx-auto border border-border-subtle bg-surface-0 shadow-xs"
+            />
           ) : (
-            <p className="wb-meta">当前页没有{side === 'old' ? '配准前' : '配准后'}热力图。</p>
+            <p className="wb-meta">当前页没有{side === 'old' ? '对齐前' : '对齐后'}差异高亮图。</p>
           )}
         </div>
       </section>
@@ -957,12 +996,12 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
             options={[
               { value: 'side', label: '双屏并排' },
               {
-                value: 'heatmap',
-                label: '热力叠加',
-                disabled: !heatmapReady,
-                title: heatmapReady
-                  ? '配准前热力图在左，配准后在右。偏移不会被配准结果抹掉。'
-                  : '当前任务还没有视觉热力图',
+                value: 'diff',
+                label: '差异高亮',
+                disabled: !diffVisualReady,
+                title: diffVisualReady
+                  ? '在淡化原稿底图上叠加红/蓝像素差异高亮：左栏保留对齐前整页偏移，右栏展示对齐后真实内容差异。'
+                  : '执行核对并生成视觉差异图后可用',
               },
             ]}
           />
@@ -1022,11 +1061,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                 className="wb-btn-secondary h-10"
                 title={`对当前第 ${currentPage} 页执行识别与核对`}
               >
-                {aiAuditMap[currentPage]?.loading ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <ScanText className="w-3.5 h-3.5" />
-                )}
+                {aiAuditMap[currentPage]?.loading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 <span>本页核对</span>
               </button>
               <button
@@ -1036,11 +1071,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                 className={`h-10 ${verifyDone ? 'wb-btn-secondary' : 'wb-btn-primary'}`}
                 title="对整份合同逐页识别并核对"
               >
-                {ocrInProgress.active ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Sparkles className="w-3.5 h-3.5" />
-                )}
+                {ocrInProgress.active && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 <span>全部页核对</span>
               </button>
               <button
@@ -1053,7 +1084,6 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                     : '上传合同 PDF 后可归档至验收台账'
                 }
               >
-                <BookmarkCheck className="w-3.5 h-3.5" />
                 <span>归档至验收台账</span>
               </button>
             </div>
@@ -1100,12 +1130,32 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
           </div>
         )}
 
+        {viewMode === 'diff' && (
+          <div className="border-t border-[rgba(15,23,42,0.08)] px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2 text-[12.5px]">
+            <div className="flex flex-wrap items-center gap-4 text-ink-700">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-[2px] bg-danger" aria-hidden="true" />
+                <span>基准独有 / 删减</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-[2px] bg-brand-600" aria-hidden="true" />
+                <span>候选独有 / 新增</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-[2px] bg-orange-bright" aria-hidden="true" />
+                <span>色彩变化 / 重叠改动</span>
+              </span>
+            </div>
+            <span className="wb-meta text-[12.5px]">灰底为一致原稿 · 左对齐前 / 右对齐后</span>
+          </div>
+        )}
+
         <div className="wb-bench">
-          {viewMode === 'heatmap' ? renderHeatPane('old') : renderCanvasPane('old')}
+          {viewMode === 'diff' ? renderDiffPane('old') : renderCanvasPane('old')}
           <div className="wb-bench-split" aria-hidden="true">
             ||
           </div>
-          {viewMode === 'heatmap' ? renderHeatPane('new') : renderCanvasPane('new')}
+          {viewMode === 'diff' ? renderDiffPane('new') : renderCanvasPane('new')}
           <div className="wb-bench-split" aria-hidden="true">
             ||
           </div>
@@ -1205,14 +1255,20 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                           </button>
                         )}
                       </div>
-                      <div className="space-y-1.5">
-                        <div className="wb-diff-block">
-                          <span className="wb-meta block">基准</span>
-                          <p className="wb-data text-ink-900 break-all">{card.oldText || '（无对应内容）'}</p>
+                      <div className="w-full space-y-1.5">
+                        <div
+                          className="wb-diff-block wb-diff-block-old"
+                          title="打印服务商 PDF（基准）"
+                          aria-label="打印服务商 PDF 内容"
+                        >
+                          <p className="wb-data text-danger break-all">{card.oldText || '（无对应内容）'}</p>
                         </div>
-                        <div className="wb-diff-block">
-                          <span className="wb-meta block">候选</span>
-                          <p className="wb-data text-ink-900 break-all">{card.newText || '（无对应内容）'}</p>
+                        <div
+                          className="wb-diff-block wb-diff-block-new"
+                          title="打印平台 PDF（候选）"
+                          aria-label="打印平台 PDF 内容"
+                        >
+                          <p className="wb-data text-brand-700 break-all">{card.newText || '（无对应内容）'}</p>
                         </div>
                       </div>
                       {card.aiHint && <p className="wb-meta text-ink-700">AI 核验建议：{card.aiHint}</p>}

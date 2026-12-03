@@ -67,12 +67,21 @@ import {
   DirectoryEdgeScrims,
   DirectoryFloatingPillNav,
   DirectoryFooter,
+  FloatingNavItem,
   GlassIconBadge,
   OpticalDepthBackdrop,
   ScrollReveal,
   WorkbenchStepsStrip,
 } from './components/DirectoryPrimitives';
 import { CtaArrowButton } from './components/CtaArrowButton';
+
+const WORKBENCH_NAV_ITEMS: FloatingNavItem<WorkbenchTab>[] = [
+  { id: 'visual', label: '对比验证' },
+  { id: 'batch', label: '批量任务' },
+  { id: 'reconciliation', label: '验收台账' },
+  { id: 'settings', label: '系统设置' },
+  { id: 'roadmap', label: '更新日志' },
+];
 
 function applyVisionResultToDoc(
   doc: UploadedPdfDoc,
@@ -1725,14 +1734,6 @@ export default function App() {
     setSaveRecordFormOpen(true);
   };
 
-  const navItems = [
-    { id: 'visual' as const, label: '对比验证' },
-    { id: 'batch' as const, label: '批量任务' },
-    { id: 'reconciliation' as const, label: '验收台账' },
-    { id: 'settings' as const, label: '系统设置' },
-    { id: 'roadmap' as const, label: '更新日志' },
-  ];
-
   const exportEnabled =
     activeTab === 'reconciliation' && selectedExportIds.length > 0;
   const exportTitle =
@@ -1789,7 +1790,7 @@ export default function App() {
 
             <div className="col-span-2 row-start-2 w-full lg:col-span-1 lg:col-start-2 lg:row-start-1 lg:w-auto lg:justify-self-center">
               <DirectoryFloatingPillNav
-                items={navItems}
+                items={WORKBENCH_NAV_ITEMS}
                 activeId={activeTab}
                 onSelect={(tab) => {
                   if (tab === 'reconciliation') openLedger('records');
@@ -1835,18 +1836,33 @@ export default function App() {
             ).length;
 
           const verdictBadge = !hasUploadedPdf
-            ? { label: '待上传', cls: 'wb-badge', toneText: 'text-ink-600' }
+            ? { label: '待上传', sub: '上传双版 PDF 后自动核验', cls: 'wb-badge', toneText: 'text-ink-600' }
             : !isDualReady
-              ? { label: '单边预核对', cls: 'wb-badge wb-badge-warning', toneText: 'text-warning' }
-              : blockerTotal > 0 || headlineDiffCount > 0
+              ? { label: '单边预核对', sub: '补全另一侧 PDF 以完成双版比对', cls: 'wb-badge wb-badge-warning', toneText: 'text-warning' }
+              : blockerTotal > 0
                 ? {
-                    label: blockerTotal > 0 ? '严禁上线 · 致命' : '严禁上线',
+                    label: '核验不通过 · 高风险',
+                    sub: `存在 ${blockerTotal} 项致命/核心数据差异`,
                     cls: 'wb-badge wb-badge-danger',
                     toneText: 'text-danger',
                   }
-                : currentSnapshotPreview.hasLocalOcrPreview
-                  ? { label: '待复核', cls: 'wb-badge wb-badge-warning', toneText: 'text-warning' }
-                  : { label: '通过', cls: 'wb-badge wb-badge-success', toneText: 'text-success' };
+                : majorAndSealCount > 0
+                  ? {
+                      label: '存在差异 · 中风险',
+                      sub: `存在 ${majorAndSealCount} 项严重或印章页差异`,
+                      cls: 'wb-badge wb-badge-warning',
+                      toneText: 'text-warning',
+                    }
+                  : headlineDiffCount > 0
+                    ? {
+                        label: '轻微差异 · 低风险',
+                        sub: `仅存在 ${headlineDiffCount} 项版式/轻微差异`,
+                        cls: 'wb-badge wb-badge-brand',
+                        toneText: 'text-brand-700',
+                      }
+                    : currentSnapshotPreview.hasLocalOcrPreview
+                      ? { label: '需人工复核', sub: '含本地图像识别页，建议人工确认', cls: 'wb-badge wb-badge-warning', toneText: 'text-warning' }
+                      : { label: '核验一致 · 无风险', sub: '双版内容与版式完全一致', cls: 'wb-badge wb-badge-success', toneText: 'text-success' };
 
           const coreMatchRate =
             currentSnapshotPreview.stats.totalChecks > 0
@@ -1883,11 +1899,6 @@ export default function App() {
             >
               <div className="flex flex-wrap items-center gap-2.5 min-w-0">
                 <h2 className="wb-title">双版电子保单核验</h2>
-                {currentSnapshotPreview.policyNo && (
-                  <span className="wb-mono text-ink-600">
-                    保单号 {currentSnapshotPreview.policyNo}
-                  </span>
-                )}
               </div>
             </section>
 
@@ -1931,11 +1942,11 @@ export default function App() {
                 <section aria-label="核验遥测摘要带" className="glass-panel">
                   <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-border-strong/75">
                     <div className="px-5 sm:px-6 py-5 space-y-1.5">
-                      <div className="wb-meta">最终裁定与风险等级</div>
+                      <div className="wb-meta">核验结论与风险等级</div>
                       <div className={`wb-kpi-value text-[22px] sm:text-[24px] ${verdictBadge.toneText}`}>
                         {verdictBadge.label}
                       </div>
-                      <div className="wb-meta text-[12.5px]">全页版式/内容裁定</div>
+                      <div className="wb-meta text-[12.5px]">{verdictBadge.sub}</div>
                     </div>
 
                     <button

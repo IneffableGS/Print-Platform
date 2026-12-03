@@ -162,7 +162,7 @@ def build_job_alert_message(
     if include_errors:
         summary_parts.append("任务结束存在失败或中断合同")
     if include_blockers:
-        summary_parts.append(f"检出致命（严禁上线）合同 {len(blocker_policies)} 份")
+        summary_parts.append(f"检出高风险（致命差异）合同 {len(blocker_policies)} 份")
     summary = "；".join(summary_parts) + "。"
     facts: dict[str, str] = {
         "任务 ID": job_id,

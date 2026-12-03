@@ -129,7 +129,7 @@ export const OperatorIdentityBar: React.FC<OperatorIdentityBarProps> = ({
       {tokenNotice && (
         <div
           role="alert"
-          className="rounded-[3px] border border-warning-line bg-warning-soft/65 backdrop-blur-sm px-3.5 py-2.5 text-[13px] font-medium leading-relaxed text-warning"
+          className="rounded-[3px] border border-warning-line bg-warning-soft/80 px-3.5 py-2.5 text-[13px] font-medium leading-relaxed text-warning"
         >
           {tokenNotice}
         </div>

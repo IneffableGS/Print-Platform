@@ -459,13 +459,68 @@ def _map_pdf_box_inverse(
     return [round(rx0, 2), round(ry0, 2), round(rx1, 2), round(ry1, 2)]
 
 
-def _heatmap(left: np.ndarray, right: np.ndarray) -> np.ndarray:
+_DIFF_PIXEL_THRESHOLD = 24
+_LUM_DIRECTION_THRESHOLD = 12
+_COLOR_REMOVED_BGR = np.array([45.0, 4.0, 210.0], dtype=np.float32)   # #D2042D 基准独有/删减
+_COLOR_ADDED_BGR = np.array([235.0, 99.0, 37.0], dtype=np.float32)   # #2563EB 候选独有/新增
+_COLOR_CHANGED_BGR = np.array([22.0, 115.0, 249.0], dtype=np.float32)  # #F97316 色彩变化/重叠
+
+
+def _diff_highlight(left: np.ndarray, right: np.ndarray) -> np.ndarray:
+    """生成淡化中性灰原稿底图 + 红/蓝/橙像素差异高亮图（规避红蓝叠加产生紫色）。"""
     if left.shape != right.shape:
         right = cv2.resize(right, (left.shape[1], left.shape[0]), interpolation=cv2.INTER_AREA)
-    diff = cv2.absdiff(left, right)
-    gray = cv2.cvtColor(diff, cv2.COLOR_BGR2GRAY)
-    normalized = cv2.normalize(gray, None, 0, 255, cv2.NORM_MINMAX)
-    return cv2.applyColorMap(normalized.astype(np.uint8), cv2.COLORMAP_JET)
+
+    gray_l = cv2.cvtColor(left, cv2.COLOR_BGR2GRAY)
+    gray_r = cv2.cvtColor(right, cv2.COLOR_BGR2GRAY)
+    mean_gray = 0.5 * (gray_l.astype(np.float32) + gray_r.astype(np.float32))
+    base_lum = np.clip(255.0 - (255.0 - mean_gray) * 0.42, 0.0, 255.0)
+    canvas = np.repeat(base_lum[:, :, None], 3, axis=2)
+
+    max_diff = np.max(cv2.absdiff(left, right), axis=2)
+    diff_mask = max_diff >= _DIFF_PIXEL_THRESHOLD
+    if not np.any(diff_mask):
+        return canvas.astype(np.uint8)
+
+    lum_delta = gray_r.astype(np.int16) - gray_l.astype(np.int16)
+    removed_mask = diff_mask & (lum_delta >= _LUM_DIRECTION_THRESHOLD)
+    added_mask = diff_mask & (lum_delta <= -_LUM_DIRECTION_THRESHOLD)
+    changed_mask = diff_mask & (~removed_mask) & (~added_mask)
+
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
+    removed_halo = cv2.dilate(removed_mask.astype(np.uint8), kernel, iterations=1) > 0
+    added_halo = cv2.dilate(added_mask.astype(np.uint8), kernel, iterations=1) > 0
+    changed_halo = cv2.dilate(changed_mask.astype(np.uint8), kernel, iterations=1) > 0
+
+    overlap_halo = (removed_halo & added_halo) | changed_halo
+    only_removed_halo = removed_halo & (~overlap_halo)
+    only_added_halo = added_halo & (~overlap_halo)
+
+    halo_alpha = np.float32(0.18)
+    for mask, color in (
+        (only_removed_halo, _COLOR_REMOVED_BGR),
+        (only_added_halo, _COLOR_ADDED_BGR),
+        (overlap_halo, _COLOR_CHANGED_BGR),
+    ):
+        if np.any(mask):
+            canvas[mask] = canvas[mask] * (1.0 - halo_alpha) + color * halo_alpha
+
+    strength = np.clip((max_diff.astype(np.float32) - _DIFF_PIXEL_THRESHOLD + 16.0) / 140.0, 0.45, 1.0)
+    for mask, color in (
+        (removed_mask, _COLOR_REMOVED_BGR),
+        (added_mask, _COLOR_ADDED_BGR),
+        (changed_mask, _COLOR_CHANGED_BGR),
+    ):
+        if np.any(mask):
+            s = strength[mask, None]
+            canvas[mask] = canvas[mask] * (1.0 - s) + color * s
+
+    return np.clip(canvas, 0.0, 255.0).astype(np.uint8)
+
+
+def _heatmap(left: np.ndarray, right: np.ndarray) -> np.ndarray:
+    """兼容旧调用名，内部委托至原稿底图像素差异高亮。"""
+    return _diff_highlight(left, right)
 
 
 def _residual_bboxes(
@@ -840,8 +895,8 @@ def compare_visual(
                 or bool(explained_old or explained_new)
             )
             if write_heatmaps and heatmap_dir is not None:
-                cv2.imwrite(str(heatmap_dir / before_name), _heatmap(left, right))
-                cv2.imwrite(str(heatmap_dir / after_name), _heatmap(left, aligned))
+                cv2.imwrite(str(heatmap_dir / before_name), _diff_highlight(left, right))
+                cv2.imwrite(str(heatmap_dir / after_name), _diff_highlight(left, aligned))
 
             summary = {
                 "oldPage": old_no,

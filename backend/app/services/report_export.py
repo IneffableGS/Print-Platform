@@ -14,7 +14,7 @@ from app.services.evidence_crop import resolve_evidence_file
 
 _VERDICT_TEXT = {
     "PASS": "校验通过",
-    "FAIL": "存在差异（严禁上线）",
+    "FAIL": "核验不通过（存在差异）",
     "PENDING_RETEST": "待复测",
 }
 _ENGINE_TEXT = {

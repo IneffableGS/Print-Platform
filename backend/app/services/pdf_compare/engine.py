@@ -34,7 +34,7 @@ from app.services.pdf_compare.visual import compare_visual
 LIMITATIONS = [
     "表格按线条、文字坐标或 pdfplumber 重建。带保单年度的表按年度对齐，不按视觉行序硬比。",
     "矢量按对象或稠密区域比较；嵌入图片按感知哈希与局部像素相似度比较，避免跨生成器重压缩误报。",
-    "视觉比较保留配准前与配准后的 SSIM/像素差和热力图；并屏蔽紧致已解释元素以消除重复告警。",
+    "视觉比较保留配准前与配准后的 SSIM/像素差和差异高亮图；并屏蔽紧致已解释元素以消除重复告警。",
     "OCR（PaddleOCR，200 DPI + 字缝切分定形批处理）用于无原生文字页、ToUnicode 乱码/全点号占位页及图文混排未覆盖图像区域。",
     "二维码用 zxing-cpp 解码比较；PDF 内部对象与签章按语义归一化与 ByteRange/CMS/国密分层校验。",
 ]

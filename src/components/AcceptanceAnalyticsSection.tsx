@@ -201,7 +201,7 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
       },
       {
         tier: 'BLOCKER',
-        label: '严禁上线 (致命)',
+        label: '高风险 (致命)',
         sublabel: `${track.defectItems?.blocker ?? 0} 项致命差异`,
         count: track.blockerCount,
         toneCls: 'hover:border-danger-line hover:bg-danger-soft/45',
@@ -502,10 +502,10 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
             className={`wb-kpi-cell p-5 sm:p-6 text-left flex flex-col justify-between gap-3 group outline-none hover:bg-surface-0/30 focus-visible:shadow-[var(--wb-focus)] ${
               isBlockerActive ? 'is-active' : ''
             }`}
-            title="点击筛选严禁上线（致命阻断）合同"
+            title="点击筛选高风险（致命差异）合同"
           >
             <div className="flex items-center justify-between gap-2 w-full">
-              <span className="wb-meta font-medium text-ink-700">严禁上线 (致命)</span>
+              <span className="wb-meta font-medium text-ink-700">高风险 (致命)</span>
               <span className="wb-badge wb-badge-danger wb-num inline-flex items-center gap-1">
                 <XCircle className="w-3.5 h-3.5" />
                 <span>{overall.defectItems?.blocker ?? 0} 项阻断</span>
@@ -613,10 +613,10 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
                   : { source: 'MANUAL', resetOthers: true }
               )
             }
-            className={`text-left rounded-none px-3.5 py-2.5 transition-colors backdrop-blur-sm outline-none focus-visible:shadow-[var(--wb-focus)] ${
+            className={`text-left rounded-none px-3.5 py-2.5 transition-colors outline-none focus-visible:shadow-[var(--wb-focus)] ${
               activeFilter.source === 'MANUAL'
-                ? 'bg-brand-50/52 ring-1 ring-brand-600/35'
-                : 'bg-surface-0/32 hover:bg-surface-0/48'
+                ? 'bg-brand-50/65 ring-1 ring-brand-600/35'
+                : 'bg-surface-0/55 hover:bg-surface-0/72'
             }`}
             title="点击仅看手工上传轨道记录"
           >
@@ -673,10 +673,10 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
                   : { source: 'BATCH_S3', resetOthers: true }
               )
             }
-            className={`text-left rounded-none px-3.5 py-2.5 transition-colors backdrop-blur-sm outline-none focus-visible:shadow-[var(--wb-focus)] ${
+            className={`text-left rounded-none px-3.5 py-2.5 transition-colors outline-none focus-visible:shadow-[var(--wb-focus)] ${
               activeFilter.source === 'BATCH_S3'
-                ? 'bg-brand-50/52 ring-1 ring-brand-600/35'
-                : 'bg-surface-0/32 hover:bg-surface-0/48'
+                ? 'bg-brand-50/65 ring-1 ring-brand-600/35'
+                : 'bg-surface-0/55 hover:bg-surface-0/72'
             }`}
             title="点击仅看批量对象存储轨道记录"
           >
@@ -828,10 +828,10 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
                     return (
                       <div
                         key={item.fieldLabel}
-                        className={`rounded-none border px-3.5 py-3 space-y-2 transition-colors backdrop-blur-sm ${
+                        className={`rounded-none border px-3.5 py-3 space-y-2 transition-colors ${
                           fieldActive
-                            ? 'border-brand-600 bg-brand-50/50'
-                            : 'border-border-subtle/80 bg-surface-0/32'
+                            ? 'border-brand-600 bg-brand-50/65'
+                            : 'border-border-subtle/80 bg-surface-0/55'
                         }`}
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
