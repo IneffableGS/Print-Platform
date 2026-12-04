@@ -1,0 +1,44 @@
+# 离线 Linux（x86_64 / CPython 3.11）PaddleOCR 运行栈的固定版本清单。
+# 由 deploy/install-ocr-offline.sh 以 `pip install --no-index --no-deps` 安装。
+#
+# 为什么不用 pyproject 的 `ocr` extra：
+#   paddleocr 的元数据会强制拉取 opencv-python 与 opencv-contrib-python，
+#   它们与后端核心依赖 opencv-python-headless 同时提供 cv2，体积合计约 150MB 且会互相覆盖。
+#   服务端只需要 headless 版本，故这里逐个固定、关闭依赖解析。
+#
+# 已在核心依赖里随包提供、此处不再重复：numpy、pillow、opencv-python-headless、pydantic、
+#   pyyaml、rapidfuzz、typing-extensions、packaging、requests 的子依赖（certifi/idna/urllib3/charset-normalizer）。
+#
+# 升级任一版本后必须重新执行 deploy/install-ocr-offline.sh 的冒烟测试。
+
+paddlepaddle==2.6.2
+paddleocr==2.10.0
+# paddlepaddle 2.6.2 生成的 *_pb2.py 只兼容 protobuf 3.20.x
+protobuf==3.20.2
+
+albucore==0.0.24
+albumentations==2.0.8
+astor==0.8.1
+beautifulsoup4==4.15.0
+soupsieve==2.10
+cython==3.3.2
+decorator==5.3.2
+fire==0.7.1
+termcolor==3.3.0
+fonttools==4.69.1
+imageio==2.38.2
+lazy_loader==0.6
+lmdb==3.0.0
+lxml==6.2.1
+networkx==3.6.1
+opt_einsum==3.3.0
+pyclipper==1.4.0
+python-docx==1.2.0
+requests==2.34.2
+scikit-image==0.26.0
+scipy==1.17.1
+shapely==2.2.0
+simsimd==6.5.16
+stringzilla==5.3.2
+tifffile==2026.3.3
+tqdm==4.70.1

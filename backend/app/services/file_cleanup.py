@@ -238,6 +238,30 @@ def cleanup_expired_local_files(
             }
         )
 
+    # 4. 从 Oracle EDOR_URL 下载落盘的新平台 PDF 目录 (.data/new-pdfs/)
+    raw_new_dir = getattr(settings, "downloaded_new_pdf_dir", "") or ""
+    new_pdf_dir = (
+        Path(raw_new_dir)
+        if raw_new_dir
+        else Path(settings.pdf_compare_dir).parent / "new-pdfs"
+    )
+    if new_pdf_dir.is_dir():
+        n_files, n_dirs, n_bytes = _clean_directory_files_by_mtime(
+            new_pdf_dir, cutoff_ts=cutoff_ts, dry_run=dry_run, prune_dirs=True
+        )
+        total_files += n_files
+        total_dirs += n_dirs
+        total_bytes += n_bytes
+        areas.append(
+            {
+                "name": "downloadedNewPdfDir",
+                "path": str(new_pdf_dir),
+                "deletedFiles": n_files,
+                "deletedDirs": n_dirs,
+                "freedBytes": n_bytes,
+            }
+        )
+
     return {
         "retentionDays": days,
         "skipped": False,

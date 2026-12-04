@@ -10,7 +10,7 @@
 
 - Python 3.11 或更高，以及 `python3-venv`
 - 构建页面时还要 Node.js 22 或更高。如果已经带了 `dist/`，可以不装 Node
-- OCR 在 Linux 上还需要系统库 `libgomp1`（Debian/Ubuntu：`apt install libgomp1`）
+- OCR（PaddlePaddle 2.6.2）要求 CPU 支持 AVX。离线部署包已自带 `libgomp.so.1`，系统缺失时自动使用；联网源码部署若想用系统库：Debian/Ubuntu `apt install libgomp1`
 
 拷贝源码时不要带 `backend/.venv`、`node_modules`。密钥放在仓库根目录 `.env`（从 `.env.example` 复制），不要写进仓库。
 

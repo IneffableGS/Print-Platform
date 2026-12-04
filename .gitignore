@@ -19,6 +19,7 @@ __pycache__/
 offline_wheels/
 backend/vendor/wheels/
 backend/vendor/paddleocr/
+backend/vendor/syslibs/
 backend/vendor/paddleocr-src/
 
 # 手工放入的新旧合同原件不入库。

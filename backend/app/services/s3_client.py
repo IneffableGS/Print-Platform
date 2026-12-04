@@ -639,3 +639,66 @@ def re_has_date(key: str, root_n: str) -> bool:
         and len(parts[2]) == 2
         and parts[2].isdigit()
     )
+
+
+def collect_old_platform_pdfs(
+    storage: S3Storage,
+    root: str,
+    date_prefix: str | None = None,
+    *,
+    exclude_prefixes: list[str] | None = None,
+) -> tuple[list[HourlyArtifact], list[str], dict[str, list[HourlyArtifact]]]:
+    """List old-platform PDFs on QingCloud and track unreadable/duplicate policy keys.
+
+    Returns (latest_artifacts, unreadable_keys, duplicates_by_policy).
+    """
+    root_n = _normalize_prefix(root)
+    blocked: list[str] = []
+    for raw_ex in exclude_prefixes or []:
+        ex_n = _normalize_prefix(raw_ex)
+        if ex_n and ex_n != root_n and (not root_n or ex_n.startswith(root_n)):
+            if ex_n not in blocked:
+                blocked.append(ex_n)
+
+    def _is_excluded(k: str) -> bool:
+        norm_k = k.lstrip("/")
+        return any(norm_k.startswith(b) for b in blocked)
+
+    clean_date = date_prefix.strip("/") if date_prefix else None
+    meta_map = _prefix_meta_map(storage, root_n)
+    unreadable_keys: list[str] = []
+    grouped: dict[str, list[HourlyArtifact]] = {}
+
+    for key, fp in sorted(meta_map.items()):
+        if _is_excluded(key):
+            continue
+        if not key.lower().endswith(".pdf"):
+            continue
+        parsed = parse_flexible_pdf_key(key, root=root_n, channel="old-pdf", fingerprint=fp)
+        if parsed is None:
+            # Check if it failed due to unreadable filename (as opposed to ignored system subdir)
+            rel = key[len(root_n) :] if root_n and key.startswith(root_n) else key
+            rel_parts = [p for p in rel.split("/") if p]
+            if rel_parts and not any(
+                part.lower() in {"done", "failed", "work", "tmp", "pdf-verify", "print-verify"}
+                for part in rel_parts[:-1]
+            ):
+                unreadable_keys.append(key)
+            continue
+        if clean_date and re_has_date(parsed.key, root_n):
+            if "/".join(parsed.date_parts) != clean_date:
+                continue
+        grouped.setdefault(parsed.policy_no, []).append(parsed)
+
+    latest: list[HourlyArtifact] = []
+    duplicates_by_policy: dict[str, list[HourlyArtifact]] = {}
+    for policy_no in sorted(grouped):
+        candidates = sorted(
+            grouped[policy_no],
+            key=lambda art: (art.yyyy, art.mm, art.dd, art.hh, art.key),
+        )
+        latest.append(candidates[-1])
+        if len(candidates) > 1:
+            duplicates_by_policy[policy_no] = candidates
+
+    return latest, unreadable_keys, duplicates_by_policy

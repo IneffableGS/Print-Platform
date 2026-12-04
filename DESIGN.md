@@ -228,7 +228,7 @@
 - **批量任务（`/batch-jobs`，纵向 4 大模块）**：
   - 模块 1（无外框，直接呼吸于光学画布）：左侧源云明体主标「批量任务」与中文说明，右侧「刷新」与纯蓝主按钮「立即执行跑批」（青云未配置时禁用不创建任务）。
   - 模块 2：单层直角 `.glass-panel` 4 枚运行 KPI 摘要带（带 `StudioSparkline`，`1px` 发丝切分）+ 下方 `1.75fr / 1fr` `.glass-panel` `StudioDualTrendChart` 与 `StudioDistributionBars`（`≤ 820px` 自动折叠单列；批次层仅展示 `执行中`，合同队列展示 `排队中`）。
-  - 模块 3：独立直角 `.glass-panel` 定时调度与执行底座信息井（定时状态、下次自动触发徽章、独立子进程池隔离、「存储契约：比对结果 JSON 仅写入 Qingstore」提示），右侧配置 `CtaArrowButton`（「配置调度策略」）。
+  - 模块 3：独立直角 `.glass-panel` 定时调度与执行底座信息井（定时状态、下次自动触发徽章、独立子进程池隔离、`QINGCLOUD_ORACLE` 模式下展示青云旧平台 PDF 与 Oracle `PUBDATA.PUB_EMAIL_SEND` 新平台 PDF 数据源状态与落盘目录），右侧配置 `CtaArrowButton`（「配置调度策略」）。
   - 模块 4：独立直角 `.glass-panel` 任务筛选条与批次/合同队列列表，保留方案 03 状态筛选、「断点续跑 / 重试失败项」、「仅看异常/差异」、配对状态标识与 `CtaArrowButton`（「下钻验收台账」）。
 - **操作审计弹窗（`AuditLogsModal.tsx`）**：`z-50` `4px` 微倒角 `.wb-glass-modal`，筛选区接入方案 03 无外框准星 `GlassRadioGroup`。
 - **系统设置（`/settings`，`WorkbenchSettingsPanel.tsx`）**：
@@ -263,7 +263,7 @@
 | 规范 | 代码 |
 |---|---|
 | Token 与光学/切割玻璃样式 | `src/index.css` `@theme` 与 `:root`（`--font-*`、`--text-*`、`--space-*`、`--layout-max-w: 1280px`、`--radius-panel: 0px`、`--radius-{sm,md,lg}`、`--glass-*`、`--glass-tick-color`、`--wb-focus`、`--ease-*`） |
-| 字体 | `index.html`（Google Fonts `Inter` / `Noto Sans SC` / `Geist Mono` / `EB Garamond` / `Noto Serif SC` + jsDelivr `汇文明朝体` + ZeoSeven FontsAPI `源云明体`；本机优先匹配 `Adobe Jenson Pro`） |
+| 字体 | `index.html` + `public/fonts/fonts.css`（全量自托管 WOFF2 分片：`EB Garamond` / `Inter` / `Geist Mono` / 汇文明朝体 `Huiwen-mincho` / 源云明体 `GenWanMin2 TC R` / `Noto Sans SC` / `Noto Serif SC`，零外网 CDN 依赖；本机优先匹配 `Adobe Jenson Pro`） |
 | 壳层、景深背景与原语 | `src/App.tsx` + `src/components/DirectoryPrimitives.tsx`（含 `OpticalDepthBackdrop`、`GlassIconBadge`、`ScrollReveal`、`DirectoryEdgeScrims`、`DirectoryFloatingPillNav`、`DirectoryCollage`、`WorkbenchStepsStrip`、`DirectoryFooter`）+ `src/components/CtaArrowButton.tsx` + `src/components/OperatorIdentityBar.tsx` + `src/components/ErrorBoundary.tsx` |
 | 图表组件 | `src/components/StudioAnalytics.tsx`（`StudioSparkline` / `StudioDualTrendChart` / `StudioDistributionBars`） |
 | 核验与上传 | `src/components/ThreeWayUploadPanel.tsx` + `src/components/RealPdfDualViewer.tsx` + `src/components/PageElementsInspector.tsx` + `src/components/QuickExemptControl.tsx` |

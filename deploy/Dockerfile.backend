@@ -5,6 +5,8 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 
+ARG USE_OFFLINE_WHEELS=0
+
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libgomp1 libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
@@ -13,11 +15,15 @@ COPY backend/pyproject.toml ./
 COPY backend/app ./app
 COPY backend/alembic.ini ./alembic.ini
 COPY backend/alembic ./alembic
+COPY backend/vendor ./vendor
 COPY scripts/doctor.py /app/doctor.py
 COPY deploy/docker-entrypoint.sh /entrypoint.sh
 
-RUN pip install --no-cache-dir ".[mysql,s3,batch,pdf]" \
-    && (pip install --no-cache-dir ".[ocr]" || echo "OCR extra skipped") \
+RUN if [ "$USE_OFFLINE_WHEELS" = "1" ] && [ -d /app/vendor/wheels ]; then \
+      pip install --no-cache-dir --no-index --no-build-isolation --find-links /app/vendor/wheels ".[mysql,s3,oracle,batch,pdf]"; \
+    else \
+      pip install --no-cache-dir ".[mysql,s3,oracle,batch,pdf]"; \
+    fi \
     && chmod +x /entrypoint.sh
 
 EXPOSE 8000

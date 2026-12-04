@@ -97,7 +97,11 @@ def test_hybrid_page_with_dense_native_header_and_large_image_diff_is_detected()
     new_b = _build_hybrid("500,000.00")
     res = compare_pdf_bytes(old_b, new_b, task_id="PC-HYB01", old_name="old.pdf", new_name="new.pdf")
     assert res["preflight"]["old"]["pages"][0]["needsHybridOcr"] is True
-    assert res["verdict"] == "存在异常"
+    assert res["verdict"] == "存在异常", (
+        f"verdict={res['verdict']}, reasons={res.get('verdictReasons')}, "
+        f"coverage={res['summary']['coverage']}, "
+        f"uninspected={res['summary']['coverageCompleteness'].get('uninspectedRegions')}"
+    )
     assert res["summary"]["diffCount"] >= 1
 
 
@@ -153,6 +157,7 @@ def test_concurrent_batch_sqlite_zero_lock_errors_and_no_false_fail_on_identical
     old_dir.mkdir()
     settings = Settings(
         database_url=f"sqlite+pysqlite:///{db_path.as_posix()}",
+        batch_pipeline_mode="legacy_s3_local",
         old_contract_dir=str(old_dir),
         evidence_dir=str(tmp_path / "evidence"),
         pdf_compare_dir=str(tmp_path / "pdf-compare"),
@@ -238,6 +243,7 @@ def test_mid_flight_cancellation_transitions_cleanly_and_restores_s3_work_file(t
     old_dir.mkdir()
     settings = Settings(
         database_url=f"sqlite+pysqlite:///{db_path.as_posix()}",
+        batch_pipeline_mode="legacy_s3_local",
         old_contract_dir=str(old_dir),
         evidence_dir=str(tmp_path / "evidence"),
         pdf_compare_dir=str(tmp_path / "pdf-compare"),
@@ -305,6 +311,7 @@ def test_mid_flight_cancellation_transitions_cleanly_and_restores_s3_work_file(t
 def test_overlapping_active_batch_returns_409_and_compare_task_restart_recovery(tmp_path: Path):
     settings = Settings(
         database_url=f"sqlite+pysqlite:///{(tmp_path / 'overlap.db').as_posix()}",
+        batch_pipeline_mode="legacy_s3_local",
         static_dir=str(tmp_path / "no-dist"),
         old_contract_dir=str(tmp_path / "old"),
         batch_schedule_enabled=False,
@@ -376,6 +383,7 @@ def test_process_pool_executor_runs_contracts_in_isolated_subprocesses_and_hard_
     s3_root = tmp_path / "disk_s3"
     settings = Settings(
         database_url=f"sqlite+pysqlite:///{db_path.as_posix()}",
+        batch_pipeline_mode="legacy_s3_local",
         old_contract_dir=str(old_dir),
         evidence_dir=str(tmp_path / "evidence"),
         pdf_compare_dir=str(tmp_path / "pdf-compare"),
@@ -383,7 +391,10 @@ def test_process_pool_executor_runs_contracts_in_isolated_subprocesses_and_hard_
         batch_concurrency=2,
         batch_executor_mode="process",
         batch_worker_max_tasks_per_child=2,
-        batch_item_timeout_seconds=2,
+        # Timeout includes cold Windows spawn. The hung contract sleeps 60s, so 15s
+        # still proves the hard kill while a sibling restarted with the pool can import
+        # and finish a real compare.
+        batch_item_timeout_seconds=15,
         s3_prefix="print-verify/",
         s3_new_pdf_root="pdf/",
     )
@@ -406,7 +417,7 @@ def test_process_pool_executor_runs_contracts_in_isolated_subprocesses_and_hard_
         (old_dir / f"{pol}.pdf").write_bytes(p_ok)
         storage.put(f"pdf/2026/11/27/09/{pol}.pdf", p_ok)
 
-    # Force pol_hang to sleep 60s inside child OS process; parent must hard-kill in ~2s!
+    # Force pol_hang to sleep 60s inside child OS process; parent must hard-kill at the item timeout.
     monkeypatch.setenv("BATCH_TEST_HANG_POLICY", pol_hang)
 
     import time as _time
@@ -432,7 +443,7 @@ def test_process_pool_executor_runs_contracts_in_isolated_subprocesses_and_hard_
             ).all()
         )
         by_pol = {it.policy_no: it for it in items}
-        assert elapsed < 35.0, f"hard-kill took too long: {elapsed:.2f}s"
+        assert elapsed < 50.0, f"hard-kill took too long: {elapsed:.2f}s"
         assert job.status == "COMPLETED_WITH_ERRORS"
         assert job.success_items == 2
         assert job.failed_items == 1

@@ -60,6 +60,8 @@ class Settings(BaseSettings):
     old_contract_dir: str = "/tmp/pdf"
 
     # Batch verification
+    batch_pipeline_mode: str = "qingcloud_oracle"
+    s3_upload_result_json: bool = True
     batch_schedule_enabled: bool = False
     batch_cron: str = "0 8 * * *"
     batch_timezone: str = "Asia/Shanghai"
@@ -71,6 +73,32 @@ class Settings(BaseSettings):
     batch_item_timeout_seconds: int = 300
     # 批量终验默认关注字段（逗号分隔 fieldKey）；空则用内置核心清单
     batch_core_fields: str = ""
+
+    # Oracle 数据库配置（新平台 PDF EDOR_URL 查询源；账号密码必须从环境变量注入）
+    oracle_dsn: str = ""
+    oracle_host: str = "10.0.15.115"
+    oracle_port: int = 1521
+    oracle_service_name: str = "dev4"
+    oracle_sid: str = ""
+    oracle_user: str = ""
+    oracle_password: str = ""
+    oracle_schema: str = "PUBDATA"
+    oracle_table: str = "PUB_EMAIL_SEND"
+    oracle_policy_no_column: str = "BUSINESS_NO"
+    oracle_edor_url_column: str = "EDOR_URL"
+    oracle_order_by_column: str = ""
+    oracle_duplicate_strategy: str = "latest"
+    oracle_connect_timeout_seconds: int = 10
+    oracle_query_batch_size: int = 500
+
+    # 新平台 PDF 下载与校验配置
+    downloaded_new_pdf_dir: str = str(_REPO_ROOT / ".data" / "new-pdfs")
+    pdf_download_timeout_seconds: float = 30.0
+    pdf_download_max_retries: int = 3
+    pdf_download_retry_backoff_seconds: float = 1.0
+    pdf_download_max_size_mb: int = 100
+    pdf_download_verify_ssl: bool = True
+
     # 可选管理员写操作口令（留空时不启用拦截）
     admin_access_token: str = ""
     # 本地敏感保单 PDF 保留天数（0 表示关闭自动清理）

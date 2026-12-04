@@ -19,8 +19,10 @@ from app.services.pdf_compare.normalize import (
     BUSINESS_KV_LABEL_RE,
     PAGE_FOOTER_RE,
     font_key,
+    is_margin_sidebar_text,
     normalize_text,
     normalize_text_with_pua,
+    strip_invisible_nonchars,
     summarize_pua_mappings,
 )
 from app.services.pdf_compare.session import (
@@ -44,11 +46,16 @@ _MEANINGFUL_CHAR = re.compile(r"[\u4e00-\u9fff0-9A-Za-z]")
 
 def _is_garbled_native_text(raw_text: str, compact_len: int, readable_ratio: float) -> bool:
     """识别 ToUnicode/CMap 损坏导致的符号乱码或全占位点号（'····'）文本。"""
-    if compact_len >= 20 and readable_ratio < 0.65:
+    cleaned = strip_invisible_nonchars(raw_text or "")
+    compact = re.sub(r"\s+", "", cleaned)
+    eff_len = len(compact)
+    if eff_len == 0:
+        return False
+    eff_ratio = readable_character_ratio(cleaned) if cleaned != (raw_text or "") else readable_ratio
+    if eff_len >= 20 and eff_ratio < 0.65:
         return True
-    if compact_len >= 12:
-        compact = re.sub(r"\s+", "", raw_text or "")
-        meaningful_ratio = len(_MEANINGFUL_CHAR.findall(compact)) / float(max(1, len(compact)))
+    if eff_len >= 12:
+        meaningful_ratio = len(_MEANINGFUL_CHAR.findall(compact)) / float(max(1, eff_len))
         if meaningful_ratio < 0.15:
             return True
     return False
@@ -72,7 +79,7 @@ _BIZ_KEYWORD_ANCHOR_RE = re.compile(
 
 
 def readable_character_ratio(value: str) -> float:
-    compact = re.sub(r"\s+", "", value or "")
+    compact = re.sub(r"\s+", "", strip_invisible_nonchars(value or ""))
     if not compact:
         return 1.0
     good = len(_READABLE_CHAR.findall(compact))
@@ -91,7 +98,7 @@ def _union_bbox(rects: list[tuple[float, float, float, float]]) -> list[float] |
 
 def _span_payload(span: dict[str, Any], rot_mat: Any = None) -> dict[str, Any]:
     bbox = span.get("bbox") or (0, 0, 0, 0)
-    text = str(span.get("text") or "")
+    text = strip_invisible_nonchars(str(span.get("text") or ""))
     return {
         "text": text,
         "bbox": transform_bbox(bbox, rot_mat),
@@ -674,7 +681,7 @@ def _is_eligible_prose_block(
     norm = str(block.get("norm") or "")
     if not norm:
         return False
-    if PAGE_FOOTER_RE.fullmatch(norm):
+    if PAGE_FOOTER_RE.fullmatch(norm) or is_margin_sidebar_text(norm):
         return False
     if page_height > 0 and (float(bbox[1]) < 0.05 * page_height or float(bbox[3]) > 0.94 * page_height):
         # Protect running headers and footers from ever merging into body prose

@@ -29,6 +29,13 @@ from app.services.batch_audit import (
 from app.services.batch_verify import build_verification_payload_from_files
 from app.services.evidence_crop import crop_record_evidence
 from app.services.ignore_rules import get_active_ignore_rules
+from app.services.pdf_downloader import (
+    PdfDownloadError,
+    build_new_pdf_storage_path,
+    download_pdf_from_url,
+    redact_url,
+    require_valid_pdf_file,
+)
 from app.services.records import create_record, normalize_create, update_record_evidence
 from app.services.s3_client import S3Storage
 from app.services.s3_layout import (
@@ -90,7 +97,7 @@ def _compute_bundle_fingerprint(
 ) -> str:
     old_is_s3 = getattr(bundle, "old_source_kind", "LOCAL") == "S3"
     if old_is_s3:
-        old_fp = (
+        old_fp = getattr(bundle, "old_fingerprint", "") or (
             storage.object_fingerprint(bundle.old_pdf_key)
             if hasattr(storage, "object_fingerprint")
             else ""
@@ -98,13 +105,37 @@ def _compute_bundle_fingerprint(
         old_sig = f"S3:{bundle.old_pdf_key}:{old_fp}"
     else:
         old_sig = f"LOCAL:{bundle.old_pdf_key}:{local_old_sha256}"
-    new_fp = (
-        storage.object_fingerprint(bundle.new_pdf_key)
-        if hasattr(storage, "object_fingerprint")
-        else ""
-    )
-    new_sig = f"S3:{bundle.new_pdf_key}:{new_fp}"
+    if getattr(bundle, "new_source_kind", "S3") == "ORACLE_URL":
+        new_sig = f"ORACLE:{bundle.policy_no}:{getattr(bundle, 'new_pdf_url', '')}"
+    else:
+        new_fp = (
+            storage.object_fingerprint(bundle.new_pdf_key)
+            if hasattr(storage, "object_fingerprint")
+            else ""
+        )
+        new_sig = f"S3:{bundle.new_pdf_key}:{new_fp}"
     return hashlib.sha256(f"{old_sig}||{new_sig}".encode("utf-8")).hexdigest()
+
+
+def _download_s3_with_retry(
+    storage: S3Storage,
+    key: str,
+    dest: Path,
+    *,
+    max_attempts: int = 3,
+    backoff_seconds: float = 0.5,
+) -> None:
+    attempts = max(1, int(max_attempts))
+    for attempt in range(1, attempts + 1):
+        try:
+            storage.download(key, dest)
+            return
+        except FileNotFoundError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            if attempt >= attempts:
+                raise RuntimeError(f"从青云对象存储拉取旧平台 PDF 失败（已重试 {attempt} 次）：{exc}") from exc
+            time.sleep(max(0.0, backoff_seconds) * (2 ** (attempt - 1)))
 
 
 def _now() -> datetime:
@@ -210,12 +241,16 @@ def process_policy_bundle(
             return "SKIPPED"
 
         old_is_s3 = getattr(bundle, "old_source_kind", "LOCAL") == "S3"
+        new_is_oracle = getattr(bundle, "new_source_kind", "S3") == "ORACLE_URL"
         old_source = Path(bundle.old_pdf_key)
         transition_item_status(item, "RUNNING")
         item.started_at = _now()
         item.updated_at = item.started_at
         item.xml_key = ""
         item.old_source_kind = "S3" if old_is_s3 else "LOCAL"
+        item.new_source_kind = "ORACLE_URL" if new_is_oracle else "S3"
+        item.new_pdf_url = bundle.new_pdf_url if new_is_oracle else ""
+        item.oracle_match_count = int(getattr(bundle, "oracle_match_count", 0) or 0)
         item.pairing_state = "PAIRED"
         item.old_pdf_key = bundle.old_pdf_key
         item.new_pdf_key = bundle.new_pdf_key
@@ -235,13 +270,86 @@ def process_policy_bundle(
         new_path = work_dir / ARCHIVE_NEW_PDF
         # 只读下载/拷贝源 PDF 到临时计算目录，绝不移动或删除 Linux 与青云对象存储原路径下的 PDF
         if old_is_s3:
-            storage.download(bundle.old_pdf_key, old_path)
+            _download_s3_with_retry(storage, bundle.old_pdf_key, old_path)
         else:
             if not old_source.is_file():
                 raise FileNotFoundError(f"本地旧合同不存在：{old_source}")
             shutil.copyfile(old_source, old_path)
 
-        storage.download(bundle.new_pdf_key, new_path)
+        if new_is_oracle:
+            old_val = require_valid_pdf_file(old_path, label="旧平台 PDF")
+            with _sqlite_write_guard(session):
+                add_event(
+                    session,
+                    job_id,
+                    "download",
+                    f"{bundle.policy_no} 已从青云获取旧平台 PDF（{old_val.page_count} 页，{old_val.file_size} 字节）",
+                    item_id=item_id,
+                )
+                _commit_with_retry(session)
+
+            saved_new_path = build_new_pdf_storage_path(
+                Path(settings.downloaded_new_pdf_dir),
+                yyyy=yyyy,
+                mm=mm,
+                dd=dd,
+                job_id=job_id,
+                policy_no=bundle.policy_no,
+            )
+            try:
+                dl_res = download_pdf_from_url(
+                    bundle.new_pdf_url,
+                    saved_new_path,
+                    timeout_seconds=float(getattr(settings, "pdf_download_timeout_seconds", 30.0)),
+                    max_retries=int(getattr(settings, "pdf_download_max_retries", 3)),
+                    retry_backoff_seconds=float(
+                        getattr(settings, "pdf_download_retry_backoff_seconds", 1.0)
+                    ),
+                    max_size_mb=int(getattr(settings, "pdf_download_max_size_mb", 100)),
+                    verify_ssl=bool(getattr(settings, "pdf_download_verify_ssl", True)),
+                )
+            except PdfDownloadError as dl_exc:
+                with _sqlite_write_guard(session):
+                    item = session.get(BatchJobItemRow, item_id)
+                    if item is not None:
+                        item.download_attempts = dl_exc.attempts
+                        item.download_http_status = dl_exc.http_status
+                        item.updated_at = _now()
+                    add_event(
+                        session,
+                        job_id,
+                        "download",
+                        f"{bundle.policy_no} 新平台 PDF 下载/校验失败：{str(dl_exc)[:220]}",
+                        item_id=item_id,
+                        level="error",
+                        detail="\n".join(dl_exc.attempt_errors)
+                        + f"\nURL: {redact_url(bundle.new_pdf_url)}",
+                    )
+                    _commit_with_retry(session)
+                raise
+
+            actual_new_path = dl_res.saved_path
+            with _sqlite_write_guard(session):
+                item = session.get(BatchJobItemRow, item_id)
+                if item is not None:
+                    item.download_attempts = dl_res.attempts
+                    item.download_http_status = dl_res.http_status
+                    item.new_pdf_local_path = str(actual_new_path)
+                    item.new_pdf_key = str(actual_new_path)
+                    item.new_pdf_name = actual_new_path.name
+                    item.updated_at = _now()
+                add_event(
+                    session,
+                    job_id,
+                    "download",
+                    f"{bundle.policy_no} 新平台 PDF 下载并校验成功（HTTP {dl_res.http_status}，尝试 {dl_res.attempts} 次，{dl_res.page_count} 页）",
+                    item_id=item_id,
+                    detail=f"URL: {dl_res.url}\nSaved: {actual_new_path}\nSHA256: {dl_res.sha256}",
+                )
+                _commit_with_retry(session)
+        else:
+            storage.download(bundle.new_pdf_key, new_path)
+            actual_new_path = new_path
 
         # Release DB write lock BEFORE long CPU/PDF comparison.
         with _sqlite_write_guard(session):
@@ -253,7 +361,7 @@ def process_policy_bundle(
                 item.skip_reason = "CANCELLED"
                 item.pairing_state = "PAIRED"
                 item.old_pdf_key = bundle.old_pdf_key
-                item.new_pdf_key = bundle.new_pdf_key
+                item.new_pdf_key = str(actual_new_path) if new_is_oracle else bundle.new_pdf_key
                 item.error_message = "任务已取消，比对未完成"
                 item.finished_at = _now()
                 item.updated_at = item.finished_at
@@ -270,14 +378,26 @@ def process_policy_bundle(
                 return "SKIPPED"
             item.s3_uri = result_prefix
             item.old_pdf_key = bundle.old_pdf_key
-            item.new_pdf_key = bundle.new_pdf_key
+            item.new_pdf_key = str(actual_new_path) if new_is_oracle else bundle.new_pdf_key
             old_pdf_name_snap = item.old_pdf_name or Path(bundle.old_pdf_key).name or ARCHIVE_OLD_PDF
-            new_pdf_name_snap = item.new_pdf_name or Path(bundle.new_pdf_key).name or ARCHIVE_NEW_PDF
+            new_pdf_name_snap = (
+                actual_new_path.name
+                if new_is_oracle
+                else (item.new_pdf_name or Path(bundle.new_pdf_key).name or ARCHIVE_NEW_PDF)
+            )
             from app.services.workbench_settings import get_focus_fields, get_llm_assist_config
 
             focus_fields = get_focus_fields(session, settings)
             llm_assist_cfg = get_llm_assist_config(session, settings)
             active_rules = get_active_ignore_rules(session)
+            if new_is_oracle:
+                add_event(
+                    session,
+                    job_id,
+                    "compare",
+                    f"{bundle.policy_no} 送入 PDF 比对引擎执行差异识别",
+                    item_id=item_id,
+                )
             _commit_with_retry(session)
 
         heatmap_root = Path(settings.pdf_compare_dir) if settings.pdf_compare_dir else None
@@ -285,7 +405,7 @@ def process_policy_bundle(
             policy_no=bundle.policy_no,
             xml_path=None,
             old_pdf_path=old_path,
-            new_pdf_path=new_path,
+            new_pdf_path=actual_new_path,
             batch_item_id=item_id,
             focus_fields=focus_fields,
             heatmap_root=heatmap_root,
@@ -293,9 +413,9 @@ def process_policy_bundle(
             llm_assist_config=llm_assist_cfg,
         )
         old_sha256 = _sha256_file(old_path) if old_path.is_file() else ""
-        new_sha256 = _sha256_file(new_path) if new_path.is_file() else ""
+        new_sha256 = _sha256_file(actual_new_path) if actual_new_path.is_file() else ""
         old_size = old_path.stat().st_size if old_path.is_file() else 0
-        new_size = new_path.stat().st_size if new_path.is_file() else 0
+        new_size = actual_new_path.stat().st_size if actual_new_path.is_file() else 0
 
         # Persist comparison task + record first, then crop evidence outside DB write lock.
         with _sqlite_write_guard(session):
@@ -314,7 +434,7 @@ def process_policy_bundle(
                     old_size=old_size,
                     new_size=new_size,
                     old_path=bundle.old_pdf_key,
-                    new_path=bundle.new_pdf_key,
+                    new_path=str(actual_new_path) if new_is_oracle else bundle.new_pdf_key,
                     old_sha256=old_sha256,
                     new_sha256=new_sha256,
                 )
@@ -337,7 +457,7 @@ def process_policy_bundle(
             settings,
             record_id=record["id"],
             old_pdf=old_path,
-            new_pdf=new_path,
+            new_pdf=actual_new_path,
             checks_snapshot=record.get("checksSnapshot"),
             compare_diffs=record.get("compareDiffsSnapshot"),
         )
@@ -367,8 +487,25 @@ def process_policy_bundle(
             _commit_with_retry(session)
 
         # 仅将对比结果 JSON 写入青云对象存储 /pdf-verify/{yyyy}/{mm}/{dd}/{policyNo}/result.json，不复制或移动任何源 PDF
-        result_bytes = json.dumps(record, ensure_ascii=False, indent=2).encode("utf-8")
-        storage.upload_bytes(f"{result_prefix}result.json", result_bytes, "application/json")
+        if bool(getattr(settings, "s3_upload_result_json", True)):
+            result_bytes = json.dumps(record, ensure_ascii=False, indent=2).encode("utf-8")
+            try:
+                storage.upload_bytes(f"{result_prefix}result.json", result_bytes, "application/json")
+            except Exception as upload_exc:  # noqa: BLE001
+                if not new_is_oracle:
+                    raise
+                logger.warning("result.json upload warning policy=%s: %s", bundle.policy_no, upload_exc)
+                with _sqlite_write_guard(session):
+                    add_event(
+                        session,
+                        job_id,
+                        "finish",
+                        f"{bundle.policy_no} 比对已入库，但上传 result.json 到青云失败（不影响本地报告）：{str(upload_exc)[:160]}",
+                        item_id=item_id,
+                        level="warning",
+                    )
+                    _commit_with_retry(session)
+
         computed_fp = _compute_bundle_fingerprint(storage, bundle, old_sha256)
 
         with _sqlite_write_guard(session):
@@ -376,7 +513,7 @@ def process_policy_bundle(
             assert item is not None
             item.s3_uri = result_prefix
             item.old_pdf_key = bundle.old_pdf_key
-            item.new_pdf_key = bundle.new_pdf_key
+            item.new_pdf_key = str(actual_new_path) if new_is_oracle else bundle.new_pdf_key
             if not getattr(item, "source_fingerprint", ""):
                 item.source_fingerprint = computed_fp
 
@@ -410,7 +547,9 @@ def process_policy_bundle(
                 transition_item_status(item, "FAILED")
                 item.s3_uri = result_prefix
                 item.old_pdf_key = bundle.old_pdf_key
-                item.new_pdf_key = bundle.new_pdf_key
+                item.new_pdf_key = (
+                    item.new_pdf_local_path or bundle.new_pdf_key
+                )
                 item.error_message = str(exc)[:2000]
                 item.finished_at = _now()
                 item.updated_at = item.finished_at
@@ -429,22 +568,24 @@ def process_policy_bundle(
                 )
                 refresh_job_counts(session, job_id)
                 _commit_with_retry(session)
-        try:
-            error_bytes = json.dumps(
-                {
-                    "policyNo": bundle.policy_no,
-                    "jobId": job_id,
-                    "itemId": item_id,
-                    "oldPdfKey": bundle.old_pdf_key,
-                    "newPdfKey": bundle.new_pdf_key,
-                    "error": str(exc),
-                },
-                ensure_ascii=False,
-                indent=2,
-            ).encode("utf-8")
-            storage.upload_bytes(f"{result_prefix}error.json", error_bytes, "application/json")
-        except Exception:
-            pass
+        if bool(getattr(settings, "s3_upload_result_json", True)):
+            try:
+                error_bytes = json.dumps(
+                    {
+                        "policyNo": bundle.policy_no,
+                        "jobId": job_id,
+                        "itemId": item_id,
+                        "oldPdfKey": bundle.old_pdf_key,
+                        "newPdfKey": bundle.new_pdf_key,
+                        "newPdfUrl": redact_url(getattr(bundle, "new_pdf_url", "")),
+                        "error": str(exc),
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ).encode("utf-8")
+                storage.upload_bytes(f"{result_prefix}error.json", error_bytes, "application/json")
+            except Exception:
+                pass
         return "FAILED"
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)

@@ -1,4 +1,5 @@
 import logging
+import mimetypes
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -101,10 +102,23 @@ def create_engine_from_settings(settings: Settings) -> Engine:
     )
 
 
+def _register_static_mimetypes() -> None:
+    """Ensure modern static MIME types work on minimal Linux hosts without /etc/mime.types."""
+    mimetypes.add_type("application/javascript", ".mjs")
+    mimetypes.add_type("application/wasm", ".wasm")
+    mimetypes.add_type("font/woff2", ".woff2")
+    mimetypes.add_type("font/woff", ".woff")
+    mimetypes.add_type("font/ttf", ".ttf")
+    mimetypes.add_type("font/otf", ".otf")
+    mimetypes.add_type("text/css", ".css")
+
+
 def _mount_frontend(app: FastAPI, static_dir: Path) -> None:
-    assets = static_dir / "assets"
-    if assets.is_dir():
-        app.mount("/assets", StaticFiles(directory=assets), name="assets")
+    _register_static_mimetypes()
+    for sub in ("assets", "fonts", "pdfjs", "tesseract"):
+        sub_dir = static_dir / sub
+        if sub_dir.is_dir():
+            app.mount(f"/{sub}", StaticFiles(directory=sub_dir), name=sub)
     index_file = static_dir / "index.html"
     if not index_file.is_file():
         return
@@ -174,10 +188,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             from sqlalchemy.orm import sessionmaker
 
             from app.services.batch_runner import run_batch
+            from app.services.oracle_client import build_oracle_provider
             from app.services.s3_client import build_s3_storage
             from app.services.workbench_settings import ensure_settings
 
             storage = getattr(_app.state, "s3_storage", None) or build_s3_storage(resolved)
+            oracle_provider = getattr(_app.state, "oracle_provider", None) or build_oracle_provider(resolved)
             factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
             if not storage.configured():
                 logger.warning("scheduled batch skipped: S3 not configured")
@@ -187,6 +203,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     with factory() as session:
                         notify_schedule_trigger_failed(
                             session, resolved, "青云对象存储未配置，定时批量未能启动"
+                        )
+                except Exception:
+                    logger.warning("schedule failure alert skipped", exc_info=True)
+                return
+            pipeline_mode = (
+                str(getattr(resolved, "batch_pipeline_mode", "qingcloud_oracle") or "qingcloud_oracle")
+                .strip()
+                .lower()
+            )
+            if pipeline_mode == "qingcloud_oracle" and (
+                not oracle_provider.configured() or not oracle_provider.driver_available()
+            ):
+                logger.warning("scheduled batch skipped: Oracle not configured or driver missing")
+                try:
+                    from app.services.alert_notify import notify_schedule_trigger_failed
+
+                    with factory() as session:
+                        notify_schedule_trigger_failed(
+                            session, resolved, "Oracle 数据库未配置完整或缺少驱动，定时批量未能启动"
                         )
                 except Exception:
                     logger.warning("schedule failure alert skipped", exc_info=True)
@@ -203,6 +238,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         prefix=prefix,
                         session_factory=factory,
                         actor="scheduler",
+                        oracle_provider=oracle_provider,
                     )
                     _app.state.last_job_id = job.id
                 except Exception as exc:

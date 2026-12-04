@@ -12,6 +12,7 @@ def test_batch_run_scans_hourly_ppf_paths(tmp_path):
     local_old_pdf.write_bytes(b"%PDF-1.4")
     settings = Settings(
         database_url="sqlite+pysqlite:///:memory:",
+        batch_pipeline_mode="legacy_s3_local",
         batch_tmp_dir=str(tmp_path / "batch-tmp"),
         batch_schedule_enabled=False,
         s3_prefix="pdf-verify/",

@@ -68,3 +68,27 @@ def test_ensure_schema_adds_source_columns_to_legacy_table(tmp_path):
         )
         session.commit()
         assert session.get(VerificationRecordRow, "VR-20261118-AAAAAA").source == "MANUAL"
+
+
+def test_mysql_schema_and_migration_cover_all_orm_columns():
+    from pathlib import Path
+
+    from app.models.audit import AuditLogRow  # noqa: F401
+    from app.models.batch import BatchJobEventRow, BatchJobFindingRow, BatchJobItemRow, BatchJobRow  # noqa: F401
+    from app.models.governance import IgnoreRuleRow  # noqa: F401
+    from app.models.identity import SessionRow, UserRow  # noqa: F401
+    from app.models.pdf_compare import PdfCompareTaskRow  # noqa: F401
+    from app.models.roadmap import RoadmapEntryRow  # noqa: F401
+    from app.models.workbench_settings import WorkbenchSettingsRow  # noqa: F401
+
+    root = Path(__file__).resolve().parents[2]
+    schema_sql = (root / "docs" / "mysql-schema.sql").read_text(encoding="utf-8")
+    migration_sql = (root / "docs" / "mysql-migration-v2.sql").read_text(encoding="utf-8")
+
+    for table_name, table in Base.metadata.tables.items():
+        assert f"CREATE TABLE IF NOT EXISTS {table_name}" in schema_sql
+        assert f"CREATE TABLE IF NOT EXISTS {table_name}" in migration_sql
+        for col in table.columns:
+            assert col.name in schema_sql, f"{table_name}.{col.name} missing from mysql-schema.sql"
+            assert col.name in migration_sql, f"{table_name}.{col.name} missing from mysql-migration-v2.sql"
+

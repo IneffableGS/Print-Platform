@@ -32,8 +32,8 @@ POLICY_CONTRACT_PATTERNS: list[tuple[str, str, list[str]]] = [
         "AppntName",
         "投保人姓名",
         [
-            r"投保人姓名[：:][^\S\n]*([^\s（(：:\d][^\s（(：:]{0,20}?)(?=性别|证件|\s|$)",
-            r"投保人[：:][^\S\n]+([^\s（(：:\d][^\s（(：:]{0,20}?)(?=性别|证件|\s|$)",
+            r"投保人姓名\s*[：:][^\S\n]*([^\s（(：:\d][^\s（(：:]{0,20}?)(?=性别|证件|\s|$)",
+            r"投保人\s*[：:][^\S\n]*([^\s（(：:\d][^\s（(：:]{0,20}?)(?=性别|证件|\s|$)",
         ],
     ),
     (
@@ -48,9 +48,9 @@ POLICY_CONTRACT_PATTERNS: list[tuple[str, str, list[str]]] = [
         "InsuredName",
         "被保险人姓名",
         [
-            r"被保险人姓名[：:][^\S\n]*([^\s(（：:\d][^\s(（：:]{0,20}?)(?=性别|证件|与投保人|\s|$)",
-            r"被保险人[：:][^\S\n]+([^\s(（：:\d][^\s(（：:]{0,20}?)(?=性别|证件|与投保人|\s|$)",
-            r"被保人[：:][^\S\n]+([^\s(（：:\d][^\s(（：:]{0,20}?)(?=性别|证件|与投保人|\s|$)",
+            r"被保险人姓名\s*[：:][^\S\n]*([^\s(（：:\d][^\s(（：:]{0,20}?)(?=性别|证件|与投保人|\s|$)",
+            r"被保险人\s*[：:][^\S\n]*([^\s(（：:\d][^\s(（：:]{0,20}?)(?=性别|证件|与投保人|\s|$)",
+            r"被保人\s*[：:][^\S\n]*([^\s(（：:\d][^\s(（：:]{0,20}?)(?=性别|证件|与投保人|\s|$)",
         ],
     ),
     (
@@ -59,6 +59,14 @@ POLICY_CONTRACT_PATTERNS: list[tuple[str, str, list[str]]] = [
         [
             r"被保险人[^\n]{0,45}证件(?:类型及)?号码[：:\s]*(?:身份证|护照)?[^\S\n]*([0-9Xx*]{8,22})",
             r"被保险人证件[：:\s]*(?:身份证|护照)?[^\S\n]*([0-9Xx*]{8,22})",
+        ],
+    ),
+    (
+        "InsuredIdTypeValidDate",
+        "被保险人证件有效期",
+        [
+            r"证件有效(?:期限|期|日期)?[：:\s]*(?:至\s*)?([0-9]{4}\s*[-年/.]\s*[0-9]{1,2}\s*[-月/.]\s*[0-9]{1,2}\s*日?)",
+            r"证件有效(?:期限|期|日期)?[：:\s]*(?:[✓✔☑√■●◆]\s*)?(长期有效|长期|永久有效|永久)(?=[\s。，、；|｜]|职业|联系|电话|性别|出生|国籍|$)",
         ],
     ),
     (
@@ -81,8 +89,7 @@ POLICY_CONTRACT_PATTERNS: list[tuple[str, str, list[str]]] = [
         "PayIntv",
         "交费方式",
         [
-            r"交费方式[：:][^\S\n]*(一次交清|趸交|年交|半年交|季交|月交)",
-            r"交费频率[：:][^\S\n]*(一次交清|趸交|年交|半年交|季交|月交)",
+            r"(?:交费|缴费)(?:频率|方式)[：:\s]*(?:[□☐○▢][\u4e00-\u9fa5]+\s*)*(?:[✓✔☑√■●◆R]\s*)?(一次交清|一次性交清|一次性缴清|一次缴清|一次性交纳|一次性缴纳|一次交纳|趸交|趸缴|半年交|半年缴|按半年交纳?|年交|年缴|按年交纳?|按年缴纳|季交|季缴|按季交纳?|月交|月缴|按月交纳?|不定期交纳?)(?=[\s□☐○▢。，、；|｜]|$)",
         ],
     ),
     (
@@ -97,8 +104,7 @@ POLICY_CONTRACT_PATTERNS: list[tuple[str, str, list[str]]] = [
         "Years",
         "保险期间",
         [
-            r"(?:保险期间|保障期间)[：:][^\S\n]*(被保险人终身|保至终身|终身|[0-9]{1,3}\s*年(?:期)?|至\s*[0-9]{1,3}\s*周?岁)",
-            r"(?:保险期间|保障期间)[^\S\n]+(被保险人终身|保至终身|终身|[0-9]{1,3}\s*年(?:期)?|至\s*[0-9]{1,3}\s*周?岁)",
+            r"(?:保险期间|保障期间)[：:]\s*(被保险人终身|保至终身|至被保险人终身|至终身|保终身|终身|终生|[0-9]{4}[-年/.][0-9]{1,2}[-月/.][0-9]{1,2}日?[零时起\s]*[至\-—~到][0-9]{4}[-年/.][0-9]{1,2}[-月/.][0-9]{1,2}日?(?:二十四时止|24时止|零时止)?|至被保险人年满\s*[0-9一二两三四五六七八九十]{1,3}\s*周?岁[^\s。，；]*|保?至(?:被保险人)?\s*[0-9一二两三四五六七八九十]{1,3}\s*周?岁[^\s。，；]*|[0-9]{1,3}\s*年期?|[一二两三四五六七八九十]{1,3}年期?|[0-9]{1,4}\s*[天日])(?=[\s。，、；|｜]|$)",
         ],
     ),
     (
@@ -125,62 +131,897 @@ POLICY_CONTRACT_PATTERNS: list[tuple[str, str, list[str]]] = [
     (
         "BnfNames",
         "身故受益人",
-        [r"身故受益人[：:][^\S\n]*([^\n：:]{2,40})", r"受益人[：:][^\S\n]*([^\n：:]{2,40})"],
+        [
+            r"身故(?:保险金)?受益人[：:]\s*(法定(?:受益人|继承人)?|同被保险人|[\u4e00-\u9fa5·•]{2,8}(?:[、,，]\s*[\u4e00-\u9fa5·•]{2,8})*)",
+        ],
     ),
 ]
 
+_PATTERNS_BY_KEY: dict[str, list[str]] = {k: pats for k, _, pats in POLICY_CONTRACT_PATTERNS}
 _POLICY_NO_FALLBACK_RE = re.compile(r"(20\d{10,20}|[A-Z]{2,4}\d{8,18})")
+
+_PAY_FREQ_SOURCE = (
+    r"(?:一次交清|一次性交清|一次性缴清|一次缴清|一次性交纳|一次性缴纳|一次交纳|趸交|趸缴"
+    r"|半年交|半年缴|按半年交纳?|每半年交纳?|不定期交纳?"
+    r"|年交|年缴|按年交纳?|按年缴纳|每年交纳?"
+    r"|季交|季缴|按季交纳?|每季交纳?"
+    r"|月交|月缴|按月交纳?|每月交纳?)"
+)
+_PAYMENT_CHANNEL_RE = re.compile(
+    r"银行自动转账|银行代扣|柜面代收|委托银行|转账支付|微信支付|支付宝|银行划账"
+)
+_PAY_CHECKED_RE = re.compile(rf"[✓✔☑√■●◆]\s*({_PAY_FREQ_SOURCE})")
+_PAY_UNCHECKED_RE = re.compile(rf"[□☐○▢]\s*(?:{_PAY_FREQ_SOURCE}|其他[_—\s]*)")
+_PAY_TOKEN_RE = re.compile(
+    rf"(?:^|[\s|｜:：✓✔☑√■●◆R年身清交缴岁日天期]|\d\.\d{{2}})({_PAY_FREQ_SOURCE})"
+    r"(?=[\s|｜□☐○▢。，、；（）()R¥￥]|RMB|CNY|$)"
+)
+_PAY_FREQ_PRESENT_RE = re.compile(_PAY_FREQ_SOURCE)
+
+_RISK_NAME_PREFIX_RE = re.compile(
+    r"^.*?((?:终身寿险|养老年金保险|年金保险|重大疾病保险|两全保险|意外伤害保险|医疗保险|定期寿险|护理保险|失能收入损失保险|重大疾)(?:[（(][^）)]*[）)])*)"
+)
+_ORDERED_PERIOD_RE = re.compile(
+    "|".join(
+        [
+            r"(?P<singlePay>一次交清|一次性交清|一次缴清|趸交|趸缴)",
+            r"(?P<dateRange>[0-9]{4}[-年/.][0-9]{1,2}[-月/.][0-9]{1,2}日?[零时起\s]*[至\-—~到][0-9]{4}[-年/.][0-9]{1,2}[-月/.][0-9]{1,2}日?(?:二十四时止|24时止|零时止)?)",
+            r"(?P<toAge>至被保险人年满\s*[0-9一二两三四五六七八九十]{1,3}\s*周?岁(?:后的首个(?:保单|保险单?)周年日(?:零时)?)?|保?至(?:被保险人)?\s*[0-9一二两三四五六七八九十]{1,3}\s*周?岁)",
+            r"(?P<lifelong>(?:被保险人终身|保至终身|至被保险人终身|至终身|保终身|终身|终生)(?!寿险|保险|护理|重疾|年金|险))",
+            r"(?P<years>(?<![0-9.])(?:[0-9]{1,3}|[一二两三四五六七八九十]{1,3})\s*年(?:期)?(?!(?:\s*[0-9]{1,2}\s*月|交|缴)))",
+            r"(?P<days>(?<![0-9.])(?:[0-9]{1,4})\s*(?:天|日)(?!内|起))",
+        ]
+    )
+)
+_YEARS_INLINE_RE = re.compile(
+    r"(?:保险期间|保障期间)[：:]\s*"
+    r"(被保险人终身|保至终身|至被保险人终身|至终身|保终身|终身|终生"
+    r"|[0-9]{4}[-年/.][0-9]{1,2}[-月/.][0-9]{1,2}日?[零时起\s]*[至\-—~到][0-9]{4}[-年/.][0-9]{1,2}[-月/.][0-9]{1,2}日?(?:二十四时止|24时止|零时止)?"
+    r"|至被保险人年满\s*[0-9一二两三四五六七八九十]{1,3}\s*周?岁(?:后的首个(?:保单|保险单?)周年日(?:零时)?)?"
+    r"|保?至(?:被保险人)?\s*[0-9一二两三四五六七八九十]{1,3}\s*周?岁"
+    r"|[0-9]{1,3}\s*年(?:期)?|[一二两三四五六七八九十]{1,3}年(?:期)?|[0-9]{1,4}\s*[天日])"
+    r"(?=[\s。，、；|｜]|$)"
+)
+
+_BNF_CLAUSE_NOISE_RE = re.compile(
+    r"故意|杀害|丧失|可以指定|如未指定|若未指定|未指定.*法定|视为法定|则为法定|默认.*法定|作为被保险人的遗产|变更受益人|受益人的指定|填写说明"
+)
+_BNF_HEADER_OR_NOISE_WORDS = frozenset(
+    {
+        "姓名", "受益人", "受益人姓名", "身故受益人", "身故保险金受益人",
+        "生存受益人", "满期受益人", "性别", "国籍", "出生日期", "证件类型",
+        "证件号码", "证件有效期", "证件有效期限", "受益顺序", "受益顺位",
+        "顺位", "顺序", "受益比例", "受益份额", "份额", "比例",
+        "与被保险人关系", "与投保人关系", "关系", "类型", "受益类型",
+        "身故", "生存", "指定", "指定表", "指定如下", "信息", "情况",
+        "资料", "明细", "列表", "表", "变更", "如下", "见下表", "详见下表",
+        "见附表", "同下", "无", "空白", "本栏以下空白", "以下空白",
+        "男", "女", "身份证", "居民身份证", "护照", "户口簿", "出生医学证明",
+        "军官证", "长期", "中国", "汉族", "配偶", "夫妻", "妻子", "丈夫",
+        "父亲", "母亲", "父母", "父子", "母子", "父女", "母女", "祖孙",
+        "其他亲属", "儿子", "女儿", "子女", "本人", "兄弟", "姐妹",
+        "祖父", "祖母", "外祖父", "外祖母", "孙子", "孙女",
+        "法定", "法定受益人", "法定继承人", "第一顺序", "第二顺序", "第三顺序",
+    }
+)
 
 
 def _norm(value: str) -> str:
     return re.sub(r"[\s\u00A0]+", "", value or "").strip()
 
 
+def _parse_chinese_small_int(raw: str) -> int | None:
+    s = (raw or "").strip()
+    if s.isdigit():
+        return int(s)
+    digits = {
+        "零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
+        "五": 5, "六": 6, "七": 7, "八": 8, "九": 9,
+    }
+    if s == "十":
+        return 10
+    if len(s) == 1 and s in digits:
+        return digits[s]
+    m = re.match(r"^([一二两三四五六七八九])?十([一二三四五六七八九])?$", s)
+    if m:
+        tens = digits[m.group(1)] if m.group(1) else 1
+        ones = digits[m.group(2)] if m.group(2) else 0
+        return tens * 10 + ones
+    return None
+
+
+def _normalize_iso_date_token(raw: str) -> str | None:
+    compact = re.sub(r"\s+", "", raw or "")
+    compact = re.sub(r"^(?:自|有效期?至|截止至?|至)", "", compact)
+    compact = re.sub(r"(?:零时起?|二十四时止?|24时止?|起|止)$", "", compact)
+    m = re.match(r"^([0-9]{4})[-年/.]([0-9]{1,2})[-月/.]([0-9]{1,2})日?$", compact)
+    if m:
+        year, month, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if 1900 <= year <= 9999 and 1 <= month <= 12 and 1 <= day <= 31:
+            return f"{m.group(1)}-{month:02d}-{day:02d}"
+    m8 = re.match(r"^([0-9]{4})(0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])$", compact)
+    if m8:
+        year = int(m8.group(1))
+        if 1900 <= year <= 9999:
+            return f"{m8.group(1)}-{m8.group(2)}-{m8.group(3)}"
+    return None
+
+
 def canonicalize_policy_field_value(field_key: str, val: str) -> str:
     norm = re.sub(r"[。，、；.,;]+$", "", _norm(val))
     if not norm:
         return ""
+    if field_key in ("Amnt", "ShiftPremAndPrem"):
+        m = re.search(r"([0-9,]+\.\d{2})", norm)
+        if m:
+            return m.group(1).replace(",", "")
     if field_key == "PayIntv":
-        if norm in ("一次交清", "趸交", "一次缴清", "一次性交清", "0"):
+        if norm in (
+            "一次交清", "趸交", "趸缴", "一次缴清", "一次性交清",
+            "一次性缴清", "一次性交纳", "一次性缴纳", "一次交纳", "0",
+        ):
             return "一次交清"
-        if norm in ("年交", "年缴", "按年交纳", "12"):
+        if norm in ("年交", "年缴", "按年交", "按年交纳", "按年缴纳", "每年交", "每年交纳", "12"):
             return "年交"
-        if norm in ("半年交", "半年缴", "6"):
+        if norm in ("半年交", "半年缴", "按半年交", "按半年交纳", "每半年交", "6"):
             return "半年交"
-        if norm in ("季交", "季缴", "3"):
+        if norm in ("季交", "季缴", "按季交", "按季交纳", "每季交", "3"):
             return "季交"
-        if norm in ("月交", "月缴", "1"):
+        if norm in ("月交", "月缴", "按月交", "按月交纳", "每月交", "1"):
             return "月交"
+        if norm in ("不定期交", "不定期交纳", "不定期", "-1"):
+            return "不定期交"
     if field_key == "Years":
-        if norm in ("终身", "被保险人终身", "保至终身", "至终身"):
+        if norm in ("终身", "终生", "被保险人终身", "保至终身", "至终身", "至被保险人终身", "保终身"):
             return "终身"
+        range_m = re.match(
+            r"^自?([0-9]{4}[-年/.][0-9]{1,2}[-月/.][0-9]{1,2}日?)[零时起]*[至\-—~到]"
+            r"([0-9]{4}[-年/.][0-9]{1,2}[-月/.][0-9]{1,2}日?)[二十四24零时止]*$",
+            norm,
+        )
+        if range_m:
+            start_iso = _normalize_iso_date_token(range_m.group(1))
+            end_iso = _normalize_iso_date_token(range_m.group(2))
+            if start_iso and end_iso:
+                return f"{start_iso}至{end_iso}"
         age_m = re.match(
-            r"^(?:保?至)?(?:被保险人)?(?:年满)?(\d{1,3})周?岁(?:后的首个(?:保单|保险)周年日(?:零时)?)?$",
+            r"^(?:保?至)?(?:被保险人)?(?:年满)?([0-9]{1,3}|[一二两三四五六七八九十]{1,3})周?岁"
+            r"(?:后的首个(?:保单|保险单?)周年日(?:零时)?)?$",
             norm,
         )
         if age_m:
-            return f"至{age_m.group(1)}周岁"
-        yr_m = re.match(r"^(\d{1,3})年(?:期)?$", norm)
+            age_num = _parse_chinese_small_int(age_m.group(1))
+            if age_num is not None:
+                return f"至{age_num}周岁"
+        yr_m = re.match(r"^(?:保|满)?([0-9]{1,3}|[一二两三四五六七八九十]{1,3})年(?:期)?$", norm)
         if yr_m:
-            return f"{yr_m.group(1)}年"
+            yr_num = _parse_chinese_small_int(yr_m.group(1))
+            if yr_num is not None:
+                return f"{yr_num}年"
+        day_m = re.match(r"^([0-9]{1,4})[天日]$", norm)
+        if day_m:
+            return f"{int(day_m.group(1))}天"
     if field_key == "PayYears":
-        if norm in ("一次交清", "趸交", "一次缴清", "一次性交清"):
+        if norm in ("一次交清", "趸交", "趸缴", "一次缴清", "一次性交清", "一次性交纳"):
             return "一次交清"
-        yr_m = re.match(r"^(\d{1,2})年(?:交|期)?$", norm)
+        yr_m = re.match(r"^([0-9]{1,2}|[一二两三四五六七八九十]{1,3})年(?:交|缴|期)?$", norm)
         if yr_m:
-            return f"{yr_m.group(1)}年"
-        age_m = re.match(r"^(?:交?至)?(?:被保险人)?(?:年满)?(\d{1,3})周?岁$", norm)
+            yr_num = _parse_chinese_small_int(yr_m.group(1))
+            if yr_num is not None:
+                return f"{yr_num}年"
+        age_m = re.match(
+            r"^(?:交?至)?(?:被保险人)?(?:年满)?([0-9]{1,3}|[一二两三四五六七八九十]{1,3})周?岁$",
+            norm,
+        )
         if age_m:
-            return f"至{age_m.group(1)}周岁"
+            age_num = _parse_chinese_small_int(age_m.group(1))
+            if age_num is not None:
+                return f"至{age_num}周岁"
+    if field_key == "InsuredIdTypeValidDate":
+        if norm in ("长期", "长期有效", "永久", "永久有效"):
+            return "长期"
+        range_m = re.match(
+            r"^([0-9]{4}[-年/.][0-9]{1,2}[-月/.][0-9]{1,2}日?|[0-9]{8})[至\-—~到](.+)$",
+            norm,
+        )
+        if range_m:
+            right = range_m.group(2)
+            if re.fullmatch(r"(?:长期有效|长期|永久有效|永久)", right):
+                return "长期"
+            end_iso = _normalize_iso_date_token(right)
+            if end_iso:
+                if end_iso.startswith("3000-") or end_iso.startswith("9999-"):
+                    return "长期"
+                return end_iso
+        iso = _normalize_iso_date_token(norm)
+        if iso:
+            if iso.startswith("3000-") or iso.startswith("9999-"):
+                return "长期"
+            return iso
+    if field_key == "BnfNames":
+        if re.fullmatch(r"(?:按)?法定(?:受益人|继承人|继承|顺序)?(?:[（(][^）)]*[）)])?", norm):
+            return "法定"
+        if re.fullmatch(r"(?:同被保险人|被保险人本人|被保险人)", norm):
+            return "被保险人"
+        stripped = re.sub(r"[（(][^）)]*[）)]", "", val or "")
+        parts = [p.strip() for p in re.split(r"[、,，;；/\s]+", stripped) if p.strip()]
+        if parts:
+            return "、".join(sorted(set(parts)))
     return norm
 
 
 def _is_product_guide_option_list(s: str) -> bool:
-    norm = _norm(s)
+    compact = _norm(s)
+    if not compact:
+        return False
+    if re.search(r"^[一二三四五六七八九十]+、", compact):
+        return True
+    if re.search(r"可供选择|多种选择|任选其一|交费方式分为|保险期间分为|或分期交纳", compact):
+        return True
+    pay_opts = re.findall(r"(?:一次交清|趸交|[0-9]{1,2}年交|半年交|季交|月交|年交)", compact)
+    if len(pay_opts) >= 2 and re.search(r"[、，,/或及]", compact):
+        return True
+    period_opts = re.findall(r"(?:终身|至[0-9]{1,3}周?岁|[0-9]{1,3}年期?)", compact)
+    if len(period_opts) >= 2 and re.search(r"[、，,/或]", compact) and re.search(r"保险期间|保障期间", compact):
+        return True
+    return False
+
+
+def _is_plan_table_context(lines: list[str], header_idx: int) -> bool:
+    window_text = " ".join(lines[max(0, header_idx - 2) : min(len(lines), header_idx + 3)])
     return bool(
-        re.search(r"^[一二三四五六七八九十]+、", norm)
-        or ("、" in norm and ("年交" in norm or "一次交清" in norm))
+        re.search(
+            r"险种名称|基本保险金额|保额|每期保险费|保险期间|保障期间|交费年期|交费期间|主附险",
+            window_text,
+        )
     )
+
+
+def _strip_risk_name_prefix(row: str) -> str:
+    return _RISK_NAME_PREFIX_RE.sub(" ", row or "", count=1)
+
+
+def _extract_checked_or_single_pay_freq(raw_line: str) -> str | None:
+    if not raw_line or _PAYMENT_CHANNEL_RE.search(raw_line):
+        return None
+    checked_m = _PAY_CHECKED_RE.search(raw_line)
+    if checked_m and checked_m.group(1):
+        return checked_m.group(1)
+    cleaned = _PAY_UNCHECKED_RE.sub(" ", raw_line)
+    hits = [m.group(1) for m in _PAY_TOKEN_RE.finditer(cleaned) if m.group(1)]
+    if not hits:
+        return None
+    distinct_canonical = {canonicalize_policy_field_value("PayIntv", h) for h in hits}
+    if len(distinct_canonical) > 1:
+        return None
+    return hits[-1]
+
+
+def _extract_pay_intv_from_pages(pages: list[tuple[int, str]]) -> tuple[str, int] | None:
+    # Pass 1: Plan-schedule table with 交费频率 / 交费方式 header
+    for page_no, text in pages:
+        lines = text.splitlines()
+        for i, line in enumerate(lines):
+            next_line = lines[i + 1] if i + 1 < len(lines) else ""
+            header_pair = f"{line} {next_line}"
+            has_freq_header = bool(
+                re.search(r"(?:交费|缴费)(?:频率|方式)", line)
+                or (re.search(r"(?:交费|缴费)\s*$", line) and re.search(r"^(?:频率|方式)", next_line))
+            )
+            if not has_freq_header:
+                continue
+            if re.search(r"[。；]", line) or _is_product_guide_option_list(line):
+                continue
+            if not _is_plan_table_context(lines, i):
+                continue
+            if _PAYMENT_CHANNEL_RE.search(line) and not re.search(r"(?:交费|缴费)频率", header_pair):
+                continue
+            for j in range(i, min(i + 11, len(lines))):
+                cand = lines[j]
+                if j > i and re.search(r"首期保险费|特别约定|本栏以下空白|投保人声明|银行代理|业务人员", cand):
+                    break
+                if _is_product_guide_option_list(cand):
+                    continue
+                if j == i and not _PAY_FREQ_PRESENT_RE.search(cand):
+                    continue
+                picked = _extract_checked_or_single_pay_freq(cand)
+                if picked:
+                    return picked, page_no
+
+    # Pass 2: Explicit inline 交费方式： / 交费频率：
+    for page_no, text in pages:
+        lines = text.splitlines()
+        for i, line in enumerate(lines):
+            if not re.search(r"(?:交费|缴费)(?:频率|方式)[：:\s]", line):
+                continue
+            if _is_product_guide_option_list(line):
+                continue
+            if re.search(r"[。；]", line) and re.search(r"可选择|分为|按照|约定", line):
+                continue
+            after_label = re.sub(r"^.*?(?:交费|缴费)(?:频率|方式)[：:\s]*", "", line)
+            after_label = re.split(
+                r"(?:交费期间|交费年期|保险期间|保障期间|基本保险金额|每期保险费|首期|银行|开户|账号|年金|红利)",
+                after_label,
+                maxsplit=1,
+            )[0]
+            same_line_picked = _extract_checked_or_single_pay_freq(after_label)
+            if same_line_picked:
+                return same_line_picked, page_no
+            if re.search(r"^\s*[0-9]{1,2}\s*年交(?:\s|$|[。，；|｜])", after_label):
+                return "年交", page_no
+            if not _PAYMENT_CHANNEL_RE.search(line) and i + 1 < len(lines):
+                next_line = lines[i + 1]
+                if not _is_product_guide_option_list(next_line) and not re.search(r"[。；]", next_line):
+                    next_picked = _extract_checked_or_single_pay_freq(next_line)
+                    if next_picked:
+                        return next_picked, page_no
+
+    # Pass 3: Safe fallback from plan-schedule table with 交费期间/交费年期
+    for page_no, text in pages:
+        lines = text.splitlines()
+        for i, line in enumerate(lines):
+            if (
+                re.search(r"(?:交费|缴费)(?:期间|年期)", line)
+                and not re.search(r"[。；]", line)
+                and _is_plan_table_context(lines, i)
+            ):
+                for j in range(i + 1, min(i + 9, len(lines))):
+                    cand = lines[j]
+                    if re.search(r"首期保险费|特别约定|本栏以下空白", cand):
+                        break
+                    if _is_product_guide_option_list(cand):
+                        continue
+                    explicit = _extract_checked_or_single_pay_freq(cand)
+                    if explicit:
+                        return explicit, page_no
+                    cleaned = _strip_risk_name_prefix(cand)
+                    year_nums = re.findall(r"(?<![0-9.])([0-9]{1,2})\s*年(?!\s*[0-9]{1,2}\s*月)", cleaned)
+                    has_lifelong_or_to_age = bool(
+                        re.search(r"(?:被保险人终身|保至终身|至终身|终身|保?至\s*[0-9]{1,3}\s*周?岁)", cleaned)
+                    )
+                    if len(year_nums) >= 2 or (len(year_nums) == 1 and has_lifelong_or_to_age):
+                        return "年交", page_no
+
+    return None
+
+
+def _extract_ordered_period_tokens(row: str) -> list[tuple[str, str]]:
+    cleaned = _strip_risk_name_prefix(row)
+    tokens: list[tuple[str, str]] = []
+    for m in _ORDERED_PERIOD_RE.finditer(cleaned):
+        if m.group("singlePay"):
+            tokens.append(("singlePay", re.sub(r"\s+", "", m.group("singlePay"))))
+        else:
+            val = (
+                m.group("dateRange")
+                or m.group("toAge")
+                or m.group("lifelong")
+                or m.group("years")
+                or m.group("days")
+                or ""
+            )
+            val = re.sub(r"\s+", "", val)
+            if val:
+                tokens.append(("period", val))
+    return tokens
+
+
+def _extract_years_from_pages(pages: list[tuple[int, str]]) -> tuple[str, int] | None:
+    # Pass 1: Plan-schedule table with 保险期间 / 保障期间 column header
+    for page_no, text in pages:
+        lines = text.splitlines()
+        for i, line in enumerate(lines):
+            next_line = lines[i + 1] if i + 1 < len(lines) else ""
+            has_years_header = bool(
+                re.search(r"(?:保险期间|保障期间)", line)
+                or (re.search(r"(?:保险|保障)\s*$", line) and re.search(r"^期间", next_line))
+            )
+            if not has_years_header:
+                continue
+            if re.search(r"[。；]", line) or _is_product_guide_option_list(line):
+                continue
+            if not _is_plan_table_context(lines, i):
+                continue
+            header_window = f"{line} {next_line}"
+            ym = re.search(r"保险期间|保障期间", header_window)
+            pm = re.search(r"(?:交费|缴费)(?:年期|期间)", header_window)
+            pay_before_years = bool(ym and pm and pm.start() < ym.start())
+
+            for j in range(i + 1, min(i + 11, len(lines))):
+                cand = lines[j]
+                if re.search(r"首期保险费|特别约定|本栏以下空白|投保人声明|银行代理|业务人员", cand):
+                    break
+                if re.search(r"[。；]", cand) or _is_product_guide_option_list(cand):
+                    continue
+                if re.search(r"^(?:份数|档次|（元）|\(元\)|交费|每期|基本保险金额|保险期间|保障期间)", cand.strip()):
+                    continue
+                tokens = _extract_ordered_period_tokens(cand)
+                if not tokens:
+                    continue
+                if pay_before_years and len(tokens) >= 2 and tokens[1][0] == "period":
+                    return tokens[1][1], page_no
+                for kind, val in tokens:
+                    if kind == "period":
+                        return val, page_no
+
+    # Pass 2: Explicit inline 保险期间： / 保障期间：
+    clause_fallback: tuple[str, int] | None = None
+    for page_no, text in pages:
+        is_clause_like = bool(
+            re.search(r"条款目录|条款阅读指引|责任免除|我们保什么", text)
+            and not re.search(r"保险合同编号|基本保险金额", text)
+        )
+        for line in text.splitlines():
+            if _is_product_guide_option_list(line):
+                continue
+            m = _YEARS_INLINE_RE.search(line)
+            if m and m.group(1):
+                val = re.sub(r"[。，、；.,;]+$", "", re.sub(r"\s+", "", m.group(1)))
+                if not is_clause_like:
+                    return val, page_no
+                if clause_fallback is None:
+                    clause_fallback = (val, page_no)
+    return clause_fallback
+
+
+def _is_valid_beneficiary_person_name(token: str) -> bool:
+    t = re.sub(r"[（(][^）)]*[）)]", "", token or "").strip()
+    if not t or len(t) < 2 or len(t) > 20:
+        return False
+    if t in _BNF_HEADER_OR_NOISE_WORDS:
+        return False
+    if re.search(r"[0-9%：:。；，、！？|｜□☐✓✔☑√]", t):
+        return False
+    if re.search(r"^(?:第[一二三四五六七八九十]+|与被保险人|受益|证件|保险|合同|本栏|以下|填写|签名|签字|日期)", t):
+        return False
+    return bool(re.fullmatch(r"[\u4e00-\u9fa5·•]{2,8}", t) or re.fullmatch(r"[A-Za-z][A-Za-z\s.]{1,19}", t))
+
+
+def _extract_names_from_beneficiary_table_row(row: str) -> list[str]:
+    if not row or _BNF_CLAUSE_NOISE_RE.search(row):
+        return []
+    if re.search(r"^\s*(?:男\s*女|身份证\s*护照|年\s*月\s*日)", row):
+        return []
+    header_hits = len(
+        re.findall(r"姓名|性别|证件类型|证件号码|受益顺序|受益比例|受益份额|与被保险人关系", row)
+    )
+    if header_hits >= 2:
+        return []
+    kv_names = [
+        m.group(1)
+        for m in re.finditer(r"(?:受益人姓名|姓名)[：:]\s*([^\s，,。；|｜/]+)", row)
+        if _is_valid_beneficiary_person_name(m.group(1))
+    ]
+    if kv_names:
+        return kv_names
+    has_row_signal = bool(
+        re.search(
+            r"(?:^|\s|｜|\|)(?:男|女)(?:\s|$|｜|\|)|身份证|护照|户口簿|出生医学证明|军官证"
+            r"|[0-9]{6,}[0-9Xx*]{2,}|[0-9]{1,3}%|第[1-9一二三]顺[序位]"
+            r"|配偶|父亲|母亲|父母|父子|母子|父女|母女|祖孙|儿子|女儿|子女|丈夫|妻子|夫妻|本人",
+            row,
+        )
+    )
+    if not has_row_signal:
+        return []
+    tokens = [tok.strip() for tok in re.sub(r"[|｜]", " ", row).split() if tok.strip()]
+    for tok in tokens:
+        if _is_valid_beneficiary_person_name(tok):
+            return [tok]
+    return []
+
+
+def _extract_bnf_names_from_pages(pages: list[tuple[int, str]]) -> tuple[str, int] | None:
+    statutory_fallback: tuple[str, int] | None = None
+    for page_no, text in pages:
+        is_clause_only = bool(
+            re.search(r"条款目录|条款阅读指引|责任免除|保险责任", text)
+            and not re.search(r"保险合同编号|投保单号|基本保险金额|被保险人姓名|被保险人[：:]", text)
+        )
+        if is_clause_only:
+            continue
+        lines = text.splitlines()
+        for i, line in enumerate(lines):
+            is_explicit_statutory_inline = bool(re.search(r"身故(?:保险金)?受益人[：:]\s*(?:按)?法定", line))
+            if not is_explicit_statutory_inline and _BNF_CLAUSE_NOISE_RE.search(line):
+                continue
+            is_death_bnf_line = bool(re.search(r"身故(?:保险金)?受益人", line))
+            next_line = lines[i + 1] if i + 1 < len(lines) else ""
+            is_generic_bnf_header = bool(
+                not is_death_bnf_line
+                and not re.search(r"生存(?:保险金)?受益人|满期(?:保险金)?受益人", line)
+                and "受益人" in line
+                and (
+                    re.search(r"受益顺序|受益比例|受益份额", line)
+                    or re.search(r"受益顺序|受益比例|受益份额", next_line)
+                )
+            )
+            if not is_death_bnf_line and not is_generic_bnf_header:
+                continue
+
+            if is_death_bnf_line:
+                inline_m = re.search(r"身故(?:保险金)?受益人([：:]|\s+)(.+)$", line)
+                if inline_m:
+                    delim, raw_rest = inline_m.group(1), inline_m.group(2)
+                    cb_stat = re.search(r"[✓✔☑√■●◆]\s*((?:按)?法定(?:受益人|继承人)?)", raw_rest)
+                    if cb_stat:
+                        return cb_stat.group(1), page_no
+                    designated_checked = bool(re.search(r"[✓✔☑√■●◆]\s*指定", raw_rest))
+                    if not designated_checked:
+                        cleaned_rest = re.sub(r"[□☐○▢]\s*[\u4e00-\u9fa5A-Za-z（）()]+", " ", raw_rest)
+                        cleaned_rest = re.split(
+                            r"(?:生存(?:保险金)?受益人|满期(?:保险金)?受益人|年金受益人|受益顺序|受益比例|受益份额"
+                            r"|与被保险人关系|与投保人关系|性别|证件类型|证件号码|出生日期|国籍|职业|联系电话"
+                            r"|特别约定|首期保险费|本栏以下空白|注[：:])",
+                            cleaned_rest,
+                            maxsplit=1,
+                        )[0].strip()
+                        cleaned_rest = re.sub(r"[。，、；.,;]+$", "", cleaned_rest)
+                        if re.fullmatch(r"(?:按)?法定(?:受益人|继承人|继承|顺序)?(?:[（(][^）)]*[）)])?", cleaned_rest):
+                            return cleaned_rest, page_no
+                        if re.fullmatch(r"(?:同被保险人|被保险人本人|被保险人)", cleaned_rest):
+                            return cleaned_rest, page_no
+                        cand_tokens = [
+                            s.strip()
+                            for s in re.split(r"[、,，;；/\s]+", re.sub(r"[（(][^）)]*[）)]", "", cleaned_rest))
+                            if s.strip()
+                        ]
+                        valid_names = [t for t in cand_tokens if _is_valid_beneficiary_person_name(t)]
+                        if valid_names and (
+                            "：" in delim or ":" in delim or len(valid_names) == len(cand_tokens)
+                        ):
+                            deduped = list(dict.fromkeys(valid_names))
+                            return "、".join(deduped), page_no
+
+            collected_names: list[str] = []
+            saw_statutory_text: str | None = None
+            for j in range(i + 1, min(i + 19, len(lines))):
+                sub = lines[j]
+                if re.search(
+                    r"^(?:生存(?:保险金)?受益人|满期(?:保险金)?受益人|险种名称|保险计划|基本保险金额"
+                    r"|投保人(?:信息|资料|声明)?|被保险人(?:信息|资料)|特别约定|首期保险费"
+                    r"|银行代理|业务人员|销售人员|声明与授权|投保人签[名字]|客户须知|温馨提示|批注栏)",
+                    sub.strip(),
+                ):
+                    break
+                if re.search(r"^(?:注|说明|提示|温馨提示|备注)[：:]", sub.strip()) or _BNF_CLAUSE_NOISE_RE.search(sub):
+                    continue
+                if "本栏以下空白" in sub:
+                    if collected_names or saw_statutory_text:
+                        break
+                    continue
+                row_names = _extract_names_from_beneficiary_table_row(sub)
+                if row_names:
+                    for name in row_names:
+                        if name not in collected_names:
+                            collected_names.append(name)
+                elif j == i + 1 and is_death_bnf_line:
+                    direct_tokens = [
+                        s.strip()
+                        for s in re.split(r"[、,，;；/\s]+", re.sub(r"[（(][^）)]*[）)]", "", sub))
+                        if s.strip()
+                    ]
+                    if direct_tokens and all(_is_valid_beneficiary_person_name(t) for t in direct_tokens):
+                        for name in direct_tokens:
+                            if name not in collected_names:
+                                collected_names.append(name)
+                without_unchecked = re.sub(r"[□☐○▢]\s*法定(?:受益人|继承人)?", " ", sub)
+                stat_m = re.search(
+                    r"(?:^|[\s|｜✓✔☑√■●◆：:])((?:按)?法定(?:受益人|继承人)?)(?=[\s|｜（(。，；]|$)",
+                    without_unchecked,
+                )
+                if stat_m and saw_statutory_text is None:
+                    saw_statutory_text = stat_m.group(1)
+
+            if collected_names:
+                return "、".join(collected_names), page_no
+            if saw_statutory_text and statutory_fallback is None:
+                statutory_fallback = (saw_statutory_text, page_no)
+
+    return statutory_fallback
+
+
+def _extract_valid_date_from_segment(raw_seg: str) -> str | None:
+    seg = (raw_seg or "").strip()
+    if not seg:
+        return None
+    range_m = re.search(
+        r"([0-9]{4}\s*[-年/.]\s*[0-9]{1,2}\s*[-月/.]\s*[0-9]{1,2}\s*日?|[0-9]{8})\s*(?:至|-|—|~|到)\s*"
+        r"([0-9]{4}\s*[-年/.]\s*[0-9]{1,2}\s*[-月/.]\s*[0-9]{1,2}\s*日?|[0-9]{8}|长期有效|长期|永久有效|永久)",
+        seg,
+    )
+    if range_m:
+        right = re.sub(r"\s+", "", range_m.group(2))
+        if re.fullmatch(r"(?:长期有效|长期|永久有效|永久)", right):
+            return "长期"
+        return right
+    date_m = re.search(r"(?:至\s*)?([0-9]{4}\s*[-年/.]\s*[0-9]{1,2}\s*[-月/.]\s*[0-9]{1,2}\s*日?)", seg)
+    if date_m and date_m.group(1):
+        return re.sub(r"\s+", "", date_m.group(1))
+    compact8_m = re.search(
+        r"(?<![0-9])([1239][0-9]{3}(?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01]))(?![0-9])",
+        seg,
+    )
+    if compact8_m and compact8_m.group(1):
+        return compact8_m.group(1)
+    checked_long = re.search(r"[✓✔☑√■●◆]\s*(长期有效|长期|永久有效|永久)", seg)
+    if checked_long and checked_long.group(1):
+        return checked_long.group(1)
+    stripped = re.sub(r"[□☐○▢]\s*(?:长期有效|长期|永久有效|永久|短期)", " ", seg)
+    bare_long = re.search(
+        r"(?:^|[\s：:])(长期有效|长期|永久有效|永久)(?=[\s。，、；|｜]|职业|联系|电话|地址|性别|出生|国籍|婚姻|与投保人|邮箱|邮编|证件|$)",
+        stripped,
+    )
+    if bare_long and bare_long.group(1):
+        return bare_long.group(1)
+    return None
+
+
+def _is_prose_notice_for_person_section(line: str) -> bool:
+    if re.search(r"★.*指定受益人", line):
+        return False
+    if re.search(
+        r"(?:^|\s)[0-9]{1,2}[.、．]\s*(?:若|请|本|投保|被保|如|我公司|一切|根据)"
+        r"|若您未填写|我公司将依据|《中华人民共和国保险法》|如实告知|提示书|责任免除|履行给付保险金|视为自动撤销|合同无效",
+        line,
+    ):
+        return True
+    return bool(
+        re.search(r"[。；]", line)
+        and len(line) > 28
+        and not re.search(r"证件有效|有效期限|有效期至|姓名[：:]", line)
+    )
+
+
+def _extract_insured_id_valid_date_from_pages(
+    pages: list[tuple[int, str]],
+) -> tuple[str, int] | None:
+    all_text = "\n".join(text for _, text in pages)
+    appnt_name_m = re.search(
+        r"投保人姓名\s*[：:\s]*([^\s（(：:\d][^\s（(：:]{0,20}?)(?=性别|证件|\s|$)", all_text
+    ) or re.search(
+        r"投保人\s*[：:\s]+([^\s（(：:\d][^\s（(：:]{0,20}?)(?=性别|证件|\s|$)", all_text
+    )
+    insured_name_m = (
+        re.search(
+            r"被保险人姓名\s*[：:\s]*([^\s(（：:\d][^\s(（：:]{0,20}?)(?=性别|证件|与投保人|\s|$)",
+            all_text,
+        )
+        or re.search(
+            r"被保险人\s*[：:\s]+([^\s(（：:\d][^\s(（：:]{0,20}?)(?=性别|证件|与投保人|\s|$)",
+            all_text,
+        )
+        or re.search(
+            r"被保人\s*[：:\s]+([^\s(（：:\d][^\s(（：:]{0,20}?)(?=性别|证件|与投保人|\s|$)",
+            all_text,
+        )
+    )
+    appnt_name = appnt_name_m.group(1).strip() if appnt_name_m else ""
+    insured_name = insured_name_m.group(1).strip() if insured_name_m else ""
+
+    appnt_id_m = re.search(
+        r"投保人[^\n]{0,50}证件(?:类型及)?号码[：:\s]*(?:身份证|护照)?\s*([0-9Xx*]{8,22})",
+        all_text,
+    )
+    insured_id_m = re.search(
+        r"被保险人[^\n]{0,50}证件(?:类型及)?号码[：:\s]*(?:身份证|护照)?\s*([0-9Xx*]{8,22})"
+        r"|被保险人证件[：:\s]*(?:身份证|护照)?\s*([0-9Xx*]{8,22})",
+        all_text,
+    )
+    appnt_id_no = appnt_id_m.group(1) if appnt_id_m else ""
+    insured_id_no = (
+        (insured_id_m.group(1) or insured_id_m.group(2) or "") if insured_id_m else ""
+    )
+
+    same_person_hint = bool(
+        re.search(
+            r"被保险人[：:\s]*(?:同投保人|本人)|与投保人关系[：:\s]*本人"
+            r"|被保(?:险)?人是投保人的[：:\s]*[✓✔☑√■●◆]\s*本人"
+            r"|(?<!若)(?<!如)(?<!当)投保人与被保险人为同一人|投/被保险人",
+            all_text,
+        )
+    )
+    if same_person_hint and re.search(r"如果投保人与被保险人为同一人", all_text) and not re.search(
+        r"被保险人[：:\s]*(?:同投保人|本人)|与投保人关系[：:\s]*本人|被保(?:险)?人是投保人的[：:\s]*[✓✔☑√■●◆]\s*本人|投/被保险人",
+        all_text,
+    ):
+        same_person_hint = False
+
+    if appnt_id_no and insured_id_no:
+        same_person_hint = appnt_id_no == insured_id_no
+    elif appnt_name and insured_name and appnt_name != insured_name:
+        same_person_hint = False
+
+    distinct_insured_name_rx = (
+        re.compile(rf"姓名[：:\s]*{re.escape(insured_name)}(?=[\s性别出生证件国籍|｜]|$)")
+        if insured_name and insured_name != appnt_name
+        else None
+    )
+    distinct_appnt_name_rx = (
+        re.compile(rf"姓名[：:\s]*{re.escape(appnt_name)}(?=[\s性别出生证件国籍|｜]|$)")
+        if appnt_name and appnt_name != insured_name
+        else None
+    )
+
+    insured_candidates: list[tuple[str, int]] = []
+    unknown_candidates: list[tuple[str, int]] = []
+    applicant_candidates: list[tuple[str, int]] = []
+
+    for page_no, text in pages:
+        lines = text.splitlines()
+        section = "unknown"
+        dual_col_order = "none"
+
+        for i, line in enumerate(lines):
+            if re.search(r"受益顺序|法定继承人|男女出生日期", line) or re.search(r"姓名[：:]\s*国籍", line):
+                if re.search(r"受益顺序|法定继承人", line) and not _is_prose_notice_for_person_section(line):
+                    section = "beneficiary"
+                    dual_col_order = "none"
+                continue
+
+            if _is_prose_notice_for_person_section(line):
+                continue
+
+            next1 = lines[i + 1].strip() if i + 1 < len(lines) else ""
+            next2 = lines[i + 2].strip() if i + 2 < len(lines) else ""
+            next3 = lines[i + 3].strip() if i + 3 < len(lines) else ""
+            is_vertical_insured = bool(
+                re.search(r"^被(?:姓名|性别|出生|证件|联系|$)", line.strip())
+                and next1.startswith("保")
+                and next2.startswith("险")
+                and (next3.startswith("人") or next2.startswith("险人"))
+            )
+            is_vertical_appnt = bool(
+                re.search(r"^投(?:姓名|性别|出生|证件|职业|联系|$)", line.strip())
+                and next1.startswith("保")
+                and next2.startswith("人")
+            )
+
+            appnt_m = re.search(r"(?:^|[\s|｜])投保人(?:信息|资料|基本|姓名|[：:\s])", line)
+            insured_m = re.search(r"(?:^|[\s|｜])被保(?:险)?人(?:信息|资料|基本|姓名|是投保人的|[：:\s])", line)
+            appnt_hdr_idx = appnt_m.start() if appnt_m else -1
+            insured_hdr_idx = insured_m.start() if insured_m else -1
+
+            is_appnt_line = bool(
+                (
+                    appnt_hdr_idx >= 0
+                    and not re.search(
+                        r"与投保人关系|同投保人|被保(?:险)?人是投保人的|投保人声明|投保人签|投保人授权",
+                        line,
+                    )
+                )
+                or is_vertical_appnt
+                or (distinct_appnt_name_rx and distinct_appnt_name_rx.search(line))
+            )
+            is_insured_line = bool(
+                (insured_hdr_idx >= 0 and not re.search(r"与被保险人关系", line))
+                or is_vertical_insured
+                or (distinct_insured_name_rx and distinct_insured_name_rx.search(line))
+            )
+
+            if is_appnt_line and is_insured_line and appnt_hdr_idx >= 0 and insured_hdr_idx >= 0:
+                dual_col_order = "appnt_first" if appnt_hdr_idx < insured_hdr_idx else "insured_first"
+                section = "insured" if appnt_hdr_idx < insured_hdr_idx else "applicant"
+            elif re.search(
+                r"★.*指定受益人|身故(?:保险金)?受益人|生存(?:保险金)?受益人|受益人信息|受益人资料|监护人信息",
+                line,
+            ):
+                section = "beneficiary"
+                dual_col_order = "none"
+            elif is_insured_line:
+                section = "insured"
+                dual_col_order = "none"
+            elif is_appnt_line:
+                section = "applicant"
+                dual_col_order = "none"
+            elif re.search(
+                r"^(?:险种名称|保险计划|基本保险金额|首期保险费|特别约定|银行账号|声明与授权|投保人声明|业务人员|销售人员)",
+                line.strip(),
+            ):
+                section = "unknown"
+                dual_col_order = "none"
+
+            has_id_context = (
+                section in ("insured", "applicant")
+                or "证件" in " ".join(lines[max(0, i - 2) : i + 1])
+            )
+            label_rx = (
+                re.compile(r"(?<!合同)(?<!保单)(?<!保险)(?<!授权)(?<!银行)(?:证件有效(?:期限|期|日期|至)?|有效期限|有效期至)")
+                if has_id_context
+                else re.compile(r"(?<!合同)(?<!保单)(?<!保险)(?<!授权)(?<!银行)证件有效(?:期限|期|日期|至)?")
+            )
+            label_hits = [(lm.start(), lm.end()) for lm in label_rx.finditer(line)]
+            if not label_hits:
+                continue
+
+            resolved_slots: list[tuple[int, int, str | None]] = []
+            for k, (hit_start, hit_end) in enumerate(label_hits):
+                next_hit_start = label_hits[k + 1][0] if k + 1 < len(label_hits) else len(line)
+                raw_slice = line[hit_end:next_hit_start]
+                bounded_slice = re.split(
+                    r"(?:联系电话|联系地址|通讯地址|居住地址|职业代码|职业|国籍|婚姻|出生日期|性别|投保人|被保险人|被保人|受益人|邮箱|邮编|电子邮箱|E-mail|收入|身高|体重)",
+                    re.sub(r"^[：:\s]+", "", raw_slice),
+                    maxsplit=1,
+                    flags=re.IGNORECASE,
+                )[0]
+                extracted = _extract_valid_date_from_segment(bounded_slice)
+                if (
+                    not extracted
+                    and len(label_hits) == 1
+                    and not re.search(r"[0-9]{4}|长期|永久", bounded_slice)
+                ):
+                    for j in range(i + 1, min(i + 3, len(lines))):
+                        next_l = lines[j]
+                        if re.search(
+                            r"投保人|被保险人|受益人|险种名称|基本保险金额|特别约定|受益顺序|法定继承人",
+                            next_l,
+                        ):
+                            break
+                        next_val = _extract_valid_date_from_segment(next_l)
+                        if next_val:
+                            extracted = next_val
+                            break
+                resolved_slots.append((k, hit_start, extracted))
+
+            if len(label_hits) >= 2 and dual_col_order != "none":
+                slot0 = resolved_slots[0][2]
+                slot1 = resolved_slots[1][2]
+                if dual_col_order == "appnt_first":
+                    if slot0:
+                        applicant_candidates.append((slot0, page_no))
+                    if slot1:
+                        insured_candidates.append((slot1, page_no))
+                else:
+                    if slot0:
+                        insured_candidates.append((slot0, page_no))
+                    if slot1:
+                        applicant_candidates.append((slot1, page_no))
+                continue
+
+            for _, hit_start, val in resolved_slots:
+                if not val:
+                    continue
+                prefix = line[:hit_start]
+                last_insured = max(prefix.rfind("被保险人"), prefix.rfind("被保人"))
+                last_appnt_raw = prefix.rfind("投保人")
+                last_appnt = (
+                    last_appnt_raw
+                    if last_appnt_raw >= 0
+                    and (last_appnt_raw == 0 or prefix[last_appnt_raw - 1] not in ("与", "同"))
+                    else -1
+                )
+                last_bnf = prefix.rfind("受益人")
+
+                owner = section
+                max_inline = max(last_insured, last_appnt, last_bnf)
+                if max_inline >= 0:
+                    if last_insured == max_inline:
+                        owner = "insured"
+                    elif last_appnt == max_inline:
+                        owner = "applicant"
+                    else:
+                        owner = "beneficiary"
+                elif insured_id_no and insured_id_no in line and insured_id_no != appnt_id_no:
+                    owner = "insured"
+                elif appnt_id_no and appnt_id_no in line and appnt_id_no != insured_id_no:
+                    owner = "applicant"
+                elif insured_id_no and insured_id_no in line:
+                    owner = "insured"
+
+                if owner == "insured":
+                    insured_candidates.append((val, page_no))
+                elif owner == "applicant":
+                    applicant_candidates.append((val, page_no))
+                elif owner == "unknown":
+                    unknown_candidates.append((val, page_no))
+
+    if insured_candidates:
+        return insured_candidates[0]
+    if unknown_candidates:
+        return unknown_candidates[0]
+    if same_person_hint and applicant_candidates:
+        return applicant_candidates[0]
+    return None
 
 
 def extract_policy_field_from_pages(
@@ -189,6 +1030,24 @@ def extract_policy_field_from_pages(
     field_key: str = "",
 ) -> tuple[str, int]:
     """Extract an electronic policy core field using schedule-table heuristics and regex fallbacks."""
+    if field_key == "PayIntv":
+        hit = _extract_pay_intv_from_pages(pages)
+        if hit:
+            return hit
+
+    if field_key == "Years":
+        hit = _extract_years_from_pages(pages)
+        if hit:
+            return hit
+
+    if field_key == "BnfNames":
+        hit = _extract_bnf_names_from_pages(pages)
+        return hit if hit else ("", 1)
+
+    if field_key == "InsuredIdTypeValidDate":
+        hit = _extract_insured_id_valid_date_from_pages(pages)
+        return hit if hit else ("", 1)
+
     if field_key == "Amnt":
         for page_no, text in pages:
             lines = text.splitlines()
@@ -219,83 +1078,6 @@ def extract_policy_field_from_pages(
                         )
                         if py_m:
                             return re.sub(r"\s+", "", py_m.group(1)), page_no
-
-    if field_key == "Years":
-        for page_no, text in pages:
-            lines = text.splitlines()
-            for i, line in enumerate(lines):
-                if re.search(r"(?:保险期间|保障期间)", line) and not re.search(r"[。；]", line):
-                    for j in range(i + 1, min(i + 6, len(lines))):
-                        cand = lines[j]
-                        if re.search(r"首期保险费|特别约定", cand):
-                            break
-                        yr_m = re.search(
-                            r"(被保险人终身|保至终身|终身|至\s*[0-9]{1,3}\s*周?岁)(?=\s|RMB|¥|￥|[0-9]|一次交清|趸交|$)",
-                            cand,
-                        )
-                        if yr_m:
-                            return re.sub(r"\s+", "", yr_m.group(1)), page_no
-                        all_periods = [
-                            re.sub(r"\s+", "", m.group(1))
-                            for m in re.finditer(
-                                r"(?<![0-9.])([0-9]{1,3}\s*年)(?!\s*[0-9]{1,2}\s*月)",
-                                cand,
-                            )
-                        ]
-                        if len(all_periods) >= 2 or (
-                            len(all_periods) == 1 and re.search(r"一次交清|趸交", cand)
-                        ):
-                            return all_periods[0], page_no
-
-    if field_key == "PayIntv":
-        for page_no, text in pages:
-            for line in text.splitlines():
-                if _is_product_guide_option_list(line):
-                    continue
-                for rx in patterns:
-                    match = re.search(rx, line)
-                    if match and match.group(1):
-                        val = re.sub(r"[。，、；.,;]+$", "", match.group(1).strip())
-                        if val and not re.fullmatch(
-                            r"[(（]?空白[)）]?|以下空白|本栏以下空白|无|[-—/]+", _norm(val)
-                        ):
-                            return val, page_no
-        for page_no, text in pages:
-            lines = text.splitlines()
-            for i, line in enumerate(lines):
-                if re.search(r"交费(?:频率|方式)", line) and not re.search(r"[。；]", line):
-                    for j in range(i, min(i + 6, len(lines))):
-                        cand = lines[j]
-                        if j == i and not re.search(r"一次交清|趸交|年交|半年交|季交|月交", cand):
-                            continue
-                        cleaned = re.sub(
-                            r"□\s*(?:一次交清|趸交|年交|半年交|季交|月交|其他[_—\s]*)",
-                            " ",
-                            cand,
-                        )
-                        pi_m = re.search(
-                            r"(?:^|\s|[✓✔☑√R]|年)(一次交清|趸交|年交|半年交|季交|月交)(?=\s|$)",
-                            cleaned,
-                        )
-                        if pi_m:
-                            return pi_m.group(1).strip(), page_no
-        for page_no, text in pages:
-            lines = text.splitlines()
-            for i, line in enumerate(lines):
-                ctx = " ".join(lines[max(0, i - 2) : i + 2])
-                if re.search(r"交费(?:期间|年期)", line) and re.search(
-                    r"险种名称|基本保险金额|每期保险费", ctx
-                ):
-                    for j in range(i + 1, min(i + 6, len(lines))):
-                        cand = lines[j]
-                        if re.search(r"一次交清|趸交", cand):
-                            return "一次交清", page_no
-                        m = re.search(
-                            r"(?:^|\s)[0-9]{1,2}\s*年\s*(年交|半年交|季交|月交)?",
-                            cand,
-                        )
-                        if m:
-                            return (m.group(1) or "年交"), page_no
 
     if field_key == "RiskName":
         for page_no, text in pages:
@@ -371,7 +1153,7 @@ def extract_policy_core_checks(
     new_pages: list[tuple[int, str]],
     allow_both_absent_match: bool = False,
 ) -> tuple[list[dict[str, Any]], str, str, str]:
-    """Exact 15-field policy contract extraction & comparison preserved from batch_verify."""
+    """Core policy contract extraction & comparison preserved from batch_verify (16 fields)."""
     checks: list[dict[str, Any]] = []
     product_name = ""
     applicant_name = ""
@@ -557,12 +1339,12 @@ class PolicyContractPolicy(BaseDocumentPolicy):
             (int(p["pageNumber"]), str(p.get("lineText") or p.get("rawText") or ""))
             for p in (new_doc.get("pages") or [])
         ]
-        cont_old, _ = extract_policy_field_from_pages(old_pages, POLICY_CONTRACT_PATTERNS[0][2], "ContNo")
-        cont_new, _ = extract_policy_field_from_pages(new_pages, POLICY_CONTRACT_PATTERNS[0][2], "ContNo")
-        risk_old, _ = extract_policy_field_from_pages(old_pages, POLICY_CONTRACT_PATTERNS[6][2], "RiskName")
-        risk_new, _ = extract_policy_field_from_pages(new_pages, POLICY_CONTRACT_PATTERNS[6][2], "RiskName")
-        prt_old, _ = extract_policy_field_from_pages(old_pages, POLICY_CONTRACT_PATTERNS[1][2], "PrtNo")
-        prt_new, _ = extract_policy_field_from_pages(new_pages, POLICY_CONTRACT_PATTERNS[1][2], "PrtNo")
+        cont_old, _ = extract_policy_field_from_pages(old_pages, _PATTERNS_BY_KEY["ContNo"], "ContNo")
+        cont_new, _ = extract_policy_field_from_pages(new_pages, _PATTERNS_BY_KEY["ContNo"], "ContNo")
+        risk_old, _ = extract_policy_field_from_pages(old_pages, _PATTERNS_BY_KEY["RiskName"], "RiskName")
+        risk_new, _ = extract_policy_field_from_pages(new_pages, _PATTERNS_BY_KEY["RiskName"], "RiskName")
+        prt_old, _ = extract_policy_field_from_pages(old_pages, _PATTERNS_BY_KEY["PrtNo"], "PrtNo")
+        prt_new, _ = extract_policy_field_from_pages(new_pages, _PATTERNS_BY_KEY["PrtNo"], "PrtNo")
 
         policy_no = cont_new or cont_old
         if not policy_no:

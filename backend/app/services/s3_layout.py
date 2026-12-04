@@ -61,6 +61,10 @@ class PolicyBundle:
     xml_key: str | None = None
     hour: str = "00"
     old_source_kind: str = "LOCAL"
+    new_source_kind: str = "S3"
+    new_pdf_url: str = ""
+    oracle_match_count: int = 0
+    old_fingerprint: str = ""
 
     @property
     def date_parts(self) -> tuple[str, str, str]:
@@ -89,13 +93,22 @@ def _normalize_prefix(prefix: str) -> str:
 
 
 def extract_policy_no_from_filename(filename: str) -> str:
-    stem = filename.rsplit(".", 1)[0] if "." in filename else filename
+    base = (filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
+    if not base:
+        return ""
+    stem = base.rsplit(".", 1)[0].strip() if "." in base else base
+    if not stem:
+        return ""
+    # When filename stem itself is an alphanumeric policy ID (e.g. P2026155082668088 or 8808128324379488),
+    # keep the exact stem without stripping leading letters.
+    if re.fullmatch(r"[A-Za-z0-9]{4,64}", stem):
+        return stem
     match = _POLICY_DIGITS_RE.search(stem)
     if match:
         return match.group(1)
-    # Fallback: whole stem without spaces
+    # Fallback: cleaned stem without punctuation/spaces; empty if unreadable
     cleaned = re.sub(r"[^\w\-]+", "", stem).strip("-_")
-    return cleaned or stem
+    return cleaned
 
 
 def parse_hourly_artifact(
@@ -305,6 +318,11 @@ class ContractIntake:
     old_source_kind: str = "LOCAL"
     old_fingerprint: str = ""
     new_fingerprint: str = ""
+    new_source_kind: str = "S3"
+    new_pdf_url: str = ""
+    oracle_match_count: int = 0
+    oracle_warning: str = ""
+    duplicate_old_keys: tuple[str, ...] = ()
 
 
 def _latest_by_policy(artifacts: list[HourlyArtifact], channel: str) -> dict[str, HourlyArtifact]:

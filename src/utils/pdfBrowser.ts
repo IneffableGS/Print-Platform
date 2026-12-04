@@ -123,6 +123,10 @@ export async function parsePdfArrayBuffer(
     basePage.elements = extractPageElementsFromVector(basePage);
     pages.push(basePage);
 
+    // 每页解析完立即释放 pdf.js 缓存的解码图片/操作列表；否则大文件（上百页、
+    // 整页扫描图）会把所有页的位图常驻内存，两份 PDF 同时解析时撑爆标签页。
+    page.cleanup();
+
     if (onProgress) {
       onProgress(pageNum, pdf.numPages);
     }

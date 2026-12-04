@@ -48,6 +48,7 @@ def _settings(tmp_path: Path) -> Settings:
     old.mkdir()
     return Settings(
         database_url=f"sqlite+pysqlite:///{(tmp_path / 'audit.db').as_posix()}",
+        batch_pipeline_mode="legacy_s3_local",
         batch_tmp_dir=str(tmp_path / "tmp"),
         batch_schedule_enabled=False,
         s3_prefix="print-verify/",

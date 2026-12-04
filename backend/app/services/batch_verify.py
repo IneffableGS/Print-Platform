@@ -123,13 +123,20 @@ def _extract_pages_text(pdf_bytes: bytes) -> list[tuple[int, str]]:
                 deduped: list[tuple[float, float, str]] = []
                 for x, y, txt in grp:
                     # Deduplicate overlapping multi-stroke identical words at nearly the same coordinate
+                    x_thresh = 2.0 if len(txt) == 1 else 6.0
                     if any(
-                        prev_txt == txt and abs(prev_x - x) <= 6.0 and abs(prev_y - y) <= 3.0
+                        prev_txt == txt and abs(prev_x - x) <= x_thresh and abs(prev_y - y) <= 3.0
                         for prev_x, prev_y, prev_txt in deduped
                     ):
                         continue
                     deduped.append((x, y, txt))
-                line_strs.append(" ".join(item[2] for item in deduped))
+                joined_line = " ".join(item[2] for item in deduped)
+                joined_line = re.sub(
+                    r"(?:\b[0-9Xx]\s+){5,}[0-9Xx]\b",
+                    lambda m: re.sub(r"\s+", "", m.group(0)),
+                    joined_line,
+                )
+                line_strs.append(joined_line)
             pages_out.append((idx + 1, "\n".join(line_strs)))
         return pages_out
     finally:

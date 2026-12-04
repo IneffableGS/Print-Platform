@@ -1,0 +1,153 @@
+"""Unit tests for synced 4-field extraction & canonicalization in policy_contract.py."""
+
+from __future__ import annotations
+
+from app.services.doc_policies.policy_contract import (
+    canonicalize_policy_field_value,
+    extract_policy_core_checks,
+)
+
+
+def _check_map(checks: list[dict]) -> dict[str, dict]:
+    return {c["fieldKey"]: c for c in checks}
+
+
+def test_pay_intv_years_bnf_and_valid_date_semantic_parity() -> None:
+    old_pages = [
+        (
+            5,
+            "\n".join(
+                [
+                    "保险合同编号：8808128327101488",
+                    "投保人：陈一性别：男证件类型：身份证证件号码：110101198001010010",
+                    "被保险人：陈小八性别：男证件类型：身份证证件号码：110101202001010036",
+                    "身故保险金受益人： 法定受益人",
+                ]
+            ),
+        ),
+        (
+            6,
+            "\n".join(
+                [
+                    "险种名称 基本保险金额 每期保险费 保险期间 交费年期 交费频率",
+                    "瑞众福临门（少儿3.0版）年金保险（分红型） RMB1345.10 RMB10000.00 被保险人终身 至18周岁 年缴",
+                ]
+            ),
+        ),
+        (
+            9,
+            "\n".join(
+                [
+                    "12.若您未填写身故保险金受益人信息，我公司将依据《中华人民共和国保险法》相关规定",
+                    "姓名：陈一性别： ✓男女出生日期：1980年01月01日证件类型： ✓身份证其他国籍/地区： 中国",
+                    "证件号码 110101198001010010 证件有效期限： 2035年05月01日长期",
+                    "被保险人是投保人的： 本人配偶父母 ✓子女其他 ★若投保人与被保险人为同一人，则免填此栏。",
+                    "被姓名：陈小八性别： ✓男女出生日期：2020年01月01日证件类型： ✓身份证其他国籍/地区： 中国",
+                    "保",
+                    "险",
+                    "人证件号码 110101202001010036 证件有效期限： 2028年11月21日长期",
+                ]
+            ),
+        ),
+        (
+            10,
+            "\n".join(
+                [
+                    "★法定继承人以外的指定受益人，请填写以下信息： ★若不指定身故受益人，免填此栏。",
+                    "姓名： 国籍： 与被保险人关系： 受益顺序： 职业： 证件有效期： 长期",
+                    "交费方式： 银行自动转账柜面代收其他",
+                ]
+            ),
+        ),
+    ]
+
+    new_pages = [
+        (
+            5,
+            "\n".join(
+                [
+                    "保险合同编号：8808128327101488",
+                    "投保人信息                       被保险人信息",
+                    "投保人姓名：陈一                 被保险人姓名：陈小八",
+                    "证件有效期：2035-05-01           证件有效期：2023-11-21至2028-11-21",
+                    "身故受益人：按法定",
+                ]
+            ),
+        ),
+        (
+            6,
+            "\n".join(
+                [
+                    "险种名称 基本保险金额 每期保险费 交费年期 保险期间 交费方式",
+                    "瑞众福临门（少儿3.0版）年金保险（分红型） RMB1345.10 RMB10000.00 至18周岁 终身 年交",
+                ]
+            ),
+        ),
+    ]
+
+    checks, _, _, _ = extract_policy_core_checks(
+        policy_no="8808128327101488",
+        old_pages=old_pages,
+        new_pages=new_pages,
+    )
+    by_key = _check_map(checks)
+
+    assert by_key["PayIntv"]["oldPdfValue"] == "年缴"
+    assert by_key["PayIntv"]["newPdfValue"] == "年交"
+    assert by_key["PayIntv"]["status"] == "MATCH"
+
+    assert by_key["Years"]["oldPdfValue"] == "被保险人终身"
+    assert by_key["Years"]["newPdfValue"] == "终身"
+    assert by_key["Years"]["status"] == "MATCH"
+
+    assert by_key["BnfNames"]["oldPdfValue"] == "法定受益人"
+    assert by_key["BnfNames"]["newPdfValue"] == "按法定"
+    assert by_key["BnfNames"]["status"] == "MATCH"
+
+    assert by_key["InsuredIdTypeValidDate"]["oldPdfValue"] == "2028年11月21日"
+    assert by_key["InsuredIdTypeValidDate"]["oldPage"] == 9
+    assert by_key["InsuredIdTypeValidDate"]["newPdfValue"] == "2028-11-21"
+    assert by_key["InsuredIdTypeValidDate"]["status"] == "MATCH"
+
+
+def test_bnf_table_multi_beneficiary_order_independent_and_canonicalization() -> None:
+    old_pages = [
+        (
+            5,
+            "\n".join(
+                [
+                    "身故受益人",
+                    "姓名 性别 证件类型 证件号码 受益顺序 受益比例",
+                    "张三 男 身份证 110101199001011234 第一顺序 50%",
+                    "李四 女 身份证 110101199202025678 第一顺序 50%",
+                ]
+            ),
+        )
+    ]
+    new_pages = [
+        (
+            5,
+            "身故保险金受益人：李四、张三",
+        )
+    ]
+    checks, _, _, _ = extract_policy_core_checks(
+        policy_no="8808128327101488",
+        old_pages=old_pages,
+        new_pages=new_pages,
+    )
+    by_key = _check_map(checks)
+    assert by_key["BnfNames"]["oldPdfValue"] == "张三、李四"
+    assert by_key["BnfNames"]["newPdfValue"] == "李四、张三"
+    assert by_key["BnfNames"]["status"] == "MATCH"
+
+    assert canonicalize_policy_field_value("PayIntv", "趸缴") == "一次交清"
+    assert canonicalize_policy_field_value("Years", "至被保险人年满八十周岁") == "至80周岁"
+    assert canonicalize_policy_field_value("InsuredIdTypeValidDate", "3000-01-01") == "长期"
+    assert canonicalize_policy_field_value("InsuredIdTypeValidDate", "2024-01-01至长期") == "长期"
+    assert canonicalize_policy_field_value("InsuredIdTypeValidDate", "2044年10月21日") == "2044-10-21"
+
+
+if __name__ == "__main__":
+    test_pay_intv_years_bnf_and_valid_date_semantic_parity()
+    test_bnf_table_multi_beneficiary_order_independent_and_canonicalization()
+    print("ALL PYTHON POLICY CONTRACT TESTS PASSED")

@@ -25,7 +25,7 @@ _SQLITE_COLUMNS: list[tuple[str, str, str]] = [
     ("batch_jobs", "issue_count", "INTEGER NOT NULL DEFAULT 0"),
     ("batch_jobs", "progress", "INTEGER NOT NULL DEFAULT 0"),
     ("batch_jobs", "duration_ms", "INTEGER NOT NULL DEFAULT 0"),
-    ("batch_jobs", "rules_version", "VARCHAR(64) NOT NULL DEFAULT 'batch-audit-1'"),
+    ("batch_jobs", "rules_version", "VARCHAR(64) NOT NULL DEFAULT 'batch-audit-2'"),
     ("batch_jobs", "exec_version", "VARCHAR(64) NOT NULL DEFAULT '1.0.0'"),
     ("batch_jobs", "config_json", "TEXT NOT NULL DEFAULT '{}'"),
     ("batch_jobs", "idempotency_key", "VARCHAR(128)"),
@@ -71,6 +71,12 @@ _SQLITE_COLUMNS: list[tuple[str, str, str]] = [
     ("verification_records", "document_type", "VARCHAR(64) NOT NULL DEFAULT 'policy_contract'"),
     ("verification_records", "document_key", "VARCHAR(255) NOT NULL DEFAULT ''"),
     ("workbench_settings", "llm_assist_json", "TEXT NOT NULL DEFAULT '{}'"),
+    ("batch_job_items", "new_source_kind", "VARCHAR(16) NOT NULL DEFAULT 'S3'"),
+    ("batch_job_items", "new_pdf_url", "VARCHAR(2048) NOT NULL DEFAULT ''"),
+    ("batch_job_items", "new_pdf_local_path", "VARCHAR(1024) NOT NULL DEFAULT ''"),
+    ("batch_job_items", "oracle_match_count", "INTEGER NOT NULL DEFAULT 0"),
+    ("batch_job_items", "download_attempts", "INTEGER NOT NULL DEFAULT 0"),
+    ("batch_job_items", "download_http_status", "INTEGER"),
 ]
 
 _MYSQL_COLUMNS: list[tuple[str, str, str]] = [
@@ -88,7 +94,7 @@ _MYSQL_COLUMNS: list[tuple[str, str, str]] = [
     ("batch_jobs", "issue_count", "INT NOT NULL DEFAULT 0"),
     ("batch_jobs", "progress", "INT NOT NULL DEFAULT 0"),
     ("batch_jobs", "duration_ms", "INT NOT NULL DEFAULT 0"),
-    ("batch_jobs", "rules_version", "VARCHAR(64) NOT NULL DEFAULT 'batch-audit-1'"),
+    ("batch_jobs", "rules_version", "VARCHAR(64) NOT NULL DEFAULT 'batch-audit-2'"),
     ("batch_jobs", "exec_version", "VARCHAR(64) NOT NULL DEFAULT '1.0.0'"),
     ("batch_jobs", "config_json", "JSON NULL"),
     ("batch_jobs", "idempotency_key", "VARCHAR(128) NULL"),
@@ -134,6 +140,12 @@ _MYSQL_COLUMNS: list[tuple[str, str, str]] = [
     ("verification_records", "document_type", "VARCHAR(64) NOT NULL DEFAULT 'policy_contract'"),
     ("verification_records", "document_key", "VARCHAR(255) NOT NULL DEFAULT ''"),
     ("workbench_settings", "llm_assist_json", "JSON NULL"),
+    ("batch_job_items", "new_source_kind", "VARCHAR(16) NOT NULL DEFAULT 'S3'"),
+    ("batch_job_items", "new_pdf_url", "VARCHAR(2048) NOT NULL DEFAULT ''"),
+    ("batch_job_items", "new_pdf_local_path", "VARCHAR(1024) NOT NULL DEFAULT ''"),
+    ("batch_job_items", "oracle_match_count", "INT NOT NULL DEFAULT 0"),
+    ("batch_job_items", "download_attempts", "INT NOT NULL DEFAULT 0"),
+    ("batch_job_items", "download_http_status", "INT NULL"),
 ]
 
 
@@ -300,6 +312,19 @@ def ensure_schema(engine: Engine) -> None:
                     )
                 )
         else:
+            if "batch_jobs" in tables:
+                idx_names = {idx["name"] for idx in insp.get_indexes("batch_jobs")}
+                if "ux_batch_jobs_idempotency" not in idx_names:
+                    conn.execute(
+                        text(
+                            "CREATE UNIQUE INDEX ux_batch_jobs_idempotency "
+                            "ON batch_jobs (idempotency_key)"
+                        )
+                    )
+                if "ix_batch_jobs_created_at" not in idx_names:
+                    conn.execute(
+                        text("CREATE INDEX ix_batch_jobs_created_at ON batch_jobs (created_at)")
+                    )
             for table_name, index_name, col_name in (
                 ("verification_records", "ix_verification_records_deleted_at", "deleted_at"),
                 (

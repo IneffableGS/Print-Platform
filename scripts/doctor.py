@@ -37,6 +37,7 @@ OPTIONAL_IMPORTS = {
     "pdfplumber": "部分表格要靠 pdfplumber 补识别",
     "zxingcpp": "二维码解码不可用",
     "boto3": "未安装 S3 客户端，批量扫描不可用",
+    "oracledb": "未安装 Oracle 驱动，无法查询新平台 EDOR_URL",
     "apscheduler": "未安装定时调度，批量只能手工触发",
     "pypdfium2": "批量任务无法渲染 PDF 页",
 }
@@ -52,6 +53,12 @@ S3_KEYS = (
     "S3_SECRET_ACCESS_KEY",
     "S3_BUCKET",
 )
+ORACLE_KEYS = (
+    "ORACLE_HOST",
+    "ORACLE_SERVICE_NAME",
+    "ORACLE_USER",
+    "ORACLE_PASSWORD",
+)
 AI_CORE_KEYS = (
     "MODEL_BASE_URL",
     "MODEL_TOKEN_URL",
@@ -66,7 +73,7 @@ AI_DOMAIN_KEYS = (
     "MODEL_DOMAIN_AUDIT",
 )
 AI_KEYS = AI_CORE_KEYS + ("MODEL_DOMAIN",)
-TRACKED_KEYS = ("DATABASE_URL", "STATIC_DIR") + S3_KEYS + AI_KEYS
+TRACKED_KEYS = ("DATABASE_URL", "STATIC_DIR") + S3_KEYS + ORACLE_KEYS + AI_KEYS
 _SECRET_ASSIGN = re.compile(
     r"(?i)\b([A-Za-z0-9_]*(?:SECRET|PASSWORD|TOKEN|API_KEY|ACCESS_KEY|CLIENT_SEC)[A-Za-z0-9_]*)"
     r"\s*[=:]\s*(\"[^\"]*\"|'[^']*'|\S+)"
@@ -388,7 +395,13 @@ def run_pre(args: argparse.Namespace) -> int:
             findings.append(Finding("info", "虚拟环境：尚未创建"))
 
     if _libgomp_missing():
-        findings.append(Finding("info", "未找到 libgomp.so.1。当前不下载 PaddleOCR，不影响启动"))
+        bundled_gomp = root / "backend" / "vendor" / "syslibs" / platform.machine() / "libgomp.so.1"
+        if bundled_gomp.is_file():
+            findings.append(Finding("info", "系统无 libgomp.so.1，将自动使用离线包自带版本（backend/vendor/syslibs）"))
+        else:
+            findings.append(
+                Finding("warning", "系统无 libgomp.so.1 且离线包未携带，PaddleOCR 无法加载，将降级为 RapidOCR 或不可用")
+            )
     paddle_root = root / "backend" / "vendor" / "paddleocr" / "det"
     paddle_det = next(paddle_root.glob("**/inference.pdmodel"), None) if paddle_root.is_dir() else None
     wheel_dir = root / "backend" / "vendor" / "wheels"

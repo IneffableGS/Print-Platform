@@ -35,6 +35,7 @@ def _pdf_bytes(lines: list[str]) -> bytes:
 def _app_settings(tmp_path: Path, **overrides) -> Settings:
     defaults = {
         "database_url": f"sqlite+pysqlite:///{(tmp_path / 'phase2.db').as_posix()}",
+        "batch_pipeline_mode": "legacy_s3_local",
         "static_dir": str(tmp_path / "no-dist"),
         "pdf_compare_dir": str(tmp_path / "pdf-compare"),
         "evidence_dir": str(tmp_path / "evidence"),

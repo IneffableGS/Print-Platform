@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, time, timezone
 from pathlib import Path
+import time as time_mod
 
 from fastapi import APIRouter, Body, Depends, Header, Query, Request
 from sqlalchemy import func, or_, select
@@ -22,9 +23,17 @@ from app.services.batch_audit import (
     transition_job_status,
 )
 from app.services.batch_runner import resume_batch_job, run_batch
+from app.services.oracle_client import (
+    OraclePolicyProvider,
+    build_oracle_provider,
+    oracle_config_gaps,
+    oracle_driver_available,
+    oracle_target_summary,
+)
 from app.services.pdf_compare_store import get_task as get_compare_task
+from app.services.pdf_downloader import redact_url
 from app.services.records import ApiError, get_record
-from app.services.s3_client import S3Storage, build_s3_storage, s3_config_gaps
+from app.services.s3_client import BotoS3Storage, S3Storage, build_s3_storage, s3_config_gaps
 
 router = APIRouter(prefix="/batch")
 
@@ -38,6 +47,13 @@ def get_s3_storage(request: Request) -> S3Storage:
     if storage is not None:
         return storage
     return build_s3_storage(request.app.state.settings)
+
+
+def get_oracle_provider(request: Request) -> OraclePolicyProvider:
+    provider = getattr(request.app.state, "oracle_provider", None)
+    if provider is not None:
+        return provider
+    return build_oracle_provider(request.app.state.settings)
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -84,6 +100,12 @@ def _item_to_api(item: BatchJobItemRow) -> dict:
         "skipReason": item.skip_reason or "",
         "outcome": item.outcome or "",
         "oldSourceKind": getattr(item, "old_source_kind", None) or "LOCAL",
+        "newSourceKind": getattr(item, "new_source_kind", None) or "S3",
+        "newPdfUrl": redact_url(getattr(item, "new_pdf_url", "") or ""),
+        "newPdfLocalPath": getattr(item, "new_pdf_local_path", "") or "",
+        "oracleMatchCount": int(getattr(item, "oracle_match_count", 0) or 0),
+        "downloadAttempts": int(getattr(item, "download_attempts", 0) or 0),
+        "downloadHttpStatus": getattr(item, "download_http_status", None),
         "pairingState": getattr(item, "pairing_state", None) or "PAIRED",
         "repairedByJobId": getattr(item, "repaired_by_job_id", None) or None,
     }
@@ -130,6 +152,7 @@ def batch_health(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
     storage: S3Storage = Depends(get_s3_storage),
+    oracle_provider: OraclePolicyProvider = Depends(get_oracle_provider),
 ) -> dict:
     from app.services.batch_scheduler import get_next_scheduled_at
     from app.services.s3_layout import _normalize_prefix
@@ -138,10 +161,21 @@ def batch_health(
     stored = public_settings(session, settings)
     s3_ok = storage.configured()
     s3_gaps = s3_config_gaps(settings)
+    pipeline_mode = (
+        str(getattr(settings, "batch_pipeline_mode", "qingcloud_oracle") or "qingcloud_oracle")
+        .strip()
+        .upper()
+    )
+    oracle_ok = oracle_provider.configured()
+    oracle_drv_ok = oracle_provider.driver_available()
+    oracle_gaps = oracle_config_gaps(settings) if not oracle_ok else []
     old_mode = str(stored.get("oldSourceMode") or "LOCAL_DIR").strip().upper()
     old_dir = Path(settings.old_contract_dir)
     old_dir_ok = old_mode != "LOCAL_DIR" or (old_dir.exists() and old_dir.is_dir())
-    batch_ready = s3_ok and old_dir_ok
+    if pipeline_mode == "QINGCLOUD_ORACLE":
+        batch_ready = s3_ok and oracle_ok and oracle_drv_ok
+    else:
+        batch_ready = s3_ok and old_dir_ok
     db_dialect = getattr(getattr(request.app.state, "engine", None), "dialect", None)
     dialect_name = getattr(db_dialect, "name", "mysql")
     exec_mode = str(getattr(settings, "batch_executor_mode", "process") or "process").lower()
@@ -153,12 +187,19 @@ def batch_health(
     )
     return {
         "data": {
+            "pipelineMode": pipeline_mode,
             "s3Configured": s3_ok,
             "s3MissingFields": s3_gaps,
             "s3EndpointConfigured": bool((settings.s3_endpoint_url or "").strip()),
             "s3BucketConfigured": bool((settings.s3_bucket or "").strip()),
             "s3NewPdfRoot": settings.s3_new_pdf_root,
+            "s3OldPdfRoot": settings.resolved_old_s3_root,
             "s3VerifyPrefix": _normalize_prefix(settings.s3_prefix) or "pdf-verify/",
+            "oracleConfigured": oracle_ok,
+            "oracleDriverAvailable": oracle_drv_ok,
+            "oracleMissingFields": oracle_gaps,
+            "oracleTarget": oracle_target_summary(settings),
+            "downloadedNewPdfDir": settings.downloaded_new_pdf_dir,
             "batchReady": batch_ready,
             "oldContractDirReady": old_dir_ok,
             "databaseDialect": dialect_name,
@@ -180,6 +221,71 @@ def batch_health(
     }
 
 
+@router.post("/connections/check", dependencies=[Depends(require_admin_access)])
+def batch_check_connections(
+    request: Request,
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+    storage: S3Storage = Depends(get_s3_storage),
+    oracle_provider: OraclePolicyProvider = Depends(get_oracle_provider),
+) -> dict:
+    operator = get_operator(request)
+    s3_result: dict
+    if not storage.configured():
+        s3_result = {
+            "ok": False,
+            "root": settings.resolved_old_s3_root,
+            "latencyMs": 0,
+            "error": f"青云对象存储配置缺失：{', '.join(s3_config_gaps(settings))}",
+        }
+    else:
+        started = time_mod.monotonic()
+        try:
+            if isinstance(storage, BotoS3Storage):
+                storage._get_client().list_objects_v2(
+                    Bucket=settings.s3_bucket,
+                    Prefix=settings.resolved_old_s3_root,
+                    MaxKeys=1,
+                )
+            else:
+                storage.list_prefix_keys(settings.resolved_old_s3_root)
+            s3_result = {
+                "ok": True,
+                "root": settings.resolved_old_s3_root,
+                "latencyMs": max(0, int((time_mod.monotonic() - started) * 1000)),
+                "error": "",
+            }
+        except Exception as exc:  # noqa: BLE001
+            s3_result = {
+                "ok": False,
+                "root": settings.resolved_old_s3_root,
+                "latencyMs": max(0, int((time_mod.monotonic() - started) * 1000)),
+                "error": f"{type(exc).__name__}: {str(exc)[:300]}",
+            }
+
+    oracle_result = oracle_provider.test_connection()
+    record_audit_log(
+        session,
+        operator=operator,
+        action="CHECK_CONNECTIONS",
+        target_type="batch_connections",
+        target_id="qingcloud_oracle",
+        detail={
+            "s3Ok": bool(s3_result["ok"]),
+            "oracleOk": bool(oracle_result.get("ok")),
+            "oracleTarget": oracle_result.get("target", ""),
+        },
+    )
+    session.commit()
+    return {
+        "data": {
+            "s3": s3_result,
+            "oracle": oracle_result,
+            "ready": bool(s3_result["ok"] and oracle_result.get("ok")),
+        }
+    }
+
+
 @router.post("/jobs", dependencies=[Depends(require_admin_access)])
 @router.post("/run", dependencies=[Depends(require_admin_access)])
 def batch_run(
@@ -188,14 +294,45 @@ def batch_run(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
     storage: S3Storage = Depends(get_s3_storage),
+    oracle_provider: OraclePolicyProvider = Depends(get_oracle_provider),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> dict:
     if not storage.configured():
         raise ApiError(503, "s3_not_configured", "青云对象存储未配置，无法执行批量任务")
+    pipeline_mode = (
+        str(getattr(settings, "batch_pipeline_mode", "qingcloud_oracle") or "qingcloud_oracle")
+        .strip()
+        .lower()
+    )
+    if pipeline_mode == "qingcloud_oracle":
+        if not oracle_provider.configured():
+            gaps = ", ".join(oracle_config_gaps(settings))
+            raise ApiError(
+                503,
+                "oracle_not_configured",
+                f"Oracle 数据库未配置完整（缺失：{gaps or 'ORACLE_USER/ORACLE_PASSWORD'}），无法执行批量任务",
+            )
+        if not oracle_provider.driver_available():
+            raise ApiError(
+                503,
+                "oracle_driver_missing",
+                "Oracle 驱动包 oracledb 未安装，无法执行批量任务",
+            )
     payload = body or {}
     prefix = payload.get("prefix") if isinstance(payload, dict) else None
     if prefix is not None and not isinstance(prefix, str):
         raise ApiError(400, "validation_error", "prefix 必须为字符串")
+    policy_nos_raw = payload.get("policyNos") if isinstance(payload, dict) else None
+    policy_nos: list[str] | None = None
+    if policy_nos_raw is not None:
+        if not isinstance(policy_nos_raw, list) or not all(
+            isinstance(item, str) for item in policy_nos_raw
+        ):
+            raise ApiError(400, "validation_error", "policyNos 必须为字符串数组")
+        if len(policy_nos_raw) > 500:
+            raise ApiError(400, "validation_error", "单次指定保单号数量不能超过 500")
+        policy_nos = [item.strip() for item in policy_nos_raw if item.strip()]
+    force = bool(payload.get("force", False)) if isinstance(payload, dict) else False
     actor_body = payload.get("actor") if isinstance(payload, dict) and isinstance(payload.get("actor"), str) else ""
     operator = get_operator(request, fallback=actor_body.strip() or "manual")
     if idempotency_key is not None and len(idempotency_key) > 128:
@@ -217,6 +354,9 @@ def batch_run(
         actor=operator,
         idempotency_key=(idempotency_key or "").strip() or None,
         wait_for_completion=not run_async,
+        oracle_provider=oracle_provider,
+        policy_nos=policy_nos,
+        force=force,
     )
     record_audit_log(
         session,
@@ -582,6 +722,7 @@ def batch_resume(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
     storage: S3Storage = Depends(get_s3_storage),
+    oracle_provider: OraclePolicyProvider = Depends(get_oracle_provider),
 ) -> dict:
     operator = get_operator(request)
     payload = body if isinstance(body, dict) else {}
@@ -602,6 +743,7 @@ def batch_resume(
         actor=operator,
         include_skipped=include_skipped,
         wait_for_completion=not run_async,
+        oracle_provider=oracle_provider,
     )
     record_audit_log(
         session,

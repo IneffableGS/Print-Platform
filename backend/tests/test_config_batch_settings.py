@@ -53,3 +53,13 @@ def test_batch_and_s3_settings_defaults(monkeypatch):
     assert s.s3_new_pdf_root == "pdf/"
     assert s.s3_old_pdf_root == "pdf/old/"
     assert s.old_contract_dir.replace("\\", "/") == "/tmp/pdf"
+    assert s.batch_pipeline_mode == "qingcloud_oracle"
+    assert s.oracle_host == "10.0.15.115"
+    assert s.oracle_port == 1521
+    assert s.oracle_service_name == "dev4"
+    assert s.oracle_schema == "PUBDATA"
+    assert s.oracle_table == "PUB_EMAIL_SEND"
+    assert s.oracle_policy_no_column == "BUSINESS_NO"
+    assert s.oracle_edor_url_column == "EDOR_URL"
+    assert s.oracle_user == ""
+    assert s.oracle_password == ""

@@ -72,11 +72,15 @@ export function groupPdfItemsIntoLines(items: PdfTextItem[]): string[] {
       for (const item of row) {
         const cleanStr = sanitizePdfText(item.str);
         if (!cleanStr) continue;
-        // Skip duplicate multi-stroke text drawn at the same or overlapping X position
-        if (
+        // Skip duplicate multi-stroke text drawn at the same or overlapping X position.
+        // For single-character items (e.g. ID grid boxes spaced ~17pt apart), only dedupe
+        // true faux-bold double-strikes drawn at virtually the same X coordinate (<= 2pt).
+        const isMultiStrokeDup =
           cleanStr === prevNormStr &&
-          (Math.abs(item.x - prevX) <= 18 || item.x < prevEnd + 2)
-        ) {
+          (cleanStr.length === 1
+            ? Math.abs(item.x - prevX) <= 2.0
+            : Math.abs(item.x - prevX) <= 6.0 || item.x < prevEnd - 1);
+        if (isMultiStrokeDup) {
           continue;
         }
         if (prevEnd >= 0 && item.x - prevEnd > 4) {
@@ -199,15 +203,15 @@ const CORE_FIELD_SPECS: FieldSpec[] = [
       extractXmlTag(extractXmlTag(rawXml, 'LCInsured'), 'InsuredIdTypeValidDate') ||
       '3000-01-01',
     labelPatterns: [
-      /证件有效期限?[：:\s]*([0-9]{4}[-年/.][0-9]{1,2}[-月/.][0-9]{1,2}日?)/,
-      /证件有效期限?[：:\s]*(长期)(?=\s|$)/,
+      /证件有效(?:期限|期|日期)?[：:\s]*(?:至\s*)?([0-9]{4}[-年/.][0-9]{1,2}[-月/.][0-9]{1,2}日?)/,
+      /证件有效(?:期限|期|日期)?[：:\s]*(?:[✓✔☑√■●◆]\s*)?(长期有效|长期|永久有效|永久)(?=[\s。，、；|｜]|职业|联系|电话|性别|出生|国籍|$)/,
     ],
     severity: 'minor',
     category: 'ENUM_CONVERSION_ERROR',
     oldExpectedAlias: (v) => {
-      const n = normalizeForMatch(v);
+      const n = canonicalizeFieldValue('InsuredIdTypeValidDate', v);
       if (n === '长期' || n.startsWith('3000') || n.startsWith('9999')) {
-        return ['长期', '3000-01-01', '9999-12-31', '9999-01-01'];
+        return ['长期', '长期有效', '3000-01-01', '9999-12-31', '9999-01-01'];
       }
       return [];
     },
@@ -285,17 +289,26 @@ const CORE_FIELD_SPECS: FieldSpec[] = [
     xmlXPath: '/DATASET/LCCont/PayIntv',
     getXmlValue: (d) => d.lcCont.payIntv,
     labelPatterns: [
-      /交费(?:频率|方式)[：:\s]*(?:□[\u4e00-\u9fa5]+\s*)*(?:[✓✔☑√R]\s*)?(一次交清|趸交|年交|半年交|季交|月交|不定期交)(?=[\s□。，、；]|$)/,
+      /(?:交费|缴费)(?:频率|方式)[：:\s]*(?:[□☐○▢][\u4e00-\u9fa5]+\s*)*(?:[✓✔☑√■●◆R]\s*)?(一次交清|一次性交清|一次性缴清|一次缴清|一次性交纳|一次交纳|趸交|趸缴|半年交|半年缴|按半年交纳?|年交|年缴|按年交纳?|按年缴纳|季交|季缴|按季交纳?|月交|月缴|按月交纳?|不定期交纳?)(?=[\s□☐○▢。，、；|｜]|$)/,
     ],
     severity: 'blocker',
     category: 'ENUM_CONVERSION_ERROR',
     oldExpectedAlias: (v) => {
-      const n = normalizeForMatch(v);
-      if (['一次交清', '趸交', '一次缴清', '一次性交清', '0'].includes(n)) {
-        return ['一次交清', '趸交', '一次缴清', '一次性交清'];
+      const n = canonicalizeFieldValue('PayIntv', v);
+      if (n === '一次交清') {
+        return ['一次交清', '趸交', '一次缴清', '一次性交清', '一次性交纳', '趸缴'];
       }
-      if (['年交', '年缴', '按年交纳', '12'].includes(n)) {
-        return ['年交', '年缴', '按年交纳'];
+      if (n === '年交') {
+        return ['年交', '年缴', '按年交', '按年交纳', '按年缴纳', '每年交'];
+      }
+      if (n === '半年交') {
+        return ['半年交', '半年缴', '按半年交', '按半年交纳'];
+      }
+      if (n === '季交') {
+        return ['季交', '季缴', '按季交', '按季交纳'];
+      }
+      if (n === '月交') {
+        return ['月交', '月缴', '按月交', '按月交纳'];
       }
       return [];
     },
@@ -306,19 +319,23 @@ const CORE_FIELD_SPECS: FieldSpec[] = [
     xmlXPath: '/DATASET/LCPol/ROW/Years',
     getXmlValue: (d) => d.lcPol.years,
     labelPatterns: [
-      /(?:保险期间|保障期间)[：:\s]*(被保险人终身|保至终身|终身|[0-9]{1,3}\s*年|至被保险人年满\s*[0-9]{1,3}\s*周?岁[^\s。，；]*|至\s*[0-9]{1,3}\s*周?岁[^\s。，；]*)(?=[\s。，、；]|$)/,
+      /(?:保险期间|保障期间)[：:]\s*(被保险人终身|保至终身|至被保险人终身|至终身|保终身|终身|终生|[0-9]{4}[-年/.][0-9]{1,2}[-月/.][0-9]{1,2}日?[零时起\s]*[至\-—~到][0-9]{4}[-年/.][0-9]{1,2}[-月/.][0-9]{1,2}日?(?:二十四时止|24时止|零时止)?|至被保险人年满\s*[0-9一二三四五六七八九十]{1,3}\s*周?岁[^\s。，；]*|保?至(?:被保险人)?\s*[0-9一二三四五六七八九十]{1,3}\s*周?岁[^\s。，；]*|[0-9]{1,3}\s*年期?|[一二三四五六七八九十]{1,3}年期?|[0-9]{1,4}\s*[天日])(?=[\s。，、；|｜]|$)/,
     ],
     severity: 'blocker',
     category: 'XPATH_MAPPING_ERROR',
     oldExpectedAlias: (v) => {
-      const n = normalizeForMatch(v).replace(/[。，、；.,;]+$/, '');
-      if (['终身', '被保险人终身', '保至终身', '至终身'].includes(n)) {
-        return ['终身', '被保险人终身', '保至终身', '至终身'];
+      const n = canonicalizeFieldValue('Years', v);
+      if (n === '终身') {
+        return ['终身', '被保险人终身', '保至终身', '至终身', '至被保险人终身', '终生'];
       }
-      const ageM = n.match(/^(?:保?至)?(?:被保险人)?(?:年满)?(\d{1,3})周?岁(?:后的首个保单周年日(?:零时)?)?$/);
+      const ageM = n.match(/^至(\d{1,3})周岁$/);
       if (ageM) {
         const age = ageM[1];
         return [`至${age}周岁`, `至${age}岁`, `保至${age}周岁`, `至被保险人年满${age}周岁`];
+      }
+      const yrM = n.match(/^(\d{1,3})年$/);
+      if (yrM) {
+        return [`${yrM[1]}年`, `${yrM[1]}年期`];
       }
       return [];
     },
@@ -347,9 +364,18 @@ const CORE_FIELD_SPECS: FieldSpec[] = [
       }
       return names.join('、');
     },
-    labelPatterns: [/身故受益人[：:\s]*([^\n]{2,40})/, /受益人[：:\s]*([^\n]{2,40})/],
+    labelPatterns: [
+      /身故(?:保险金)?受益人[：:]\s*(法定(?:受益人|继承人)?|同被保险人|[\u4e00-\u9fa5·•]{2,8}(?:[、,，]\s*[\u4e00-\u9fa5·•]{2,8})*)/,
+    ],
     severity: 'blocker',
     category: 'XPATH_MAPPING_ERROR',
+    oldExpectedAlias: (v) => {
+      const n = canonicalizeFieldValue('BnfNames', v);
+      if (n === '法定') {
+        return ['法定', '法定受益人', '法定继承人', '按法定', '按法定顺序'];
+      }
+      return [];
+    },
   },
 ];
 
@@ -366,6 +392,57 @@ function isHighEntropyToken(val: string): boolean {
   return /\d{3,}/.test(val) || val.length >= 8;
 }
 
+function parseChineseSmallInt(raw: string): number | null {
+  const s = raw.trim();
+  if (/^\d+$/.test(s)) return parseInt(s, 10);
+  const digits: Record<string, number> = {
+    零: 0,
+    一: 1,
+    二: 2,
+    两: 2,
+    三: 3,
+    四: 4,
+    五: 5,
+    六: 6,
+    七: 7,
+    八: 8,
+    九: 9,
+  };
+  if (s === '十') return 10;
+  if (s.length === 1 && s in digits) return digits[s];
+  const m = s.match(/^([一二两三四五六七八九])?十([一二三四五六七八九])?$/);
+  if (m) {
+    const tens = m[1] ? digits[m[1]] : 1;
+    const ones = m[2] ? digits[m[2]] : 0;
+    return tens * 10 + ones;
+  }
+  return null;
+}
+
+function normalizeIsoDateToken(raw: string): string | null {
+  const compact = raw
+    .replace(/\s+/g, '')
+    .replace(/^(?:自|有效期?至|截止至?|至)/, '')
+    .replace(/(?:零时起?|二十四时止?|24时止?|起|止)$/, '');
+  const m = compact.match(/^([0-9]{4})[-年/.]([0-9]{1,2})[-月/.]([0-9]{1,2})日?$/);
+  if (m) {
+    const year = parseInt(m[1], 10);
+    const month = parseInt(m[2], 10);
+    const day = parseInt(m[3], 10);
+    if (year >= 1900 && year <= 9999 && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${m[1]}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
+  const m8 = compact.match(/^([0-9]{4})(0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])$/);
+  if (m8) {
+    const year = parseInt(m8[1], 10);
+    if (year >= 1900 && year <= 9999) {
+      return `${m8[1]}-${m8[2]}-${m8[3]}`;
+    }
+  }
+  return null;
+}
+
 function canonicalizeFieldValue(fieldKey: string, val: string): string {
   const norm = normalizeForMatch(val).replace(/[。，、；.,;]+$/, '');
   if (!norm) return '';
@@ -378,48 +455,125 @@ function canonicalizeFieldValue(fieldKey: string, val: string): string {
     if (m) return m[1].replace(/,/g, '');
   }
   if (fieldKey === 'PayIntv') {
-    if (['一次交清', '趸交', '一次缴清', '一次性交清', '0'].includes(norm)) {
+    if (
+      [
+        '一次交清',
+        '趸交',
+        '趸缴',
+        '一次缴清',
+        '一次性交清',
+        '一次性缴清',
+        '一次性交纳',
+        '一次性缴纳',
+        '一次交纳',
+        '0',
+      ].includes(norm)
+    ) {
       return '一次交清';
     }
-    if (['年交', '年缴', '按年交纳', '12'].includes(norm)) {
+    if (
+      ['年交', '年缴', '按年交', '按年交纳', '按年缴纳', '每年交', '每年交纳', '12'].includes(norm)
+    ) {
       return '年交';
     }
-    if (['半年交', '半年缴', '6'].includes(norm)) {
+    if (['半年交', '半年缴', '按半年交', '按半年交纳', '每半年交', '6'].includes(norm)) {
       return '半年交';
     }
-    if (['季交', '季缴', '3'].includes(norm)) {
+    if (['季交', '季缴', '按季交', '按季交纳', '每季交', '3'].includes(norm)) {
       return '季交';
     }
-    if (['月交', '月缴', '1'].includes(norm)) {
+    if (['月交', '月缴', '按月交', '按月交纳', '每月交', '1'].includes(norm)) {
       return '月交';
+    }
+    if (['不定期交', '不定期交纳', '不定期', '-1'].includes(norm)) {
+      return '不定期交';
     }
   }
   if (fieldKey === 'Years') {
-    if (['终身', '被保险人终身', '保至终身', '至终身'].includes(norm)) {
+    if (
+      ['终身', '终生', '被保险人终身', '保至终身', '至终身', '至被保险人终身', '保终身'].includes(
+        norm
+      )
+    ) {
       return '终身';
     }
+    // Date range: e.g. 2026年03月01日零时起至2027年02月28日二十四时止 -> 2026-03-01至2027-02-28
+    const rangeM = norm.match(
+      /^自?([0-9]{4}[-年/.][0-9]{1,2}[-月/.][0-9]{1,2}日?)[零时起]*[至\-—~到]([0-9]{4}[-年/.][0-9]{1,2}[-月/.][0-9]{1,2}日?)[二十四24零时止]*$/
+    );
+    if (rangeM) {
+      const startIso = normalizeIsoDateToken(rangeM[1]);
+      const endIso = normalizeIsoDateToken(rangeM[2]);
+      if (startIso && endIso) return `${startIso}至${endIso}`;
+    }
     const ageM = norm.match(
-      /^(?:保?至)?(?:被保险人)?(?:年满)?(\d{1,3})周?岁(?:后的首个(?:保单|保险)周年日(?:零时)?)?$/
+      /^(?:保?至)?(?:被保险人)?(?:年满)?([0-9]{1,3}|[一二两三四五六七八九十]{1,3})周?岁(?:后的首个(?:保单|保险单?)周年日(?:零时)?)?$/
     );
     if (ageM) {
-      return `至${ageM[1]}周岁`;
+      const ageNum = parseChineseSmallInt(ageM[1]);
+      if (ageNum !== null) return `至${ageNum}周岁`;
     }
-    const yrM = norm.match(/^(\d{1,3})年(?:期)?$/);
+    const yrM = norm.match(/^(?:保|满)?([0-9]{1,3}|[一二两三四五六七八九十]{1,3})年(?:期)?$/);
     if (yrM) {
-      return `${yrM[1]}年`;
+      const yrNum = parseChineseSmallInt(yrM[1]);
+      if (yrNum !== null) return `${yrNum}年`;
+    }
+    const dayM = norm.match(/^([0-9]{1,4})[天日]$/);
+    if (dayM) {
+      return `${parseInt(dayM[1], 10)}天`;
     }
   }
   if (fieldKey === 'PayYears') {
-    if (['一次交清', '趸交', '一次缴清', '一次性交清'].includes(norm)) {
+    if (['一次交清', '趸交', '趸缴', '一次缴清', '一次性交清', '一次性交纳'].includes(norm)) {
       return '一次交清';
     }
-    const yrM = norm.match(/^(\d{1,2})年(?:交|期)?$/);
+    const yrM = norm.match(/^([0-9]{1,2}|[一二两三四五六七八九十]{1,3})年(?:交|缴|期)?$/);
     if (yrM) {
-      return `${yrM[1]}年`;
+      const yrNum = parseChineseSmallInt(yrM[1]);
+      if (yrNum !== null) return `${yrNum}年`;
     }
-    const ageM = norm.match(/^(?:交?至)?(?:被保险人)?(?:年满)?(\d{1,3})周?岁$/);
+    const ageM = norm.match(
+      /^(?:交?至)?(?:被保险人)?(?:年满)?([0-9]{1,3}|[一二两三四五六七八九十]{1,3})周?岁$/
+    );
     if (ageM) {
-      return `至${ageM[1]}周岁`;
+      const ageNum = parseChineseSmallInt(ageM[1]);
+      if (ageNum !== null) return `至${ageNum}周岁`;
+    }
+  }
+  if (fieldKey === 'InsuredIdTypeValidDate') {
+    if (['长期', '长期有效', '永久', '永久有效'].includes(norm)) {
+      return '长期';
+    }
+    // Date range: start至end or start至长期
+    const rangeM = norm.match(
+      /^([0-9]{4}[-年/.][0-9]{1,2}[-月/.][0-9]{1,2}日?|[0-9]{8})[至\-—~到](.+)$/
+    );
+    if (rangeM) {
+      const right = rangeM[2];
+      if (/^(?:长期有效|长期|永久有效|永久)$/.test(right)) return '长期';
+      const endIso = normalizeIsoDateToken(right);
+      if (endIso) return endIso;
+    }
+    const iso = normalizeIsoDateToken(norm);
+    if (iso) return iso;
+  }
+  if (fieldKey === 'BnfNames') {
+    if (
+      /^(?:按)?法定(?:受益人|继承人|继承|顺序)?(?:[（(][^）)]*[）)])?$/.test(norm)
+    ) {
+      return '法定';
+    }
+    if (/^(?:同被保险人|被保险人本人|被保险人)$/.test(norm)) {
+      return '被保险人';
+    }
+    const parts = val
+      .replace(/[（(][^）)]*[）)]/g, '')
+      .split(/[、,，;；/\s]+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+    if (parts.length > 0) {
+      const uniqueSorted = Array.from(new Set(parts)).sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'));
+      return uniqueSorted.join('、');
     }
   }
   return norm;
@@ -445,13 +599,23 @@ function areSemanticallyEquivalent(
   );
 }
 
-/** Product guides enumerate options like "交费方式：一次交清、3年交、5年交…" — not the selected value. */
+/** Product guides enumerate options like "交费方式：一次交清、3年交、5年交…" or "保险期间：10年、20年、终身" — not the selected value. */
 function isProductGuideOptionListText(text: string): boolean {
   const compact = text.replace(/\s+/g, '');
-  return (
-    /^[一二三四五六七八九十]+、/.test(compact) ||
-    (/[、，]/.test(compact) && /年交|一次交清/.test(compact))
-  );
+  if (!compact) return false;
+  if (/^[一二三四五六七八九十]+、/.test(compact)) return true;
+  if (/可供选择|多种选择|任选其一|交费方式分为|保险期间分为|或分期交纳/.test(compact)) {
+    return true;
+  }
+  // Multiple payment options enumerated with delimiters
+  const payOpts = compact.match(/(?:一次交清|趸交|[0-9]{1,2}年交|半年交|季交|月交|年交)/g) || [];
+  if (payOpts.length >= 2 && /[、，,/或及]/.test(compact)) return true;
+  // Multiple insurance-period options enumerated with delimiters (e.g. "保险期间：10年、20年、至70周岁、终身")
+  const periodOpts = compact.match(/(?:终身|至[0-9]{1,3}周?岁|[0-9]{1,3}年期?)/g) || [];
+  if (periodOpts.length >= 2 && /[、，,/或]/.test(compact) && /保险期间|保障期间/.test(compact)) {
+    return true;
+  }
+  return false;
 }
 
 function lineContainingMatch(fullText: string, matchIndex: number): string {
@@ -460,53 +624,821 @@ function lineContainingMatch(fullText: string, matchIndex: number): string {
   return fullText.slice(lineStart, lineEnd === -1 ? undefined : lineEnd);
 }
 
-/** Prefer insurance-plan tables (交费频率) over brochure "交费方式：" option lists. */
+const PAY_FREQ_SOURCE =
+  '(?:一次交清|一次性交清|一次性缴清|一次缴清|一次性交纳|一次性缴纳|一次交纳|趸交|趸缴|半年交|半年缴|按半年交纳?|每半年交纳?|不定期交纳?|年交|年缴|按年交纳?|按年缴纳|每年交纳?|季交|季缴|按季交纳?|每季交纳?|月交|月缴|按月交纳?|每月交纳?)';
+
+const PAYMENT_CHANNEL_RE = /银行自动转账|银行代扣|柜面代收|委托银行|转账支付|微信支付|支付宝|银行划账/;
+
+function extractCheckedOrSinglePayFreq(rawLine: string): string | null {
+  if (!rawLine || PAYMENT_CHANNEL_RE.test(rawLine)) return null;
+  // 1. Explicitly checked option wins immediately
+  const checkedRx = new RegExp(`[✓✔☑√■●◆]\\s*(${PAY_FREQ_SOURCE})`);
+  const checkedM = rawLine.match(checkedRx);
+  if (checkedM?.[1]) return checkedM[1];
+
+  // 2. Strip explicitly unchecked checkbox options like "□一次交清" or "○月交"
+  const uncheckedRx = new RegExp(
+    `[□☐○▢]\\s*(?:${PAY_FREQ_SOURCE}|其他[_—\\s]*)`,
+    'g'
+  );
+  const cleaned = rawLine.replace(uncheckedRx, ' ');
+
+  // 3. Collect all frequency tokens with safe left/right boundaries
+  const tokenRx = new RegExp(
+    `(?:^|[\\s|｜:：✓✔☑√■●◆R年身清交缴岁日天期]|\\d\\.\\d{2})(${PAY_FREQ_SOURCE})(?=[\\s|｜□☐○▢。，、；（）()R¥￥]|RMB|CNY|$)`,
+    'g'
+  );
+  const hits: string[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = tokenRx.exec(cleaned)) !== null) {
+    if (m[1]) hits.push(m[1]);
+  }
+  if (hits.length === 0) return null;
+
+  // If multiple DISTINCT frequencies appear unmarked on the same line (e.g. checkbox row whose checkmark is vector-drawn), do not guess!
+  const distinctCanonical = Array.from(
+    new Set(hits.map((h) => canonicalizeFieldValue('PayIntv', h)))
+  );
+  if (distinctCanonical.length > 1) return null;
+
+  // Return last hit (in schedule tables, PayYears like "一次交清" precedes PayIntv like "趸交"/"一次交清")
+  return hits[hits.length - 1];
+}
+
+function isPlanTableContext(lines: string[], headerIdx: number): boolean {
+  const windowText = lines
+    .slice(Math.max(0, headerIdx - 2), Math.min(lines.length, headerIdx + 3))
+    .join(' ');
+  return /险种名称|基本保险金额|保额|每期保险费|保险期间|保障期间|交费年期|交费期间|主附险/.test(
+    windowText
+  );
+}
+
+/** Prefer insurance-plan tables (交费频率/方式) over brochure "交费方式：" option lists and payment-channel lines. */
 function extractPayIntvFromPlanTable(pages: PdfPageData[]): { value: string; page: number } | null {
+  // Pass 1: Explicit plan-schedule table with 交费频率 / 交费方式 header
   for (const p of pages) {
     for (let i = 0; i < p.lines.length; i++) {
-      if (/交费(?:频率|方式)/.test(p.lines[i]) && !/[。；]/.test(p.lines[i])) {
+      const headerPair = `${p.lines[i]} ${p.lines[i + 1] || ''}`;
+      const hasFreqHeader =
+        /(?:交费|缴费)(?:频率|方式)/.test(p.lines[i]) ||
+        (/(?:交费|缴费)\s*$/.test(p.lines[i]) && /^(?:频率|方式)/.test(p.lines[i + 1] || ''));
+      if (!hasFreqHeader) continue;
+      if (/[。；]/.test(p.lines[i])) continue;
         if (isProductGuideOptionListText(p.lines[i])) continue;
-        for (let j = i; j <= Math.min(i + 5, p.lines.length - 1); j++) {
+      if (!isPlanTableContext(p.lines, i)) continue;
+      if (PAYMENT_CHANNEL_RE.test(p.lines[i]) && !/(?:交费|缴费)频率/.test(headerPair)) continue;
+
+      for (let j = i; j <= Math.min(i + 10, p.lines.length - 1); j++) {
           const candidateLine = p.lines[j];
+        if (j > i && /首期保险费|特别约定|本栏以下空白|投保人声明|银行代理|业务人员/.test(candidateLine)) {
+          break;
+        }
           if (isProductGuideOptionListText(candidateLine)) continue;
-          if (j === i && !/一次交清|趸交|年交|半年交|季交|月交/.test(candidateLine)) continue;
-          // Ignore unchecked checkbox options like "□一次交清"
-          const cleanedLine = candidateLine.replace(
-            /□\s*(?:一次交清|趸交|年交|半年交|季交|月交|其他[_—\s]*)/g,
-            ' '
-          );
-          const piMatch = cleanedLine.match(
-            /(?:^|\s|[✓✔☑√R]|年)(一次交清|趸交|年交|半年交|季交|月交)(?=\s|$)/
-          );
-          if (piMatch) {
-            return { value: piMatch[1].trim(), page: p.pageNumber };
+        if (j === i && !new RegExp(PAY_FREQ_SOURCE).test(candidateLine)) continue;
+        const picked = extractCheckedOrSinglePayFreq(candidateLine);
+        if (picked) {
+          return { value: picked, page: p.pageNumber };
+        }
+      }
+    }
+  }
+
+  // Pass 2: Explicit inline "交费方式：" / "交费频率：" (not payment channels, not option lists)
+  for (const p of pages) {
+    for (let i = 0; i < p.lines.length; i++) {
+      const line = p.lines[i];
+      if (!/(?:交费|缴费)(?:频率|方式)[：:\s]/.test(line)) continue;
+      if (isProductGuideOptionListText(line)) continue;
+      if (/[。；]/.test(line) && /可选择|分为|按照|约定/.test(line)) continue;
+      const afterLabel = line
+        .replace(/^.*?(?:交费|缴费)(?:频率|方式)[：:\s]*/, '')
+        .split(/(?:交费期间|交费年期|保险期间|保障期间|基本保险金额|每期保险费|首期|银行|开户|账号|年金|红利)/)[0];
+      const sameLinePicked = extractCheckedOrSinglePayFreq(afterLabel);
+      if (sameLinePicked) {
+        return { value: sameLinePicked, page: p.pageNumber };
+      }
+      // Single inline "交费方式：5年交" (not an option list) indicates 年交
+      if (/^\s*[0-9]{1,2}\s*年交(?:\s|$|[。，；|｜])/.test(afterLabel)) {
+        return { value: '年交', page: p.pageNumber };
+      }
+      // Value on immediately following line if label line had no payment-channel values
+      if (!PAYMENT_CHANNEL_RE.test(line) && i + 1 < p.lines.length) {
+        const nextLine = p.lines[i + 1];
+        if (!isProductGuideOptionListText(nextLine) && !/[。；]/.test(nextLine)) {
+          const nextPicked = extractCheckedOrSinglePayFreq(nextLine);
+          if (nextPicked) {
+            return { value: nextPicked, page: p.pageNumber };
           }
         }
       }
     }
   }
-  // Fallback: infer from tabular PayYears if PayYears is "一次交清"/"趸交" or "N年" in plan table
+
+  // Pass 3: Safe fallback from plan-schedule table with 交费期间/交费年期 (only when no explicit frequency column exists)
   for (const p of pages) {
     for (let i = 0; i < p.lines.length; i++) {
       if (
-        /交费(?:期间|年期)/.test(p.lines[i]) &&
-        /险种名称|基本保险金额|每期保险费/.test(
-          p.lines.slice(Math.max(0, i - 2), i + 2).join(' ')
-        )
+        /(?:交费|缴费)(?:期间|年期)/.test(p.lines[i]) &&
+        !/[。；]/.test(p.lines[i]) &&
+        isPlanTableContext(p.lines, i)
       ) {
-        for (let j = i + 1; j <= Math.min(i + 5, p.lines.length - 1); j++) {
+        for (let j = i + 1; j <= Math.min(i + 8, p.lines.length - 1); j++) {
           const candidateLine = p.lines[j];
-          if (/一次交清|趸交/.test(candidateLine)) {
-            return { value: '一次交清', page: p.pageNumber };
+          if (/首期保险费|特别约定|本栏以下空白/.test(candidateLine)) break;
+          if (isProductGuideOptionListText(candidateLine)) continue;
+          // Prefer any explicit frequency on the row (e.g. 月交/季交/一次交清/趸交/年交)
+          const explicit = extractCheckedOrSinglePayFreq(candidateLine);
+          if (explicit) {
+            return { value: explicit, page: p.pageNumber };
           }
-          if (/(?:^|\s)(?:[0-9]{1,2}\s*年)\s*(年交|半年交|季交|月交)?/.test(candidateLine)) {
-            const m = candidateLine.match(/(?:^|\s)[0-9]{1,2}\s*年\s*(年交|半年交|季交|月交)?/);
-            return { value: m && m[1] ? m[1] : '年交', page: p.pageNumber };
+          // Only infer 年交 when the row unambiguously has a multi-year PayYears (e.g. "终身 5年" or "20年 5年")
+          const cleaned = stripRiskNamePrefix(candidateLine);
+          const yearNums = Array.from(
+            cleaned.matchAll(/(?<![0-9.])([0-9]{1,2})\s*年(?!\s*[0-9]{1,2}\s*月)/g)
+          );
+          const hasLifelongOrToAge = /(?:被保险人终身|保至终身|至终身|终身|保?至\s*[0-9]{1,3}\s*周?岁)/.test(cleaned);
+          if (yearNums.length >= 2 || (yearNums.length === 1 && hasLifelongOrToAge)) {
+            return { value: '年交', page: p.pageNumber };
           }
         }
       }
     }
   }
+  return null;
+}
+
+/** Strips leading product/risk name so keywords like "终身寿险" or "10年两全保险" don't pollute period/pay columns. */
+function stripRiskNamePrefix(row: string): string {
+  // If an amount appears on the row, columns after/around amounts are the numeric/period columns.
+  // Specifically strip product name suffixes like "终身寿险", "年金保险", "重大疾病保险", "两全保险", "意外伤害保险", "医疗保险".
+  return row.replace(
+    /^.*?((?:终身寿险|养老年金保险|年金保险|重大疾病保险|两全保险|意外伤害保险|医疗保险|定期寿险|护理保险|失能收入损失保险|重大疾)(?:[（(][^）)]*[）)])*)/,
+    ' '
+  );
+}
+
+interface OrderedPeriodToken {
+  kind: 'period' | 'singlePay';
+  value: string;
+  index: number;
+}
+
+function extractOrderedPeriodTokens(row: string): OrderedPeriodToken[] {
+  const cleaned = stripRiskNamePrefix(row);
+  const rx = new RegExp(
+    [
+      '(?<singlePay>一次交清|一次性交清|一次缴清|趸交|趸缴)',
+      '(?<dateRange>[0-9]{4}[-年/.][0-9]{1,2}[-月/.][0-9]{1,2}日?[零时起\\s]*[至\\-—~到][0-9]{4}[-年/.][0-9]{1,2}[-月/.][0-9]{1,2}日?(?:二十四时止|24时止|零时止)?)',
+      '(?<toAge>至被保险人年满\\s*[0-9一二两三四五六七八九十]{1,3}\\s*周?岁(?:后的首个(?:保单|保险单?)周年日(?:零时)?)?|保?至(?:被保险人)?\\s*[0-9一二两三四五六七八九十]{1,3}\\s*周?岁)',
+      '(?<lifelong>(?:被保险人终身|保至终身|至被保险人终身|至终身|保终身|终身|终生)(?!寿险|保险|护理|重疾|年金|险))',
+      '(?<years>(?<![0-9.])(?:[0-9]{1,3}|[一二两三四五六七八九十]{1,3})\\s*年(?:期)?(?!(?:\\s*[0-9]{1,2}\\s*月|交|缴)))',
+      '(?<days>(?<![0-9.])(?:[0-9]{1,4})\\s*(?:天|日)(?!内|起))',
+    ].join('|'),
+    'g'
+  );
+  const tokens: OrderedPeriodToken[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = rx.exec(cleaned)) !== null) {
+    const g = m.groups || {};
+    if (g.singlePay) {
+      tokens.push({ kind: 'singlePay', value: g.singlePay.replace(/\s+/g, ''), index: m.index });
+    } else {
+      const val = (g.dateRange || g.toAge || g.lifelong || g.years || g.days || '').replace(/\s+/g, '');
+      if (val) {
+        tokens.push({ kind: 'period', value: val, index: m.index });
+      }
+    }
+  }
+  return tokens;
+}
+
+/** Prefer schedule-table 保险期间/保障期间 (column-order aware) over brochure/clause "保险期间：..." prose. */
+function extractYearsFromPages(pages: PdfPageData[]): { value: string; page: number } | null {
+  // Pass 1: Plan-schedule table with 保险期间 / 保障期间 column header
+  for (const p of pages) {
+    for (let i = 0; i < p.lines.length; i++) {
+      const line = p.lines[i];
+      const nextLine = p.lines[i + 1] || '';
+      const hasYearsHeader =
+        /(?:保险期间|保障期间)/.test(line) ||
+        (/(?:保险|保障)\s*$/.test(line) && /^期间/.test(nextLine));
+      if (!hasYearsHeader) continue;
+      if (/[。；]/.test(line)) continue;
+      if (isProductGuideOptionListText(line)) continue;
+      if (!isPlanTableContext(p.lines, i)) continue;
+
+      // Determine column order between 保险期间/保障期间 and 交费年期/交费期间
+      const headerWindow = `${line} ${nextLine}`;
+      const yearsPos = headerWindow.search(/保险期间|保障期间/);
+      const payYearsPos = headerWindow.search(/(?:交费|缴费)(?:年期|期间)/);
+      const payBeforeYears = payYearsPos >= 0 && yearsPos >= 0 && payYearsPos < yearsPos;
+
+      for (let j = i + 1; j <= Math.min(i + 10, p.lines.length - 1); j++) {
+        const candidateLine = p.lines[j];
+        if (/首期保险费|特别约定|本栏以下空白|投保人声明|银行代理|业务人员/.test(candidateLine)) {
+          break;
+        }
+        if (/[。；]/.test(candidateLine) || isProductGuideOptionListText(candidateLine)) continue;
+        // Skip header continuation lines
+        if (/^(?:份数|档次|（元）|\(元\)|交费|每期|基本保险金额|保险期间|保障期间)/.test(candidateLine.trim())) {
+          continue;
+        }
+
+        const tokens = extractOrderedPeriodTokens(candidateLine);
+        if (tokens.length === 0) continue;
+
+        if (payBeforeYears && tokens.length >= 2 && tokens[1].kind === 'period') {
+          return { value: tokens[1].value, page: p.pageNumber };
+        }
+        const firstPeriod = tokens.find((t) => t.kind === 'period');
+        if (firstPeriod) {
+          return { value: firstPeriod.value, page: p.pageNumber };
+        }
+      }
+    }
+  }
+
+  // Pass 2: Explicit inline "保险期间：" / "保障期间：" (prefer non-clause pages, skip option lists)
+  const yearsInlineRx =
+    /(?:保险期间|保障期间)[：:]\s*(被保险人终身|保至终身|至被保险人终身|至终身|保终身|终身|终生|[0-9]{4}[-年/.][0-9]{1,2}[-月/.][0-9]{1,2}日?[零时起\s]*[至\-—~到][0-9]{4}[-年/.][0-9]{1,2}[-月/.][0-9]{1,2}日?(?:二十四时止|24时止|零时止)?|至被保险人年满\s*[0-9一二两三四五六七八九十]{1,3}\s*周?岁(?:后的首个(?:保单|保险单?)周年日(?:零时)?)?|保?至(?:被保险人)?\s*[0-9一二两三四五六七八九十]{1,3}\s*周?岁|[0-9]{1,3}\s*年(?:期)?|[一二两三四五六七八九十]{1,3}年(?:期)?|[0-9]{1,4}\s*[天日])(?=[\s。，、；|｜]|$)/;
+
+  let clauseFallback: { value: string; page: number } | null = null;
+  for (const p of pages) {
+    const isClauseLikePage = /条款目录|条款阅读指引|责任免除|我们保什么/.test(p.fullText) && !/保险合同编号|基本保险金额/.test(p.fullText);
+    for (const line of p.lines) {
+      if (isProductGuideOptionListText(line)) continue;
+      const m = line.match(yearsInlineRx);
+      if (m?.[1]) {
+        const val = m[1].replace(/\s+/g, '').replace(/[。，、；.,;]+$/, '');
+        if (!isClauseLikePage) {
+          return { value: val, page: p.pageNumber };
+        }
+        if (!clauseFallback) {
+          clauseFallback = { value: val, page: p.pageNumber };
+        }
+      }
+    }
+  }
+  return clauseFallback;
+}
+
+const BNF_CLAUSE_NOISE_RE =
+  /故意|杀害|丧失|可以指定|如未指定|若未指定|未指定.*法定|视为法定|则为法定|默认.*法定|作为被保险人的遗产|变更受益人|受益人的指定|填写说明/;
+
+const BNF_HEADER_OR_NOISE_WORDS = new Set([
+  '姓名',
+  '受益人',
+  '受益人姓名',
+  '身故受益人',
+  '身故保险金受益人',
+  '生存受益人',
+  '满期受益人',
+  '性别',
+  '国籍',
+  '出生日期',
+  '证件类型',
+  '证件号码',
+  '证件有效期',
+  '证件有效期限',
+  '受益顺序',
+  '受益顺位',
+  '顺位',
+  '顺序',
+  '受益比例',
+  '受益份额',
+  '份额',
+  '比例',
+  '与被保险人关系',
+  '与投保人关系',
+  '关系',
+  '类型',
+  '受益类型',
+  '身故',
+  '生存',
+  '指定',
+  '指定表',
+  '指定如下',
+  '信息',
+  '情况',
+  '资料',
+  '明细',
+  '列表',
+  '表',
+  '变更',
+  '如下',
+  '见下表',
+  '详见下表',
+  '见附表',
+  '同下',
+  '无',
+  '空白',
+  '本栏以下空白',
+  '以下空白',
+  '男',
+  '女',
+  '身份证',
+  '居民身份证',
+  '护照',
+  '户口簿',
+  '出生医学证明',
+  '军官证',
+  '长期',
+  '中国',
+  '汉族',
+  '配偶',
+  '夫妻',
+  '妻子',
+  '丈夫',
+  '父亲',
+  '母亲',
+  '父母',
+  '父子',
+  '母子',
+  '父女',
+  '母女',
+  '祖孙',
+  '其他亲属',
+  '儿子',
+  '女儿',
+  '子女',
+  '本人',
+  '兄弟',
+  '姐妹',
+  '祖父',
+  '祖母',
+  '外祖父',
+  '外祖母',
+  '孙子',
+  '孙女',
+  '法定',
+  '法定受益人',
+  '法定继承人',
+  '第一顺序',
+  '第二顺序',
+  '第三顺序',
+]);
+
+function isValidBeneficiaryPersonName(token: string): boolean {
+  const t = token.replace(/[（(][^）)]*[）)]/g, '').trim();
+  if (!t || t.length < 2 || t.length > 20) return false;
+  if (BNF_HEADER_OR_NOISE_WORDS.has(t)) return false;
+  if (/[0-9%：:。；，、！？|｜□☐✓✔☑√]/.test(t)) return false;
+  if (/^(?:第[一二三四五六七八九十]+|与被保险人|受益|证件|保险|合同|本栏|以下|填写|签名|签字|日期)/.test(t)) {
+    return false;
+  }
+  return /^[\u4e00-\u9fa5·•]{2,8}$/.test(t) || /^[A-Za-z][A-Za-z\s.]{1,19}$/.test(t);
+}
+
+function extractNamesFromBeneficiaryTableRow(row: string): string[] {
+  if (!row || BNF_CLAUSE_NOISE_RE.test(row)) return [];
+  if (/^\s*(?:男\s*女|身份证\s*护照|年\s*月\s*日)/.test(row)) return [];
+  // Skip pure table header rows
+  const headerHits = (
+    row.match(/姓名|性别|证件类型|证件号码|受益顺序|受益比例|受益份额|与被保险人关系/g) || []
+  ).length;
+  if (headerHits >= 2) return [];
+
+  // Key-value format on row: "姓名：张三 ... 姓名：李四"
+  const kvNames: string[] = [];
+  const kvRx = /(?:受益人姓名|姓名)[：:]\s*([^\s，,。；|｜/]+)/g;
+  let km: RegExpExecArray | null;
+  while ((km = kvRx.exec(row)) !== null) {
+    if (isValidBeneficiaryPersonName(km[1])) {
+      kvNames.push(km[1]);
+    }
+  }
+  if (kvNames.length > 0) return kvNames;
+
+  // Tabular data row: must have at least one beneficiary-row signal (gender, ID type/number, %, order, relation)
+  const hasRowSignal =
+    /(?:^|\s|｜|\|)(?:男|女)(?:\s|$|｜|\|)|身份证|护照|户口簿|出生医学证明|军官证|[0-9]{6,}[0-9Xx*]{2,}|[0-9]{1,3}%|第[1-9一二三]顺[序位]|配偶|父亲|母亲|父母|父子|母子|父女|母女|祖孙|儿子|女儿|子女|丈夫|妻子|夫妻|本人/.test(
+      row
+    );
+  if (!hasRowSignal) return [];
+
+  const tokens = row
+    .replace(/[|｜]/g, ' ')
+    .split(/\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  for (const tok of tokens) {
+    if (isValidBeneficiaryPersonName(tok)) {
+      return [tok];
+    }
+  }
+  return [];
+}
+
+/** Structured extractor for 身故受益人 supporting inline labels, checkboxes, 法定, and multi-row beneficiary tables. */
+function extractBnfNamesFromPages(pages: PdfPageData[]): { value: string; page: number } | null {
+  let statutoryFallback: { value: string; page: number } | null = null;
+
+  for (const p of pages) {
+    const isClauseOnlyPage =
+      /条款目录|条款阅读指引|责任免除|保险责任/.test(p.fullText) &&
+      !/保险合同编号|投保单号|基本保险金额|被保险人姓名|被保险人[：:]/.test(p.fullText);
+    if (isClauseOnlyPage) continue;
+
+    for (let i = 0; i < p.lines.length; i++) {
+      const line = p.lines[i];
+      const isExplicitStatutoryInline = /身故(?:保险金)?受益人[：:]\s*(?:按)?法定/.test(line);
+      if (!isExplicitStatutoryInline && BNF_CLAUSE_NOISE_RE.test(line)) continue;
+
+      const isDeathBnfLine = /身故(?:保险金)?受益人/.test(line);
+      const isGenericBnfTableHeader =
+        !isDeathBnfLine &&
+        !/生存(?:保险金)?受益人|满期(?:保险金)?受益人/.test(line) &&
+        /受益人/.test(line) &&
+        (/受益顺序|受益比例|受益份额/.test(line) ||
+          /受益顺序|受益比例|受益份额/.test(p.lines[i + 1] || ''));
+
+      if (!isDeathBnfLine && !isGenericBnfTableHeader) continue;
+
+      // 1. Check explicit inline value on the same line (when labeled with colon or clean space)
+      if (isDeathBnfLine) {
+        const inlineM = line.match(/身故(?:保险金)?受益人([：:]|\s+)(.+)$/);
+        if (inlineM) {
+          const delim = inlineM[1];
+          const rawRest = inlineM[2];
+          // Check checkboxes first
+          const cbStat = rawRest.match(/[✓✔☑√■●◆]\s*((?:按)?法定(?:受益人|继承人)?)/);
+          if (cbStat) {
+            return { value: cbStat[1], page: p.pageNumber };
+          }
+          const designatedChecked = /[✓✔☑√■●◆]\s*指定/.test(rawRest);
+          if (!designatedChecked) {
+            const cleanedRest = rawRest
+              .replace(/[□☐○▢]\s*[\u4e00-\u9fa5A-Za-z（）()]+/g, ' ')
+              .split(
+                /(?:生存(?:保险金)?受益人|满期(?:保险金)?受益人|年金受益人|受益顺序|受益比例|受益份额|与被保险人关系|与投保人关系|性别|证件类型|证件号码|出生日期|国籍|职业|联系电话|特别约定|首期保险费|本栏以下空白|注[：:])/
+              )[0]
+              .trim()
+              .replace(/[。，、；.,;]+$/, '');
+
+            if (/^(?:按)?法定(?:受益人|继承人|继承|顺序)?(?:[（(][^）)]*[）)])?$/.test(cleanedRest)) {
+              return { value: cleanedRest, page: p.pageNumber };
+            }
+            if (/^(?:同被保险人|被保险人本人|被保险人)$/.test(cleanedRest)) {
+              return { value: cleanedRest, page: p.pageNumber };
+            }
+            // Extract named beneficiaries on the same line (require colon or strict name-only tokens)
+            const candidateTokens = cleanedRest
+              .replace(/[（(][^）)]*[）)]/g, '')
+              .split(/[、,，;；/\s]+/)
+              .map((s) => s.trim())
+              .filter(Boolean);
+            const validNames = candidateTokens.filter(isValidBeneficiaryPersonName);
+            if (
+              validNames.length > 0 &&
+              (delim.includes('：') || delim.includes(':') || validNames.length === candidateTokens.length)
+            ) {
+              return { value: Array.from(new Set(validNames)).join('、'), page: p.pageNumber };
+            }
+          }
+        }
+      }
+
+      // 2. Scan table / section rows below the heading
+      const collectedNames: string[] = [];
+      let sawStatutoryText: string | null = null;
+      for (let j = i + 1; j <= Math.min(i + 18, p.lines.length - 1); j++) {
+        const sub = p.lines[j];
+        if (
+          /^(?:生存(?:保险金)?受益人|满期(?:保险金)?受益人|险种名称|保险计划|基本保险金额|投保人(?:信息|资料|声明)?|被保险人(?:信息|资料)|特别约定|首期保险费|银行代理|业务人员|销售人员|声明与授权|投保人签[名字]|客户须知|温馨提示|批注栏)/.test(
+            sub.trim()
+          )
+        ) {
+          break;
+        }
+        if (/^(?:注|说明|提示|温馨提示|备注)[：:]/.test(sub.trim()) || BNF_CLAUSE_NOISE_RE.test(sub)) {
+          continue;
+        }
+        if (/本栏以下空白/.test(sub)) {
+          if (collectedNames.length > 0 || sawStatutoryText) break;
+          continue;
+        }
+
+        const rowNames = extractNamesFromBeneficiaryTableRow(sub);
+        if (rowNames.length > 0) {
+          for (const name of rowNames) {
+            if (!collectedNames.includes(name)) collectedNames.push(name);
+          }
+        } else if (j === i + 1 && isDeathBnfLine) {
+          // Handle concise block: "身故受益人\n王小明、李小红"
+          const directTokens = sub
+            .replace(/[（(][^）)]*[）)]/g, '')
+            .split(/[、,，;；/\s]+/)
+            .map((s) => s.trim())
+            .filter(Boolean);
+          if (directTokens.length > 0 && directTokens.every(isValidBeneficiaryPersonName)) {
+            for (const name of directTokens) {
+              if (!collectedNames.includes(name)) collectedNames.push(name);
+            }
+          }
+        }
+
+        // Check if row explicitly states 法定 (not unchecked □法定)
+        const withoutUnchecked = sub.replace(/[□☐○▢]\s*法定(?:受益人|继承人)?/g, ' ');
+        const statM = withoutUnchecked.match(
+          /(?:^|[\s|｜✓✔☑√■●◆：:])((?:按)?法定(?:受益人|继承人)?)(?=[\s|｜（(。，；]|$)/
+        );
+        if (statM && !sawStatutoryText) {
+          sawStatutoryText = statM[1];
+        }
+      }
+
+      if (collectedNames.length > 0) {
+        return { value: collectedNames.join('、'), page: p.pageNumber };
+      }
+      if (sawStatutoryText && !statutoryFallback) {
+        statutoryFallback = { value: sawStatutoryText, page: p.pageNumber };
+      }
+    }
+  }
+
+  return statutoryFallback;
+}
+
+function escapeRegExpLiteral(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function extractValidDateFromSegment(rawSeg: string): string | null {
+  const seg = rawSeg.trim();
+  if (!seg) return null;
+
+  // 1. Date range: e.g. "2024-10-21至2044-10-21" or "2024年10月21日至长期"
+  const rangeM = seg.match(
+    /([0-9]{4}\s*[-年/.]\s*[0-9]{1,2}\s*[-月/.]\s*[0-9]{1,2}\s*日?|[0-9]{8})\s*(?:至|-|—|~|到)\s*([0-9]{4}\s*[-年/.]\s*[0-9]{1,2}\s*[-月/.]\s*[0-9]{1,2}\s*日?|[0-9]{8}|长期有效|长期|永久有效|永久)/
+  );
+  if (rangeM) {
+    const right = rangeM[2].replace(/\s+/g, '');
+    if (/^(?:长期有效|长期|永久有效|永久)$/.test(right)) return '长期';
+    return right;
+  }
+
+  // 2. Concrete single date (takes precedence over trailing unchecked/template "长期", e.g. "2044年10月21日长期")
+  const dateM = seg.match(/(?:至\s*)?([0-9]{4}\s*[-年/.]\s*[0-9]{1,2}\s*[-月/.]\s*[0-9]{1,2}\s*日?)/);
+  if (dateM?.[1]) return dateM[1].replace(/\s+/g, '');
+
+  const compact8M = seg.match(/(?<![0-9])([1239][0-9]{3}(?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01]))(?![0-9])/);
+  if (compact8M?.[1]) return compact8M[1];
+
+  // 3. Explicitly checked long-term checkbox
+  const checkedLong = seg.match(/[✓✔☑√■●◆]\s*(长期有效|长期|永久有效|永久)/);
+  if (checkedLong?.[1]) return checkedLong[1];
+
+  // 4. Bare long-term (after stripping unchecked checkboxes like "□长期")
+  const stripped = seg.replace(/[□☐○▢]\s*(?:长期有效|长期|永久有效|永久|短期)/g, ' ');
+  const bareLong = stripped.match(
+    /(?:^|[\s：:])(长期有效|长期|永久有效|永久)(?=[\s。，、；|｜]|职业|联系|电话|地址|性别|出生|国籍|婚姻|与投保人|邮箱|邮编|证件|$)/
+  );
+  if (bareLong?.[1]) return bareLong[1];
+
+  return null;
+}
+
+function isProseNoticeForPersonSection(line: string): boolean {
+  if (/★.*指定受益人/.test(line)) return false;
+  if (
+    /(?:^|\s)[0-9]{1,2}[.、．]\s*(?:若|请|本|投保|被保|如|我公司|一切|根据)/.test(line) ||
+    /若您未填写|我公司将依据|《中华人民共和国保险法》|如实告知|提示书|责任免除|履行给付保险金|视为自动撤销|合同无效/.test(
+      line
+    )
+  ) {
+    return true;
+  }
+  return /[。；]/.test(line) && line.length > 28 && !/证件有效|有效期限|有效期至|姓名[：:]/.test(line);
+}
+
+/** Section-scoped extractor for 被保险人证件有效期 so 投保人/受益人 validity dates never hijack 被保险人. */
+function extractInsuredIdValidDateFromPages(
+  pages: PdfPageData[]
+): { value: string; page: number } | null {
+  // Detect whether 投保人 & 被保险人 are the same person, and grab names & ID numbers if available
+  const allText = pages.map((p) => p.fullText).join('\n');
+  const appntNameMatch =
+    allText.match(/投保人姓名[：:\s]*([^\s（(：:\d][^\s（(：:]{0,20}?)(?=性别|证件|\s|$)/) ||
+    allText.match(/投保人[：:\s]+([^\s（(：:\d][^\s（(：:]{0,20}?)(?=性别|证件|\s|$)/);
+  const insuredNameMatch =
+    allText.match(/被保险人姓名[：:\s]*([^\s(（：:\d][^\s(（：:]{0,20}?)(?=性别|证件|与投保人|\s|$)/) ||
+    allText.match(/被保险人[：:\s]+([^\s(（：:\d][^\s(（：:]{0,20}?)(?=性别|证件|与投保人|\s|$)/) ||
+    allText.match(/被保人[：:\s]+([^\s(（：:\d][^\s(（：:]{0,20}?)(?=性别|证件|与投保人|\s|$)/);
+  const appntName = appntNameMatch?.[1]?.trim() || '';
+  const insuredName = insuredNameMatch?.[1]?.trim() || '';
+
+  const appntIdMatch = allText.match(
+    /投保人[^\n]{0,50}证件(?:类型及)?号码[：:\s]*(?:身份证|护照)?\s*([0-9Xx*]{8,22})/
+  );
+  const insuredIdMatch = allText.match(
+    /被保险人[^\n]{0,50}证件(?:类型及)?号码[：:\s]*(?:身份证|护照)?\s*([0-9Xx*]{8,22})|被保险人证件[：:\s]*(?:身份证|护照)?\s*([0-9Xx*]{8,22})/
+  );
+  const appntIdNo = appntIdMatch?.[1] || '';
+  const insuredIdNo = insuredIdMatch?.[1] || insuredIdMatch?.[2] || '';
+
+  let samePersonHint =
+    /被保险人[：:\s]*(?:同投保人|本人)|与投保人关系[：:\s]*本人|被保(?:险)?人是投保人的[：:\s]*[✓✔☑√■●◆]\s*本人|(?<!若|如|如果|当)投保人与被保险人为同一人|投\/被保险人/.test(
+      allText
+    );
+  if (appntIdNo && insuredIdNo) {
+    samePersonHint = appntIdNo === insuredIdNo;
+  } else if (appntName && insuredName && appntName !== insuredName) {
+    samePersonHint = false;
+  }
+
+  const distinctInsuredNameRx =
+    insuredName && insuredName !== appntName
+      ? new RegExp(`姓名[：:\\s]*${escapeRegExpLiteral(insuredName)}(?=[\\s性别出生证件国籍|｜]|$)`)
+      : null;
+  const distinctAppntNameRx =
+    appntName && appntName !== insuredName
+      ? new RegExp(`姓名[：:\\s]*${escapeRegExpLiteral(appntName)}(?=[\\s性别出生证件国籍|｜]|$)`)
+      : null;
+
+  type PersonSection = 'unknown' | 'applicant' | 'insured' | 'beneficiary' | 'other';
+  const insuredCandidates: Array<{ value: string; page: number }> = [];
+  const unknownCandidates: Array<{ value: string; page: number }> = [];
+  const applicantCandidates: Array<{ value: string; page: number }> = [];
+
+  for (const p of pages) {
+    let section: PersonSection = 'unknown';
+    let dualColOrder: 'none' | 'appnt_first' | 'insured_first' = 'none';
+
+    for (let i = 0; i < p.lines.length; i++) {
+      const line = p.lines[i];
+      // Skip blank beneficiary / form template rows
+      if (/受益顺序|法定继承人|男女出生日期/.test(line) || /姓名[：:]\s*国籍/.test(line)) {
+        if (/受益顺序|法定继承人/.test(line) && !isProseNoticeForPersonSection(line)) {
+          section = 'beneficiary';
+          dualColOrder = 'none';
+        }
+        continue;
+      }
+
+      if (isProseNoticeForPersonSection(line)) {
+        continue;
+      }
+
+      // Detect vertical sidebar headers ("被 / 保 / 险 / 人" or "投 / 保 / 人")
+      const next1 = (p.lines[i + 1] || '').trim();
+      const next2 = (p.lines[i + 2] || '').trim();
+      const next3 = (p.lines[i + 3] || '').trim();
+      const isVerticalInsuredStart =
+        /^被(?:姓名|性别|出生|证件|联系|$)/.test(line.trim()) &&
+        /^保/.test(next1) &&
+        /^险/.test(next2) &&
+        (/^人/.test(next3) || next2.startsWith('险人'));
+      const isVerticalAppntStart =
+        /^投(?:姓名|性别|出生|证件|职业|联系|$)/.test(line.trim()) &&
+        /^保/.test(next1) &&
+        /^人/.test(next2);
+
+      // Detect side-by-side 2-column headers ("投保人信息   被保险人信息")
+      const appntHdrIdx = line.search(/(?:^|[\s|｜])投保人(?:信息|资料|基本|姓名|[：:\s])/);
+      const insuredHdrIdx = line.search(
+        /(?:^|[\s|｜])被保(?:险)?人(?:信息|资料|基本|姓名|是投保人的|[：:\s])/
+      );
+      const isAppntLine =
+        (appntHdrIdx >= 0 &&
+          !/与投保人关系|同投保人|被保(?:险)?人是投保人的|投保人声明|投保人签|投保人授权/.test(line)) ||
+        isVerticalAppntStart ||
+        Boolean(distinctAppntNameRx && distinctAppntNameRx.test(line));
+      const isInsuredLine =
+        (insuredHdrIdx >= 0 && !/与被保险人关系/.test(line)) ||
+        isVerticalInsuredStart ||
+        Boolean(distinctInsuredNameRx && distinctInsuredNameRx.test(line));
+
+      if (isAppntLine && isInsuredLine && appntHdrIdx >= 0 && insuredHdrIdx >= 0) {
+        dualColOrder = appntHdrIdx < insuredHdrIdx ? 'appnt_first' : 'insured_first';
+        section = appntHdrIdx < insuredHdrIdx ? 'insured' : 'applicant';
+      } else if (
+        /★.*指定受益人|身故(?:保险金)?受益人|生存(?:保险金)?受益人|受益人信息|受益人资料|监护人信息/.test(
+          line
+        )
+      ) {
+        section = 'beneficiary';
+        dualColOrder = 'none';
+      } else if (isInsuredLine) {
+        section = 'insured';
+        dualColOrder = 'none';
+      } else if (isAppntLine) {
+        section = 'applicant';
+        dualColOrder = 'none';
+      } else if (
+        /^(?:险种名称|保险计划|基本保险金额|首期保险费|特别约定|银行账号|声明与授权|投保人声明|业务人员|销售人员)/.test(
+          line.trim()
+        )
+      ) {
+        section = 'unknown';
+        dualColOrder = 'none';
+      }
+
+      // Find all 证件有效期 / 证件有效期限 occurrences (and 有效期限/有效期至 when in ID/person context)
+      const hasIdContextNearby =
+        section === 'insured' ||
+        section === 'applicant' ||
+        /证件/.test(p.lines.slice(Math.max(0, i - 2), i + 1).join(' '));
+      const labelRx = hasIdContextNearby
+        ? /(?<!合同|保单|保险|授权|银行卡)(?:证件有效(?:期限|期|日期|至)?|有效期限|有效期至)/g
+        : /(?<!合同|保单|保险|授权|银行卡)证件有效(?:期限|期|日期|至)?/g;
+      const labelHits: Array<{ index: number; end: number }> = [];
+      let lm: RegExpExecArray | null;
+      while ((lm = labelRx.exec(line)) !== null) {
+        labelHits.push({ index: lm.index, end: lm.index + lm[0].length });
+      }
+      if (labelHits.length === 0) continue;
+
+      const resolvedSlots: Array<{ slotIdx: number; index: number; value: string | null }> = [];
+      for (let k = 0; k < labelHits.length; k++) {
+        const hit = labelHits[k];
+        const nextHitStart = k + 1 < labelHits.length ? labelHits[k + 1].index : line.length;
+        const rawSlice = line.slice(hit.end, nextHitStart);
+        const boundedSlice = rawSlice
+          .replace(/^[：:\s]+/, '')
+          .split(
+            /(?:联系电话|联系地址|通讯地址|居住地址|职业代码|职业|国籍|婚姻|出生日期|性别|投保人|被保险人|被保人|受益人|邮箱|邮编|电子邮箱|E-mail|收入|身高|体重)/i
+          )[0];
+
+        let extracted = extractValidDateFromSegment(boundedSlice);
+        // Tabular / next-line value fallback when label had no value on the same line
+        if (!extracted && labelHits.length === 1 && !/[0-9]{4}|长期|永久/.test(boundedSlice)) {
+          for (let j = i + 1; j <= Math.min(i + 2, p.lines.length - 1); j++) {
+            const nextL = p.lines[j];
+            if (
+              /投保人|被保险人|受益人|险种名称|基本保险金额|特别约定|受益顺序|法定继承人/.test(nextL)
+            ) {
+              break;
+            }
+            const nextVal = extractValidDateFromSegment(nextL);
+            if (nextVal) {
+              extracted = nextVal;
+              break;
+            }
+          }
+        }
+        resolvedSlots.push({ slotIdx: k, index: hit.index, value: extracted });
+      }
+
+      // Dual-column same-line assignment using slot index (preserves ownership even when one column is blank)
+      if (labelHits.length >= 2 && dualColOrder !== 'none') {
+        const slot0 = resolvedSlots[0]?.value;
+        const slot1 = resolvedSlots[1]?.value;
+        if (dualColOrder === 'appnt_first') {
+          if (slot0) applicantCandidates.push({ value: slot0, page: p.pageNumber });
+          if (slot1) insuredCandidates.push({ value: slot1, page: p.pageNumber });
+        } else {
+          if (slot0) insuredCandidates.push({ value: slot0, page: p.pageNumber });
+          if (slot1) applicantCandidates.push({ value: slot1, page: p.pageNumber });
+        }
+        continue;
+      }
+
+      for (const rm of resolvedSlots) {
+        if (!rm.value) continue;
+        // Determine inline owner from the closest person keyword BEFORE this match on the same line
+        const prefix = line.slice(0, rm.index);
+        const lastInsured = Math.max(
+          prefix.lastIndexOf('被保险人'),
+          prefix.lastIndexOf('被保人')
+        );
+        const lastAppntRaw = prefix.lastIndexOf('投保人');
+        const lastAppnt =
+          lastAppntRaw >= 0 &&
+          !/^(?:与|同)/.test(prefix.slice(Math.max(0, lastAppntRaw - 1), lastAppntRaw))
+            ? lastAppntRaw
+            : -1;
+        const lastBnf = prefix.lastIndexOf('受益人');
+
+        let owner: PersonSection = section;
+        const maxInline = Math.max(lastInsured, lastAppnt, lastBnf);
+        if (maxInline >= 0) {
+          if (lastInsured === maxInline) owner = 'insured';
+          else if (lastAppnt === maxInline) owner = 'applicant';
+          else owner = 'beneficiary';
+        } else if (insuredIdNo && line.includes(insuredIdNo) && insuredIdNo !== appntIdNo) {
+          owner = 'insured';
+        } else if (appntIdNo && line.includes(appntIdNo) && appntIdNo !== insuredIdNo) {
+          owner = 'applicant';
+        } else if (insuredIdNo && line.includes(insuredIdNo)) {
+          owner = 'insured';
+        }
+
+        if (owner === 'insured') {
+          insuredCandidates.push({ value: rm.value, page: p.pageNumber });
+        } else if (owner === 'applicant') {
+          applicantCandidates.push({ value: rm.value, page: p.pageNumber });
+        } else if (owner === 'unknown') {
+          unknownCandidates.push({ value: rm.value, page: p.pageNumber });
+        }
+      }
+    }
+  }
+
+  if (insuredCandidates.length > 0) return insuredCandidates[0];
+  if (unknownCandidates.length > 0) return unknownCandidates[0];
+  if (samePersonHint && applicantCandidates.length > 0) return applicantCandidates[0];
   return null;
 }
 
@@ -518,22 +1450,35 @@ function extractValueFromPdfPages(
   const normXml = normalizeForMatch(xmlVal);
   const aliases = spec.oldExpectedAlias ? spec.oldExpectedAlias(xmlVal) : [];
 
-  // PayIntv: plan-table 交费频率 before free-form "交费方式：" labels (avoids product-guide enums)
+  // Dedicated high-precision extractors BEFORE generic labelPatterns
   if (spec.fieldKey === 'PayIntv') {
     const fromTable = extractPayIntvFromPlanTable(pages);
     if (fromTable) return fromTable;
+  }
+
+  if (spec.fieldKey === 'Years') {
+    const fromYears = extractYearsFromPages(pages);
+    if (fromYears) return fromYears;
+  }
+
+  if (spec.fieldKey === 'BnfNames') {
+    const fromBnf = extractBnfNamesFromPages(pages);
+    if (fromBnf) return fromBnf;
+    // Never fall through to noisy generic fullText regex for BnfNames
+    return { value: '', page: 1 };
+  }
+
+  if (spec.fieldKey === 'InsuredIdTypeValidDate') {
+    const fromValidDate = extractInsuredIdValidDateFromPages(pages);
+    if (fromValidDate) return fromValidDate;
+    // Never fall through to unscoped regex that would grab 投保人/受益人 validity date
+    return { value: '', page: 1 };
   }
 
   // 1. Anchored regex label pattern search across reconstructed lines (skip placeholder blanks & empty beneficiary template rows)
   let placeholderMatch: { value: string; page: number } | null = null;
   for (const p of pages) {
     for (const line of p.lines) {
-      if (
-        spec.fieldKey === 'InsuredIdTypeValidDate' &&
-        (/受益顺序|法定继承人|男女出生日期/.test(line) || /姓名[：:]\s*国籍/.test(line))
-      ) {
-        continue;
-      }
       if (
         (spec.fieldKey === 'PayIntv' || spec.fieldKey === 'Years' || spec.fieldKey === 'PayYears') &&
         isProductGuideOptionListText(line)
@@ -565,13 +1510,6 @@ function extractValueFromPdfPages(
         ) {
           continue;
         }
-        if (
-          spec.fieldKey === 'InsuredIdTypeValidDate' &&
-          val === '长期' &&
-          /受益顺序|法定继承人/.test(p.fullText)
-        ) {
-          continue;
-        }
         if (isPlaceholderExtractedValue(val)) {
           if (!placeholderMatch) placeholderMatch = { value: val, page: p.pageNumber };
           continue;
@@ -581,7 +1519,7 @@ function extractValueFromPdfPages(
     }
   }
 
-  // 2. Tabular layout extraction for Amnt, PayYears, Years, RiskName (header line -> data row below)
+  // 2. Tabular layout extraction for Amnt, PayYears, RiskName (header line -> data row below)
   if (spec.fieldKey === 'Amnt') {
     for (const p of pages) {
       for (let i = 0; i < p.lines.length; i++) {
@@ -615,35 +1553,6 @@ function extractValueFromPdfPages(
             );
             if (pyMatch) {
               return { value: pyMatch[1].replace(/\s+/g, ''), page: p.pageNumber };
-            }
-          }
-        }
-      }
-    }
-  }
-
-  if (spec.fieldKey === 'Years') {
-    for (const p of pages) {
-      for (let i = 0; i < p.lines.length; i++) {
-        if (/(?:保险期间|保障期间)/.test(p.lines[i]) && !/[。；]/.test(p.lines[i])) {
-          for (let j = i + 1; j <= Math.min(i + 5, p.lines.length - 1); j++) {
-            const candidateLine = p.lines[j];
-            if (/首期保险费|特别约定/.test(candidateLine)) break;
-            const yrMatch = candidateLine.match(
-              /(被保险人终身|保至终身|终身|至\s*[0-9]{1,3}\s*周?岁)(?=\s|RMB|¥|￥|[0-9]|一次交清|趸交|$)/
-            );
-            if (yrMatch) {
-              return { value: yrMatch[1].replace(/\s+/g, ''), page: p.pageNumber };
-            }
-            // If no 终身/至XX周岁, check if line has both insurance period and pay years (e.g. "RMB100000.00 RMB25.95 1年 一次交清")
-            const allPeriods = Array.from(
-              candidateLine.matchAll(/(?<![0-9.])([0-9]{1,3}\s*年)(?!\s*[0-9]{1,2}\s*月)/g)
-            ).map((m) => m[1].replace(/\s+/g, ''));
-            if (
-              allPeriods.length >= 2 ||
-              (allPeriods.length === 1 && /一次交清|趸交/.test(candidateLine))
-            ) {
-              return { value: allPeriods[0], page: p.pageNumber };
             }
           }
         }

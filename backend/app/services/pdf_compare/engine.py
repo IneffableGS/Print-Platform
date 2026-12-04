@@ -30,6 +30,7 @@ from app.services.pdf_compare.ocr_qr import apply_ocr_and_qr, diff_qr_pages, eva
 from app.services.pdf_compare.semantic import (
     apply_calibrated_confidence,
     build_summary_reliability_scores,
+    refine_semantic_diffs,
     run_semantic_verification,
 )
 from app.services.pdf_compare.session import DocumentSession
@@ -766,6 +767,7 @@ def compare_pdf_bytes(
                 ledger.record(visual_diffs, source_hint="visual")
                 diffs.extend(visual_diffs)
 
+            diffs = refine_semantic_diffs(diffs, old_doc["pages"], new_doc["pages"])
             apply_calibrated_confidence(diffs, old_doc["pages"], new_doc["pages"], pairs)
             if enable_semantic_verify or semantic_verifier is not None:
                 run_semantic_verification(diffs, verifier=semantic_verifier)

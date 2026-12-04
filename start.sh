@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Linux 服务器启动：检测环境、安装固定依赖、连接 MySQL 主库拉起 API。
+# Linux 服务器启动：检测环境、离线/在线安装固定依赖、连接 MySQL 主库拉起 API。
 # 失败详情在 .data/diagnostics/latest.txt，不包含密钥内容。
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
@@ -8,13 +8,19 @@ cd "$ROOT"
 HOST_ADDRESS="${HOST_ADDRESS:-127.0.0.1}"
 PORT="${PORT:-8001}"
 SKIP_BUILD="${SKIP_BUILD:-0}"
+OFFLINE_MODE="${OFFLINE_MODE:-0}"
 CHECK_ONLY=0
 if [ "${1:-}" = "--check" ]; then
   CHECK_ONLY=1
 fi
 
-if ! command -v python3 >/dev/null 2>&1; then
-  echo "未找到 python3。请安装 Python 3.11 或更高，并安装 python3-venv。"
+PYTHON_BIN=""
+if [ "${USE_SYSTEM_PYTHON:-0}" != "1" ] && [ -x "$ROOT/vendor/python/bin/python3" ]; then
+  PYTHON_BIN="$ROOT/vendor/python/bin/python3"
+elif command -v python3 >/dev/null 2>&1; then
+  PYTHON_BIN="$(command -v python3)"
+else
+  echo "未找到 python3，且未发现内置 $ROOT/vendor/python/bin/python3。请安装 Python 3.11+ 或执行 ./deploy/offline-install.sh。"
   exit 1
 fi
 
@@ -22,7 +28,7 @@ export PYTHONIOENCODING=utf-8
 export PYTHONUTF8=1
 
 doctor() {
-  python3 "$ROOT/scripts/doctor.py" "$@"
+  "$PYTHON_BIN" "$ROOT/scripts/doctor.py" "$@"
 }
 
 load_env_file() {
@@ -128,7 +134,7 @@ echo "==> 回收占用端口（如有）"
 clear_listen_port "$HOST_ADDRESS" "$PORT"
 
 SKIP_ARGS=()
-if [ "$SKIP_BUILD" = "1" ]; then
+if [ "$SKIP_BUILD" = "1" ] || [ "$OFFLINE_MODE" = "1" ] || { [ -f "$ROOT/dist/index.html" ] && ! command -v npm >/dev/null 2>&1; }; then
   SKIP_ARGS+=(--skip-build)
 fi
 
@@ -150,46 +156,73 @@ if [ "${REBUILD_VENV:-0}" = "1" ] && [ -d "$ROOT/backend/.venv" ]; then
 fi
 if [ ! -x "$VENV_PY" ]; then
   echo "创建 Python 虚拟环境..."
-  (cd "$ROOT/backend" && python3 -m venv .venv)
+  (cd "$ROOT/backend" && "$PYTHON_BIN" -m venv .venv)
 fi
 
-WHEEL_DIR="$ROOT/backend/vendor/wheels"
-if "$VENV_PY" -c "import fastapi, uvicorn, sqlalchemy, pymysql, pydantic_settings, pymupdf, cv2, numpy, rapidfuzz, paddleocr, paddle" >/dev/null 2>&1; then
-  echo "后端依赖和 PaddleOCR 已在虚拟环境里，跳过安装。"
-elif compgen -G "$WHEEL_DIR/*.whl" > /dev/null; then
-  echo "从本地安装包安装后端依赖和 PaddleOCR..."
+WHEEL_DIR=""
+if compgen -G "$ROOT/backend/vendor/wheels/*.whl" > /dev/null; then
+  WHEEL_DIR="$ROOT/backend/vendor/wheels"
+elif compgen -G "$ROOT/offline_wheels/*.whl" > /dev/null; then
+  WHEEL_DIR="$ROOT/offline_wheels"
+fi
+
+EXTRAS="mysql,s3,oracle,batch,pdf"
+# OCR 栈（paddlepaddle/paddleocr）由 deploy/install-ocr-offline.sh 按固定清单安装，
+# 不走 `ocr` extra（它会强制拉 opencv-python/contrib，离线包不带）。
+
+if "$VENV_PY" -c "import fastapi, uvicorn, sqlalchemy, pymysql, pydantic_settings, pymupdf, cv2, numpy, rapidfuzz, httpx, boto3, oracledb, apscheduler, pypdfium2, zxingcpp, pdfplumber" >/dev/null 2>&1; then
+  echo "后端依赖已在虚拟环境里，跳过安装。"
+elif [ -n "$WHEEL_DIR" ]; then
+  echo "从本地离线包目录安装后端依赖（${WHEEL_DIR}）..."
   OFF_LOG="$(mktemp)"
   set +e
-  (cd "$ROOT/backend" && "$VENV_PY" -m pip install --no-index --find-links "$WHEEL_DIR" -e ".[dev,mysql,s3,batch,pdf,ocr]") 2>&1 | tee "$OFF_LOG"
+  (cd "$ROOT/backend" && "$VENV_PY" -m pip install --no-index --no-build-isolation --find-links "$WHEEL_DIR" -e ".[${EXTRAS}]") 2>&1 | tee "$OFF_LOG"
   OFF_CODE=${PIPESTATUS[0]}
   set -e
-  doctor append --root "$ROOT" --title "从本地安装包安装" --exit-code "$OFF_CODE" --severity blocker --log-file "$OFF_LOG"
+  doctor append --root "$ROOT" --title "从本地离线包安装" --exit-code "$OFF_CODE" --severity blocker --log-file "$OFF_LOG"
   rm -f "$OFF_LOG"
   if [ "$OFF_CODE" -ne 0 ]; then
-    echo "本地安装失败。"
+    echo "本地离线安装失败。"
     exit 1
   fi
+elif [ "$OFFLINE_MODE" = "1" ]; then
+  echo "离线模式已启用，但未找到本地 wheel 目录（backend/vendor/wheels 或 offline_wheels）。"
+  exit 1
 else
   run_and_record "升级 pip" warning "$VENV_PY" -m pip install -U pip
   CORE_LOG="$(mktemp)"
   set +e
-  (cd "$ROOT/backend" && "$VENV_PY" -m pip install -e ".[dev,mysql,s3,batch,pdf,ocr]") 2>&1 | tee "$CORE_LOG"
+  (cd "$ROOT/backend" && "$VENV_PY" -m pip install -e ".[dev,mysql,s3,oracle,batch,pdf]") 2>&1 | tee "$CORE_LOG"
   CORE_CODE=${PIPESTATUS[0]}
   set -e
-  doctor append --root "$ROOT" --title "安装后端依赖和 PaddleOCR" --exit-code "$CORE_CODE" --severity blocker --log-file "$CORE_LOG"
+  doctor append --root "$ROOT" --title "安装后端依赖" --exit-code "$CORE_CODE" --severity blocker --log-file "$CORE_LOG"
   rm -f "$CORE_LOG"
   if [ "$CORE_CODE" -ne 0 ]; then
-    echo "安装后端依赖和 PaddleOCR 失败。"
+    echo "安装后端依赖失败。"
     exit 1
   fi
 fi
 
-if [ "${NEED_NODE:-1}" = "1" ]; then
-  if [ ! -d "$ROOT/node_modules" ]; then
-    run_and_record "安装前端依赖" blocker npm ci
-  fi
-  if [ "$SKIP_BUILD" != "1" ] || [ ! -f "$ROOT/dist/index.html" ]; then
-    run_and_record "构建前端" blocker npm run build
+# 离线包自带 OCR 栈：未安装时补装（已装则跳过）。失败不阻断启动，但 OCR 将降级为 RapidOCR。
+if [ -n "$WHEEL_DIR" ] && [ -f "$ROOT/deploy/install-ocr-offline.sh" ] \
+   && ! "$VENV_PY" -c "import paddle, paddleocr" >/dev/null 2>&1; then
+  echo "安装 PaddleOCR 离线栈 ..."
+  bash "$ROOT/deploy/install-ocr-offline.sh" "$VENV_PY" "$WHEEL_DIR" "$ROOT" \
+    || echo "警告：PaddleOCR 离线栈不可用，扫描件/混合页 OCR 将降级（结论不会为 verified）。详见上方输出。"
+fi
+
+if [ "${NEED_NODE:-1}" = "1" ] && [ "$OFFLINE_MODE" != "1" ]; then
+  if [ -f "$ROOT/dist/index.html" ] && [ "$SKIP_BUILD" = "1" ]; then
+    echo "使用已构建的 dist/ 静态资源，跳过前端构建。"
+  elif [ -f "$ROOT/dist/index.html" ] && ! command -v npm >/dev/null 2>&1; then
+    echo "未检测到 npm，使用预构建 dist/ 静态资源。"
+  else
+    if [ ! -d "$ROOT/node_modules" ]; then
+      run_and_record "安装前端依赖" blocker npm ci
+    fi
+    if [ "$SKIP_BUILD" != "1" ] || [ ! -f "$ROOT/dist/index.html" ]; then
+      run_and_record "构建前端" blocker npm run build
+    fi
   fi
 fi
 

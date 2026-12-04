@@ -1,0 +1,614 @@
+-- ============================================================================
+-- Print-Platform MySQL 8.0+ 增量数据库迁移脚本（v2）
+-- ============================================================================
+-- 适用场景：
+--   1. 基于旧版 docs/mysql-schema.sql（如 2026-11-24 / 11-26 / 11-27 版本）或
+--      alembic 0001/0002 初始化的现有 MySQL 8.0+ 数据库进行平滑增量升级。
+--   2. 严格保留现有表与全部历史数据，绝不执行 DROP TABLE 或 TRUNCATE。
+--   3. 全脚本幂等，支持在目标库上安全重复执行，不会重复建表/加列/加索引/覆盖数据。
+--
+-- 执行方式（示例）：
+--   mysql -h 127.0.0.1 -P 3306 -u root -p print_platform < docs/mysql-migration-v2.sql
+--   （若库名非 print_platform，请先调整下方 USE 语句或移除 USE 并通过命令行指定库名）
+--
+-- 执行前建议：
+--   mysqldump --single-transaction --routines --triggers -u root -p print_platform > backup_before_v2.sql
+-- ============================================================================
+
+CREATE DATABASE IF NOT EXISTS print_platform
+  DEFAULT CHARACTER SET utf8mb4
+  DEFAULT COLLATE utf8mb4_unicode_ci;
+
+USE print_platform;
+
+SET NAMES utf8mb4;
+SET @OLD_SQL_SAFE_UPDATES := @@SQL_SAFE_UPDATES;
+SET SQL_SAFE_UPDATES = 0;
+
+-- ============================================================================
+-- 0. 幂等 DDL 辅助存储过程（脚本末尾自动清理）
+-- ============================================================================
+DROP PROCEDURE IF EXISTS pp_add_column_if_missing;
+DROP PROCEDURE IF EXISTS pp_add_index_if_missing;
+DROP PROCEDURE IF EXISTS pp_add_unique_index_if_missing;
+
+DELIMITER $$
+
+CREATE PROCEDURE pp_add_column_if_missing(
+  IN p_table VARCHAR(64),
+  IN p_column VARCHAR(64),
+  IN p_ddl TEXT
+)
+BEGIN
+  DECLARE v_table_exists INT DEFAULT 0;
+  DECLARE v_col_exists INT DEFAULT 0;
+
+  SELECT COUNT(*) INTO v_table_exists
+  FROM information_schema.TABLES
+  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = p_table;
+
+  IF v_table_exists > 0 THEN
+    SELECT COUNT(*) INTO v_col_exists
+    FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = p_table
+      AND COLUMN_NAME = p_column;
+
+    IF v_col_exists = 0 THEN
+      SET @ddl = CONCAT('ALTER TABLE `', p_table, '` ADD COLUMN `', p_column, '` ', p_ddl);
+      PREPARE stmt FROM @ddl;
+      EXECUTE stmt;
+      DEALLOCATE PREPARE stmt;
+    END IF;
+  END IF;
+END$$
+
+CREATE PROCEDURE pp_add_index_if_missing(
+  IN p_table VARCHAR(64),
+  IN p_index VARCHAR(64),
+  IN p_cols VARCHAR(255)
+)
+BEGIN
+  DECLARE v_table_exists INT DEFAULT 0;
+  DECLARE v_idx_exists INT DEFAULT 0;
+
+  SELECT COUNT(*) INTO v_table_exists
+  FROM information_schema.TABLES
+  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = p_table;
+
+  IF v_table_exists > 0 THEN
+    SELECT COUNT(*) INTO v_idx_exists
+    FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = p_table
+      AND INDEX_NAME = p_index;
+
+    IF v_idx_exists = 0 THEN
+      SET @ddl = CONCAT('CREATE INDEX `', p_index, '` ON `', p_table, '` (', p_cols, ')');
+      PREPARE stmt FROM @ddl;
+      EXECUTE stmt;
+      DEALLOCATE PREPARE stmt;
+    END IF;
+  END IF;
+END$$
+
+CREATE PROCEDURE pp_add_unique_index_if_missing(
+  IN p_table VARCHAR(64),
+  IN p_index VARCHAR(64),
+  IN p_cols VARCHAR(255)
+)
+BEGIN
+  DECLARE v_table_exists INT DEFAULT 0;
+  DECLARE v_idx_exists INT DEFAULT 0;
+
+  SELECT COUNT(*) INTO v_table_exists
+  FROM information_schema.TABLES
+  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = p_table;
+
+  IF v_table_exists > 0 THEN
+    SELECT COUNT(*) INTO v_idx_exists
+    FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = p_table
+      AND INDEX_NAME = p_index;
+
+    IF v_idx_exists = 0 THEN
+      SET @ddl = CONCAT('CREATE UNIQUE INDEX `', p_index, '` ON `', p_table, '` (', p_cols, ')');
+      PREPARE stmt FROM @ddl;
+      EXECUTE stmt;
+      DEALLOCATE PREPARE stmt;
+    END IF;
+  END IF;
+END$$
+
+DELIMITER ;
+
+-- ============================================================================
+-- 1. 新增表（CREATE TABLE IF NOT EXISTS，已存在的表不受任何影响）
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS verification_records (
+  id                     VARCHAR(32)   NOT NULL,
+  created_at             DATETIME(6)   NOT NULL,
+  updated_at             DATETIME(6)   NOT NULL,
+  policy_no              VARCHAR(200)  NOT NULL COMMENT '保单合同号',
+  document_type          VARCHAR(64)   NOT NULL DEFAULT 'policy_contract' COMMENT '文档类型（policy_contract / product_manual / generic_doc）',
+  document_key           VARCHAR(255)  NOT NULL DEFAULT '' COMMENT '通用文档主键（保单合同默认同 policy_no）',
+  prt_no                 VARCHAR(200)  NOT NULL DEFAULT '',
+  product_name           VARCHAR(200)  NOT NULL DEFAULT '',
+  applicant_name         VARCHAR(200)  NOT NULL DEFAULT '',
+  mode                   VARCHAR(32)   NOT NULL COMMENT 'THREE_WAY_REAL / OLD_PDF_ONLY / NEW_PDF_ONLY / DEMO_BASELINE',
+  xml_file_name          VARCHAR(200)  NOT NULL DEFAULT '' COMMENT '批量留空',
+  old_pdf_file_name      VARCHAR(200)  NOT NULL DEFAULT '',
+  old_pdf_page_count     INT           NOT NULL DEFAULT 0,
+  new_pdf_file_name      VARCHAR(200)  NOT NULL DEFAULT '',
+  new_pdf_page_count     INT           NOT NULL DEFAULT 0,
+  verdict                VARCHAR(32)   NOT NULL COMMENT 'PASS / FAIL / PENDING_RETEST 等',
+  reviewer               VARCHAR(200)  NOT NULL,
+  notes                  TEXT          NOT NULL,
+  source                 VARCHAR(32)   NOT NULL DEFAULT 'MANUAL' COMMENT 'MANUAL 或 BATCH_S3',
+  batch_item_id          VARCHAR(32)   NULL,
+  verify_engine          VARCHAR(32)   NOT NULL DEFAULT 'rule_fallback' COMMENT 'ai_final / rule_fallback / local_ocr_preview',
+  deleted_at             DATETIME(6)   NULL COMMENT '软删除时间',
+  deleted_by             VARCHAR(200)  NULL COMMENT '软删除操作人',
+  round_no               INT           NOT NULL DEFAULT 1 COMMENT '同合同号复测轮次号',
+  previous_record_id     VARCHAR(32)   NULL COMMENT '上一轮归档记录 ID',
+  compare_task_id        VARCHAR(32)   NULL COMMENT '关联后端比对任务 ID',
+  compare_diffs_snapshot JSON          NULL COMMENT '固化引擎差异快照与截图索引',
+  stats                  JSON          NOT NULL COMMENT '核对计数',
+  vision_models_used     JSON          NOT NULL,
+  checks_snapshot        JSON          NOT NULL COMMENT '字段核对快照',
+  top_diffs_summary      JSON          NOT NULL,
+  PRIMARY KEY (id),
+  KEY ix_verification_records_policy_no (policy_no),
+  KEY ix_verification_records_document_type (document_type),
+  KEY ix_verification_records_document_key (document_key),
+  KEY ix_verification_records_verdict (verdict),
+  KEY ix_verification_records_source (source),
+  KEY ix_verification_records_batch_item_id (batch_item_id),
+  KEY ix_verification_records_deleted_at (deleted_at),
+  KEY ix_verification_records_previous_record_id (previous_record_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='验证台账';
+
+CREATE TABLE IF NOT EXISTS users (
+  id             INT           NOT NULL AUTO_INCREMENT,
+  username       VARCHAR(80)   NOT NULL,
+  password_hash  VARCHAR(200)  NOT NULL,
+  role           VARCHAR(32)   NOT NULL DEFAULT 'reviewer',
+  PRIMARY KEY (id),
+  UNIQUE KEY ix_users_username (username)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='用户';
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token       VARCHAR(80)  NOT NULL,
+  user_id     INT          NOT NULL,
+  expires_at  DATETIME(6)  NOT NULL,
+  PRIMARY KEY (token),
+  KEY ix_sessions_user_id (user_id),
+  CONSTRAINT fk_sessions_user_id FOREIGN KEY (user_id) REFERENCES users (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='登录会话';
+
+CREATE TABLE IF NOT EXISTS batch_jobs (
+  id                VARCHAR(32)   NOT NULL,
+  created_at        DATETIME(6)   NOT NULL,
+  updated_at        DATETIME(6)   NOT NULL,
+  started_at        DATETIME(6)   NULL,
+  finished_at       DATETIME(6)   NULL,
+  `trigger`         VARCHAR(32)   NOT NULL COMMENT 'MANUAL 或 SCHEDULE',
+  status            VARCHAR(32)   NOT NULL COMMENT 'PENDING / RUNNING / COMPLETED / COMPLETED_WITH_ERRORS / FAILED / CANCELLING / CANCELLED / INTERRUPTED',
+  s3_prefix         VARCHAR(512)  NOT NULL DEFAULT '' COMMENT '本次扫描的新合同前缀',
+  total_items       INT           NOT NULL DEFAULT 0,
+  success_items     INT           NOT NULL DEFAULT 0,
+  failed_items      INT           NOT NULL DEFAULT 0,
+  error_summary     TEXT          NOT NULL,
+  name              VARCHAR(200)  NOT NULL DEFAULT '',
+  job_type          VARCHAR(64)   NOT NULL DEFAULT 'CONTRACT_COMPARE',
+  actor             VARCHAR(64)   NOT NULL DEFAULT 'system',
+  source            VARCHAR(32)   NOT NULL DEFAULT 'QINGCLOUD',
+  pending_items     INT           NOT NULL DEFAULT 0,
+  running_items     INT           NOT NULL DEFAULT 0,
+  skipped_items     INT           NOT NULL DEFAULT 0,
+  interrupted_items INT           NOT NULL DEFAULT 0,
+  diff_count        INT           NOT NULL DEFAULT 0,
+  issue_count       INT           NOT NULL DEFAULT 0,
+  progress          INT           NOT NULL DEFAULT 0,
+  duration_ms       INT           NOT NULL DEFAULT 0,
+  rules_version     VARCHAR(64)   NOT NULL DEFAULT 'batch-audit-2',
+  exec_version      VARCHAR(64)   NOT NULL DEFAULT '1.0.0',
+  config_json       JSON          NULL,
+  idempotency_key   VARCHAR(128)  NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY ux_batch_jobs_idempotency (idempotency_key),
+  KEY ix_batch_jobs_status (status),
+  KEY ix_batch_jobs_created_at (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='批量任务';
+
+CREATE TABLE IF NOT EXISTS batch_job_items (
+  id                      VARCHAR(32)    NOT NULL,
+  job_id                  VARCHAR(32)    NOT NULL,
+  policy_no               VARCHAR(200)   NOT NULL,
+  status                  VARCHAR(32)    NOT NULL COMMENT 'PENDING / RUNNING / SUCCESS / FAILED / SKIPPED / INTERRUPTED',
+  s3_uri                  VARCHAR(1024)  NOT NULL DEFAULT '' COMMENT '新合同在对象存储中的工作前缀',
+  xml_key                 VARCHAR(1024)  NOT NULL DEFAULT '' COMMENT '批量不使用，留空',
+  old_pdf_key             VARCHAR(1024)  NOT NULL DEFAULT '' COMMENT '旧合同对象键或本地旧合同路径',
+  new_pdf_key             VARCHAR(1024)  NOT NULL DEFAULT '' COMMENT '新合同对象键或来源标识',
+  mode                    VARCHAR(32)    NOT NULL DEFAULT '',
+  verification_record_id  VARCHAR(32)    NULL,
+  compare_task_id         VARCHAR(32)    NULL,
+  error_message           TEXT           NOT NULL,
+  created_at              DATETIME(6)    NOT NULL,
+  updated_at              DATETIME(6)    NOT NULL,
+  finished_at             DATETIME(6)    NULL,
+  started_at              DATETIME(6)    NULL,
+  duration_ms             INT            NOT NULL DEFAULT 0,
+  contract_name           VARCHAR(200)   NOT NULL DEFAULT '',
+  contract_version        VARCHAR(120)   NOT NULL DEFAULT '',
+  old_pdf_name            VARCHAR(255)   NOT NULL DEFAULT '',
+  new_pdf_name            VARCHAR(255)   NOT NULL DEFAULT '',
+  old_sha256              VARCHAR(64)    NOT NULL DEFAULT '',
+  new_sha256              VARCHAR(64)    NOT NULL DEFAULT '',
+  old_page_count          INT            NOT NULL DEFAULT 0,
+  new_page_count          INT            NOT NULL DEFAULT 0,
+  diff_count              INT            NOT NULL DEFAULT 0,
+  issue_count             INT            NOT NULL DEFAULT 0,
+  blocker_count           INT            NOT NULL DEFAULT 0,
+  major_count             INT            NOT NULL DEFAULT 0,
+  minor_count             INT            NOT NULL DEFAULT 0,
+  severity                VARCHAR(16)    NOT NULL DEFAULT 'none',
+  skip_reason             VARCHAR(64)    NOT NULL DEFAULT '',
+  outcome                 VARCHAR(32)    NOT NULL DEFAULT '',
+  old_source_kind         VARCHAR(16)    NOT NULL DEFAULT 'LOCAL' COMMENT 'LOCAL 或 S3',
+  new_source_kind         VARCHAR(16)    NOT NULL DEFAULT 'S3' COMMENT 'S3 或 ORACLE_URL',
+  new_pdf_url             VARCHAR(2048)  NOT NULL DEFAULT '' COMMENT 'Oracle PUB_EMAIL_SEND.EDOR_URL 下载地址',
+  new_pdf_local_path      VARCHAR(1024)  NOT NULL DEFAULT '' COMMENT '服务器本地保存的新平台 PDF 路径',
+  oracle_match_count      INT            NOT NULL DEFAULT 0 COMMENT 'Oracle 命中的记录条数',
+  download_attempts       INT            NOT NULL DEFAULT 0 COMMENT '新平台 PDF 下载尝试次数',
+  download_http_status    INT            NULL COMMENT '新平台 PDF 下载最终 HTTP 状态码',
+  pairing_state           VARCHAR(32)    NOT NULL DEFAULT 'PAIRED' COMMENT 'PAIRED / WAITING_PAIR / REPAIRED',
+  repaired_by_job_id      VARCHAR(32)    NULL COMMENT '后续跨批补齐配对的任务 ID',
+  source_fingerprint      VARCHAR(64)    NOT NULL DEFAULT '' COMMENT '双端源文件指纹（用于未变更合同跳过重复比对）',
+  PRIMARY KEY (id),
+  KEY ix_batch_job_items_job_id (job_id),
+  KEY ix_batch_job_items_policy_no (policy_no),
+  KEY ix_batch_job_items_status (status),
+  KEY ix_batch_job_items_record_id (verification_record_id),
+  KEY ix_batch_job_items_compare_task_id (compare_task_id),
+  KEY ix_batch_job_items_pairing_state (pairing_state),
+  CONSTRAINT fk_batch_job_items_job_id FOREIGN KEY (job_id) REFERENCES batch_jobs (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='批量任务合同执行明细';
+
+CREATE TABLE IF NOT EXISTS batch_job_events (
+  id       VARCHAR(32)  NOT NULL,
+  job_id   VARCHAR(32)  NOT NULL,
+  item_id  VARCHAR(32)  NULL,
+  at       DATETIME(6)  NOT NULL,
+  level    VARCHAR(16)  NOT NULL DEFAULT 'info',
+  stage    VARCHAR(32)  NOT NULL,
+  message  VARCHAR(500) NOT NULL,
+  detail   TEXT         NOT NULL,
+  PRIMARY KEY (id),
+  KEY ix_batch_job_events_job_id (job_id),
+  KEY ix_batch_job_events_item_id (item_id),
+  KEY ix_batch_job_events_at (at),
+  CONSTRAINT fk_batch_job_events_job_id FOREIGN KEY (job_id) REFERENCES batch_jobs (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='批量任务执行事件日志';
+
+CREATE TABLE IF NOT EXISTS batch_job_findings (
+  id                      VARCHAR(32)   NOT NULL,
+  job_id                  VARCHAR(32)   NOT NULL,
+  item_id                 VARCHAR(32)   NOT NULL,
+  verification_record_id  VARCHAR(32)   NULL,
+  compare_diff_id         VARCHAR(64)   NOT NULL DEFAULT '',
+  field_key               VARCHAR(64)   NOT NULL DEFAULT '',
+  field_label             VARCHAR(120)  NOT NULL DEFAULT '',
+  section                 VARCHAR(120)  NOT NULL DEFAULT '',
+  old_value               TEXT          NOT NULL,
+  new_value               TEXT          NOT NULL,
+  xml_value               TEXT          NOT NULL,
+  diff_type               VARCHAR(32)   NOT NULL DEFAULT 'modified',
+  severity                VARCHAR(16)   NOT NULL DEFAULT 'major',
+  old_page                INT           NULL,
+  new_page                INT           NULL,
+  position_json           JSON          NULL,
+  is_rule_exception       INT           NOT NULL DEFAULT 0,
+  needs_review            INT           NOT NULL DEFAULT 1,
+  basis                   TEXT          NOT NULL,
+  status                  VARCHAR(16)   NOT NULL DEFAULT 'open',
+  PRIMARY KEY (id),
+  KEY ix_batch_job_findings_job_id (job_id),
+  KEY ix_batch_job_findings_item_id (item_id),
+  KEY ix_batch_job_findings_severity (severity),
+  CONSTRAINT fk_batch_job_findings_job_id FOREIGN KEY (job_id) REFERENCES batch_jobs (id),
+  CONSTRAINT fk_batch_job_findings_item_id FOREIGN KEY (item_id) REFERENCES batch_job_items (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='批量任务差异与问题明细';
+
+CREATE TABLE IF NOT EXISTS pdf_compare_tasks (
+  id             VARCHAR(32)    NOT NULL,
+  created_at     DATETIME(6)    NOT NULL,
+  updated_at     DATETIME(6)    NOT NULL,
+  finished_at    DATETIME(6)    NULL,
+  status         VARCHAR(32)    NOT NULL,
+  verdict        VARCHAR(32)    NOT NULL DEFAULT '无法判定',
+  old_file_name  VARCHAR(300)   NOT NULL DEFAULT '',
+  new_file_name  VARCHAR(300)   NOT NULL DEFAULT '',
+  old_size       INT            NOT NULL DEFAULT 0,
+  new_size       INT            NOT NULL DEFAULT 0,
+  old_sha256     VARCHAR(64)    NOT NULL DEFAULT '',
+  new_sha256     VARCHAR(64)    NOT NULL DEFAULT '',
+  old_path       VARCHAR(1024)  NOT NULL DEFAULT '',
+  new_path       VARCHAR(1024)  NOT NULL DEFAULT '',
+  error_message  TEXT           NOT NULL,
+  result_json    JSON           NULL,
+  reviews_json   JSON           NOT NULL,
+  PRIMARY KEY (id),
+  KEY ix_pdf_compare_tasks_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='打印服务商与打印平台 PDF 比对任务';
+
+CREATE TABLE IF NOT EXISTS workbench_settings (
+  id                  VARCHAR(32)   NOT NULL,
+  updated_at          DATETIME(6)   NOT NULL,
+  focus_fields        JSON          NOT NULL,
+  schedule_enabled    TINYINT(1)    NOT NULL DEFAULT 0,
+  schedule_time       VARCHAR(5)    NOT NULL DEFAULT '08:00',
+  scan_prefix         VARCHAR(300)  NOT NULL DEFAULT '' COMMENT '空则按当天扫描青云新合同',
+  old_source_mode     VARCHAR(32)   NOT NULL DEFAULT 'LOCAL_DIR' COMMENT 'LOCAL_DIR 或 S3_PREFIX',
+  old_scan_prefix     VARCHAR(300)  NOT NULL DEFAULT '' COMMENT '双端对象存储时旧合同扫描前缀，留空读取环境变量 OLD_S3_PREFIX',
+  alerts_json         JSON          NOT NULL,
+  llm_assist_json     JSON          NULL COMMENT 'LLM 辅助复核护栏配置',
+  file_retention_days INT           NOT NULL DEFAULT 7 COMMENT '本地 PDF 原件 TTL 保留天数，0 表示关闭自动清理',
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='工作台设置';
+
+CREATE TABLE IF NOT EXISTS ignore_rules (
+  id              VARCHAR(32)   NOT NULL,
+  name            VARCHAR(200)  NOT NULL,
+  rule_type       VARCHAR(32)   NOT NULL COMMENT 'field 或 region',
+  template_prefix VARCHAR(120)  NOT NULL DEFAULT '',
+  field_key       VARCHAR(120)  NOT NULL DEFAULT '',
+  page            INT           NULL,
+  x1              DOUBLE        NULL,
+  y1              DOUBLE        NULL,
+  x2              DOUBLE        NULL,
+  y2              DOUBLE        NULL,
+  tolerance       DOUBLE        NOT NULL DEFAULT 0,
+  enabled         TINYINT(1)    NOT NULL DEFAULT 1,
+  reason          VARCHAR(500)  NOT NULL DEFAULT '',
+  created_by      VARCHAR(200)  NOT NULL DEFAULT '质检复核员',
+  created_at      DATETIME(6)   NOT NULL,
+  updated_at      DATETIME(6)   NOT NULL,
+  PRIMARY KEY (id),
+  KEY ix_ignore_rules_rule_type (rule_type),
+  KEY ix_ignore_rules_enabled (enabled)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='比对容差与差异忽略白名单';
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id           VARCHAR(32)   NOT NULL,
+  operator     VARCHAR(200)  NOT NULL,
+  action       VARCHAR(64)   NOT NULL,
+  target_type  VARCHAR(64)   NOT NULL,
+  target_id    VARCHAR(200)  NOT NULL,
+  detail       JSON          NOT NULL,
+  created_at   DATETIME(6)   NOT NULL,
+  PRIMARY KEY (id),
+  KEY ix_audit_logs_action (action),
+  KEY ix_audit_logs_target_id (target_id),
+  KEY ix_audit_logs_created_at (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='操作审计日志';
+
+-- [新增表] 2026-11-26 更新日志 / 路线图条目表（早于 012715f 的旧库可能缺失此表）
+CREATE TABLE IF NOT EXISTS roadmap_entries (
+  id                     VARCHAR(32)   NOT NULL,
+  entry_date             VARCHAR(10)   NOT NULL COMMENT 'YYYY-MM-DD',
+  title                  VARCHAR(200)  NOT NULL,
+  summary                TEXT          NOT NULL,
+  category               VARCHAR(32)   NOT NULL DEFAULT 'feature' COMMENT 'feature / ui / engine / infra / fix',
+  status                 VARCHAR(32)   NOT NULL DEFAULT 'done' COMMENT 'done / in_progress / planned',
+  module                 VARCHAR(120)  NOT NULL DEFAULT '比对工作台',
+  highlights_json        TEXT          NOT NULL COMMENT 'JSON 字符串数组',
+  affected_paths_json    TEXT          NOT NULL COMMENT 'JSON 字符串数组',
+  author                 VARCHAR(200)  NOT NULL DEFAULT '研发团队',
+  created_at             DATETIME(6)   NOT NULL,
+  updated_at             DATETIME(6)   NOT NULL,
+  PRIMARY KEY (id),
+  KEY ix_roadmap_entries_entry_date (entry_date),
+  KEY ix_roadmap_entries_category (category),
+  KEY ix_roadmap_entries_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='更新日志与路线图条目';
+
+-- ============================================================================
+-- 2. 新增字段（逐表幂等补齐；兼容从任意历史版本升级至当前版本）
+-- ============================================================================
+
+-- 2.1 verification_records 增量字段
+CALL pp_add_column_if_missing('verification_records', 'source', "VARCHAR(32) NOT NULL DEFAULT 'MANUAL' COMMENT 'MANUAL 或 BATCH_S3'");
+CALL pp_add_column_if_missing('verification_records', 'batch_item_id', "VARCHAR(32) NULL");
+CALL pp_add_column_if_missing('verification_records', 'verify_engine', "VARCHAR(32) NOT NULL DEFAULT 'rule_fallback' COMMENT 'ai_final / rule_fallback / local_ocr_preview'");
+CALL pp_add_column_if_missing('verification_records', 'deleted_at', "DATETIME(6) NULL COMMENT '软删除时间'");
+CALL pp_add_column_if_missing('verification_records', 'deleted_by', "VARCHAR(200) NULL COMMENT '软删除操作人'");
+CALL pp_add_column_if_missing('verification_records', 'round_no', "INT NOT NULL DEFAULT 1 COMMENT '同合同号复测轮次号'");
+CALL pp_add_column_if_missing('verification_records', 'previous_record_id', "VARCHAR(32) NULL COMMENT '上一轮归档记录 ID'");
+CALL pp_add_column_if_missing('verification_records', 'compare_task_id', "VARCHAR(32) NULL COMMENT '关联后端比对任务 ID'");
+CALL pp_add_column_if_missing('verification_records', 'compare_diffs_snapshot', "JSON NULL COMMENT '固化引擎差异快照与截图索引'");
+-- [Track B1 新增] 通用文档类型与文档主键（此前 docs/mysql-schema.sql 遗漏）
+CALL pp_add_column_if_missing('verification_records', 'document_type', "VARCHAR(64) NOT NULL DEFAULT 'policy_contract' COMMENT '文档类型（policy_contract / product_manual / generic_doc）'");
+CALL pp_add_column_if_missing('verification_records', 'document_key', "VARCHAR(255) NOT NULL DEFAULT '' COMMENT '通用文档主键（保单合同默认同 policy_no）'");
+
+-- 2.2 batch_jobs 增量字段
+CALL pp_add_column_if_missing('batch_jobs', 'name', "VARCHAR(200) NOT NULL DEFAULT ''");
+CALL pp_add_column_if_missing('batch_jobs', 'job_type', "VARCHAR(64) NOT NULL DEFAULT 'CONTRACT_COMPARE'");
+CALL pp_add_column_if_missing('batch_jobs', 'actor', "VARCHAR(64) NOT NULL DEFAULT 'system'");
+CALL pp_add_column_if_missing('batch_jobs', 'source', "VARCHAR(32) NOT NULL DEFAULT 'QINGCLOUD'");
+CALL pp_add_column_if_missing('batch_jobs', 'pending_items', "INT NOT NULL DEFAULT 0");
+CALL pp_add_column_if_missing('batch_jobs', 'running_items', "INT NOT NULL DEFAULT 0");
+CALL pp_add_column_if_missing('batch_jobs', 'skipped_items', "INT NOT NULL DEFAULT 0");
+CALL pp_add_column_if_missing('batch_jobs', 'interrupted_items', "INT NOT NULL DEFAULT 0");
+CALL pp_add_column_if_missing('batch_jobs', 'diff_count', "INT NOT NULL DEFAULT 0");
+CALL pp_add_column_if_missing('batch_jobs', 'issue_count', "INT NOT NULL DEFAULT 0");
+CALL pp_add_column_if_missing('batch_jobs', 'progress', "INT NOT NULL DEFAULT 0");
+CALL pp_add_column_if_missing('batch_jobs', 'duration_ms', "INT NOT NULL DEFAULT 0");
+CALL pp_add_column_if_missing('batch_jobs', 'rules_version', "VARCHAR(64) NOT NULL DEFAULT 'batch-audit-2'");
+CALL pp_add_column_if_missing('batch_jobs', 'exec_version', "VARCHAR(64) NOT NULL DEFAULT '1.0.0'");
+CALL pp_add_column_if_missing('batch_jobs', 'config_json', "JSON NULL");
+CALL pp_add_column_if_missing('batch_jobs', 'idempotency_key', "VARCHAR(128) NULL");
+
+-- 2.3 batch_job_items 增量字段
+CALL pp_add_column_if_missing('batch_job_items', 'started_at', "DATETIME(6) NULL");
+CALL pp_add_column_if_missing('batch_job_items', 'duration_ms', "INT NOT NULL DEFAULT 0");
+CALL pp_add_column_if_missing('batch_job_items', 'contract_name', "VARCHAR(200) NOT NULL DEFAULT ''");
+CALL pp_add_column_if_missing('batch_job_items', 'contract_version', "VARCHAR(120) NOT NULL DEFAULT ''");
+CALL pp_add_column_if_missing('batch_job_items', 'old_pdf_name', "VARCHAR(255) NOT NULL DEFAULT ''");
+CALL pp_add_column_if_missing('batch_job_items', 'new_pdf_name', "VARCHAR(255) NOT NULL DEFAULT ''");
+CALL pp_add_column_if_missing('batch_job_items', 'old_sha256', "VARCHAR(64) NOT NULL DEFAULT ''");
+CALL pp_add_column_if_missing('batch_job_items', 'new_sha256', "VARCHAR(64) NOT NULL DEFAULT ''");
+CALL pp_add_column_if_missing('batch_job_items', 'old_page_count', "INT NOT NULL DEFAULT 0");
+CALL pp_add_column_if_missing('batch_job_items', 'new_page_count', "INT NOT NULL DEFAULT 0");
+CALL pp_add_column_if_missing('batch_job_items', 'diff_count', "INT NOT NULL DEFAULT 0");
+CALL pp_add_column_if_missing('batch_job_items', 'issue_count', "INT NOT NULL DEFAULT 0");
+CALL pp_add_column_if_missing('batch_job_items', 'blocker_count', "INT NOT NULL DEFAULT 0");
+CALL pp_add_column_if_missing('batch_job_items', 'major_count', "INT NOT NULL DEFAULT 0");
+CALL pp_add_column_if_missing('batch_job_items', 'minor_count', "INT NOT NULL DEFAULT 0");
+CALL pp_add_column_if_missing('batch_job_items', 'severity', "VARCHAR(16) NOT NULL DEFAULT 'none'");
+CALL pp_add_column_if_missing('batch_job_items', 'skip_reason', "VARCHAR(64) NOT NULL DEFAULT ''");
+CALL pp_add_column_if_missing('batch_job_items', 'outcome', "VARCHAR(32) NOT NULL DEFAULT ''");
+CALL pp_add_column_if_missing('batch_job_items', 'compare_task_id', "VARCHAR(32) NULL");
+CALL pp_add_column_if_missing('batch_job_items', 'old_source_kind', "VARCHAR(16) NOT NULL DEFAULT 'LOCAL' COMMENT 'LOCAL 或 S3'");
+CALL pp_add_column_if_missing('batch_job_items', 'pairing_state', "VARCHAR(32) NOT NULL DEFAULT 'PAIRED' COMMENT 'PAIRED / WAITING_PAIR / REPAIRED'");
+CALL pp_add_column_if_missing('batch_job_items', 'repaired_by_job_id', "VARCHAR(32) NULL COMMENT '后续跨批补齐配对的任务 ID'");
+-- [0f1d647 新增] 双端源文件指纹（跳过未变更合同重复比对）
+CALL pp_add_column_if_missing('batch_job_items', 'source_fingerprint', "VARCHAR(64) NOT NULL DEFAULT '' COMMENT '双端源文件指纹（用于未变更合同跳过重复比对）'");
+-- [QingCloud + Oracle 管道新增] 6 个新平台 PDF 下载与 Oracle 查询追踪字段
+CALL pp_add_column_if_missing('batch_job_items', 'new_source_kind', "VARCHAR(16) NOT NULL DEFAULT 'S3' COMMENT 'S3 或 ORACLE_URL'");
+CALL pp_add_column_if_missing('batch_job_items', 'new_pdf_url', "VARCHAR(2048) NOT NULL DEFAULT '' COMMENT 'Oracle PUB_EMAIL_SEND.EDOR_URL 下载地址'");
+CALL pp_add_column_if_missing('batch_job_items', 'new_pdf_local_path', "VARCHAR(1024) NOT NULL DEFAULT '' COMMENT '服务器本地保存的新平台 PDF 路径'");
+CALL pp_add_column_if_missing('batch_job_items', 'oracle_match_count', "INT NOT NULL DEFAULT 0 COMMENT 'Oracle 命中的记录条数'");
+CALL pp_add_column_if_missing('batch_job_items', 'download_attempts', "INT NOT NULL DEFAULT 0 COMMENT '新平台 PDF 下载尝试次数'");
+CALL pp_add_column_if_missing('batch_job_items', 'download_http_status', "INT NULL COMMENT '新平台 PDF 下载最终 HTTP 状态码'");
+
+-- 2.4 batch_job_findings 增量字段
+CALL pp_add_column_if_missing('batch_job_findings', 'compare_diff_id', "VARCHAR(64) NOT NULL DEFAULT ''");
+CALL pp_add_column_if_missing('batch_job_findings', 'old_page', "INT NULL");
+CALL pp_add_column_if_missing('batch_job_findings', 'new_page', "INT NULL");
+CALL pp_add_column_if_missing('batch_job_findings', 'position_json', "JSON NULL");
+CALL pp_add_column_if_missing('batch_job_findings', 'is_rule_exception', "INT NOT NULL DEFAULT 0");
+
+-- 2.5 workbench_settings 增量字段
+CALL pp_add_column_if_missing('workbench_settings', 'old_source_mode', "VARCHAR(32) NOT NULL DEFAULT 'LOCAL_DIR' COMMENT 'LOCAL_DIR 或 S3_PREFIX'");
+CALL pp_add_column_if_missing('workbench_settings', 'old_scan_prefix', "VARCHAR(300) NOT NULL DEFAULT '' COMMENT '双端对象存储时旧合同扫描前缀，留空读取环境变量 OLD_S3_PREFIX'");
+CALL pp_add_column_if_missing('workbench_settings', 'alerts_json', "JSON NULL");
+CALL pp_add_column_if_missing('workbench_settings', 'file_retention_days', "INT NOT NULL DEFAULT 7 COMMENT '本地 PDF 原件 TTL 保留天数，0 表示关闭自动清理'");
+-- [Track B2/B3 新增] LLM 辅助复核护栏配置（此前 docs/mysql-schema.sql 遗漏）
+CALL pp_add_column_if_missing('workbench_settings', 'llm_assist_json', "JSON NULL COMMENT 'LLM 辅助复核护栏配置'");
+
+-- ============================================================================
+-- 3. 修改字段默认值 / 注释对齐（仅调整元数据，绝不截断或覆盖已有行数据）
+-- ============================================================================
+ALTER TABLE batch_jobs
+  MODIFY COLUMN rules_version VARCHAR(64) NOT NULL DEFAULT 'batch-audit-2';
+
+ALTER TABLE batch_job_items
+  MODIFY COLUMN old_pdf_key VARCHAR(1024) NOT NULL DEFAULT '' COMMENT '旧合同对象键或本地旧合同路径',
+  MODIFY COLUMN new_pdf_key VARCHAR(1024) NOT NULL DEFAULT '' COMMENT '新合同对象键或来源标识';
+
+ALTER TABLE pdf_compare_tasks
+  COMMENT='打印服务商与打印平台 PDF 比对任务';
+
+-- ============================================================================
+-- 4. 新增索引与唯一约束（幂等创建）
+-- ============================================================================
+CALL pp_add_index_if_missing('verification_records', 'ix_verification_records_policy_no', 'policy_no');
+CALL pp_add_index_if_missing('verification_records', 'ix_verification_records_document_type', 'document_type');
+CALL pp_add_index_if_missing('verification_records', 'ix_verification_records_document_key', 'document_key');
+CALL pp_add_index_if_missing('verification_records', 'ix_verification_records_verdict', 'verdict');
+CALL pp_add_index_if_missing('verification_records', 'ix_verification_records_source', 'source');
+CALL pp_add_index_if_missing('verification_records', 'ix_verification_records_batch_item_id', 'batch_item_id');
+CALL pp_add_index_if_missing('verification_records', 'ix_verification_records_deleted_at', 'deleted_at');
+CALL pp_add_index_if_missing('verification_records', 'ix_verification_records_previous_record_id', 'previous_record_id');
+
+CALL pp_add_unique_index_if_missing('batch_jobs', 'ux_batch_jobs_idempotency', 'idempotency_key');
+CALL pp_add_index_if_missing('batch_jobs', 'ix_batch_jobs_status', 'status');
+CALL pp_add_index_if_missing('batch_jobs', 'ix_batch_jobs_created_at', 'created_at');
+
+CALL pp_add_index_if_missing('batch_job_items', 'ix_batch_job_items_job_id', 'job_id');
+CALL pp_add_index_if_missing('batch_job_items', 'ix_batch_job_items_policy_no', 'policy_no');
+CALL pp_add_index_if_missing('batch_job_items', 'ix_batch_job_items_status', 'status');
+CALL pp_add_index_if_missing('batch_job_items', 'ix_batch_job_items_record_id', 'verification_record_id');
+CALL pp_add_index_if_missing('batch_job_items', 'ix_batch_job_items_compare_task_id', 'compare_task_id');
+CALL pp_add_index_if_missing('batch_job_items', 'ix_batch_job_items_pairing_state', 'pairing_state');
+
+CALL pp_add_index_if_missing('ignore_rules', 'ix_ignore_rules_rule_type', 'rule_type');
+CALL pp_add_index_if_missing('ignore_rules', 'ix_ignore_rules_enabled', 'enabled');
+
+CALL pp_add_index_if_missing('audit_logs', 'ix_audit_logs_action', 'action');
+CALL pp_add_index_if_missing('audit_logs', 'ix_audit_logs_target_id', 'target_id');
+CALL pp_add_index_if_missing('audit_logs', 'ix_audit_logs_created_at', 'created_at');
+
+CALL pp_add_index_if_missing('roadmap_entries', 'ix_roadmap_entries_entry_date', 'entry_date');
+CALL pp_add_index_if_missing('roadmap_entries', 'ix_roadmap_entries_category', 'category');
+CALL pp_add_index_if_missing('roadmap_entries', 'ix_roadmap_entries_status', 'status');
+
+-- ============================================================================
+-- 5. 废弃 / 兼容保留字段说明（当前版本严禁删除以下字段）
+-- ============================================================================
+--   * verification_records.xml_file_name : 批量任务留空，但手工三路比对台账仍读写此字段。
+--   * batch_job_items.xml_key            : 保留空字符串兼容历史行与审计导出。
+--   * batch_job_items.old_source_kind    : 同时兼容 LOCAL 与 S3 两种旧合同来源。
+--   * workbench_settings.file_retention_days : 前端设置页已隐藏，但后端定时清理任务仍读取。
+--   * batch_jobs.s3_prefix               : 兼容旧字段名，实际承载本次扫描前缀。
+
+-- ============================================================================
+-- 6. 幂等数据迁移与历史空值回填（仅填充 NULL 或空串，不覆盖有效业务数据）
+-- ============================================================================
+UPDATE verification_records
+SET document_type = 'policy_contract'
+WHERE document_type IS NULL OR document_type = '';
+
+UPDATE verification_records
+SET document_key = policy_no
+WHERE (document_key IS NULL OR document_key = '')
+  AND policy_no IS NOT NULL
+  AND policy_no <> '';
+
+UPDATE workbench_settings
+SET alerts_json = JSON_OBJECT()
+WHERE alerts_json IS NULL;
+
+UPDATE workbench_settings
+SET llm_assist_json = JSON_OBJECT()
+WHERE llm_assist_json IS NULL;
+
+UPDATE batch_jobs
+SET config_json = JSON_OBJECT()
+WHERE config_json IS NULL;
+
+UPDATE batch_job_findings
+SET position_json = JSON_OBJECT()
+WHERE position_json IS NULL;
+
+-- ============================================================================
+-- 7. 清理临时存储过程与恢复会话设置
+-- ============================================================================
+DROP PROCEDURE IF EXISTS pp_add_column_if_missing;
+DROP PROCEDURE IF EXISTS pp_add_index_if_missing;
+DROP PROCEDURE IF EXISTS pp_add_unique_index_if_missing;
+
+SET SQL_SAFE_UPDATES = @OLD_SQL_SAFE_UPDATES;
+
+-- ============================================================================
+-- 8. 升级后结构核对摘要
+-- ============================================================================
+SELECT TABLE_NAME, COUNT(*) AS column_count
+FROM information_schema.COLUMNS
+WHERE TABLE_SCHEMA = DATABASE()
+GROUP BY TABLE_NAME
+ORDER BY TABLE_NAME;

@@ -2,8 +2,8 @@
 -- 适用 MySQL 8.0+。库内只存任务、台账和比对结果，不存 PDF 原件。
 --
 -- 存放约定：
---   新合同：青云对象存储 ppf/new/{yyyy}/{MM}/{dd}/{HH}/{合同号}.pdf
---   旧合同：本机 old-contracts/ 第一层 PDF（处理后进入 done/ 或 failed/）
+--   旧平台 PDF：青云对象存储 {OLD_S3_PREFIX}/{保单号}.pdf（文件名即保单号，只读不移动）
+--   新平台 PDF：通过保单号查询 Oracle PUBDATA.PUB_EMAIL_SEND.EDOR_URL 下载至服务器本地落盘目录
 --   批量核对不读取 XML。xml_* 列留给手工台账，批量写入空字符串。
 --
 -- 应用连接串示例：
@@ -24,6 +24,8 @@ CREATE TABLE IF NOT EXISTS verification_records (
   created_at          DATETIME(6)   NOT NULL,
   updated_at          DATETIME(6)   NOT NULL,
   policy_no           VARCHAR(200)  NOT NULL COMMENT '保单合同号',
+  document_type       VARCHAR(64)   NOT NULL DEFAULT 'policy_contract' COMMENT '文档类型（policy_contract / product_manual / generic_doc）',
+  document_key        VARCHAR(255)  NOT NULL DEFAULT '' COMMENT '通用文档主键（保单合同默认同 policy_no）',
   prt_no              VARCHAR(200)  NOT NULL DEFAULT '',
   product_name        VARCHAR(200)  NOT NULL DEFAULT '',
   applicant_name      VARCHAR(200)  NOT NULL DEFAULT '',
@@ -51,6 +53,8 @@ CREATE TABLE IF NOT EXISTS verification_records (
   top_diffs_summary   JSON          NOT NULL,
   PRIMARY KEY (id),
   KEY ix_verification_records_policy_no (policy_no),
+  KEY ix_verification_records_document_type (document_type),
+  KEY ix_verification_records_document_key (document_key),
   KEY ix_verification_records_verdict (verdict),
   KEY ix_verification_records_source (source),
   KEY ix_verification_records_batch_item_id (batch_item_id),
@@ -87,7 +91,7 @@ CREATE TABLE IF NOT EXISTS batch_jobs (
   updated_at        DATETIME(6)   NOT NULL,
   started_at        DATETIME(6)   NULL,
   finished_at       DATETIME(6)   NULL,
-  trigger           VARCHAR(32)   NOT NULL COMMENT 'MANUAL 或 SCHEDULE',
+  `trigger`         VARCHAR(32)   NOT NULL COMMENT 'MANUAL 或 SCHEDULE',
   status            VARCHAR(32)   NOT NULL COMMENT 'PENDING / RUNNING / COMPLETED / COMPLETED_WITH_ERRORS / FAILED / CANCELLING / CANCELLED / INTERRUPTED',
   s3_prefix         VARCHAR(512)  NOT NULL DEFAULT '' COMMENT '本次扫描的新合同前缀',
   total_items       INT           NOT NULL DEFAULT 0,
@@ -125,8 +129,8 @@ CREATE TABLE IF NOT EXISTS batch_job_items (
   status                  VARCHAR(32)    NOT NULL COMMENT 'PENDING / RUNNING / SUCCESS / FAILED / SKIPPED / INTERRUPTED',
   s3_uri                  VARCHAR(1024)  NOT NULL DEFAULT '' COMMENT '新合同在对象存储中的工作前缀',
   xml_key                 VARCHAR(1024)  NOT NULL DEFAULT '' COMMENT '批量不使用，留空',
-  old_pdf_key             VARCHAR(1024)  NOT NULL DEFAULT '' COMMENT '本地旧合同路径',
-  new_pdf_key             VARCHAR(1024)  NOT NULL DEFAULT '' COMMENT '青云新合同对象键',
+  old_pdf_key             VARCHAR(1024)  NOT NULL DEFAULT '' COMMENT '旧合同对象键或本地旧合同路径',
+  new_pdf_key             VARCHAR(1024)  NOT NULL DEFAULT '' COMMENT '新合同对象键或来源标识',
   mode                    VARCHAR(32)    NOT NULL DEFAULT '',
   verification_record_id  VARCHAR(32)    NULL,
   compare_task_id         VARCHAR(32)    NULL,
@@ -153,6 +157,12 @@ CREATE TABLE IF NOT EXISTS batch_job_items (
   skip_reason             VARCHAR(64)    NOT NULL DEFAULT '',
   outcome                 VARCHAR(32)    NOT NULL DEFAULT '',
   old_source_kind         VARCHAR(16)    NOT NULL DEFAULT 'LOCAL' COMMENT 'LOCAL 或 S3',
+  new_source_kind         VARCHAR(16)    NOT NULL DEFAULT 'S3' COMMENT 'S3 或 ORACLE_URL',
+  new_pdf_url             VARCHAR(2048)  NOT NULL DEFAULT '' COMMENT 'Oracle PUB_EMAIL_SEND.EDOR_URL 下载地址',
+  new_pdf_local_path      VARCHAR(1024)  NOT NULL DEFAULT '' COMMENT '服务器本地保存的新平台 PDF 路径',
+  oracle_match_count      INT            NOT NULL DEFAULT 0 COMMENT 'Oracle 命中的记录条数',
+  download_attempts       INT            NOT NULL DEFAULT 0 COMMENT '新平台 PDF 下载尝试次数',
+  download_http_status    INT            NULL COMMENT '新平台 PDF 下载最终 HTTP 状态码',
   pairing_state           VARCHAR(32)    NOT NULL DEFAULT 'PAIRED' COMMENT 'PAIRED / WAITING_PAIR / REPAIRED',
   repaired_by_job_id      VARCHAR(32)    NULL COMMENT '后续跨批补齐配对的任务 ID',
   source_fingerprint      VARCHAR(64)    NOT NULL DEFAULT '' COMMENT '双端源文件指纹（用于未变更合同跳过重复比对）',
@@ -252,6 +262,7 @@ CREATE TABLE IF NOT EXISTS workbench_settings (
   old_source_mode     VARCHAR(32)   NOT NULL DEFAULT 'LOCAL_DIR' COMMENT 'LOCAL_DIR 或 S3_PREFIX',
   old_scan_prefix     VARCHAR(300)  NOT NULL DEFAULT '' COMMENT '双端对象存储时旧合同扫描前缀，留空读取环境变量 OLD_S3_PREFIX',
   alerts_json         JSON          NOT NULL,
+  llm_assist_json     JSON          NULL COMMENT 'LLM 辅助复核护栏配置',
   file_retention_days INT           NOT NULL DEFAULT 7 COMMENT '本地 PDF 原件 TTL 保留天数，0 表示关闭自动清理',
   PRIMARY KEY (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci

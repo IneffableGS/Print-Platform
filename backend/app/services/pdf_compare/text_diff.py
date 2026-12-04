@@ -10,10 +10,12 @@ from app.services.pdf_compare.normalize import (
     INSURER_ENTITY_RE,
     NEGATION_TOKEN_RE,
     SUBSTANTIVE_TERM_RE,
+    are_semantically_equivalent_text,
     extract_changed_spans,
     font_key,
     is_page_footer,
     looks_business,
+    normalize_checkbox_semantics,
     normalize_text,
     normalize_text_with_pua,
     tokens_differ,
@@ -108,7 +110,7 @@ def _classify_with_evidence(
     spans = extract_changed_spans(old_text, new_text, old_fonts=old_fonts, new_fonts=new_fonts)
     changed_chars = sum(max(len(s["old"]), len(s["new"])) for s in spans)
 
-    # 1. Pure page-number footer additions/deletions/updates are never high risk.
+    # 1. Pure page-number footer / vertical margin sidebar additions/deletions/updates are never high risk.
     if (old_norm and new_norm and is_page_footer(old_norm) and is_page_footer(new_norm)) or (
         not old_norm and new_norm and is_page_footer(new_norm)
     ) or (old_norm and not new_norm and is_page_footer(old_norm)):
@@ -118,13 +120,61 @@ def _classify_with_evidence(
             {"changedSpans": spans, "changedChars": changed_chars, "riskReason": "page_number_footer"},
         )
 
-    # 2. Numeric/date/ID/amount token mutation
+    # 1b. Semantically identical after checkbox/currency/date/punctuation canonicalization
+    sem_eq, sem_reason = are_semantically_equivalent_text(
+        old_text, new_text, old_fonts=old_fonts, new_fonts=new_fonts
+    )
+    if sem_eq:
+        return (
+            "text",
+            "low",
+            {
+                "changedSpans": spans,
+                "changedChars": changed_chars,
+                "riskReason": sem_reason or "semantic_equivalent_format",
+                "informational": True,
+            },
+        )
+
+    # 1c. Checkbox selection state change (e.g. Old has checked option 'R银行自动转账', New has no checkmark)
+    if old_norm and new_norm:
+        old_cb = normalize_checkbox_semantics(old_text, fonts=old_fonts)
+        new_cb = normalize_checkbox_semantics(new_text, fonts=new_fonts)
+        if ("✓" in old_cb) != ("✓" in new_cb):
+            return (
+                "business_content",
+                "high",
+                {"changedSpans": spans, "changedChars": changed_chars, "riskReason": "checkbox_selection_change"},
+            )
+
+    # 2. Numeric/date/ID/amount token mutation (MUST run before list-prefix check so date/number edits never downgrade)
     if tokens_differ(old_text, new_text):
         return (
             "numeric",
             "high",
             {"changedSpans": spans, "changedChars": changed_chars, "riskReason": "numeric_token_change"},
         )
+
+    # 2b. Pure list-number prefix difference (e.g. "1.瑞众..." vs "瑞众...", "特别约定:1.瑞众..." vs "特别约定:瑞众...")
+    if old_norm and new_norm and len(spans) == 1:
+        sp = spans[0]
+        added_or_removed = sp["old"] or sp["new"]
+        if (not sp["old"] or not sp["new"]) and re.fullmatch(r"\d{1,2}[.,、)]", added_or_removed):
+            src_str = old_norm if sp["old"] else new_norm
+            span_start, span_end = sp["oldSpan"] if sp["old"] else sp["newSpan"]
+            prev_ch = src_str[span_start - 1] if span_start > 0 else ""
+            next_ch = src_str[span_end] if span_end < len(src_str) else ""
+            if not prev_ch.isdigit() and not next_ch.isdigit():
+                return (
+                    "text",
+                    "low",
+                    {
+                        "changedSpans": spans,
+                        "changedChars": changed_chars,
+                        "riskReason": "list_prefix_only",
+                        "informational": True,
+                    },
+                )
 
     # 3. Inspect ACTUAL changed substrings & their immediate entities instead of the whole sentence.
     substantive_reason = ""
@@ -728,6 +778,14 @@ def diff_matched_pages(
                     right = new_units[j]
                     if left["norm"] == right["norm"]:
                         continue
+                    sem_eq, _ = are_semantically_equivalent_text(
+                        str(left.get("text") or ""),
+                        str(right.get("text") or ""),
+                        old_fonts=_unit_fonts(left),
+                        new_fonts=_unit_fonts(right),
+                    )
+                    if sem_eq:
+                        continue
                     diffs.append(
                         _build_text_op_diff(
                             "replace",
@@ -854,6 +912,14 @@ def diff_matched_pages(
                     op_no, o_sz, left = old_stream[i]
                     np_no, n_sz, right = new_stream[j]
                     if left["norm"] == right["norm"]:
+                        continue
+                    sem_eq, _ = are_semantically_equivalent_text(
+                        str(left.get("text") or ""),
+                        str(right.get("text") or ""),
+                        old_fonts=_unit_fonts(left),
+                        new_fonts=_unit_fonts(right),
+                    )
+                    if sem_eq:
                         continue
                     diffs.append(
                         _build_text_op_diff(

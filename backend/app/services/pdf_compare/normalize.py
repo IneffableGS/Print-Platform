@@ -23,9 +23,15 @@ _PUNCT = str.maketrans(
         "－": "-",
         "—": "-",
         "–": "-",
+        "￥": "¥",
+        "、": ",",
+        "．": ".",
         "　": " ",
     }
 )
+
+# Print-platform invisible noncharacter/control padding (e.g. U+FFFF runs in new print platform PDFs)
+_NONCHAR_RE = re.compile(r"[\uFFFC-\uFFFF\u200B\uFEFF\x00-\x08\x0B\x0C\x0E-\x1F\x7F]+")
 
 # Windows legacy symbol / Wingdings PUA codepoint -> canonical Unicode symbol mapping.
 # Strictly restricted to known symbol glyphs; raw text is ALWAYS preserved separately.
@@ -59,8 +65,18 @@ _PUA_SYMBOL_MAP: dict[str, str] = {**_PUA_BULLET_MAP, **_PUA_EXTRA_SYMBOL_MAP}
 _SYMBOL_FONT_RE = re.compile(r"wingding|webding|symbol|dingbat|mt-?extra|marlett", re.IGNORECASE)
 _READABLE_CORE_RE = re.compile(r"[\u4e00-\u9fffA-Za-z0-9]")
 
+# Wingdings2 checked box glyph 'R' before known Chinese insurance form options
+_WINGDINGS_CHECK_BEFORE_OPTION_RE = re.compile(
+    r"(?<![A-Za-z0-9])R(?=\s*(?:身份证|护照|军官证|户口簿|出生医学证明|其他|男|女|已婚|未婚|离异|丧偶|"
+    r"本人|配偶|父母|子女|同投保人|一次交清|趸交|年交|半年交|季交|月交|银行自动转账|柜面代收|"
+    r"是|否|工资|私营|务农|累积生息|现金领取|交清增额|转入万能账户|一次性领取|分期领取|"
+    r"年领|月领|被保险人年满|犹豫期满后次日|长期))"
+)
+_UNCHECKED_BOX_RE = re.compile(r"[□☐▢]")
+_CHECKED_BOX_RE = re.compile(r"[✓✔☑]")
+
 _AMOUNT = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d+")
-_DATE = re.compile(r"\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?")
+_DATE = re.compile(r"(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?")
 _LONG_ID = re.compile(r"(?<!\d)\d{6,}(?:[Xx])?(?!\d)")
 _BUSINESS = re.compile(r"保单|合同|投保|被保险|受益|保险费|保费|现金价值|证件|姓名|保险金额|保额")
 
@@ -69,10 +85,10 @@ INSURER_ENTITY_RE = re.compile(
     r"(?:[\u4e00-\u9fff]{2,10})?(?:人寿|财险|财产|健康|养老|再)?保险(?:股份)?有限(?:责任)?公司|[\u4e00-\u9fff]{2,12}有限公司"
 )
 BUSINESS_KV_LABEL_RE = re.compile(
-    r"^\s*(?:投保人|被保险人|受益人|投保产品|险种|主险|附加险|保单号|合同号|保险公司|代理人|姓名|性别|年龄|证件|住所|地址|生效日|保险期间|交费方式|交费期间|保障责任|特别约定)[^：:]{0,6}[：:]"
+    r"^\s*(?:投保人|被保险人|受益人|生存保险金受益人|身故保险金受益人|投保产品|险种|主险|附加险|保单号|合同号|保险合同编号|保险公司|销售人员|客户经理|营业部|代理人|姓名|性别|年龄|证件|住所|地址|生效日|保险期间|交费方式|交费频率|交费期间|交费年期|红利领取方式|年金开始领取日|保障责任|特别约定)[^：:]{0,12}[：:]"
 )
 SUBSTANTIVE_TERM_RE = re.compile(
-    r"(?:保单|合同|险种|保费|保险费|保额|受益人|被保险人|投保人|条款|产品说明书|责任|免除|除外|等待期|犹豫期|理赔|赔付|免赔|给付|身故|全残|现金价值|到达年龄|基本保险金额|交费|退还|扣除|工本费|费率|比例|限额|每年|按年|按月|每月|免息|利息|生效|终止|解除|约定|未满|已满|不含|之前|之后|以上|以下|以内|以外|较大者|较小者|不得|应当|必须|不能|无需|无效|有效|waiting|coverage|beneficiary|insured|policyholder|exclusion|premium|deductible|termination|effective|claim|liability|rate|monthly|annual|interest)",
+    r"(?:保单|合同|险种|保费|保险费|保额|受益人|被保险人|投保人|条款|产品说明书|责任|免除|除外|等待期|犹豫期|理赔|赔付|免赔|给付|身故|全残|现金价值|到达年龄|基本保险金额|交费|退还|扣除|工本费|费率|比例|限额|每年|按年|按月|每月|免息|利息|生效|终止|解除|约定|未满|已满|不含|之前|之后|以上|以下|以内|以外|较大者|较小者|不得|应当|必须|不能|无需|无效|有效|红利|分红|执业证|签发地|waiting|coverage|beneficiary|insured|policyholder|exclusion|premium|deductible|termination|effective|claim|liability|rate|monthly|annual|interest)",
     re.IGNORECASE,
 )
 NEGATION_TOKEN_RE = re.compile(r"(?:不|非|无|免|否|除)")
@@ -80,13 +96,41 @@ PAGE_FOOTER_RE = re.compile(
     r"^(?:第\s*\d+\s*页(?:\s*[,，/／]\s*共\s*\d+\s*页)?|共\s*\d+\s*页|page\s*\d+(?:\s*(?:of|/)\s*\d+)?|[-—–]\s*\d+\s*[-—–]|\d+\s*/\s*\d+)$",
     re.IGNORECASE,
 )
+# Vertical outer-margin section/page-counter ribbons on insurance contracts (e.g. "01/02保险单", "08/22电子投保单", "01/09客户服务指南")
+MARGIN_SIDEBAR_RE = re.compile(
+    r"^(?:"
+    r"(?:电子)?投保单\d{1,2}/\d{1,2}|\d{1,2}/\d{1,2}(?:电子)?投保单|"
+    r"保险单\d{1,2}/\d{1,2}|\d{1,2}/\d{1,2}保险单|"
+    r"现金价值表\d{1,2}/\d{1,2}|\d{1,2}/\d{1,2}现金价值表|"
+    r"客户服务指南\d{1,2}/\d{1,2}|\d{1,2}/\d{1,2}客户服务指南|"
+    r"批注栏\d{1,2}/\d{1,2}|\d{1,2}/\d{1,2}批注栏|"
+    r"目录\d{1,2}/\d{1,2}|\d{1,2}/\d{1,2}目录|"
+    r"保险条款\d{1,2}/\d{1,2}|\d{1,2}/\d{1,2}保险条款|"
+    r"产品说明书\d{1,2}/\d{1,2}|\d{1,2}/\d{1,2}产品说明书|"
+    r"(?:电子)?投保单|保险单|现金价值表|客户服务指南|批注栏"
+    r")$"
+)
+
+
+def strip_invisible_nonchars(value: str) -> str:
+    """Remove PDF noncharacter/control padding such as U+FFFF runs without altering readable content."""
+    if not value:
+        return ""
+    return _NONCHAR_RE.sub("", value)
+
+
+def is_margin_sidebar_text(value: str) -> bool:
+    norm = normalize_text(value)
+    if not norm or len(norm) > 28:
+        return False
+    return bool(MARGIN_SIDEBAR_RE.fullmatch(norm))
 
 
 def is_page_footer(value: str) -> bool:
     norm = normalize_text(value)
     if not norm:
         return False
-    return bool(PAGE_FOOTER_RE.fullmatch(norm))
+    return bool(PAGE_FOOTER_RE.fullmatch(norm) or MARGIN_SIDEBAR_RE.fullmatch(norm))
 
 
 def normalize_pua_text(
@@ -94,7 +138,7 @@ def normalize_pua_text(
     fonts: list[str] | set[str] | tuple[str, ...] | None = None,
 ) -> tuple[str, list[dict[str, Any]]]:
     """Deterministically normalize known Wingdings/Symbol PUA bullets & symbols while guarding against CMap corruption."""
-    text = value or ""
+    text = strip_invisible_nonchars(value or "")
     if not text or not any(0xE000 <= ord(ch) <= 0xF8FF for ch in text):
         return text, []
 
@@ -183,6 +227,100 @@ def normalize_text_with_pua(
     return text.strip(), mappings
 
 
+def normalize_checkbox_semantics(
+    value: str,
+    fonts: list[str] | set[str] | tuple[str, ...] | None = None,
+) -> str:
+    """Normalize checked/unchecked box glyphs (Wingdings2 R / ✓ / ☑ / □) into canonical semantic form."""
+    text = strip_invisible_nonchars(value or "")
+    text, _ = normalize_pua_text(text, fonts=fonts)
+    text = unicodedata.normalize("NFKC", text)
+    text = text.translate(_PUNCT)
+    # Normalize Wingdings2 checked 'R' before known Chinese option labels -> '✓'
+    text = _WINGDINGS_CHECK_BEFORE_OPTION_RE.sub("✓", text)
+    text = _CHECKED_BOX_RE.sub("✓", text)
+    # Remove unchecked box symbols (old PDF prints '□', new PDF draws vector boxes with no char)
+    text = _UNCHECKED_BOX_RE.sub("", text)
+    text = re.sub(r"\s+", "", text)
+    return text.strip()
+
+
+def canonicalize_semantic_string(
+    value: str,
+    fonts: list[str] | set[str] | tuple[str, ...] | None = None,
+) -> str:
+    """Build a canonical semantic comparison string for detecting pure formatting/checkbox/currency/date equivalence."""
+    text = normalize_checkbox_semantics(value, fonts=fonts)
+    if not text:
+        return ""
+    # Canonicalize dates: 2028年11月21日 / 2028-11-21 / 2028/11/21 -> 2028-11-21
+    text = _DATE.sub(
+        lambda m: f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}",
+        text,
+    )
+    # Canonicalize validity prefix "至2028-11-21" -> "2028-11-21"
+    text = re.sub(r"证件有效期限?:至(\d{4}-\d{2}-\d{2})", r"证件有效期限:\1", text)
+    # Canonicalize currency formatting: ¥10,000.00 / ￥10000.00元 / RMB10,000.00 -> ¥10000.00
+    text = re.sub(
+        r"(?:RMB|CNY|¥)\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)元?",
+        lambda m: f"¥{m.group(1).replace(',', '')}",
+        text,
+        flags=re.IGNORECASE,
+    )
+    # Remove thousands commas inside pure numbers
+    text = re.sub(r"(?<=\d),(?=\d{3}(?:\.\d+)?(?!\d))", "", text)
+    # Strip trailing period/colon punctuation differences
+    text = text.rstrip(".,;:。")
+    return text
+
+
+def are_semantically_equivalent_text(
+    old_text: str,
+    new_text: str,
+    *,
+    old_fonts: list[str] | set[str] | tuple[str, ...] | None = None,
+    new_fonts: list[str] | set[str] | tuple[str, ...] | None = None,
+) -> tuple[bool, str]:
+    """Return (True, reason) if two texts express the exact same business meaning after safe normalization."""
+    o_raw = strip_invisible_nonchars(old_text or "").strip()
+    n_raw = strip_invisible_nonchars(new_text or "").strip()
+    if not o_raw and not n_raw:
+        return True, "both_empty_after_nonchar_strip"
+    if not o_raw or not n_raw:
+        return False, ""
+
+    o_norm, _ = normalize_text_with_pua(o_raw, fonts=old_fonts)
+    n_norm, _ = normalize_text_with_pua(n_raw, fonts=new_fonts)
+    if o_norm == n_norm:
+        return True, "normalized_text_equal"
+
+    # Never equate strings whose canonical numeric/date/ID tokens actually differ
+    if tokens_differ(o_raw, n_raw):
+        return False, ""
+
+    o_sem = canonicalize_semantic_string(o_raw, fonts=old_fonts)
+    n_sem = canonicalize_semantic_string(n_raw, fonts=new_fonts)
+    if o_sem == n_sem:
+        return True, "semantic_format_or_checkbox_equivalent"
+
+    # Equivalent Chinese insurance shorthand pairs (single-value fields only)
+    _EQUIV_GROUPS = (
+        {"一次交清", "趸交", "趸缴", "一次缴清", "一次性交清", "一次性缴清", "一次性交纳", "一次交纳"},
+        {"年交", "年缴", "按年交", "按年交纳", "按年缴纳", "每年交"},
+        {"半年交", "半年缴", "按半年交", "按半年交纳"},
+        {"季交", "季缴", "按季交", "按季交纳"},
+        {"月交", "月缴", "按月交", "按月交纳"},
+        {"终身", "终生", "保至终身", "至终身", "被保险人终身", "至被保险人终身"},
+        {"法定", "法定受益人", "法定继承人", "按法定", "按法定顺序"},
+        {"长期", "长期有效", "永久", "永久有效"},
+    )
+    for grp in _EQUIV_GROUPS:
+        if o_sem in grp and n_sem in grp:
+            return True, "insurance_term_synonym"
+
+    return False, ""
+
+
 def summarize_pua_mappings(mappings: list[dict[str, Any]]) -> list[dict[str, Any]]:
     counts: dict[tuple[str, str, str, str, str], int] = {}
     for m in mappings:
@@ -223,8 +361,8 @@ def extract_changed_spans(
     if not old_n and not new_n:
         return []
     if old_n == new_n:
-        old_n = (old_text or "").strip()
-        new_n = (new_text or "").strip()
+        old_n = strip_invisible_nonchars(old_text or "").strip()
+        new_n = strip_invisible_nonchars(new_text or "").strip()
         if old_n == new_n:
             return []
     sm = difflib.SequenceMatcher(None, old_n, new_n, autojunk=False)
@@ -249,13 +387,26 @@ def font_key(name: str) -> str:
     return re.sub(r"[\s\-]", "", base).lower()
 
 
+def _canonical_amount(tok: str) -> str:
+    return tok.replace(",", "")
+
+
+def _canonical_date(m: re.Match[str]) -> str:
+    return f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+
+
 def critical_tokens(value: str) -> dict[str, list[str]]:
-    """金额、日期、长编号。从规范化文本提取，避免空白把同一个数拆开。"""
+    """金额、日期、长编号。从规范化文本提取并做格式归一（千分位/日期分隔符/前导零），避免误报格式差异。"""
     text = normalize_text(value)
+    dates = [_canonical_date(m) for m in _DATE.finditer(text)]
+    # Remove matched dates before scanning amounts/ids so date digits don't double-count inconsistently
+    text_no_dates = _DATE.sub(" ", text)
+    amounts = [_canonical_amount(tok) for tok in _AMOUNT.findall(text_no_dates)]
+    ids = _LONG_ID.findall(text_no_dates)
     return {
-        "amounts": _AMOUNT.findall(text),
-        "dates": _DATE.findall(text),
-        "ids": _LONG_ID.findall(text),
+        "amounts": amounts,
+        "dates": dates,
+        "ids": ids,
     }
 
 

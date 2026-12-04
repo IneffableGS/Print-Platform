@@ -75,6 +75,8 @@ const OUTCOME_LABEL: Record<string, string> = {
 const SKIP_REASON_LABEL: Record<string, string> = {
   MISSING_NEW: '缺少新合同',
   MISSING_OLD: '缺少旧合同',
+  ORACLE_NOT_FOUND: 'Oracle 未查到记录',
+  EMPTY_EDOR_URL: 'EDOR_URL 为空',
   UNREADABLE_NAME: '文件名不可识别',
   CANCELLED: '任务取消',
 };
@@ -82,6 +84,10 @@ const SKIP_REASON_LABEL: Record<string, string> = {
 const STAGE_LABEL: Record<string, string> = {
   create: '创建',
   scan: '扫描',
+  oracle: 'Oracle 查询',
+  download: '文件拉取与下载',
+  validate: '文件校验',
+  compare: 'PDF 比对',
   item: '合同执行',
   finish: '汇总完成',
   recover: '中断恢复',
@@ -571,7 +577,13 @@ export function BatchJobsPanel({
             className="wb-btn-primary"
             onClick={() => void runBatch()}
             disabled={running || !batchReady}
-            title={!batchReady ? '青云对象存储未配置，点击不会产生任务' : '立即触发一批自动化比对'}
+            title={
+              !batchReady
+                ? health?.pipelineMode === 'QINGCLOUD_ORACLE'
+                  ? '青云对象存储或 Oracle 数据库未配置完整，点击不会产生任务'
+                  : '青云对象存储未配置，点击不会产生任务'
+                : '立即触发一批自动化比对'
+            }
           >
             {running ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
             立即执行跑批
@@ -703,11 +715,47 @@ export function BatchJobsPanel({
               <span className="wb-meta">请在「系统设置」中修改定时与扫描前缀</span>
             )}
           </div>
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-border-subtle/75 pt-2.5 wb-meta text-[13px]">
-            <span>
-              扫描前缀：<span className="wb-mono text-ink-800">{health.scanPrefix?.trim() ? health.scanPrefix : '（按当天）'}</span>
-            </span>
-            <span>存储契约：比对结果 JSON 仅写入 Qingstore</span>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 border-t border-border-subtle/75 pt-2.5 wb-meta text-[13px]">
+            {health.pipelineMode === 'QINGCLOUD_ORACLE' ? (
+              <>
+                <span className="inline-flex items-center gap-1.5">
+                  旧平台 PDF（青云）：
+                  <span className={`wb-badge ${health.s3Configured ? 'wb-badge-success' : 'wb-badge-warning'}`}>
+                    {health.s3Configured ? '已配置' : '未配置'}
+                  </span>
+                  <span className="wb-mono text-ink-800">{health.s3OldPdfRoot || 'pdf/old/'}</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  新平台 PDF（Oracle）：
+                  <span
+                    className={`wb-badge ${
+                      health.oracleConfigured && health.oracleDriverAvailable
+                        ? 'wb-badge-success'
+                        : 'wb-badge-warning'
+                    }`}
+                  >
+                    {!health.oracleDriverAvailable
+                      ? '缺少驱动'
+                      : health.oracleConfigured
+                        ? '已配置'
+                        : '未配置'}
+                  </span>
+                  <span className="wb-mono text-ink-800">{health.oracleTarget || 'PUBDATA.PUB_EMAIL_SEND'}</span>
+                </span>
+                {health.downloadedNewPdfDir && (
+                  <span>
+                    下载落盘：<span className="wb-mono text-ink-800">{health.downloadedNewPdfDir}</span>
+                  </span>
+                )}
+              </>
+            ) : (
+              <>
+                <span>
+                  扫描前缀：<span className="wb-mono text-ink-800">{health.scanPrefix?.trim() ? health.scanPrefix : '（按当天）'}</span>
+                </span>
+                <span>存储契约：比对结果 JSON 仅写入 Qingstore</span>
+              </>
+            )}
           </div>
         </section>
       )}
@@ -716,9 +764,13 @@ export function BatchJobsPanel({
         <p className="wb-meta">
           {!health?.s3Configured
             ? '青云对象存储未配置时，立即执行跑批保持禁用，点击不会创建空任务。'
-            : health?.oldContractDirReady === false
-              ? `本地旧合同目录不可用（${health.oldContractDir || '未配置'}），请检查目录或改用青云旧件模式。`
-              : '批量任务尚未就绪，立即执行跑批保持禁用。'}
+            : health?.pipelineMode === 'QINGCLOUD_ORACLE' && !health?.oracleDriverAvailable
+              ? 'Oracle 驱动（oracledb）未安装，立即执行跑批保持禁用。'
+              : health?.pipelineMode === 'QINGCLOUD_ORACLE' && !health?.oracleConfigured
+                ? `Oracle 数据库未配置完整（缺失：${(health.oracleMissingFields || []).join('、') || 'ORACLE_USER / ORACLE_PASSWORD'}），立即执行跑批保持禁用。`
+                : health?.oldContractDirReady === false
+                  ? `本地旧合同目录不可用（${health.oldContractDir || '未配置'}），请检查目录或改用青云旧件模式。`
+                  : '批量任务尚未就绪，立即执行跑批保持禁用。'}
         </p>
       )}
 
@@ -1370,9 +1422,35 @@ export function BatchJobsPanel({
                         <div className="wb-meta break-all">SHA256：<span className="wb-mono text-ink-800">{itemDetail.item.oldSha256 || '—'}</span></div>
                       </div>
                       <div className="wb-glass-well p-3.5 space-y-1">
-                        <div className="wb-meta text-ink-900 font-medium">打印平台合同文件</div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="wb-meta text-ink-900 font-medium">打印平台合同文件</span>
+                          {itemDetail.item.newSourceKind === 'ORACLE_URL' && (
+                            <span className="wb-badge wb-badge-brand">Oracle EDOR_URL</span>
+                          )}
+                          {(itemDetail.item.oracleMatchCount ?? 0) > 1 && (
+                            <span className="wb-badge wb-badge-warning">
+                              Oracle 命中 {itemDetail.item.oracleMatchCount} 条
+                            </span>
+                          )}
+                        </div>
                         <div className="wb-data">{itemDetail.item.newPdfName || '—'}</div>
-                        <div className="wb-meta">页数：<span className="wb-num">{itemDetail.item.newPageCount ?? 0}</span> · 路径：<span className="wb-mono text-ink-700 break-all">{itemDetail.item.newPdfKey || '—'}</span></div>
+                        <div className="wb-meta">
+                          页数：<span className="wb-num">{itemDetail.item.newPageCount ?? 0}</span> · 路径：
+                          <span className="wb-mono text-ink-700 break-all">
+                            {itemDetail.item.newPdfLocalPath || itemDetail.item.newPdfKey || '—'}
+                          </span>
+                        </div>
+                        {itemDetail.item.newPdfUrl && (
+                          <div className="wb-meta break-all">
+                            EDOR_URL：<span className="wb-mono text-ink-700">{itemDetail.item.newPdfUrl}</span>
+                            {(itemDetail.item.downloadAttempts ?? 0) > 0 && (
+                              <>
+                                {' '}· HTTP <span className="wb-num">{itemDetail.item.downloadHttpStatus ?? '—'}</span>（尝试{' '}
+                                <span className="wb-num">{itemDetail.item.downloadAttempts}</span> 次）
+                              </>
+                            )}
+                          </div>
+                        )}
                         <div className="wb-meta break-all">SHA256：<span className="wb-mono text-ink-800">{itemDetail.item.newSha256 || '—'}</span></div>
                       </div>
                     </div>
@@ -1623,6 +1701,9 @@ export function BatchJobsPanel({
                   <option value="">全部阶段</option>
                   <option value="create">create（创建）</option>
                   <option value="scan">scan（扫描）</option>
+                  <option value="oracle">oracle（Oracle 查询）</option>
+                  <option value="download">download（下载与校验）</option>
+                  <option value="compare">compare（比对）</option>
                   <option value="item">item（合同）</option>
                   <option value="finish">finish（结束）</option>
                   <option value="recover">recover（恢复）</option>

@@ -363,3 +363,407 @@ test('reconcileThreeWay PDF-PDF (no XML) treats format-equivalent values as MATC
   assert.equal(amnt?.status, 'MATCH');
   assert.equal(validDate?.status, 'MATCH');
 });
+
+test('reconcileThreeWay accurately compares PayIntv across glued columns, payment channels, checkboxes, and monthly/single-pay fallbacks', () => {
+  const parsed = parseInsuranceXml('');
+
+  // Case 1: Old PDF has payment channel line + glued table "终身一次交清一次交清"; New PDF has "被保险人终身 一次交清 趸交" + brochure option list
+  const oldP: PdfPageData[] = [
+    {
+      pageNumber: 5,
+      lines: [
+        '交费方式：银行自动转账 柜面代收 其他',
+        '险种名称 基本保险金额 每期保险费 保险期间 交费年期 交费频率',
+        '瑞众传家宝（恒盈版）终身寿险 RMB2746000.00 RMB100000.00 终身一次交清一次交清',
+      ],
+      fullText:
+        '交费方式：银行自动转账 柜面代收 其他\n险种名称 基本保险金额 每期保险费 保险期间 交费年期 交费频率\n瑞众传家宝（恒盈版）终身寿险 RMB2746000.00 RMB100000.00 终身一次交清一次交清',
+      items: [],
+    },
+  ];
+  const newP: PdfPageData[] = [
+    {
+      pageNumber: 6,
+      lines: [
+        '险种名称 基本保险金额 每期保险费 保险期间 交费年期 交费频率',
+        '瑞众传家宝（恒盈版）终身寿险 RMB2746000.00 RMB100000.00 被保险人终身 一次交清 趸交',
+      ],
+      fullText:
+        '险种名称 基本保险金额 每期保险费 保险期间 交费年期 交费频率\n瑞众传家宝（恒盈版）终身寿险 RMB2746000.00 RMB100000.00 被保险人终身 一次交清 趸交',
+      items: [],
+    },
+    {
+      pageNumber: 18,
+      lines: ['交费方式：一次交清/3年交/5年交/10年交'],
+      fullText: '交费方式：一次交清/3年交/5年交/10年交',
+      items: [],
+    },
+  ];
+
+  const res1 = reconcileThreeWay(parsed, '', oldP, newP);
+  const pay1 = res1.checks.find((c) => c.fieldKey === 'PayIntv');
+  assert.equal(pay1?.oldPdfValue, '一次交清');
+  assert.equal(pay1?.newPdfValue, '趸交');
+  assert.equal(pay1?.status, 'MATCH');
+
+  // Case 2: Monthly pay in table without 交费频率 header + checkbox form with explicit checkmark
+  const oldMonthly: PdfPageData[] = [
+    {
+      pageNumber: 5,
+      lines: [
+        '险种名称 基本保险金额 保险期间 交费年期',
+        '某某两全保险 RMB100000.00 20年 10年 月交',
+      ],
+      fullText: '险种名称 基本保险金额 保险期间 交费年期\n某某两全保险 RMB100000.00 20年 10年 月交',
+      items: [],
+    },
+  ];
+  const newMonthly: PdfPageData[] = [
+    {
+      pageNumber: 5,
+      lines: ['交费方式：□一次交清 □年交 □半年交 □季交 ☑月交'],
+      fullText: '交费方式：□一次交清 □年交 □半年交 □季交 ☑月交',
+      items: [],
+    },
+  ];
+  const res2 = reconcileThreeWay(parsed, '', oldMonthly, newMonthly);
+  const pay2 = res2.checks.find((c) => c.fieldKey === 'PayIntv');
+  assert.equal(pay2?.oldPdfValue, '月交');
+  assert.equal(pay2?.newPdfValue, '月交');
+  assert.equal(pay2?.status, 'MATCH');
+});
+
+test('reconcileThreeWay accurately compares Years preferring schedule table over clause prose and respecting column order', () => {
+  const parsed = parseInsuranceXml('');
+
+  // Old PDF: schedule says 20年 (with PayYears 至60周岁), while later clause says "保险期间：终身。"
+  const oldP: PdfPageData[] = [
+    {
+      pageNumber: 5,
+      lines: [
+        '险种名称 基本保险金额 每期保险费 保险期间 交费年期 交费频率',
+        '瑞众某重大疾病保险 RMB500000.00 RMB8600.00 20年 至60周岁 年交',
+      ],
+      fullText:
+        '险种名称 基本保险金额 每期保险费 保险期间 交费年期 交费频率\n瑞众某重大疾病保险 RMB500000.00 RMB8600.00 20年 至60周岁 年交',
+      items: [],
+    },
+    {
+      pageNumber: 20,
+      lines: ['条款阅读指引', '保险期间：终身。'],
+      fullText: '条款阅读指引\n保险期间：终身。',
+      items: [],
+    },
+  ];
+  // New PDF: schedule puts 交费年期 BEFORE 保险期间 and uses "20年期"
+  const newP: PdfPageData[] = [
+    {
+      pageNumber: 5,
+      lines: [
+        '险种名称 基本保险金额 交费年期 保险期间 每期保险费 交费频率',
+        '瑞众某重大疾病保险 RMB500000.00 至60周岁 20年期 RMB8600.00 年交',
+      ],
+      fullText:
+        '险种名称 基本保险金额 交费年期 保险期间 每期保险费 交费频率\n瑞众某重大疾病保险 RMB500000.00 至60周岁 20年期 RMB8600.00 年交',
+      items: [],
+    },
+  ];
+
+  const res = reconcileThreeWay(parsed, '', oldP, newP);
+  const years = res.checks.find((c) => c.fieldKey === 'Years');
+  assert.equal(years?.oldPdfValue, '20年');
+  assert.equal(years?.newPdfValue, '20年期');
+  assert.equal(years?.page, 5);
+  assert.equal(years?.status, 'MATCH');
+
+  // Also test "保至80周岁" vs "至被保险人年满80周岁后的首个保单周年日零时"
+  const oldAge: PdfPageData[] = [
+    {
+      pageNumber: 5,
+      lines: [
+        '险种名称 基本保险金额 保障期间 每期保险费 交费年期',
+        '瑞众某养老年金保险 RMB100000.00 保至80周岁 RMB10000.00 5年',
+      ],
+      fullText:
+        '险种名称 基本保险金额 保障期间 每期保险费 交费年期\n瑞众某养老年金保险 RMB100000.00 保至80周岁 RMB10000.00 5年',
+      items: [],
+    },
+  ];
+  const newAge: PdfPageData[] = [
+    {
+      pageNumber: 5,
+      lines: [
+        '保险期间：至被保险人年满80周岁后的首个保单周年日零时',
+      ],
+      fullText: '保险期间：至被保险人年满80周岁后的首个保单周年日零时',
+      items: [],
+    },
+  ];
+  const resAge = reconcileThreeWay(parsed, '', oldAge, newAge);
+  const yearsAge = resAge.checks.find((c) => c.fieldKey === 'Years');
+  assert.equal(yearsAge?.oldPdfValue, '保至80周岁');
+  assert.equal(yearsAge?.status, 'MATCH');
+});
+
+test('reconcileThreeWay accurately extracts and compares BnfNames across tables, 法定 variants, and multi-beneficiary lists', () => {
+  const parsed = parseInsuranceXml('');
+
+  // Case 1: Inline "身故受益人：法定 生存受益人：被保险人" vs table with "身故受益人信息" -> "法定继承人"
+  const oldStatutory: PdfPageData[] = [
+    {
+      pageNumber: 5,
+      lines: ['身故受益人：法定 生存受益人：被保险人'],
+      fullText: '身故受益人：法定 生存受益人：被保险人',
+      items: [],
+    },
+  ];
+  const newStatutory: PdfPageData[] = [
+    {
+      pageNumber: 6,
+      lines: [
+        '身故受益人信息',
+        '受益人姓名 性别 证件类型 证件号码 受益顺序 受益比例 与被保险人关系',
+        '法定继承人',
+        '注：若未指定身故受益人，则为法定受益人。',
+      ],
+      fullText:
+        '身故受益人信息\n受益人姓名 性别 证件类型 证件号码 受益顺序 受益比例 与被保险人关系\n法定继承人\n注：若未指定身故受益人，则为法定受益人。',
+      items: [],
+    },
+  ];
+  const res1 = reconcileThreeWay(parsed, '', oldStatutory, newStatutory);
+  const bnf1 = res1.checks.find((c) => c.fieldKey === 'BnfNames');
+  assert.equal(bnf1?.oldPdfValue, '法定');
+  assert.equal(bnf1?.newPdfValue, '法定继承人');
+  assert.equal(bnf1?.status, 'MATCH');
+
+  // Case 2: Multi-row named beneficiary table vs inline named list (ignoring clause text)
+  const oldNamed: PdfPageData[] = [
+    {
+      pageNumber: 6,
+      lines: [
+        '身故保险金受益人： ☑指定 □法定',
+        '受益顺序 受益人姓名 性别 证件类型 证件号码 受益比例 与被保险人关系',
+        '1 张小明 男 身份证 110101199001011234 50% 配偶',
+        '1 李小红 女 身份证 110101201505051234 50% 子女',
+        '生存受益人：被保险人',
+      ],
+      fullText:
+        '身故保险金受益人： ☑指定 □法定\n受益顺序 受益人姓名 性别 证件类型 证件号码 受益比例 与被保险人关系\n1 张小明 男 身份证 110101199001011234 50% 配偶\n1 李小红 女 身份证 110101201505051234 50% 子女\n生存受益人：被保险人',
+      items: [],
+    },
+    {
+      pageNumber: 25,
+      lines: ['条款目录', '受益人故意造成被保险人死亡的，该受益人丧失受益权。'],
+      fullText: '条款目录\n受益人故意造成被保险人死亡的，该受益人丧失受益权。',
+      items: [],
+    },
+  ];
+  const newNamed: PdfPageData[] = [
+    {
+      pageNumber: 6,
+      lines: ['身故受益人：李小红、张小明'],
+      fullText: '身故受益人：李小红、张小明',
+      items: [],
+    },
+  ];
+  const res2 = reconcileThreeWay(parsed, '', oldNamed, newNamed);
+  const bnf2 = res2.checks.find((c) => c.fieldKey === 'BnfNames');
+  assert.equal(bnf2?.oldPdfValue, '张小明、李小红');
+  assert.equal(bnf2?.newPdfValue, '李小红、张小明');
+  assert.equal(bnf2?.status, 'MATCH');
+
+  // Case 3: Missing beneficiary in new PDF must be detected as NEW_PLATFORM_ERR
+  const newMissingOne: PdfPageData[] = [
+    {
+      pageNumber: 6,
+      lines: ['身故受益人：张小明'],
+      fullText: '身故受益人：张小明',
+      items: [],
+    },
+  ];
+  const res3 = reconcileThreeWay(parsed, '', oldNamed, newMissingOne);
+  assert.equal(res3.checks.find((c) => c.fieldKey === 'BnfNames')?.status, 'NEW_PLATFORM_ERR');
+});
+
+test('reconcileThreeWay scopes InsuredIdTypeValidDate to 被保险人 (not 投保人/受益人) and normalizes date formats', () => {
+  const parsed = parseInsuranceXml('');
+
+  // Case 1: Different 投保人 and 被保险人; old uses "2044年10月21日", new uses date range "2024-10-21至2044-10-21"
+  const oldP: PdfPageData[] = [
+    {
+      pageNumber: 5,
+      lines: [
+        '投保人信息',
+        '投保人姓名：王爸爸 证件号码：110101197501011111',
+        '证件有效期：2035-01-01',
+        '被保险人信息',
+        '被保险人姓名：王小明 证件号码：110101201506062222',
+        '证件有效期限：2044年10月21日 □长期',
+        '身故受益人信息',
+        '受益顺序 法定继承人 证件有效期：长期',
+      ],
+      fullText:
+        '投保人信息\n投保人姓名：王爸爸 证件号码：110101197501011111\n证件有效期：2035-01-01\n被保险人信息\n被保险人姓名：王小明 证件号码：110101201506062222\n证件有效期限：2044年10月21日 □长期\n身故受益人信息\n受益顺序 法定继承人 证件有效期：长期',
+      items: [],
+    },
+  ];
+  const newP: PdfPageData[] = [
+    {
+      pageNumber: 5,
+      lines: [
+        '投保人信息                       被保险人信息',
+        '投保人姓名：王爸爸               被保险人姓名：王小明',
+        '证件有效期：2035-01-01           证件有效期：2024-10-21至2044-10-21',
+      ],
+      fullText:
+        '投保人信息 被保险人信息\n投保人姓名：王爸爸 被保险人姓名：王小明\n证件有效期：2035-01-01 证件有效期：2024-10-21至2044-10-21',
+      items: [],
+    },
+  ];
+  const res1 = reconcileThreeWay(parsed, '', oldP, newP);
+  const vd1 = res1.checks.find((c) => c.fieldKey === 'InsuredIdTypeValidDate');
+  assert.equal(vd1?.oldPdfValue, '2044年10月21日');
+  assert.equal(vd1?.newPdfValue, '2044-10-21');
+  assert.equal(vd1?.status, 'MATCH');
+
+  // Case 2: Insured has "长期" on the SAME page that also has a beneficiary section mentioning 法定继承人
+  const oldLongOnSamePage: PdfPageData[] = [
+    {
+      pageNumber: 9,
+      lines: [
+        '投保人姓名：张三 证件有效期：2036-08-08',
+        '被保险人姓名：李四 证件有效期：长期有效职业：职员',
+        '身故受益人：法定继承人 受益顺序：1',
+      ],
+      fullText:
+        '投保人姓名：张三 证件有效期：2036-08-08\n被保险人姓名：李四 证件有效期：长期有效职业：职员\n身故受益人：法定继承人 受益顺序：1',
+      items: [],
+    },
+  ];
+  const newLongOnSamePage: PdfPageData[] = [
+    {
+      pageNumber: 9,
+      lines: [
+        '被保险人信息',
+        '被保险人姓名：李四 证件有效期：2020-01-01至长期',
+      ],
+      fullText: '被保险人信息\n被保险人姓名：李四 证件有效期：2020-01-01至长期',
+      items: [],
+    },
+  ];
+  const res2 = reconcileThreeWay(parsed, '', oldLongOnSamePage, newLongOnSamePage);
+  const vd2 = res2.checks.find((c) => c.fieldKey === 'InsuredIdTypeValidDate');
+  assert.equal(vd2?.oldPdfValue, '长期有效');
+  assert.equal(vd2?.newPdfValue, '长期');
+  assert.equal(vd2?.status, 'MATCH');
+
+  // Case 3: Different 投保人/被保险人 where New PDF omits 被保险人证件有效期 -> must NOT fall back to 投保人 date
+  const newMissingInsuredDate: PdfPageData[] = [
+    {
+      pageNumber: 5,
+      lines: [
+        '投保人信息                       被保险人信息',
+        '投保人姓名：王爸爸               被保险人姓名：王小明',
+        '证件有效期：2035-01-01           证件有效期：',
+      ],
+      fullText:
+        '投保人信息 被保险人信息\n投保人姓名：王爸爸 被保险人姓名：王小明\n证件有效期：2035-01-01 证件有效期：',
+      items: [],
+    },
+  ];
+  const res3 = reconcileThreeWay(parsed, '', oldP, newMissingInsuredDate);
+  const vd3 = res3.checks.find((c) => c.fieldKey === 'InsuredIdTypeValidDate');
+  assert.equal(vd3?.newPdfValue, '');
+  assert.equal(vd3?.status, 'NEW_PLATFORM_ERR');
+});
+
+test('groupPdfItemsIntoLines preserves grid-box repeated digits and extracts InsuredIdTypeValidDate across vertical sidebar and notice prose', () => {
+  // 1. Grid-box single-character digits spaced 17pt apart (e.g. "110101202001010036") must NOT be deduped,
+  //    while true faux-bold double-strike at dx <= 2pt IS deduped.
+  const digits = '110101202001010036'.split('');
+  const gridItems = [
+    { str: '证件号码', x: 89.6, y: 69.3, width: 30, height: 10 },
+    ...digits.map((ch, idx) => ({
+      str: ch,
+      x: 137 + idx * 17,
+      y: 69.3,
+      width: 3.8,
+      height: 10,
+    })),
+    // Faux-bold duplicate stroke of last digit '6' at +0.6pt
+    { str: '6', x: 137 + 17 * 17 + 0.6, y: 69.3, width: 3.8, height: 10 },
+    { str: '证件有效期限：', x: 437.7, y: 69.3, width: 52.5, height: 10 },
+    { str: '2028年11月21日', x: 520.2, y: 69.3, width: 52.5, height: 10 },
+    { str: '长期', x: 588.7, y: 69.3, width: 15, height: 10 },
+  ];
+  const reconstructed = groupPdfItemsIntoLines(gridItems);
+  assert.equal(reconstructed.length, 1);
+  assert.match(reconstructed[0], /110101202001010036/);
+  assert.match(reconstructed[0], /2028年11月21日/);
+
+  // 2. Real application-form layout: 投保须知 prose mentions 身故保险金受益人, vertical sidebar 被/保/险/人,
+  //    disclaimer "★若投保人与被保险人为同一人，则免填此栏。", and distinct Applicant vs Insured validity dates.
+  const parsed = parseInsuranceXml('');
+  const appFormPages: PdfPageData[] = [
+    {
+      pageNumber: 5,
+      lines: [
+        '投保人：陈一性别：男证件类型：身份证证件号码：110101198001010010',
+        '被保险人：陈小八性别：男证件类型：身份证证件号码：110101202001010036',
+        '身故保险金受益人： 法定受益人',
+      ],
+      fullText:
+        '投保人：陈一性别：男证件类型：身份证证件号码：110101198001010010\n被保险人：陈小八性别：男证件类型：身份证证件号码：110101202001010036\n身故保险金受益人： 法定受益人',
+      items: [],
+    },
+    {
+      pageNumber: 9,
+      lines: [
+        '12.若您未填写身故保险金受益人信息，我公司将依据《中华人民共和国保险法》相关规定',
+        '姓名：陈一性别： ✓男女出生日期：1980年01月01日证件类型： ✓身份证其他国籍/地区： 中国',
+        '证件号码 110101198001010010 证件有效期限： 2035年05月01日长期',
+        '投职业：内勤人员',
+        '保联系电话：182****1112',
+        '人',
+        '投保人授权转账开户行：中国农业银行账户名：陈一银行账号：1234971127489374593',
+        '被保险人是投保人的： 本人配偶父母 ✓子女其他 ★若投保人与被保险人为同一人，则免填此栏。',
+        '被姓名：陈小八性别： ✓男女出生日期：2020年01月01日证件类型： ✓身份证其他国籍/地区： 中国',
+        '保',
+        '险',
+        '人证件号码 110101202001010036 证件有效期限： 2028年11月21日长期',
+      ],
+      fullText: [
+        '12.若您未填写身故保险金受益人信息，我公司将依据《中华人民共和国保险法》相关规定',
+        '姓名：陈一性别： ✓男女出生日期：1980年01月01日证件类型： ✓身份证其他国籍/地区： 中国',
+        '证件号码 110101198001010010 证件有效期限： 2035年05月01日长期',
+        '投职业：内勤人员',
+        '保联系电话：182****1112',
+        '人',
+        '投保人授权转账开户行：中国农业银行账户名：陈一银行账号：1234971127489374593',
+        '被保险人是投保人的： 本人配偶父母 ✓子女其他 ★若投保人与被保险人为同一人，则免填此栏。',
+        '被姓名：陈小八性别： ✓男女出生日期：2020年01月01日证件类型： ✓身份证其他国籍/地区： 中国',
+        '保',
+        '险',
+        '人证件号码 110101202001010036 证件有效期限： 2028年11月21日长期',
+      ].join('\n'),
+      items: [],
+    },
+    {
+      pageNumber: 10,
+      lines: [
+        '★法定继承人以外的指定受益人，请填写以下信息： ★若不指定身故受益人，免填此栏。',
+        '姓名： 国籍： 与被保险人关系： 受益顺序： 职业： 证件有效期： 长期',
+      ],
+      fullText:
+        '★法定继承人以外的指定受益人，请填写以下信息： ★若不指定身故受益人，免填此栏。\n姓名： 国籍： 与被保险人关系： 受益顺序： 职业： 证件有效期： 长期',
+      items: [],
+    },
+  ];
+  const res = reconcileThreeWay(parsed, '', [], appFormPages);
+  const vd = res.checks.find((c) => c.fieldKey === 'InsuredIdTypeValidDate');
+  assert.equal(vd?.newPdfValue, '2028年11月21日');
+  assert.equal(vd?.page, 9);
+});
+
+

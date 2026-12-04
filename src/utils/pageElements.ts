@@ -202,26 +202,77 @@ function normalizeKeyLabel(label: string): string {
 function canonicalizeKvCompareValue(label: string, val: string): string {
   const norm = normalizeCompareValue(val).replace(/[。，、；.,;]+$/, '');
   if (!norm) return '';
-  if (/交费方式|交费频率|缴费方式/.test(label)) {
-    if (['一次交清', '趸交', '一次缴清', '一次性交清'].includes(norm)) return '一次交清';
-    if (['年交', '年缴', '按年交纳'].includes(norm)) return '年交';
-    if (['半年交', '半年缴'].includes(norm)) return '半年交';
-    if (['季交', '季缴'].includes(norm)) return '季交';
-    if (['月交', '月缴'].includes(norm)) return '月交';
+  if (/交费方式|交费频率|缴费方式|缴费频率/.test(label)) {
+    if (
+      [
+        '一次交清',
+        '趸交',
+        '趸缴',
+        '一次缴清',
+        '一次性交清',
+        '一次性缴清',
+        '一次性交纳',
+        '一次交纳',
+      ].includes(norm)
+    ) {
+      return '一次交清';
+    }
+    if (['年交', '年缴', '按年交', '按年交纳', '按年缴纳', '每年交'].includes(norm)) return '年交';
+    if (['半年交', '半年缴', '按半年交', '按半年交纳'].includes(norm)) return '半年交';
+    if (['季交', '季缴', '按季交', '按季交纳'].includes(norm)) return '季交';
+    if (['月交', '月缴', '按月交', '按月交纳'].includes(norm)) return '月交';
   }
   if (/保险期间|保障期间/.test(label)) {
-    if (['终身', '被保险人终身', '保至终身', '至终身'].includes(norm)) return '终身';
+    if (['终身', '终生', '被保险人终身', '保至终身', '至终身', '至被保险人终身'].includes(norm)) {
+      return '终身';
+    }
     const ageM = norm.match(
-      /^(?:保?至)?(?:被保险人)?(?:年满)?(\d{1,3})周?岁(?:后的首个(?:保单|保险)周年日(?:零时)?)?$/
+      /^(?:保?至)?(?:被保险人)?(?:年满)?(\d{1,3})周?岁(?:后的首个(?:保单|保险单?)周年日(?:零时)?)?$/
     );
     if (ageM) return `至${ageM[1]}周岁`;
     const yrM = norm.match(/^(\d{1,3})年(?:期)?$/);
     if (yrM) return `${yrM[1]}年`;
   }
-  if (/交费期间|交费年期|缴费期间/.test(label)) {
-    if (['一次交清', '趸交', '一次缴清', '一次性交清'].includes(norm)) return '一次交清';
-    const yrM = norm.match(/^(\d{1,2})年(?:交|期)?$/);
+  if (/交费期间|交费年期|缴费期间|缴费年期/.test(label)) {
+    if (['一次交清', '趸交', '趸缴', '一次缴清', '一次性交清', '一次性交纳'].includes(norm)) {
+      return '一次交清';
+    }
+    const yrM = norm.match(/^(\d{1,2})年(?:交|缴|期)?$/);
     if (yrM) return `${yrM[1]}年`;
+  }
+  if (/身故.*受益人|受益人/.test(label)) {
+    if (/^(?:按)?法定(?:受益人|继承人|继承|顺序)?(?:[（(][^）)]*[）)])?$/.test(norm)) {
+      return '法定';
+    }
+    const names = val
+      .replace(/[（(][^）)]*[）)]/g, '')
+      .split(/[、,，;；/\s]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (names.length > 1) {
+      return Array.from(new Set(names))
+        .sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'))
+        .join('、');
+    }
+  }
+  if (/证件有效|有效期限|有效期至/.test(label)) {
+    const cleanedLong = norm.replace(/[□☐○▢]长期(?:有效)?/g, '');
+    if (
+      ['长期', '长期有效', '永久', '永久有效', '3000-01-01', '9999-12-31', '9999-01-01'].includes(
+        cleanedLong
+      )
+    ) {
+      return '长期';
+    }
+    const rangeM = cleanedLong.match(
+      /^([0-9]{4}[-年/.][0-9]{1,2}[-月/.][0-9]{1,2}日?|[0-9]{8})[至\-—~到](.+)$/
+    );
+    const target = rangeM ? rangeM[2] : cleanedLong.replace(/^至/, '');
+    if (/^(?:长期有效|长期|永久有效|永久)$/.test(target)) return '长期';
+    const dM = target.match(/^([0-9]{4})[-年/.]([0-9]{1,2})[-月/.]([0-9]{1,2})日?$/);
+    if (dM) {
+      return `${dM[1]}-${dM[2].padStart(2, '0')}-${dM[3].padStart(2, '0')}`;
+    }
   }
   return norm;
 }
@@ -706,9 +757,13 @@ function extractVisualElements(
 ): PageVisualElement[] {
   const visuals: PageVisualElement[] = [];
 
-  // Checkboxes: "✓男", "☑身份证", "□长期"
+  // Checkboxes: "✓男", "☑身份证", "□长期", or Wingdings2 "R身份证" / "R年交"
+  const normalizedCbText = cleanText.replace(
+    /(?<![A-Za-z0-9])R(?=\s*(?:身份证|护照|军官证|户口簿|出生医学证明|其他|男|女|已婚|未婚|离异|丧偶|本人|配偶|父母|子女|同投保人|一次交清|趸交|年交|半年交|季交|月交|银行自动转账|柜面代收|是|否|工资|私营|务农|累积生息|现金领取|交清增额|转入万能账户|一次性领取|分期领取|年领|月领|被保险人年满|犹豫期满后次日|长期))/g,
+    '✓'
+  );
   const cbMatches = Array.from(
-    cleanText.matchAll(/([✓✔☑□■])\s*([\u4e00-\u9fa5A-Za-z0-9（()）]{1,18})/g)
+    normalizedCbText.matchAll(/([✓✔☑□■])\s*([\u4e00-\u9fa5A-Za-z0-9（()）]{1,18})/g)
   );
   const seenCb = new Set<string>();
   for (const m of cbMatches) {
@@ -843,8 +898,20 @@ export function extractPageElementsFromVector(
     (l) => l.length > 28 && !headings.includes(l)
   );
 
+  // Strip pure vertical margin sidebar lines when measuring body vector density
+  const bodyLinesOnly = sanitizedLines.filter((l) => {
+    const c = l.replace(/\s+/g, '');
+    if (!c) return false;
+    if (/^\d{1,2}\/\d{1,2}$/.test(c)) return false;
+    if (/^(?:电子)?(?:投保单|保险单|现金价值表|客户服务指南|批注栏|目录)(?:\d{1,2}\/\d{1,2})?$/.test(c)) return false;
+    if (/^\d{1,2}\/\d{1,2}(?:电子)?(?:投保单|保险单|现金价值表|客户服务指南|批注栏|目录)$/.test(c)) return false;
+    if (c.length <= 2 && /^[\u4e00-\u9fa5.0-9]+$/.test(c)) return false;
+    return true;
+  });
+  const bodyCharCount = bodyLinesOnly.join('').replace(/\s+/g, '').length;
+
   // Clean char count excluding whitespace
-  const vectorCharCount = cleanText.replace(/\s+/g, '').length;
+  const vectorCharCount = bodyCharCount;
   const uniqueLines = Array.from(new Set(sanitizedLines));
   const uniqueCompact = uniqueLines.join('').replace(/\s+/g, '');
   const repeatedOverlay =
@@ -854,7 +921,7 @@ export function extractPageElementsFromVector(
 
   // 1) Image pages, broken font encodings, or a repeated watermark over a picture.
   const needsVisionOcr =
-    vectorCharCount < 60 ||
+    vectorCharCount < 45 ||
     isUnreliableVectorText(cleanText) ||
     (repeatedOverlay && hasEmbeddedImages);
 
@@ -1098,6 +1165,22 @@ export function comparePageElements(
       oldMode,
       newMode,
       comparableCount,
+      diffCount: 0,
+      blockerCount: 0,
+      diffs: [],
+      oldElements: oldEl,
+      newElements: newEl,
+    };
+  }
+
+  // Image-only / pending-OCR asymmetry guard: do not emit false missing-field diffs when one side has no vector body text yet
+  if (oldEl.needsVisionOcr || newEl.needsVisionOcr) {
+    return {
+      pageNumber,
+      sectionName,
+      oldMode,
+      newMode,
+      comparableCount: 0,
       diffCount: 0,
       blockerCount: 0,
       diffs: [],

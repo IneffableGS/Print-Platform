@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# 无网络 Linux 服务器离线安装脚本
+# 用法：解压离线部署包后，在项目根目录执行 ./deploy/offline-install.sh
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+echo "==> [1/5] 校验离线包目录结构与核心静态资源"
+for req in \
+  "dist/index.html" \
+  "dist/fonts/fonts.css" \
+  "dist/pdfjs/pdf.worker.min.mjs" \
+  "dist/tesseract/worker.min.js" \
+  "dist/tesseract/lang-data/chi_sim.traineddata.gz" \
+  "backend/pyproject.toml" \
+  "docs/mysql-schema.sql" \
+  "docs/mysql-migration-v2.sql"
+do
+  if [ ! -e "$ROOT/$req" ]; then
+    echo "错误：离线包缺少必需文件 $req"
+    exit 1
+  fi
+done
+
+WHEEL_DIR=""
+if compgen -G "$ROOT/backend/vendor/wheels/*.whl" > /dev/null; then
+  WHEEL_DIR="$ROOT/backend/vendor/wheels"
+elif compgen -G "$ROOT/offline_wheels/*.whl" > /dev/null; then
+  WHEEL_DIR="$ROOT/offline_wheels"
+else
+  echo "错误：未找到离线 wheel 目录（backend/vendor/wheels 或 offline_wheels）"
+  exit 1
+fi
+echo "    离线 wheel 目录: $WHEEL_DIR"
+
+echo "==> [2/5] 准备 Python 3.11 运行时"
+PY_TAR="$ROOT/vendor/python-3.11.18-linux-x86_64.tar.gz"
+if [ ! -f "$PY_TAR" ] && [ -f "$ROOT/offline_wheels/python-3.11.18-linux-x86_64.tar.gz" ]; then
+  PY_TAR="$ROOT/offline_wheels/python-3.11.18-linux-x86_64.tar.gz"
+fi
+
+PYTHON_BIN=""
+if [ "${USE_SYSTEM_PYTHON:-0}" = "1" ] && command -v python3 >/dev/null 2>&1; then
+  PYTHON_BIN="$(command -v python3)"
+elif [ -x "$ROOT/vendor/python/bin/python3" ]; then
+  PYTHON_BIN="$ROOT/vendor/python/bin/python3"
+elif [ -f "$PY_TAR" ]; then
+  echo "    正在解压内置 Python 3.11.18 到 $ROOT/vendor/python ..."
+  mkdir -p "$ROOT/vendor"
+  tar -xzf "$PY_TAR" -C "$ROOT/vendor"
+  PYTHON_BIN="$ROOT/vendor/python/bin/python3"
+elif command -v python3 >/dev/null 2>&1; then
+  PYTHON_BIN="$(command -v python3)"
+else
+  echo "错误：系统无 python3 且未找到内置 Python 归档 $PY_TAR"
+  exit 1
+fi
+
+"$PYTHON_BIN" -c "import sys; assert sys.version_info >= (3, 11), sys.version" \
+  || { echo "错误：需要 Python 3.11+，当前为 $("$PYTHON_BIN" --version 2>&1)"; exit 1; }
+echo "    使用 Python: $("$PYTHON_BIN" --version 2>&1) ($PYTHON_BIN)"
+
+echo "==> [3/5] 创建并初始化离线虚拟环境 backend/.venv"
+VENV_PY="$ROOT/backend/.venv/bin/python"
+if [ "${REBUILD_VENV:-0}" = "1" ] && [ -d "$ROOT/backend/.venv" ]; then
+  rm -rf "$ROOT/backend/.venv"
+fi
+if [ ! -x "$VENV_PY" ]; then
+  (cd "$ROOT/backend" && "$PYTHON_BIN" -m venv .venv)
+fi
+
+EXTRAS="mysql,s3,oracle,batch,pdf"
+if compgen -G "$WHEEL_DIR/pytest*.whl" > /dev/null; then
+  EXTRAS="dev,${EXTRAS}"
+fi
+# 注意：不使用 pyproject 的 `ocr` extra（会强制拉 opencv-python/contrib，离线包不带），
+# OCR 栈由 deploy/install-ocr-offline.sh 按固定清单单独安装。
+
+echo "==> [4/5] 离线安装后端依赖（--no-index --no-build-isolation, extras=${EXTRAS}）"
+(
+  cd "$ROOT/backend"
+  "$VENV_PY" -m pip install --no-index --no-build-isolation --find-links "$WHEEL_DIR" -e ".[${EXTRAS}]"
+)
+
+echo "    安装 PaddleOCR 离线栈并执行 OCR 冒烟测试 ..."
+bash "$ROOT/deploy/install-ocr-offline.sh" "$VENV_PY" "$WHEEL_DIR" "$ROOT" \
+  || { echo "错误：PaddleOCR 离线栈安装或冒烟测试失败，PDF 扫描件/混合页比对将无法获得 verified 结论。"; exit 1; }
+
+echo "==> [5/5] 初始化环境配置并执行依赖自检"
+if [ ! -f "$ROOT/.env" ] && [ -f "$ROOT/.env.example" ]; then
+  cp "$ROOT/.env.example" "$ROOT/.env"
+  echo "    已从 .env.example 生成默认 .env（请按实际数据库/对象存储/Oracle 配置修改）"
+fi
+
+"$VENV_PY" -c "
+import fastapi, uvicorn, sqlalchemy, pymysql, pydantic_settings, pymupdf, cv2, numpy, rapidfuzz, httpx, boto3, oracledb, apscheduler, pypdfium2, zxingcpp, pdfplumber, alembic, cryptography
+print('ALL_REQUIRED_PYTHON_MODULES_OK')
+"
+"$PYTHON_BIN" "$ROOT/scripts/doctor.py" post --root "$ROOT" --python "$VENV_PY" --profile standalone
+
+echo
+echo "离线安装完成！后续启动方式："
+echo "  1. 编辑 $ROOT/.env（配置 DATABASE_URL 等环境变量）"
+echo "  2. 执行 OFFLINE_MODE=1 SKIP_BUILD=1 HOST_ADDRESS=0.0.0.0 PORT=8001 ./start.sh"
+echo "  3. 运行 ./deploy/offline-verify.sh http://127.0.0.1:8001 验证服务与字体/离线资源"

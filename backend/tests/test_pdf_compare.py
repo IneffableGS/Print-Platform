@@ -500,7 +500,10 @@ def test_paddleocr_200dpi_detects_scanned_and_hybrid_page_numeric_diff():
         new_name="scan-new.pdf",
     )
     assert res_scan["verdict"] == "存在异常"
-    assert res_scan["summary"]["coverage"]["ocr"] == "verified"
+    assert res_scan["summary"]["coverage"]["ocr"] == "verified", (
+        f"OCR coverage={res_scan['summary']['coverage']['ocr']}, "
+        f"uninspected={res_scan['summary']['coverageCompleteness'].get('uninspectedRegions')}"
+    )
     assert any(d["diffType"] == "numeric" for d in res_scan["diffs"])
 
     # 2) Hybrid page (small native footer + scanned body image)

@@ -42,6 +42,12 @@ from app.services.batch_audit import (
     transition_job_status,
 )
 from app.services.batch_pipeline import _commit_with_retry, _sqlite_write_guard, process_policy_bundle
+from app.services.oracle_client import (
+    OraclePolicyProvider,
+    build_oracle_provider,
+    oracle_target_summary,
+)
+from app.services.pdf_downloader import PdfDownloadError, redact_url, validate_http_url
 from app.services.records import ApiError
 from app.services.s3_client import (
     BotoS3Storage,
@@ -49,12 +55,14 @@ from app.services.s3_client import (
     S3Storage,
     collect_day_artifacts,
     collect_day_old_artifacts,
+    collect_old_platform_pdfs,
 )
 from app.services.s3_layout import (
     ContractIntake,
     HourlyArtifact,
     LocalOldPdf,
     PolicyBundle,
+    _normalize_prefix,
     build_verify_result_prefix,
     intake_contracts,
     scan_local_old_pdfs,
@@ -859,6 +867,436 @@ def _load_latest_verified_fingerprints(
     return result
 
 
+def _pipeline_mode(settings: Settings) -> str:
+    mode = str(getattr(settings, "batch_pipeline_mode", "qingcloud_oracle") or "qingcloud_oracle").strip().lower()
+    if mode in {"qingcloud_oracle", "legacy_s3_local"}:
+        return mode
+    return "qingcloud_oracle"
+
+
+def _resolve_oracle_scan_root(
+    settings: Settings,
+    prefix: str | None,
+    stored_old_prefix: str | None,
+) -> tuple[str, str | None]:
+    default_root = (stored_old_prefix or "").strip() or settings.resolved_old_s3_root
+    if not prefix or not prefix.strip():
+        return default_root, None
+    cleaned = prefix.strip().strip("/")
+    if re.fullmatch(r"\d{4}/\d{2}/\d{2}", cleaned):
+        return default_root, cleaned
+    return _normalize_prefix(prefix), None
+
+
+def _run_qingcloud_oracle_scan(
+    session: Session,
+    storage: S3Storage,
+    oracle_provider: OraclePolicyProvider,
+    settings: Settings,
+    *,
+    job: BatchJobRow,
+    prefix: str | None,
+    stored_old_prefix: str | None,
+    policy_nos: list[str] | None,
+    force: bool,
+) -> tuple[list[tuple[str, PolicyBundle]], list[BatchJobItemRow], dict[str, list[BatchJobItemRow]], int, dict[str, Any]]:
+    job_id = job.id
+    scan_root, date_prefix = _resolve_oracle_scan_root(settings, prefix, stored_old_prefix)
+    exclude_prefixes = [settings.s3_prefix] if (settings.s3_prefix or "").strip() else None
+    artifacts, unreadable_keys, duplicates_by_policy = collect_old_platform_pdfs(
+        storage,
+        scan_root,
+        date_prefix=date_prefix,
+        exclude_prefixes=exclude_prefixes,
+    )
+    old_by_policy: dict[str, HourlyArtifact] = {art.policy_no: art for art in artifacts}
+
+    # Load historical WAITING_PAIR items waiting on Oracle or old PDF repair.
+    waiting_rows = list(
+        session.scalars(
+            select(BatchJobItemRow)
+            .where(BatchJobItemRow.pairing_state == "WAITING_PAIR")
+            .order_by(BatchJobItemRow.created_at.desc())
+        ).all()
+    )
+    waiting_by_policy: dict[str, list[BatchJobItemRow]] = {}
+    for w in waiting_rows:
+        waiting_by_policy.setdefault(w.policy_no, []).append(w)
+
+    for pol, hist_items in waiting_by_policy.items():
+        if pol in old_by_policy:
+            continue
+        for hist in hist_items:
+            if (
+                hist.old_pdf_key
+                and getattr(hist, "old_source_kind", "S3") == "S3"
+                and storage.exists(hist.old_pdf_key)
+            ):
+                m = _S3_URI_DATE_RE.search(hist.s3_uri or "")
+                now_local = datetime.now()
+                yyyy = m.group("yyyy") if m else f"{now_local.year:04d}"
+                mm = m.group("mm") if m else f"{now_local.month:02d}"
+                dd = m.group("dd") if m else f"{now_local.day:02d}"
+                fp = (
+                    storage.object_fingerprint(hist.old_pdf_key)
+                    if hasattr(storage, "object_fingerprint")
+                    else ""
+                )
+                old_by_policy[pol] = HourlyArtifact(
+                    channel="old-pdf",
+                    yyyy=yyyy,
+                    mm=mm,
+                    dd=dd,
+                    hh="00",
+                    policy_no=pol,
+                    key=hist.old_pdf_key,
+                    filename=hist.old_pdf_name or Path(hist.old_pdf_key).name,
+                    fingerprint=fp,
+                )
+                break
+
+    requested_policies: list[str] = []
+    if policy_nos:
+        seen_pol: set[str] = set()
+        for raw_pol in policy_nos:
+            cleaned_pol = str(raw_pol or "").strip()
+            if cleaned_pol and cleaned_pol not in seen_pol:
+                seen_pol.add(cleaned_pol)
+                requested_policies.append(cleaned_pol)
+
+    for pol, dup_list in sorted(duplicates_by_policy.items()):
+        if requested_policies and pol not in requested_policies:
+            continue
+        chosen = dup_list[-1]
+        add_event(
+            session,
+            job_id,
+            "scan",
+            f"{pol} 在青云存在 {len(dup_list)} 份同名旧平台 PDF，已按最新路径选取 {chosen.key}",
+            level="warning",
+            detail="\n".join(d.key for d in dup_list),
+        )
+
+    created_items: list[BatchJobItemRow] = []
+    ready: list[tuple[str, PolicyBundle]] = []
+    repaired_targets: dict[str, list[BatchJobItemRow]] = {}
+    created = _now()
+
+    if requested_policies:
+        candidate_policies = [pol for pol in requested_policies if pol in old_by_policy]
+        missing_old_policies = [pol for pol in requested_policies if pol not in old_by_policy]
+    else:
+        candidate_policies = sorted(old_by_policy)
+        missing_old_policies = []
+
+    oracle_results = (
+        oracle_provider.lookup_policies(candidate_policies) if candidate_policies else {}
+    )
+    found_cnt = sum(1 for r in oracle_results.values() if r.status == "FOUND")
+    missing_cnt = sum(1 for r in oracle_results.values() if r.status in {"NOT_FOUND", "EMPTY_URL"})
+    conflict_cnt = sum(1 for r in oracle_results.values() if r.status == "DUPLICATE_CONFLICT")
+    dup_resolved_cnt = sum(1 for r in oracle_results.values() if r.duplicate_resolved)
+
+    add_event(
+        session,
+        job_id,
+        "oracle",
+        f"Oracle 查询完成（{oracle_target_summary(settings)}）：待查 {len(candidate_policies)} 份，"
+        f"命中有效 EDOR_URL {found_cnt} 份，未查到/空URL {missing_cnt} 份，冲突 {conflict_cnt} 份",
+    )
+
+    latest_verified_fps = (
+        {} if force else _load_latest_verified_fingerprints(session, candidate_policies)
+    )
+    unchanged_skipped = 0
+
+    if not requested_policies:
+        for bad_key in unreadable_keys:
+            fname = Path(bad_key).name
+            bad_policy = f"UNREADABLE-{hashlib.sha1(bad_key.encode('utf-8')).hexdigest()[:8]}"
+            item = BatchJobItemRow(
+                id=_new_id("BI"),
+                job_id=job_id,
+                policy_no=bad_policy,
+                status="SKIPPED",
+                s3_uri=f"inbound://unreadable/{bad_policy}",
+                xml_key="",
+                old_pdf_key=bad_key,
+                new_pdf_key="",
+                contract_name=fname[:200],
+                old_pdf_name=fname[:255],
+                new_pdf_name="",
+                skip_reason="UNREADABLE_NAME",
+                pairing_state="PAIRED",
+                old_source_kind="S3",
+                new_source_kind="ORACLE_URL",
+                error_message=f"青云文件名无法提取保单号：{bad_key}",
+                created_at=created,
+                updated_at=created,
+                finished_at=created,
+            )
+            session.add(item)
+            created_items.append(item)
+            add_event(
+                session,
+                job_id,
+                "scan",
+                f"跳过无法识别保单号的文件：{bad_key}",
+                item_id=item.id,
+                level="warning",
+            )
+
+    for missing_pol in missing_old_policies:
+        now_local = datetime.now()
+        item = BatchJobItemRow(
+            id=_new_id("BI"),
+            job_id=job_id,
+            policy_no=missing_pol,
+            status="SKIPPED",
+            s3_uri=f"inbound://{now_local.year:04d}/{now_local.month:02d}/{now_local.day:02d}/{missing_pol}",
+            xml_key="",
+            old_pdf_key="",
+            new_pdf_key="",
+            contract_name=missing_pol[:200],
+            skip_reason="MISSING_OLD",
+            pairing_state="WAITING_PAIR",
+            old_source_kind="S3",
+            new_source_kind="ORACLE_URL",
+            error_message=f"青云对象存储 {scan_root} 中未找到保单号 {missing_pol} 的旧平台 PDF",
+            created_at=created,
+            updated_at=created,
+            finished_at=created,
+        )
+        session.add(item)
+        created_items.append(item)
+        add_event(
+            session,
+            job_id,
+            "scan",
+            f"{missing_pol} 跳过：青云未找到旧平台 PDF",
+            item_id=item.id,
+            level="warning",
+        )
+
+    for pol in candidate_policies:
+        art = old_by_policy[pol]
+        old_fp = art.fingerprint or (
+            storage.object_fingerprint(art.key)
+            if hasattr(storage, "object_fingerprint")
+            else ""
+        )
+        res = oracle_results.get(pol)
+        result_prefix = build_verify_result_prefix(
+            settings.s3_prefix, art.yyyy, art.mm, art.dd, pol
+        )
+
+        if res is None or res.status in {"NOT_FOUND", "EMPTY_URL"}:
+            skip_reason = "ORACLE_NOT_FOUND" if (res is None or res.status == "NOT_FOUND") else "EMPTY_EDOR_URL"
+            err_msg = (
+                "Oracle PUBDATA.PUB_EMAIL_SEND 未查到对应保单记录，保留待配对"
+                if skip_reason == "ORACLE_NOT_FOUND"
+                else (res.warning if res else "Oracle 记录中 EDOR_URL 为空，保留待配对")
+            )
+            item = BatchJobItemRow(
+                id=_new_id("BI"),
+                job_id=job_id,
+                policy_no=pol,
+                status="SKIPPED",
+                s3_uri=f"inbound://{art.yyyy}/{art.mm}/{art.dd}/{pol}",
+                xml_key="",
+                old_pdf_key=art.key,
+                new_pdf_key="",
+                contract_name=art.filename[:200] or pol,
+                old_pdf_name=art.filename[:255],
+                new_pdf_name="",
+                skip_reason=skip_reason,
+                pairing_state="WAITING_PAIR",
+                old_source_kind="S3",
+                new_source_kind="ORACLE_URL",
+                oracle_match_count=res.matched_row_count if res else 0,
+                error_message=err_msg,
+                created_at=created,
+                updated_at=created,
+                finished_at=created,
+            )
+            session.add(item)
+            created_items.append(item)
+            add_event(
+                session,
+                job_id,
+                "oracle",
+                f"{pol} 跳过：{err_msg}",
+                item_id=item.id,
+                level="warning",
+            )
+            continue
+
+        if res.status == "DUPLICATE_CONFLICT":
+            item = BatchJobItemRow(
+                id=_new_id("BI"),
+                job_id=job_id,
+                policy_no=pol,
+                status="FAILED",
+                s3_uri=result_prefix,
+                xml_key="",
+                old_pdf_key=art.key,
+                new_pdf_key="",
+                contract_name=art.filename[:200] or pol,
+                old_pdf_name=art.filename[:255],
+                new_pdf_name="",
+                skip_reason="",
+                pairing_state="PAIRED",
+                old_source_kind="S3",
+                new_source_kind="ORACLE_URL",
+                oracle_match_count=res.matched_row_count,
+                error_message=res.warning[:2000],
+                created_at=created,
+                updated_at=created,
+                finished_at=created,
+            )
+            session.add(item)
+            created_items.append(item)
+            add_event(
+                session,
+                job_id,
+                "oracle",
+                f"{pol} 失败：{res.warning}",
+                item_id=item.id,
+                level="error",
+                detail="\n".join(redact_url(u) for u in res.distinct_urls),
+            )
+            continue
+
+        try:
+            validated_url = validate_http_url(res.edor_url)
+        except PdfDownloadError as url_exc:
+            item = BatchJobItemRow(
+                id=_new_id("BI"),
+                job_id=job_id,
+                policy_no=pol,
+                status="FAILED",
+                s3_uri=result_prefix,
+                xml_key="",
+                old_pdf_key=art.key,
+                new_pdf_key="",
+                contract_name=art.filename[:200] or pol,
+                old_pdf_name=art.filename[:255],
+                new_pdf_name="",
+                skip_reason="",
+                pairing_state="PAIRED",
+                old_source_kind="S3",
+                new_source_kind="ORACLE_URL",
+                new_pdf_url=res.edor_url[:2048],
+                oracle_match_count=res.matched_row_count,
+                error_message=str(url_exc)[:2000],
+                created_at=created,
+                updated_at=created,
+                finished_at=created,
+            )
+            session.add(item)
+            created_items.append(item)
+            add_event(
+                session,
+                job_id,
+                "oracle",
+                f"{pol} 失败：{url_exc}",
+                item_id=item.id,
+                level="error",
+            )
+            continue
+
+        pair_fp = hashlib.sha256(
+            f"S3:{art.key}:{old_fp}||ORACLE:{pol}:{validated_url}".encode("utf-8")
+        ).hexdigest()
+        if not force and latest_verified_fps.get(pol) == pair_fp:
+            unchanged_skipped += 1
+            if pol in waiting_by_policy:
+                repaired_targets[pol] = waiting_by_policy[pol]
+            continue
+
+        item = BatchJobItemRow(
+            id=_new_id("BI"),
+            job_id=job_id,
+            policy_no=pol,
+            status="PENDING",
+            s3_uri=result_prefix,
+            xml_key="",
+            old_pdf_key=art.key,
+            new_pdf_key="",
+            contract_name=art.filename[:200] or pol,
+            old_pdf_name=art.filename[:255],
+            new_pdf_name=f"{pol}.pdf"[:255],
+            old_sha256="",
+            new_sha256="",
+            skip_reason="",
+            pairing_state="PAIRED",
+            old_source_kind="S3",
+            new_source_kind="ORACLE_URL",
+            new_pdf_url=validated_url[:2048],
+            oracle_match_count=res.matched_row_count,
+            source_fingerprint=pair_fp,
+            error_message="",
+            created_at=created,
+            updated_at=created,
+        )
+        session.add(item)
+        created_items.append(item)
+
+        if res.duplicate_resolved:
+            add_event(
+                session,
+                job_id,
+                "oracle",
+                f"{pol}：{res.warning}",
+                item_id=item.id,
+                level="warning",
+                detail=f"选中 URL: {redact_url(validated_url)}",
+            )
+
+        if pol in waiting_by_policy:
+            repaired_targets[pol] = waiting_by_policy[pol]
+            add_event(
+                session,
+                job_id,
+                "oracle",
+                f"{pol} 历史待配对记录已在 Oracle 补齐 EDOR_URL，纳入本轮核对",
+                item_id=item.id,
+            )
+
+        ready.append(
+            (
+                item.id,
+                PolicyBundle(
+                    yyyy=art.yyyy,
+                    mm=art.mm,
+                    dd=art.dd,
+                    policy_no=pol,
+                    old_pdf_key=art.key,
+                    new_pdf_key="",
+                    xml_key=None,
+                    hour=art.hh,
+                    old_source_kind="S3",
+                    new_source_kind="ORACLE_URL",
+                    new_pdf_url=validated_url,
+                    oracle_match_count=res.matched_row_count,
+                    old_fingerprint=old_fp,
+                ),
+            )
+        )
+
+    extra_cfg = {
+        "pipelineMode": "qingcloud_oracle",
+        "oldS3Root": scan_root,
+        "oracleTarget": oracle_target_summary(settings),
+        "unchangedSkippedCount": unchanged_skipped,
+        "oracleFoundCount": found_cnt,
+        "oracleMissingCount": missing_cnt,
+        "oracleDuplicateCount": dup_resolved_cnt,
+        "oracleConflictCount": conflict_cnt,
+    }
+    return ready, created_items, repaired_targets, unchanged_skipped, extra_cfg
+
+
 def run_batch(
     session: Session,
     storage: S3Storage,
@@ -870,16 +1308,29 @@ def run_batch(
     actor: str | None = None,
     idempotency_key: str | None = None,
     wait_for_completion: bool = True,
+    oracle_provider: OraclePolicyProvider | None = None,
+    policy_nos: list[str] | None = None,
+    force: bool = False,
 ) -> BatchJobRow:
     if not storage.configured():
         raise RuntimeError("对象存储未配置")
+    pipeline_mode = _pipeline_mode(settings)
+    active_oracle = oracle_provider or build_oracle_provider(settings)
+    if pipeline_mode == "qingcloud_oracle":
+        if not active_oracle.configured():
+            raise RuntimeError("Oracle 数据库未配置完整")
+        if not active_oracle.driver_available():
+            raise RuntimeError("Oracle 驱动包 oracledb 未安装")
 
     clean_idem = (idempotency_key or "").strip() or None
     existing = _find_by_idempotency(session, clean_idem)
     if existing is not None:
         return existing
 
-    target_s3_prefix = prefix or settings.s3_new_pdf_root
+    target_s3_prefix = (
+        prefix
+        or (settings.resolved_old_s3_root if pipeline_mode == "qingcloud_oracle" else settings.s3_new_pdf_root)
+    )
     with _batch_trigger_guard(session, target_s3_prefix):
         existing = _find_by_idempotency(session, clean_idem)
         if existing is not None:
@@ -887,12 +1338,17 @@ def run_batch(
         _check_no_overlapping_active_job(session, settings, s3_prefix=target_s3_prefix)
 
         now = _now()
-        source = "QINGCLOUD"
+        source = "QINGCLOUD_ORACLE" if pipeline_mode == "qingcloud_oracle" else "QINGCLOUD"
         who = actor or ("scheduler" if trigger == "SCHEDULE" else "manual")
         date_prefix = _resolve_scan_date_prefix(prefix)
         if date_prefix is None:
             date_prefix = now.astimezone().strftime("%Y/%m/%d")
+        stored_cfg = ensure_settings(session, settings)
+        stored_old_prefix = getattr(stored_cfg, "old_scan_prefix", None)
         old_source_kind, old_s3_root = _resolve_old_source_config(session, settings)
+        if pipeline_mode == "qingcloud_oracle":
+            old_source_kind = "S3"
+            old_s3_root = (stored_old_prefix or "").strip() or settings.resolved_old_s3_root
         job = BatchJobRow(
             id=_new_id("BJ"),
             created_at=now,
@@ -912,11 +1368,13 @@ def run_batch(
             rules_version=RULES_VERSION,
             exec_version=EXEC_VERSION,
             config_json={
+                "pipelineMode": pipeline_mode,
                 "datePrefix": date_prefix,
                 "oldContractDir": settings.old_contract_dir,
                 "oldSourceKind": old_source_kind,
                 "oldS3Root": old_s3_root if old_source_kind == "S3" else "",
                 "newRoot": settings.s3_new_pdf_root,
+                "oracleTarget": oracle_target_summary(settings) if pipeline_mode == "qingcloud_oracle" else "",
             },
             idempotency_key=clean_idem,
         )
@@ -939,6 +1397,112 @@ def run_batch(
         _commit_with_retry(session)
 
     job_id = job.id
+    if pipeline_mode == "qingcloud_oracle":
+        try:
+            ready, created_items, repaired_targets, unchanged_skipped, extra_cfg = _run_qingcloud_oracle_scan(
+                session,
+                storage,
+                active_oracle,
+                settings,
+                job=job,
+                prefix=prefix,
+                stored_old_prefix=stored_old_prefix,
+                policy_nos=policy_nos,
+                force=force,
+            )
+        except Exception as exc:
+            transition_job_status(job, "FAILED")
+            job.error_summary = str(exc)[:2000]
+            finished = _now()
+            job.finished_at = finished
+            job.updated_at = finished
+            job.progress = 0
+            if job.started_at is not None:
+                job.duration_ms = max(
+                    0, int((finished - _as_utc(job.started_at)).total_seconds() * 1000)
+                )
+            add_event(
+                session,
+                job_id,
+                "scan",
+                f"青云扫描或 Oracle 查询失败：{str(exc)[:200]}",
+                level="error",
+                detail=traceback.format_exc(),
+            )
+            try:
+                from app.services.alert_notify import notify_batch_scan_failed
+
+                notify_batch_scan_failed(session, settings, job)
+            except Exception:  # noqa: BLE001
+                logger.warning("batch scan alert notify skipped", exc_info=True)
+            session.commit()
+            return job
+
+        created = _now()
+        for _pol, old_items in repaired_targets.items():
+            for hist in old_items:
+                hist.pairing_state = "REPAIRED"
+                hist.repaired_by_job_id = job_id
+                hist.updated_at = created
+
+        job.config_json = {
+            **(job.config_json if isinstance(job.config_json, dict) else {}),
+            **extra_cfg,
+        }
+        summarize_counts_only(job, created_items)
+        job.updated_at = _now()
+        total_scanned = len(created_items) + unchanged_skipped
+        if total_scanned == 0:
+            scan_message = "本次扫描没有合同"
+        elif not created_items and unchanged_skipped > 0:
+            scan_message = (
+                f"扫描完成（青云旧件 + Oracle EDOR_URL），共扫描 {total_scanned} 份，"
+                f"全部未变更且已核对（自动跳过 {unchanged_skipped} 份），无需重复比对"
+            )
+        else:
+            skip_clause = f"，自动跳过未变更已核对 {unchanged_skipped} 份" if unchanged_skipped > 0 else ""
+            scan_message = (
+                f"扫描完成（青云旧件 + Oracle EDOR_URL），共扫描 {total_scanned} 份"
+                f"{skip_clause}，其中 {len(ready)} 份进入下载与比对"
+            )
+        add_event(session, job_id, "scan", scan_message)
+        session.commit()
+
+        if not wait_for_completion and session_factory is not None and ready:
+            ready_snapshot = list(ready)
+
+            def _bg_oracle_execute() -> None:
+                try:
+                    with session_factory() as bg_session:
+                        _execute_ready_bundles(
+                            bg_session,
+                            storage,
+                            settings,
+                            job_id=job_id,
+                            ready=ready_snapshot,
+                            session_factory=session_factory,
+                        )
+                except Exception as exc:  # noqa: BLE001
+                    logger.exception("background batch execute failed job=%s", job_id)
+                    _fail_bg_job_if_open(session_factory, job_id, exc)
+
+            threading.Thread(
+                target=_bg_oracle_execute,
+                name=f"batch-exec-{job_id}",
+                daemon=True,
+            ).start()
+            session.expire_all()
+            return session.get(BatchJobRow, job_id) or job
+
+        return _execute_ready_bundles(
+            session,
+            storage,
+            settings,
+            job_id=job_id,
+            ready=ready,
+            session_factory=session_factory,
+        )
+
     try:
         new_artifacts = collect_day_artifacts(
             storage,
@@ -1220,6 +1784,7 @@ def resume_batch_job(
     actor: str = "manual",
     include_skipped: bool = False,
     wait_for_completion: bool = True,
+    oracle_provider: OraclePolicyProvider | None = None,
 ) -> BatchJobRow:
     if not storage.configured():
         raise ApiError(503, "s3_not_configured", "青云对象存储未配置，无法执行续跑")
@@ -1256,65 +1821,171 @@ def resume_batch_job(
         raise ApiError(409, "invalid_state", "该批次没有需要重试的失败或中断合同")
 
     cfg: dict[str, Any] = job.config_json if isinstance(job.config_json, dict) else {}
-    date_prefix = str(cfg.get("datePrefix") or _now().astimezone().strftime("%Y/%m/%d"))
-    old_kind_cfg, old_s3_root = _old_source_from_job(job, session, settings)
-    local_olds = (
-        {x.policy_no: x for x in scan_local_old_pdfs(Path(settings.old_contract_dir))}
-        if old_kind_cfg != "S3"
-        else {}
-    )
-    s3_olds = (
-        {x.policy_no: x for x in collect_day_old_artifacts(storage, old_s3_root, date_prefix)}
-        if old_kind_cfg == "S3"
-        else {}
-    )
-    s3_news = {x.policy_no: x for x in collect_day_artifacts(storage, settings, date_prefix)}
-
+    job_pipeline_mode = str(cfg.get("pipelineMode") or _pipeline_mode(settings)).strip().lower()
     ready: list[tuple[str, PolicyBundle]] = []
     now = _now()
-    for item in targets:
-        old_key, new_key, resolved_kind = _resolve_resume_paths(
+
+    if job_pipeline_mode == "qingcloud_oracle":
+        active_oracle = oracle_provider or build_oracle_provider(settings)
+        if not active_oracle.configured():
+            raise ApiError(503, "oracle_not_configured", "Oracle 数据库未配置完整，无法执行续跑")
+        if not active_oracle.driver_available():
+            raise ApiError(503, "oracle_driver_missing", "Oracle 驱动包 oracledb 未安装，无法执行续跑")
+
+        old_s3_root = str(cfg.get("oldS3Root") or "").strip() or settings.resolved_old_s3_root
+        all_olds, _unreadable, _dups = collect_old_platform_pdfs(
             storage,
-            settings,
-            job,
-            item,
-            local_olds,
-            s3_olds,
-            s3_news,
+            old_s3_root,
+            exclude_prefixes=[settings.s3_prefix] if (settings.s3_prefix or "").strip() else None,
         )
-        if not old_key or not new_key:
-            transition_item_status(item, "FAILED")
-            item.error_message = "续跑定位失败：缺少旧版或新版 PDF 文件"
-            item.finished_at = now
+        s3_olds_by_policy = {x.policy_no: x for x in all_olds}
+        oracle_results = active_oracle.lookup_policies([t.policy_no for t in targets])
+
+        for item in targets:
+            old_key = ""
+            old_fp = ""
+            if item.old_pdf_key and storage.exists(item.old_pdf_key):
+                old_key = item.old_pdf_key
+                old_fp = (
+                    storage.object_fingerprint(old_key)
+                    if hasattr(storage, "object_fingerprint")
+                    else ""
+                )
+            elif item.policy_no in s3_olds_by_policy:
+                old_art = s3_olds_by_policy[item.policy_no]
+                old_key = old_art.key
+                old_fp = old_art.fingerprint
+            if not old_key:
+                transition_item_status(item, "FAILED")
+                item.error_message = "续跑定位失败：青云对象存储中缺少旧平台 PDF"
+                item.finished_at = now
+                item.updated_at = now
+                continue
+
+            res = oracle_results.get(item.policy_no)
+            if res is None or res.status in {"NOT_FOUND", "EMPTY_URL"}:
+                transition_item_status(item, "FAILED")
+                item.oracle_match_count = res.matched_row_count if res else 0
+                item.error_message = (
+                    "续跑查询 Oracle PUB_EMAIL_SEND 仍未查到有效 EDOR_URL"
+                    if (res is None or res.status == "NOT_FOUND")
+                    else (res.warning or "续跑查询 Oracle EDOR_URL 为空")
+                )
+                item.finished_at = now
+                item.updated_at = now
+                continue
+            if res.status == "DUPLICATE_CONFLICT":
+                transition_item_status(item, "FAILED")
+                item.oracle_match_count = res.matched_row_count
+                item.error_message = res.warning[:2000]
+                item.finished_at = now
+                item.updated_at = now
+                continue
+            try:
+                validated_url = validate_http_url(res.edor_url)
+            except PdfDownloadError as url_exc:
+                transition_item_status(item, "FAILED")
+                item.oracle_match_count = res.matched_row_count
+                item.error_message = str(url_exc)[:2000]
+                item.finished_at = now
+                item.updated_at = now
+                continue
+
+            yyyy, mm, dd = _date_parts_for_item(item, job)
+            transition_item_status(item, "PENDING")
+            item.old_pdf_key = old_key
+            item.new_pdf_key = ""
+            item.old_source_kind = "S3"
+            item.new_source_kind = "ORACLE_URL"
+            item.new_pdf_url = validated_url[:2048]
+            item.new_pdf_local_path = ""
+            item.oracle_match_count = res.matched_row_count
+            item.download_attempts = 0
+            item.download_http_status = None
+            item.skip_reason = ""
+            item.pairing_state = "PAIRED"
+            item.error_message = ""
+            item.started_at = None
+            item.finished_at = None
             item.updated_at = now
-            continue
-        yyyy, mm, dd = _date_parts_for_item(item, job)
-        transition_item_status(item, "PENDING")
-        item.old_pdf_key = old_key
-        item.new_pdf_key = new_key
-        item.old_source_kind = resolved_kind
-        item.skip_reason = ""
-        item.pairing_state = "PAIRED"
-        item.error_message = ""
-        item.started_at = None
-        item.finished_at = None
-        item.updated_at = now
-        ready.append(
-            (
-                item.id,
-                PolicyBundle(
-                    yyyy=yyyy,
-                    mm=mm,
-                    dd=dd,
-                    policy_no=item.policy_no,
-                    old_pdf_key=old_key,
-                    new_pdf_key=new_key,
-                    xml_key=None,
-                    hour="00",
-                    old_source_kind=resolved_kind,
-                ),
+            ready.append(
+                (
+                    item.id,
+                    PolicyBundle(
+                        yyyy=yyyy,
+                        mm=mm,
+                        dd=dd,
+                        policy_no=item.policy_no,
+                        old_pdf_key=old_key,
+                        new_pdf_key="",
+                        xml_key=None,
+                        hour="00",
+                        old_source_kind="S3",
+                        new_source_kind="ORACLE_URL",
+                        new_pdf_url=validated_url,
+                        oracle_match_count=res.matched_row_count,
+                        old_fingerprint=old_fp,
+                    ),
+                )
             )
+    else:
+        date_prefix = str(cfg.get("datePrefix") or _now().astimezone().strftime("%Y/%m/%d"))
+        old_kind_cfg, old_s3_root = _old_source_from_job(job, session, settings)
+        local_olds = (
+            {x.policy_no: x for x in scan_local_old_pdfs(Path(settings.old_contract_dir))}
+            if old_kind_cfg != "S3"
+            else {}
         )
+        s3_olds = (
+            {x.policy_no: x for x in collect_day_old_artifacts(storage, old_s3_root, date_prefix)}
+            if old_kind_cfg == "S3"
+            else {}
+        )
+        s3_news = {x.policy_no: x for x in collect_day_artifacts(storage, settings, date_prefix)}
+
+        for item in targets:
+            old_key, new_key, resolved_kind = _resolve_resume_paths(
+                storage,
+                settings,
+                job,
+                item,
+                local_olds,
+                s3_olds,
+                s3_news,
+            )
+            if not old_key or not new_key:
+                transition_item_status(item, "FAILED")
+                item.error_message = "续跑定位失败：缺少旧版或新版 PDF 文件"
+                item.finished_at = now
+                item.updated_at = now
+                continue
+            yyyy, mm, dd = _date_parts_for_item(item, job)
+            transition_item_status(item, "PENDING")
+            item.old_pdf_key = old_key
+            item.new_pdf_key = new_key
+            item.old_source_kind = resolved_kind
+            item.skip_reason = ""
+            item.pairing_state = "PAIRED"
+            item.error_message = ""
+            item.started_at = None
+            item.finished_at = None
+            item.updated_at = now
+            ready.append(
+                (
+                    item.id,
+                    PolicyBundle(
+                        yyyy=yyyy,
+                        mm=mm,
+                        dd=dd,
+                        policy_no=item.policy_no,
+                        old_pdf_key=old_key,
+                        new_pdf_key=new_key,
+                        xml_key=None,
+                        hour="00",
+                        old_source_kind=resolved_kind,
+                    ),
+                )
+            )
 
     skipped_ok = sum(1 for item in items if item.status == "SUCCESS")
     transition_job_status(job, "RUNNING")

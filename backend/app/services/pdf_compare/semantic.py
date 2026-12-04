@@ -5,12 +5,18 @@ import logging
 import re
 from typing import Any, Protocol
 
-from app.services.pdf_compare.normalize import tokens_differ
+from app.services.pdf_compare.normalize import (
+    are_semantically_equivalent_text,
+    is_margin_sidebar_text,
+    normalize_text,
+    tokens_differ,
+)
 
 logger = logging.getLogger(__name__)
 
 _NUM_TOKEN = re.compile(r"(?<!\d)\d+(?:,\d{3})*(?:\.\d+)?(?!\d)")
 _PROTECTED_TYPES = {"numeric", "table_data", "qr", "page_structure"}
+_RELOCATABLE_KV_RE = re.compile(r"^\s*([\u4e00-\u9fff]{2,10})\s*[：:]\s*([^\s，。；;]{1,24})\s*$")
 
 
 class SemanticVerifier(Protocol):
@@ -392,3 +398,82 @@ def run_semantic_verification(
         ):
             ev = diff.setdefault("evidence", {})
             ev["suggestedEquivalent"] = True
+
+
+def _nearby_pages_text(pages_map: dict[int, dict[str, Any]], center_page: int | None, radius: int = 2) -> str:
+    if center_page is None:
+        return ""
+    parts: list[str] = []
+    for pno in range(max(1, int(center_page) - radius), int(center_page) + radius + 1):
+        pg = pages_map.get(pno)
+        if not pg:
+            continue
+        parts.append(str(pg.get("normText") or normalize_text(str(pg.get("rawText") or ""))))
+    return "\n".join(parts)
+
+
+def refine_semantic_diffs(
+    diffs: list[dict[str, Any]],
+    old_pages: list[dict[str, Any]],
+    new_pages: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Deterministic post-diff semantic refinement:
+    1. Drop pure format/checkbox/nonchar semantically equivalent text replacements.
+    2. Downgrade vertical margin sidebar chrome noise to informational low risk.
+    3. Detect cross-page relocated identical business KV fields (e.g. 交费频率：年交 moving from P5 to P6)
+       and reclassify them as low-risk informational layout relocations instead of false missing fields.
+    """
+    old_map = {int(p["pageNumber"]): p for p in old_pages}
+    new_map = {int(p["pageNumber"]): p for p in new_pages}
+    refined: list[dict[str, Any]] = []
+
+    for diff in diffs:
+        diff_type = str(diff.get("diffType") or "")
+        old_text = str(diff.get("oldText") or "")
+        new_text = str(diff.get("newText") or "")
+        ev = diff.get("evidence") or {}
+
+        if diff_type in {"text", "business_content"}:
+            # 1. Pure semantically equivalent replacement (checkbox glyph, currency comma, date style, etc.)
+            if old_text and new_text:
+                sem_eq, _reason = are_semantically_equivalent_text(old_text, new_text)
+                if sem_eq:
+                    continue
+
+            # 2. Vertical margin sidebar chrome (e.g. "01/02 保险单", "08/22 电子投保单")
+            if (old_text and is_margin_sidebar_text(old_text) and (not new_text or is_margin_sidebar_text(new_text))) or (
+                new_text and is_margin_sidebar_text(new_text) and not old_text
+            ):
+                diff["diffType"] = "layout"
+                diff["risk"] = "low"
+                diff["needsReview"] = False
+                ev_mut = diff.setdefault("evidence", {})
+                ev_mut["riskReason"] = "margin_sidebar_chrome"
+                ev_mut["informational"] = True
+                refined.append(diff)
+                continue
+
+            # 3. Single-sided KV deletion/insertion whose exact label+value exists on an adjacent opposite-side page
+            if (old_text and not new_text) or (new_text and not old_text):
+                single = old_text or new_text
+                m = _RELOCATABLE_KV_RE.match(single.strip())
+                if m:
+                    lbl_norm = normalize_text(m.group(1))
+                    val_norm = normalize_text(m.group(2))
+                    if old_text and not new_text:
+                        opp_text = _nearby_pages_text(new_map, diff.get("newPage") or diff.get("oldPage"), radius=2)
+                    else:
+                        opp_text = _nearby_pages_text(old_map, diff.get("oldPage") or diff.get("newPage"), radius=2)
+                    if lbl_norm and val_norm and (lbl_norm in opp_text) and (val_norm in opp_text):
+                        diff["diffType"] = "layout"
+                        diff["risk"] = "low"
+                        diff["needsReview"] = False
+                        ev_mut = diff.setdefault("evidence", {})
+                        ev_mut["riskReason"] = "relocated_field_same_value"
+                        ev_mut["informational"] = True
+                        refined.append(diff)
+                        continue
+
+        refined.append(diff)
+
+    return refined

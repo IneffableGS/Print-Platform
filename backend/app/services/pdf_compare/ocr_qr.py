@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import gc
+import logging
 import os
 import re
+import sys
 import threading
 from pathlib import Path
 from typing import Any
@@ -15,6 +17,8 @@ from app.services.pdf_compare.normalize import normalize_text
 from app.services.pdf_compare.tables import _from_blocks
 from app.services.pdf_compare.text_diff import _make
 from app.services.pdf_compare.visual import _render_page
+
+logger = logging.getLogger(__name__)
 
 _OCR = None
 _OCR_ERROR = ""
@@ -32,19 +36,128 @@ def _vendor_paddle_dir() -> Path:
     return Path(__file__).resolve().parents[3] / "vendor" / "paddleocr"
 
 
+def _preload_bundled_runtime_libs() -> None:
+    """让最小化 Linux 服务器在缺 libgomp.so.1 时也能加载 paddle。
+
+    paddle 的 libdnnl/libpaddle 依赖系统 libgomp.so.1，而最小化安装（尤其 RHEL/Rocky 系）常常没有它。
+    先试系统库；失败则以 RTLD_GLOBAL 预加载离线包自带的 backend/vendor/syslibs/<arch>/libgomp.so.1，
+    之后动态链接器会按 soname 复用已加载的库，无需 root、无需改 LD_LIBRARY_PATH。
+    """
+    if not sys.platform.startswith("linux"):
+        return
+    import ctypes
+    import platform
+
+    try:
+        ctypes.CDLL("libgomp.so.1", mode=ctypes.RTLD_GLOBAL)
+        return
+    except OSError:
+        pass
+    bundled = _vendor_paddle_dir().parent / "syslibs" / (platform.machine() or "x86_64") / "libgomp.so.1"
+    if not bundled.is_file():
+        logger.warning("系统缺少 libgomp.so.1 且离线包未携带 %s，PaddleOCR 可能无法加载", bundled)
+        return
+    try:
+        ctypes.CDLL(str(bundled), mode=ctypes.RTLD_GLOBAL)
+        logger.info("系统缺少 libgomp.so.1，已预加载离线包自带版本：%s", bundled)
+    except OSError as exc:
+        logger.warning("预加载自带 libgomp 失败：%s", exc)
+
+
 def _infer_dir(directory: Path) -> Path | None:
     if (directory / "inference.pdmodel").is_file() and (directory / "inference.pdiparams").is_file():
         return directory
     if not directory.is_dir():
         return None
-    for child in directory.iterdir():
-        if (
-            child.is_dir()
-            and (child / "inference.pdmodel").is_file()
-            and (child / "inference.pdiparams").is_file()
-        ):
-            return child
+    for pdmodel in sorted(directory.rglob("inference.pdmodel")):
+        cand = pdmodel.parent
+        if (cand / "inference.pdiparams").is_file():
+            return cand
     return None
+
+
+def _find_keys_file(vendor: Path) -> Path | None:
+    direct = vendor / "ppocr_keys_v1.txt"
+    if direct.is_file():
+        return direct
+    if vendor.is_dir():
+        for hit in sorted(vendor.rglob("ppocr_keys_v1.txt")):
+            if hit.is_file():
+                return hit
+    try:
+        import paddleocr as _pocr_pkg
+
+        pkg_keys = Path(_pocr_pkg.__file__).resolve().parent / "ppocr" / "utils" / "ppocr_keys_v1.txt"
+        if pkg_keys.is_file():
+            return pkg_keys
+    except Exception:
+        pass
+    return None
+
+
+def _find_local_paddle_models() -> tuple[Path | None, Path | None, Path | None, Path | None]:
+    """Locate offline PaddleOCR models in backend/vendor/paddleocr first, then ~/.paddleocr/whl cache."""
+    roots = [_vendor_paddle_dir(), Path.home() / ".paddleocr" / "whl"]
+    for root in roots:
+        if not root.is_dir():
+            continue
+        det_dir = _infer_dir(root / "det")
+        rec_dir = _infer_dir(root / "rec")
+        cls_dir = _infer_dir(root / "cls")
+        keys = _find_keys_file(root)
+        if det_dir and rec_dir and keys:
+            return det_dir, rec_dir, cls_dir, keys
+    return None, None, None, None
+
+
+class _RapidOCRAdapter:
+    """Offline ONNX PP-OCR fallback adapter compatible with _ocr_image()."""
+
+    def __init__(self, engine: Any) -> None:
+        self._engine = engine
+
+    def ocr(self, image: np.ndarray, cls: bool = False) -> list[Any]:
+        res = self._engine(image)
+        if isinstance(res, tuple):
+            items = res[0]
+        else:
+            boxes = getattr(res, "boxes", None)
+            if boxes is not None:
+                txts = getattr(res, "txts", None) or []
+                scores = getattr(res, "scores", None) or []
+                return [[[box, (str(txt), float(sc))] for box, txt, sc in zip(boxes, txts, scores)]]
+            items = res
+        if not items:
+            return [[]]
+        rows: list[Any] = []
+        for entry in items:
+            if not entry or len(entry) < 3:
+                continue
+            box, text, score = entry[0], entry[1], entry[2]
+            rows.append([box, (str(text), float(score))])
+        return [rows]
+
+
+def _try_rapidocr_fallback() -> Any | None:
+    """Fallback to bundled-model offline RapidOCR when PaddleOCR or local Paddle models are unavailable."""
+    for mod_name in ("rapidocr_onnxruntime", "rapidocr"):
+        try:
+            mod = __import__(mod_name, fromlist=["RapidOCR"])
+            cls = getattr(mod, "RapidOCR", None)
+            if cls is None:
+                continue
+            return _RapidOCRAdapter(cls())
+        except Exception as exc:
+            logger.debug("RapidOCR fallback via %s unavailable: %s: %s", mod_name, type(exc).__name__, exc)
+    return None
+
+
+def _resolve_ocr_cpu_threads() -> int:
+    for env_key in ("PADDLE_OCR_CPU_THREADS", "OMP_NUM_THREADS"):
+        raw = os.environ.get(env_key, "").strip()
+        if raw.isdigit() and int(raw) >= 1:
+            return min(8, int(raw))
+    return min(8, max(4, os.cpu_count() or 4))
 
 
 def _ocr_engine():
@@ -55,35 +168,75 @@ def _ocr_engine():
         if _OCR is not None or _OCR_ERROR:
             return _OCR
         vendor = _vendor_paddle_dir()
-        det_dir = _infer_dir(vendor / "det")
-        rec_dir = _infer_dir(vendor / "rec")
-        cls_dir = _infer_dir(vendor / "cls")
-        keys = vendor / "ppocr_keys_v1.txt"
-        # 只用随仓库放好的模型，避免 PaddleOCR 在离线机器上再去下载。
-        if not (det_dir and rec_dir and cls_dir and keys.is_file()):
-            _OCR_ERROR = "no-local-model"
-            return None
-        try:
-            from paddleocr import PaddleOCR
-
-            cpu_threads = min(8, max(4, os.cpu_count() or 4))
-            _OCR = PaddleOCR(
-                use_angle_cls=False,
-                lang="ch",
-                show_log=False,
-                use_gpu=False,
-                enable_mkldnn=True,
-                cpu_threads=cpu_threads,
-                rec_batch_num=_OCR_REC_BATCH_NUM,
-                det_model_dir=str(det_dir),
-                rec_model_dir=str(rec_dir),
-                cls_model_dir=str(cls_dir),
-                rec_char_dict_path=str(keys),
+        det_dir, rec_dir, cls_dir, keys = _find_local_paddle_models()
+        paddle_err = ""
+        # 只用本机离线模型，避免 PaddleOCR 在离线机器上联网下载。
+        if not (det_dir and rec_dir and keys):
+            paddle_err = "no-local-model"
+            logger.warning(
+                "PaddleOCR local models missing under %s (det=%s, rec=%s, keys=%s)",
+                vendor,
+                bool(det_dir),
+                bool(rec_dir),
+                bool(keys),
             )
+        else:
+            try:
+                _preload_bundled_runtime_libs()
+                from paddleocr import PaddleOCR
+            # paddle 在 CPU 不支持 AVX 时会在 import 阶段直接 sys.exit(1)；SystemExit 不是 Exception，
+            # 必须一并捕获，否则整个 API 进程会退出而不是降级到 RapidOCR。
+            except (Exception, SystemExit) as exc:
+                paddle_err = f"{type(exc).__name__}:{exc}"
+                logger.warning("PaddleOCR import failed: %s: %s", type(exc).__name__, exc)
+                PaddleOCR = None  # type: ignore[assignment]
+
+            if PaddleOCR is not None:
+                cpu_threads = _resolve_ocr_cpu_threads()
+                disable_mkldnn_env = os.environ.get("PADDLE_OCR_DISABLE_MKLDNN", "").strip().lower() in {
+                    "1",
+                    "true",
+                    "yes",
+                }
+                mkldnn_attempts = (False,) if disable_mkldnn_env else (True, False)
+                base_kwargs: dict[str, Any] = {
+                    "use_angle_cls": False,
+                    "lang": "ch",
+                    "show_log": False,
+                    "use_gpu": False,
+                    "cpu_threads": cpu_threads,
+                    "rec_batch_num": _OCR_REC_BATCH_NUM,
+                    "det_model_dir": str(det_dir),
+                    "rec_model_dir": str(rec_dir),
+                    "rec_char_dict_path": str(keys),
+                }
+                if cls_dir:
+                    base_kwargs["cls_model_dir"] = str(cls_dir)
+
+                last_exc: Exception | None = None
+                for use_mkldnn in mkldnn_attempts:
+                    try:
+                        _OCR = PaddleOCR(enable_mkldnn=use_mkldnn, **base_kwargs)
+                        return _OCR
+                    except Exception as exc:
+                        last_exc = exc
+                        logger.warning(
+                            "PaddleOCR init failed (enable_mkldnn=%s, cpu_threads=%s): %s: %s",
+                            use_mkldnn,
+                            cpu_threads,
+                            type(exc).__name__,
+                            exc,
+                        )
+                paddle_err = f"{type(last_exc).__name__}:{last_exc}" if last_exc is not None else "init_failed"
+
+        fallback = _try_rapidocr_fallback()
+        if fallback is not None:
+            logger.info("PaddleOCR unavailable (%s); using offline RapidOCR fallback.", paddle_err)
+            _OCR = fallback
             return _OCR
-        except Exception as exc:
-            _OCR_ERROR = type(exc).__name__
-            return None
+
+        _OCR_ERROR = paddle_err or "ocr_unavailable"
+        return None
 
 
 def _decode_qr(image_bgr: np.ndarray, dpi: int = OCR_RENDER_DPI) -> list[dict[str, Any]]:
@@ -325,11 +478,16 @@ def _ocr_image(
     rows: list[Any] | None = None
     try:
         with _OCR_LOCK:
-            rows = _run_bucketed_ocr(engine, image)
+            try:
+                rows = _run_bucketed_ocr(engine, image)
+            except Exception as exc:
+                logger.warning("Bucketed OCR failed, falling back to engine.ocr: %s: %s", type(exc).__name__, exc)
+                rows = None
             if rows is None:
                 pages = engine.ocr(image, cls=False)
                 rows = pages[0] if pages else None
-    except Exception:
+    except Exception as exc:
+        logger.warning("OCR inference failed: %s: %s", type(exc).__name__, exc)
         return []
     units: list[dict[str, Any]] = []
     scale = 72.0 / eff_dpi

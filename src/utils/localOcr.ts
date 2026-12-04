@@ -26,6 +26,10 @@ async function getSharedOcrWorker(): Promise<TesseractWorker> {
     workerPromise = (async () => {
       const { createWorker } = await import('tesseract.js');
       const worker = await createWorker('chi_sim+eng', 1, {
+        workerPath: '/tesseract/worker.min.js',
+        corePath: '/tesseract/core',
+        langPath: '/tesseract/lang-data',
+        workerBlobURL: false,
         logger: (m) => {
           if (!progressCallback) return;
           if (m.status === 'loading tesseract core') {
@@ -218,7 +222,7 @@ export async function recognizePdfPageLocally(
   } catch (err) {
     const rawMsg = err instanceof Error ? err.message : String(err);
     throw new Error(
-      `本地离线 OCR 识别失败（若处于无外网内网环境导致中文语言包无法拉取，请在 API 进程配置私有化模型平台 MODEL_CLIENT_KEY / MODEL_BASE_URL）：${rawMsg}`
+      `本地离线 OCR 识别失败（请确认 /tesseract/ 离线资源完整，或在 API 进程配置私有化模型平台 MODEL_CLIENT_KEY / MODEL_BASE_URL）：${rawMsg}`
     );
   } finally {
     progressCallback = null;

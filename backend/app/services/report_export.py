@@ -239,7 +239,7 @@ def _render_html_report(
         "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'/>"
         "<title>电子保单双版比对验收报告</title>"
         "<style>"
-        "body{font-family:'Microsoft YaHei',system-ui,sans-serif;background:#f1f6fe;color:#0b1220;margin:0;padding:24px;line-height:1.55}"
+        "body{font-family:'Noto Sans SC','Source Han Sans SC','PingFang SC','Microsoft YaHei','WenQuanYi Micro Hei',system-ui,sans-serif;background:#f1f6fe;color:#0b1220;margin:0;padding:24px;line-height:1.55}"
         ".wrap{max-width:1160px;margin:0 auto}"
         "header{background:#fff;border:1px solid #d5e0ef;border-radius:14px;padding:18px 22px;margin-bottom:18px}"
         "h1{margin:0 0 6px;font-size:20px;color:#0b1220}"

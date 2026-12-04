@@ -56,6 +56,12 @@ export interface BatchJobItem {
   skipReason?: string;
   outcome?: string;
   oldSourceKind?: 'LOCAL' | 'S3' | string;
+  newSourceKind?: 'S3' | 'ORACLE_URL' | string;
+  newPdfUrl?: string;
+  newPdfLocalPath?: string;
+  oracleMatchCount?: number;
+  downloadAttempts?: number;
+  downloadHttpStatus?: number | null;
   pairingState?: 'PAIRED' | 'WAITING_PAIR' | 'REPAIRED' | string;
   repairedByJobId?: string | null;
 }
@@ -137,8 +143,16 @@ export interface BatchItemDetail {
 }
 
 export interface BatchHealth {
+  pipelineMode?: 'QINGCLOUD_ORACLE' | 'LEGACY_S3_LOCAL' | string;
   s3Configured: boolean;
+  s3MissingFields?: string[];
+  s3OldPdfRoot?: string;
   s3VerifyPrefix?: string;
+  oracleConfigured?: boolean;
+  oracleDriverAvailable?: boolean;
+  oracleMissingFields?: string[];
+  oracleTarget?: string;
+  downloadedNewPdfDir?: string;
   batchReady?: boolean;
   oldContractDirReady?: boolean;
   databaseDialect?: string;
