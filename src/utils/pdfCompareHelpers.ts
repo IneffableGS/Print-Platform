@@ -79,6 +79,74 @@ export function formatDiffTypeLabel(diffType: PdfCompareDiffType | string): stri
   return DIFF_TYPE_LABEL[diffType as PdfCompareDiffType] || String(diffType || '未分类');
 }
 
+const RAW_HEX_HASH_RE = /^[0-9a-f]{8,64}$/i;
+const WHOLE_PAGE_TECH_KINDS = new Set([
+  'global_margin_shift',
+  'visual_shift',
+  'page_geometry',
+  'dense_drawing_mismatch',
+  'metadata',
+  'digital_signature',
+]);
+
+/**
+ * Determine whether a highlight box is oversized (>50% of page area) or represents a
+ * whole-page/technical diff that must NEVER paint a red translucent overlay across the page.
+ */
+export function isOversizedOrWholePageHighlight(
+  box: { w: number; h: number } | null | undefined,
+  diff?: Pick<PdfCompareDiff, 'diffType' | 'evidence'> | null,
+): boolean {
+  if (box) {
+    const areaRatio = (Math.max(0, box.w) * Math.max(0, box.h)) / 10000;
+    if (areaRatio > 0.5) return true;
+  }
+  if (!diff) return false;
+  if (diff.diffType === 'technical') return true;
+  const kind = String(diff.evidence?.kind || '');
+  return WHOLE_PAGE_TECH_KINDS.has(kind);
+}
+
+function describeBoxRegion(box: { x: number; y: number; w: number; h: number } | null | undefined): string {
+  if (!box) return '';
+  const cx = box.x + box.w / 2;
+  const cy = box.y + box.h / 2;
+  const vPos = cy < 33 ? '上部' : cy > 67 ? '下部' : '中部';
+  const hPos = cx < 33 ? '左侧' : cx > 67 ? '右侧' : '居中';
+  return `页面${hPos}${vPos}`;
+}
+
+/**
+ * Format diff card text for business reviewers so raw SHA256 hex prefixes (e.g. `1e617c9eae29`)
+ * are never exposed directly as user-facing diff content.
+ */
+export function formatReadableDiffText(
+  diff: Pick<PdfCompareDiff, 'diffType' | 'oldText' | 'newText' | 'oldBBox' | 'newBBox' | 'evidence'>,
+  side: 'old' | 'new',
+): string {
+  const raw = String(side === 'old' ? diff.oldText || '' : diff.newText || '').trim();
+  const kind = String(diff.evidence?.kind || '');
+  const box = side === 'old' ? diff.oldBBox || diff.newBBox : diff.newBBox || diff.oldBBox;
+  const sideLabel = side === 'old' ? '基准版' : '候选版';
+  const region = describeBoxRegion(box);
+
+  if (kind === 'image_content' || (diff.diffType === 'graphic' && RAW_HEX_HASH_RE.test(raw))) {
+    const loc = region ? `（${sideLabel} · ${region}）` : `（${sideLabel}）`;
+    return `局部图像内容存在差异${loc}`;
+  }
+
+  if (RAW_HEX_HASH_RE.test(raw) && (diff.diffType === 'graphic' || diff.diffType === 'technical')) {
+    return region ? `局部视觉指纹不一致（${sideLabel} · ${region}）` : `局部视觉指纹不一致（${sideLabel}）`;
+  }
+
+  if (kind === 'visual_content' && raw) {
+    const loc = region ? ` · ${region}` : '';
+    return `局部渲染图像差异（${raw}${loc}）`;
+  }
+
+  return raw;
+}
+
 export function hasReflowOrMultiPageMatches(task: PdfCompareTask | null | undefined): boolean {
   if (!task) return false;
   if ((task.summary?.globalReflow?.windowCount ?? 0) > 0) return true;

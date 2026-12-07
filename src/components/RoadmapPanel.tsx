@@ -110,9 +110,12 @@ function loadLocalEntries(): RoadmapEntry[] {
   return ROADMAP_SEED_ENTRIES;
 }
 
+const SUPERSEDED_SEED_IDS = new Set<string>(['RM-20261207-02']);
+
 function mergeWithSeedEntries(items: RoadmapEntry[]): RoadmapEntry[] {
   const byId = new Map<string, RoadmapEntry>();
   for (const item of items) {
+    if (SUPERSEDED_SEED_IDS.has(item.id)) continue;
     byId.set(item.id, item);
   }
   for (const seed of ROADMAP_SEED_ENTRIES) {

@@ -10,7 +10,13 @@ import {
   ThreeWayStatus,
 } from '../types/contract';
 import { extractXmlTag } from './diffEngine';
-import { sanitizePdfText } from './pageElements';
+import {
+  extractBankAccountFromItems,
+  extractBankAccountFromLines,
+  extractStackedRiskPlansFromItems,
+  extractStackedRiskPlansFromLines,
+  sanitizePdfText,
+} from './pageElements';
 
 /**
  * Decodes an XML ArrayBuffer respecting encoding="GB2312" / "GBK" / "UTF-8"
@@ -222,9 +228,9 @@ const CORE_FIELD_SPECS: FieldSpec[] = [
     xmlXPath: '/DATASET/LCPol/ROW/RiskName',
     getXmlValue: (d) => d.lcPol.riskName,
     labelPatterns: [
-      /投保险种[：:\s]+([^\s(（\d][^\s]{2,25})/,
-      /主险产品[：:\s]+([^\s(（\d][^\s]{2,25})/,
-      /险种名称[：:\s]+(?!基本|每期|保险期间)([^\s(（\d][^\s]{2,25})/,
+      /投保险种[：:\s]+(?!投保人|被保险人|被保人|保险合同编号|保单号|基本|每期|保险期间)([^\s(（\d：:][^\s：:]{2,60})/,
+      /主险产品[：:\s]+(?!投保人|被保险人|被保人|保险合同编号|保单号|基本|每期|保险期间)([^\s(（\d：:][^\s：:]{2,60})/,
+      /险种名称[：:\s]+(?!基本|每期|保险期间|投保人|被保险人)([^\s(（\d：:][^\s：:]{2,60})/,
     ],
     severity: 'blocker',
     category: 'XPATH_MAPPING_ERROR',
@@ -345,7 +351,10 @@ const CORE_FIELD_SPECS: FieldSpec[] = [
     fieldLabel: '银行账号',
     xmlXPath: '/DATASET/LCCont/AppntBankAccNo',
     getXmlValue: (d) => d.lcCont.appntBankAccNo,
-    labelPatterns: [/银行账号[：:\s]*([0-9*]{8,30})/, /账号[：:\s]*([0-9*]{8,30})/],
+    labelPatterns: [
+      /(?:银行账号|银行卡号|扣款账号|转账账号|交费账号|缴费账号|账户账号)[：:\s]*([0-9*]{8,30})/,
+      /账号[：:\s]*([0-9*]{8,30})/,
+    ],
     fuzzyPrefixLen: 6,
     severity: 'blocker',
     category: 'XPATH_MAPPING_ERROR',
@@ -446,6 +455,12 @@ function normalizeIsoDateToken(raw: string): string | null {
 function canonicalizeFieldValue(fieldKey: string, val: string): string {
   const norm = normalizeForMatch(val).replace(/[。，、；.,;]+$/, '');
   if (!norm) return '';
+  if (fieldKey === 'RiskName') {
+    return norm.replace(/\(/g, '（').replace(/\)/g, '）');
+  }
+  if (fieldKey === 'AppntBankAccNo') {
+    return norm.replace(/[-—–|｜·•]/g, '');
+  }
   if (fieldKey === 'Amnt') {
     const m = norm.match(/([0-9,]+\.\d{2})/);
     if (m) return m[1].replace(/,/g, '');
@@ -685,16 +700,16 @@ function extractPayIntvFromPlanTable(pages: PdfPageData[]): { value: string; pag
         (/(?:交费|缴费)\s*$/.test(p.lines[i]) && /^(?:频率|方式)/.test(p.lines[i + 1] || ''));
       if (!hasFreqHeader) continue;
       if (/[。；]/.test(p.lines[i])) continue;
-        if (isProductGuideOptionListText(p.lines[i])) continue;
+      if (isProductGuideOptionListText(p.lines[i])) continue;
       if (!isPlanTableContext(p.lines, i)) continue;
       if (PAYMENT_CHANNEL_RE.test(p.lines[i]) && !/(?:交费|缴费)频率/.test(headerPair)) continue;
 
       for (let j = i; j <= Math.min(i + 10, p.lines.length - 1); j++) {
-          const candidateLine = p.lines[j];
+        const candidateLine = p.lines[j];
         if (j > i && /首期保险费|特别约定|本栏以下空白|投保人声明|银行代理|业务人员/.test(candidateLine)) {
           break;
         }
-          if (isProductGuideOptionListText(candidateLine)) continue;
+        if (isProductGuideOptionListText(candidateLine)) continue;
         if (j === i && !new RegExp(PAY_FREQ_SOURCE).test(candidateLine)) continue;
         const picked = extractCheckedOrSinglePayFreq(candidateLine);
         if (picked) {
@@ -1442,6 +1457,69 @@ function extractInsuredIdValidDateFromPages(
   return null;
 }
 
+function extractRiskNameFromPages(
+  pages: PdfPageData[]
+): { value: string; page: number } | null {
+  // Pass 1: Cover-page / two-column stacked or inline 投保险种 / 主险产品 / 投保产品
+  for (const p of pages) {
+    if (p.items && p.items.length > 0) {
+      const fromItems = extractStackedRiskPlansFromItems(p.items);
+      if (fromItems.length > 0) {
+        return { value: fromItems[0], page: p.pageNumber };
+      }
+    }
+    const fromLines = extractStackedRiskPlansFromLines(p.lines);
+    if (fromLines.length > 0) {
+      return { value: fromLines[0], page: p.pageNumber };
+    }
+  }
+
+  // Pass 2: Schedule table (险种名称 header -> data row below, with wrapped-line join)
+  for (const p of pages) {
+    for (let i = 0; i < p.lines.length; i++) {
+      if (/险种名称/.test(p.lines[i])) {
+        for (let j = i + 1; j <= Math.min(i + 5, p.lines.length - 1); j++) {
+          const candidateLine = p.lines[j];
+          const riskMatch = candidateLine.match(
+            /(?:^(?:\d{4,8}|主险|附加险|险)?\s*)([^\s：:]+(?:终身寿险|定期寿险|养老年金保险|年金保险|重大疾病保险|两全保险|意外伤害保险|医疗保险|护理保险|年金)(?:（[^）]+）|\([^)]+\))*)/
+          );
+          if (riskMatch) {
+            let rName = riskMatch[1].replace(/^保险(?=瑞众|华夏)/, '');
+            if (j + 1 < p.lines.length) {
+              const nextLine = p.lines[j + 1].trim();
+              const contM = nextLine.match(/(?:^|\s)((?:保险)?(?:（[^）]+）|\([^)]+\)))/);
+              if (contM && !rName.endsWith('）') && !rName.endsWith(')')) {
+                rName += contM[1];
+              }
+            }
+            return { value: rName, page: p.pageNumber };
+          }
+        }
+      }
+    }
+  }
+
+  return null;
+}
+
+function extractBankAccountFromPages(
+  pages: PdfPageData[]
+): { value: string; page: number } | null {
+  for (const p of pages) {
+    if (p.items && p.items.length > 0) {
+      const fromItems = extractBankAccountFromItems(p.items);
+      if (fromItems) {
+        return { value: fromItems, page: p.pageNumber };
+      }
+    }
+    const fromLines = extractBankAccountFromLines(p.lines);
+    if (fromLines) {
+      return { value: fromLines, page: p.pageNumber };
+    }
+  }
+  return null;
+}
+
 function extractValueFromPdfPages(
   pages: PdfPageData[],
   xmlVal: string,
@@ -1451,6 +1529,16 @@ function extractValueFromPdfPages(
   const aliases = spec.oldExpectedAlias ? spec.oldExpectedAlias(xmlVal) : [];
 
   // Dedicated high-precision extractors BEFORE generic labelPatterns
+  if (spec.fieldKey === 'RiskName') {
+    const fromRisk = extractRiskNameFromPages(pages);
+    if (fromRisk) return fromRisk;
+  }
+
+  if (spec.fieldKey === 'AppntBankAccNo') {
+    const fromBank = extractBankAccountFromPages(pages);
+    if (fromBank) return fromBank;
+  }
+
   if (spec.fieldKey === 'PayIntv') {
     const fromTable = extractPayIntvFromPlanTable(pages);
     if (fromTable) return fromTable;

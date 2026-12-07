@@ -412,8 +412,15 @@ def process_policy_bundle(
             ignore_rules=active_rules,
             llm_assist_config=llm_assist_cfg,
         )
-        old_sha256 = _sha256_file(old_path) if old_path.is_file() else ""
-        new_sha256 = _sha256_file(actual_new_path) if actual_new_path.is_file() else ""
+        compare_result_for_hash = payload.get("compareResult") if isinstance(payload.get("compareResult"), dict) else {}
+        old_sha256 = (
+            str((compare_result_for_hash.get("oldFile") or {}).get("sha256") or "")
+            or (_sha256_file(old_path) if old_path.is_file() else "")
+        )
+        new_sha256 = (
+            str((compare_result_for_hash.get("newFile") or {}).get("sha256") or "")
+            or (_sha256_file(actual_new_path) if actual_new_path.is_file() else "")
+        )
         old_size = old_path.stat().st_size if old_path.is_file() else 0
         new_size = actual_new_path.stat().st_size if actual_new_path.is_file() else 0
 

@@ -470,8 +470,10 @@ export default function App() {
   const usingEngineCoreChecks = Boolean(
     enginePhase === 'succeeded' &&
       engineTask &&
-      engineTask.documentType &&
-      engineTask.documentType !== 'policy_contract'
+      (
+        (Array.isArray(engineTask.coreChecks) && engineTask.coreChecks.length > 0) ||
+        (engineTask.documentType && engineTask.documentType !== 'policy_contract')
+      )
   );
 
   const activeSourceChecks = useMemo(

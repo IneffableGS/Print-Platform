@@ -37,10 +37,14 @@ def _page_score(left: str, right: str) -> float | None:
         return None
     if not left or not right:
         return 0.0
+    if left == right:
+        return 1.0
     max_len = max(len(left), len(right))
     if max_len > 600 and (min(len(left), len(right)) / max_len) < 0.22:
         return 0.0
     ratio = fuzz.ratio(left, right) / 100.0
+    if ratio >= 0.985 or ratio <= 0.12:
+        return round(ratio, 4)
     token = fuzz.token_sort_ratio(left, right) / 100.0
     return round(0.7 * ratio + 0.3 * token, 4)
 
@@ -378,7 +382,7 @@ def match_pages(old_pages: list[dict[str, Any]], new_pages: list[dict[str, Any]]
                     anc_hit = 1.0 if (old_rare[i] & new_rare[j]) else 0.0
                     c_val = 0.65 * dice + 0.25 * vis + 0.15 * anc_hit
                 coarse[i][j] = c_val
-                if abs(i - j) <= 2 or c_val >= 0.22:
+                if abs(i - j) <= 2 or c_val >= 0.62:
                     eval_mask[i][j] = True
             top_js = sorted(range(m), key=lambda jj: coarse[i][jj], reverse=True)[:_SHORTLIST_TOP_K]
             for jj in top_js:
@@ -447,12 +451,13 @@ def match_pages(old_pages: list[dict[str, Any]], new_pages: list[dict[str, Any]]
                     best_val = m_val
                     best_op = "match"
 
-            # 1:2 拆页（old[i-1] <-> new[j-2..j-1]）
+            # 1:2 拆页（old[i-1] <-> new[j-2..j-1]），长文档复用 eval_mask 剪枝避免 O(N*M) 全量拼接 rapidfuzz
             if (
                 j >= 2
                 and len(old_norms[i - 1]) >= 24
                 and len(new_norms[j - 2]) >= 6
                 and len(new_norms[j - 1]) >= 6
+                and (eval_mask is None or eval_mask[i - 1][j - 2] or eval_mask[i - 1][j - 1])
             ):
                 s_key = (i - 1, j - 2)
                 comb = split_cache.get(s_key)
@@ -473,12 +478,13 @@ def match_pages(old_pages: list[dict[str, Any]], new_pages: list[dict[str, Any]]
                             best_val = sp_val
                             best_op = "split"
 
-            # 2:1 合页（old[i-2..i-1] <-> new[j-1]）
+            # 2:1 合页（old[i-2..i-1] <-> new[j-1]），长文档复用 eval_mask 剪枝
             if (
                 i >= 2
                 and len(new_norms[j - 1]) >= 24
                 and len(old_norms[i - 2]) >= 6
                 and len(old_norms[i - 1]) >= 6
+                and (eval_mask is None or eval_mask[i - 2][j - 1] or eval_mask[i - 1][j - 1])
             ):
                 mg_key = (i - 2, j - 1)
                 comb = merge_cache.get(mg_key)
@@ -599,7 +605,23 @@ def match_pages(old_pages: list[dict[str, Any]], new_pages: list[dict[str, Any]]
             return False
         near_prev = any(p[0] == i - 1 and p[1] == j - 1 for p in prev_pairs)
         near_next = any(p[0] == i + 1 and p[1] == j + 1 for p in next_pairs)
-        return near_prev or near_next
+        if near_prev or near_next:
+            return True
+        # Propagate monotonic bracketing across bounded runs of repetitive pages (e.g. 30-page cash-value tables)
+        # ONLY when bracketed on BOTH ends with identical page span and exact offset alignment.
+        if prev_pairs and next_pairs:
+            p_i, p_j = prev_pairs[-1]
+            q_i, q_j = next_pairs[0]
+            span_old = q_i - p_i
+            span_new = q_j - p_j
+            if 2 <= span_old <= 60 and span_old == span_new and (i - p_i) == (j - p_j):
+                return True
+            # Allow bounded cascading pagination drift where relative offset remains strictly monotonic
+            if 2 <= span_old <= 60 and abs(span_old - span_new) <= 2 and p_i < i < q_i and p_j < j < q_j:
+                expected_j = p_j + round((i - p_i) * (span_new / float(span_old)))
+                if abs(j - expected_j) <= 1:
+                    return True
+        return False
 
     kept_dp_matches: list[tuple[int, int]] = []
     suspended_dp: list[tuple[int, int]] = []

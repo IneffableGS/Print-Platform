@@ -235,6 +235,21 @@ def _uncovered_image_ratio(
     return _uncovered_image_stats(images, blocks, page_width, page_height)[0]
 
 
+def _normalize_cjk_label_spacing(line: str) -> str:
+    """Collapse spaced single-character CJK labels and grid-box digit/mask rows while preserving column gaps."""
+    s = re.sub(
+        r"(?<![0-9A-Za-z*])(?:[0-9Xx*][ \t]+){5,}[0-9Xx*](?![0-9A-Za-z*])",
+        lambda m: re.sub(r"\s+", "", m.group(0)),
+        line,
+    )
+    s = re.sub(
+        r"(?<![\u4e00-\u9fa5])[\u4e00-\u9fa5](?:[ \t]+[\u4e00-\u9fa5](?![\u4e00-\u9fa5]))+",
+        lambda m: re.sub(r"\s+", "", m.group(0)),
+        s,
+    )
+    return re.sub(r"([\u4e00-\u9fa5])\s+([：:])", r"\1\2", s)
+
+
 def _build_line_text(blocks: list[dict[str, Any]]) -> str:
     """Construct horizontal reading lines ordered top-to-bottom, left-to-right for field extraction."""
     spans: list[tuple[float, float, str]] = []
@@ -245,7 +260,7 @@ def _build_line_text(blocks: list[dict[str, Any]]) -> str:
             if txt and bbox:
                 spans.append((float(bbox[0]), float(bbox[1]), txt))
     if not spans:
-        return "\n".join(str(b.get("text") or "") for b in blocks)
+        return "\n".join(_normalize_cjk_label_spacing(str(b.get("text") or "")) for b in blocks)
     spans.sort(key=lambda item: (item[1], item[0]))
     lines: list[list[tuple[float, float, str]]] = []
     for x, y, txt in spans:
@@ -256,7 +271,7 @@ def _build_line_text(blocks: list[dict[str, Any]]) -> str:
     out_lines: list[str] = []
     for grp in lines:
         grp.sort(key=lambda item: item[0])
-        out_lines.append(" ".join(item[2] for item in grp))
+        out_lines.append(_normalize_cjk_label_spacing(" ".join(item[2] for item in grp)))
     return "\n".join(out_lines)
 
 
@@ -1061,13 +1076,14 @@ def _fast_line_text(page: pymupdf.Page) -> str:
         grp.sort(key=lambda item: item[0])
         deduped: list[tuple[float, float, str]] = []
         for x, y, txt in grp:
+            x_thresh = 2.0 if len(txt) == 1 else 6.0
             if any(
-                prev_txt == txt and abs(prev_x - x) <= 6.0 and abs(prev_y - y) <= 3.0
+                prev_txt == txt and abs(prev_x - x) <= x_thresh and abs(prev_y - y) <= 3.0
                 for prev_x, prev_y, prev_txt in deduped
             ):
                 continue
             deduped.append((x, y, txt))
-        out.append(" ".join(item[2] for item in deduped))
+        out.append(_normalize_cjk_label_spacing(" ".join(item[2] for item in deduped)))
     return "\n".join(out)
 
 

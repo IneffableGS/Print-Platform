@@ -59,6 +59,23 @@ class Settings(BaseSettings):
     # 旧合同本地读取目录（Linux 常用 /tmp/pdf；只读扫描，不移动或删除源 PDF）。
     old_contract_dir: str = "/tmp/pdf"
 
+    # 单文档交互比对安全隔离与上限
+    compare_use_subprocess: bool = True
+    compare_task_timeout_seconds: int = 300
+    compare_max_pages: int = 300
+
+    # Engine v3.0 特性与灰度回滚开关（逐项可通过环境变量安全启停）
+    pdf_compare_skip_native_dhash: bool = True
+    pdf_compare_qr_roi_only: bool = True
+    pdf_compare_grayscale_ssim: bool = True
+    pdf_compare_logical_flow: bool = True
+    pdf_compare_vector_tsr: bool = True
+    pdf_compare_visual_mode: str = "native_roi_fast"
+    pdf_compare_char_bbox: bool = True
+    pdf_compare_layout_health: bool = True
+    pdf_compare_llm_semantic_fold: bool = True
+    batch_worker_rss_recycle_mb: int = 0
+
     # Batch verification
     batch_pipeline_mode: str = "qingcloud_oracle"
     s3_upload_result_json: bool = True

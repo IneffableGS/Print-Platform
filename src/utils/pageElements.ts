@@ -25,16 +25,21 @@ export function sanitizePdfText(raw: string): string {
     // eslint-disable-next-line no-control-regex
     .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
 
-  // Collapse grid-box separated digits (e.g. "1 4 0 1 0 1 1 9 9 0 1 0 0 1 0 4 9 3" -> "140101199010010493")
-  text = text.replace(/(?:\b[0-9Xx]\s+){5,}[0-9Xx]\b/g, (match) =>
-    match.replace(/\s+/g, '')
-  );
-
-  // Collapse spaced single-character CJK headings like "客 户 服 务 指 南" -> "客户服务指南"
+  // Collapse grid-box separated digits/mask stars (e.g. "1 2 3 4 9 7 1 1 ..." or "6 2 2 8 * * * * 4 5 9 3")
   text = text.replace(
-    /([\u4e00-\u9fa5])(?:\s+(?=[\u4e00-\u9fa5])){1,}/g,
+    /(?<![0-9A-Za-z*])(?:[0-9Xx*][ \t]+){5,}[0-9Xx*](?![0-9A-Za-z*])/g,
     (match) => match.replace(/\s+/g, '')
   );
+
+  // Collapse spaced single-character CJK headings/labels like "客 户 服 务 指 南" or "投 保 人 姓 名"
+  // while preserving spaces separating distinct multi-character CJK columns (e.g. "陈一 瑞众福临门...")
+  text = text.replace(
+    /(?<![\u4e00-\u9fa5])[\u4e00-\u9fa5](?:[ \t]+[\u4e00-\u9fa5](?![\u4e00-\u9fa5]))+/g,
+    (match) => match.replace(/\s+/g, '')
+  );
+
+  // Remove stray spaces between CJK label text and its colon (e.g. "投保人姓名 ： 陈一" -> "投保人姓名： 陈一")
+  text = text.replace(/([\u4e00-\u9fa5])\s+([：:])/g, '$1$2');
 
   return text.replace(/[ \t]+/g, ' ').trim();
 }
@@ -274,6 +279,12 @@ function canonicalizeKvCompareValue(label: string, val: string): string {
       return `${dM[1]}-${dM[2].padStart(2, '0')}-${dM[3].padStart(2, '0')}`;
     }
   }
+  if (/投保险种|主险产品|险种名称/.test(label)) {
+    return norm.replace(/\(/g, '（').replace(/\)/g, '）');
+  }
+  if (/银行账号|银行卡号|扣款账号|转账账号|交费账号|缴费账号|账户账号|账号/.test(label)) {
+    return norm.replace(/[-—–|｜·•]/g, '');
+  }
   return norm;
 }
 
@@ -285,9 +296,9 @@ function inferCategory(label: string): {
   category: PageKeyValueElement['category'];
   importance: PageKeyValueElement['importance'];
 } {
-  if (/合同号|合同编号|保单号|投保单号|印刷号|生效日|成立日|险种名称|保险金额|保额|每期保险费|首期保险费|交费期间|交费方式|保险期间/.test(label)) {
+  if (/合同号|合同编号|保单号|投保单号|印刷号|生效日|成立日|投保险种|主险产品|险种名称|保险金额|保额|每期保险费|首期保险费|交费期间|交费方式|保险期间/.test(label)) {
     return {
-      category: /险种|保额|保险金额|保费|交费|期间/.test(label) ? 'plan' : 'policy',
+      category: /险种|主险产品|保额|保险金额|保费|交费|期间/.test(label) ? 'plan' : 'policy',
       importance: 'critical',
     };
   }
@@ -302,6 +313,9 @@ function inferCategory(label: string): {
   }
   if (/客户经理|业务员|网点销售|营业部|机构|支公司/.test(label)) {
     return { category: 'agent', importance: 'standard' };
+  }
+  if (/银行账号|银行卡号|扣款账号|转账账号|交费账号|缴费账号|账户账号/.test(label)) {
+    return { category: 'bank', importance: 'critical' };
   }
   if (/开户行|银行|账号|邮编|地址|电话|E-mail/i.test(label)) {
     return { category: 'bank', importance: 'standard' };
@@ -443,12 +457,467 @@ export function classifyPageSection(
   return { sectionName: `第 ${pageNumber} 页正文`, pageCode };
 }
 
+const STACKED_RISK_LABEL_RE = /^(?:投保险种|主险产品|投保产品)[：:]?$/;
+const RISK_PRODUCT_STOP_RE =
+  /签章|有限责任公司|股份有限公司|保单验真|时空保单|合同目录|本栏以下空白|以下空白|特别约定|基本保险金额|每期保险费|首期保险费|保险期间|保障期间|交费期间|交费年期|交费方式|交费频率|投保人声明|客户须知|温馨提示/;
+const LEFT_COL_KV_PREFIX_RE =
+  /^(?:保险合同编号|保单合同号|保单号|投保单号|投保单印刷号|投保人姓名|投保人|被保险人姓名|被保险人|被保人|合同生效日(?:期)?|生效日(?:期)?|合同成立日|证件类型|证件号码|证件有效(?:期限|期)?)\s*[：:]\s*[^\s]+(?:\s+|$)/;
+const COMPLETE_RISK_SUFFIX_RE =
+  /(?:保险|寿险|年金|医疗|重疾|护理|意外|两全|分红型|万能型|投资连结型|计划|条款)[）)]?$/;
+const RISK_KEYWORD_RE =
+  /(?:终身寿险|定期寿险|养老年金保险|年金保险|重大疾病保险|两全保险|意外伤害保险|医疗保险|护理保险|失能收入损失保险|保险(?:[（(][^）)]*[）)])?)$/;
+
+function hasUnclosedParen(text: string): boolean {
+  const opens = (text.match(/[（(]/g) || []).length;
+  const closes = (text.match(/[）)]/g) || []).length;
+  return opens > closes;
+}
+
+function cleanRiskCandidateText(raw: string): string {
+  return sanitizePdfText(raw)
+    .replace(/^[：:\s|｜]+/, '')
+    .replace(/[。，、；.,;\s|｜]+$/, '')
+    .trim();
+}
+
+function isPlausibleRiskValue(text: string): boolean {
+  if (!text || text.length < 4 || text.length > 80) return false;
+  if (/^[0-9.%¥￥\-—/]+$/.test(text)) return false;
+  if (/[：:。？！；，,]/.test(text)) return false;
+  if (RISK_PRODUCT_STOP_RE.test(text)) return false;
+  if (/^(?:投保人|被保险人|被保人|受益人|保险合同编号|保单号|基本保险金额|每期保险费|险种名称|投保险种|为|的|是|有|可|将|应|请|如|若|您|本|该|其|并|及|与|按|由|自|经)/.test(text)) {
+    return false;
+  }
+  if (/(?:一览表|明细表|列表|信息|清单|说明|代码|编码|名称)$/.test(text)) return false;
+  return /[\u4e00-\u9fa5]{2,}/.test(text);
+}
+
+function joinWrappedRiskLines(rows: Array<{ text: string; gap: number }>): string[] {
+  const merged: string[] = [];
+  for (const row of rows) {
+    const t = cleanRiskCandidateText(row.text);
+    if (!isPlausibleRiskValue(t)) continue;
+    if (merged.length > 0) {
+      const prev = merged[merged.length - 1];
+      const looksContinuation =
+        hasUnclosedParen(prev) ||
+        /^[）)]|^[（(][^）)]+[）)]$/.test(t) ||
+        (!COMPLETE_RISK_SUFFIX_RE.test(prev) && row.gap <= 24) ||
+        (/^保险(?:[（(][^）)]*[）)])?$/.test(t) && row.gap <= 24);
+      if (looksContinuation && (prev + t).length <= 80) {
+        merged[merged.length - 1] = `${prev}${t}`;
+        continue;
+      }
+    }
+    merged.push(t);
+  }
+  return merged;
+}
+
 /**
- * Extracts structured Key-Value pairs from sanitized PDF lines
+ * Extracts "投保险种 / 主险产品" using exact 2D PDF coordinates so two-column
+ * cover pages (e.g. left column: 保险合同编号/投保人姓名/被保险人姓名, right column:
+ * stacked 投保险种 + product name) never interleave or truncate.
+ */
+export function extractStackedRiskPlansFromItems(items: PdfTextItem[]): string[] {
+  if (!items || items.length === 0) return [];
+
+  const usable = items
+    .map((it) => ({
+      ...it,
+      clean: sanitizePdfText(it.str),
+      width: it.width || Math.max(8, sanitizePdfText(it.str).length * 9),
+      height: it.height || 11,
+    }))
+    .filter((it) => it.clean.length > 0);
+  if (usable.length === 0) return [];
+
+  // Group items into horizontal rows (Y within 4.5pt)
+  const sorted = [...usable].sort((a, b) =>
+    Math.abs(a.y - b.y) > 4.5 ? b.y - a.y : a.x - b.x
+  );
+  const rows: Array<typeof usable> = [];
+  for (const it of sorted) {
+    const last = rows[rows.length - 1];
+    if (last && Math.abs(last[0].y - it.y) <= 4.5) last.push(it);
+    else rows.push([it]);
+  }
+  rows.forEach((r) => r.sort((a, b) => a.x - b.x));
+
+  // Locate a label cluster matching 投保险种 / 主险产品 / 投保产品
+  type LabelHit = { x0: number; x1: number; y: number; h: number; leftColMaxX: number; rowItems: typeof usable };
+  let labelHit: LabelHit | null = null;
+
+  for (const row of rows) {
+    // Split row into horizontal column clusters (gap > 20pt starts a new column cluster)
+    const clusters: Array<typeof usable> = [];
+    for (const it of row) {
+      const prevCluster = clusters[clusters.length - 1];
+      const prevItem = prevCluster?.[prevCluster.length - 1];
+      const prevRight = prevItem ? prevItem.x + prevItem.width : -9999;
+      if (prevCluster && it.x - prevRight <= 20) prevCluster.push(it);
+      else clusters.push([it]);
+    }
+
+    for (let ci = 0; ci < clusters.length; ci++) {
+      const cl = clusters[ci];
+      const clText = sanitizePdfText(cl.map((c) => c.str).join(' '));
+      const x0 = cl[0].x;
+      const lastIt = cl[cl.length - 1];
+      const x1 = lastIt.x + lastIt.width;
+      const y = cl.reduce((acc, c) => acc + c.y, 0) / cl.length;
+      const h = Math.max(...cl.map((c) => c.height));
+
+      // Case A: Inline "投保险种：瑞众..." within the same cluster
+      const inlineM = clText.match(/^(?:投保险种|主险产品|投保产品)\s*[：:]\s*(.+)$/);
+      if (inlineM?.[1]) {
+        const val = cleanRiskCandidateText(inlineM[1]);
+        if (isPlausibleRiskValue(val)) return [val];
+      }
+
+      if (STACKED_RISK_LABEL_RE.test(clText)) {
+        // Check if there is an immediate right-hand value on the exact same row
+        const rightCluster = clusters[ci + 1];
+        if (rightCluster) {
+          const rightText = cleanRiskCandidateText(rightCluster.map((c) => c.str).join(' '));
+          if (isPlausibleRiskValue(rightText) && !STACKED_RISK_LABEL_RE.test(rightText)) {
+            return [rightText];
+          }
+        }
+        const leftColMaxX =
+          ci > 0
+            ? Math.max(...clusters[ci - 1].map((c) => c.x + c.width))
+            : -Infinity;
+        labelHit = { x0, x1, y, h, leftColMaxX, rowItems: row };
+        break;
+      }
+    }
+    if (labelHit) break;
+  }
+
+  if (!labelHit) return [];
+
+  // Column X lower bound: never allow left-column items (e.g. 投保人姓名/被保险人姓名) to bleed in
+  const minColX =
+    Number.isFinite(labelHit.leftColMaxX) && labelHit.leftColMaxX < labelHit.x0
+      ? Math.max(labelHit.x0 - 24, (labelHit.leftColMaxX + labelHit.x0) / 2)
+      : labelHit.x0 - 24;
+  const maxColX = labelHit.x0 + 360;
+
+  // Collect items strictly below the label within the same vertical column band
+  const belowItems = usable.filter(
+    (it) =>
+      it.y < labelHit!.y - 2 &&
+      labelHit!.y - it.y <= 150 &&
+      it.x >= minColX &&
+      it.x <= maxColX
+  );
+  if (belowItems.length === 0) return [];
+
+  belowItems.sort((a, b) => (Math.abs(a.y - b.y) > 4.5 ? b.y - a.y : a.x - b.x));
+  const belowRows: Array<{ y: number; text: string }> = [];
+  for (const it of belowItems) {
+    const last = belowRows[belowRows.length - 1];
+    if (last && Math.abs(last.y - it.y) <= 4.5) {
+      last.text = `${last.text} ${it.str}`;
+    } else {
+      belowRows.push({ y: it.y, text: it.str });
+    }
+  }
+
+  const candidateRows: Array<{ text: string; gap: number }> = [];
+  let prevY = labelHit.y;
+  for (const r of belowRows) {
+    const gap = prevY - r.y;
+    const maxAllowedGap = candidateRows.length === 0 ? Math.max(38, labelHit.h * 3.5) : Math.max(30, labelHit.h * 2.8);
+    if (gap > maxAllowedGap) break;
+    const cleaned = cleanRiskCandidateText(r.text);
+    if (!cleaned) continue;
+    if (RISK_PRODUCT_STOP_RE.test(cleaned) || /[：:]/.test(cleaned)) break;
+    candidateRows.push({ text: cleaned, gap });
+    prevY = r.y;
+  }
+
+  return joinWrappedRiskLines(candidateRows);
+}
+
+/**
+ * Fallback text-line extractor for "投保险种 / 主险产品" when 2D PDF coordinates
+ * are unavailable (e.g. plain-text tests or OCR output). Safely skips interleaved
+ * left-column KV lines and supports wrapped multi-line product names.
+ */
+export function extractStackedRiskPlansFromLines(lines: string[]): string[] {
+  if (!lines || lines.length === 0) return [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = sanitizePdfText(lines[i]);
+    if (!/(?:^|[\s|｜])(?:投保险种|主险产品|投保产品)(?:[：:\s]|$|[\u4e00-\u9fa5])/.test(line)) {
+      continue;
+    }
+    if (/[。？！；]/.test(line)) continue;
+
+    // 1. Inline value after 投保险种[：:]? on the same line (including OCR-glued "投保险种瑞众...")
+    const inlineM = line.match(
+      /(?:^|[\s|｜])(?:投保险种|主险产品|投保产品)(\s*[：:]\s*|\s+|(?=[\u4e00-\u9fa5]{2,}))([^\n|｜]+)$/
+    );
+    if (inlineM?.[2]) {
+      const sep = inlineM[1] || '';
+      const candidate = cleanRiskCandidateText(
+        inlineM[2].split(/(?:保险合同编号|保单号|投保人|被保险人|基本保险金额|每期保险费|保险期间|交费)/)[0]
+      );
+      const sepIsExplicit = /[：:\s]/.test(sep);
+      if (isPlausibleRiskValue(candidate) && (sepIsExplicit || COMPLETE_RISK_SUFFIX_RE.test(candidate))) {
+        const rows: Array<{ text: string; gap: number }> = [{ text: candidate, gap: 12 }];
+        if (i + 1 < lines.length) {
+          const nextClean = cleanRiskCandidateText(lines[i + 1]);
+          if (
+            isPlausibleRiskValue(nextClean) &&
+            (hasUnclosedParen(candidate) ||
+              /^保险(?:[（(][^）)]*[）)])?$/.test(nextClean) ||
+              /^[（(][^）)]+[）)]$/.test(nextClean))
+          ) {
+            rows.push({ text: nextClean, gap: 14 });
+          }
+        }
+        const joined = joinWrappedRiskLines(rows);
+        if (joined.length > 0) return joined;
+      }
+    }
+
+    // 2. Stacked layout: 投保险种 appears at end of a two-column line or on its own line;
+    //    scan following lines while skipping interleaved left-column KV lines.
+    const collected: Array<{ text: string; gap: number }> = [];
+    for (let j = i + 1; j <= Math.min(i + 6, lines.length - 1); j++) {
+      const rawNext = sanitizePdfText(lines[j]);
+      if (!rawNext) continue;
+      if (RISK_PRODUCT_STOP_RE.test(rawNext)) break;
+
+      // Handle two-column same-Y merge like "投保人姓名： 陈一 瑞众福临门（少儿3.0版）年金保险（分红型）"
+      if (LEFT_COL_KV_PREFIX_RE.test(rawNext)) {
+        const stripped = cleanRiskCandidateText(rawNext.replace(LEFT_COL_KV_PREFIX_RE, ''));
+        if (
+          isPlausibleRiskValue(stripped) &&
+          (collected.length > 0 || RISK_KEYWORD_RE.test(stripped) || stripped.length >= 6)
+        ) {
+          collected.push({ text: stripped, gap: 16 });
+        }
+        continue;
+      }
+      if (/[：:]/.test(rawNext)) {
+        if (collected.length > 0) break;
+        continue;
+      }
+      if (isPlausibleRiskValue(rawNext)) {
+        collected.push({ text: rawNext, gap: 16 });
+        const nextPeek = j + 1 < lines.length ? sanitizePdfText(lines[j + 1]) : '';
+        const nextIsRiskCont =
+          /^[）)]|^[（(][^）)]+[）)]$/.test(nextPeek) ||
+          RISK_KEYWORD_RE.test(nextPeek) ||
+          /^保险(?:[（(][^）)]*[）)])?$/.test(nextPeek);
+        if (
+          COMPLETE_RISK_SUFFIX_RE.test(rawNext) &&
+          !hasUnclosedParen(rawNext) &&
+          !nextIsRiskCont
+        ) {
+          break;
+        }
+      } else if (collected.length > 0) {
+        break;
+      }
+    }
+
+    const joined = joinWrappedRiskLines(collected);
+    if (joined.length > 0) return joined;
+  }
+
+  return [];
+}
+
+const BANK_ACCOUNT_LABEL_RE =
+  /(?:银行账号|银行卡号|扣款账号|转账账号|交费账号|缴费账号|账户账号|银行账户)/;
+const BANK_ACCOUNT_EXACT_LABEL_RE =
+  /^(?:银行账号|银行卡号|扣款账号|转账账号|交费账号|缴费账号|账户账号|银行账户)[：:]?$/;
+
+function cleanBankAccountToken(raw: string): string | null {
+  const cleaned = raw.replace(/[\s|｜\-—–·•]+/g, '');
+  if (!/^[0-9*]{8,30}$/.test(cleaned)) return null;
+  const digitCount = (cleaned.match(/[0-9]/g) || []).length;
+  if (digitCount < 6) return null;
+  return cleaned;
+}
+
+/**
+ * Extracts a bank account / card number using exact 2D PDF coordinates so grid-box
+ * layouts (e.g. "银行账号 | 1 | 2 | 3 | 4 | ... | 3 |") with baseline offsets or
+ * consecutive identical digits (like "1 1") are assembled accurately without loss.
+ */
+export function extractBankAccountFromItems(items: PdfTextItem[]): string | null {
+  if (!items || items.length === 0) return null;
+
+  const usable = items
+    .map((it) => ({
+      ...it,
+      clean: sanitizePdfText(it.str),
+      width: it.width || Math.max(4, sanitizePdfText(it.str).length * 7),
+      height: it.height || 8,
+    }))
+    .filter((it) => it.clean.length > 0);
+  if (usable.length === 0) return null;
+
+  type LabelBox = { x0: number; x1: number; y: number; h: number };
+  let labelBox: LabelBox | null = null;
+
+  for (let i = 0; i < usable.length; i++) {
+    const it = usable[i];
+    // Case 1: Inline "银行账号：1234..." or "银行账号 1234..." inside one text item
+    const inlineM = it.clean.match(
+      /(?:银行账号|银行卡号|扣款账号|转账账号|交费账号|缴费账号|账户账号|银行账户)[：:\s]*([0-9*\s\-—–|｜]{8,48})/
+    );
+    if (inlineM?.[1]) {
+      const cleaned = cleanBankAccountToken(inlineM[1]);
+      if (cleaned) return cleaned;
+    }
+
+    if (BANK_ACCOUNT_EXACT_LABEL_RE.test(it.clean)) {
+      labelBox = { x0: it.x, x1: it.x + it.width, y: it.y, h: it.height };
+      break;
+    }
+
+    // Handle split label items: "银行" + "账号"/"卡号" horizontally or stacked
+    if (/^(?:银行|扣款|转账|交费|缴费)$/.test(it.clean)) {
+      const partner = usable.find(
+        (other, idx) =>
+          idx !== i &&
+          /^(?:账号|卡号|账户)[：:]?$/.test(other.clean) &&
+          ((Math.abs(other.y - it.y) <= 5 && other.x >= it.x && other.x - (it.x + it.width) <= 16) ||
+            (Math.abs(other.x - it.x) <= 16 && it.y - other.y > 0 && it.y - other.y <= 16))
+      );
+      if (partner) {
+        labelBox = {
+          x0: Math.min(it.x, partner.x),
+          x1: Math.max(it.x + it.width, partner.x + partner.width),
+          y: (it.y + partner.y) / 2,
+          h: Math.max(it.height, partner.height, Math.abs(it.y - partner.y) + 6),
+        };
+        break;
+      }
+    }
+  }
+
+  if (!labelBox) return null;
+
+  // Case 2: Grid-box / right-hand cells in the same horizontal row band
+  const rowTol = Math.max(8, labelBox.h * 1.15);
+  const rightItems = usable
+    .filter(
+      (it) =>
+        Math.abs(it.y - labelBox!.y) <= rowTol &&
+        it.x >= labelBox!.x1 - 2
+    )
+    .sort((a, b) => a.x - b.x);
+
+  const collectedTokens: string[] = [];
+  let prevX = -9999;
+  let prevClean = '';
+  for (const it of rightItems) {
+    if (/^[|｜]$/.test(it.clean)) continue;
+    // Deduplicate only true faux-bold double strikes (never adjacent grid-box digits like "1" "1")
+    const dupThresh = it.clean.length === 1 ? 2.0 : 6.0;
+    if (it.clean === prevClean && Math.abs(it.x - prevX) <= dupThresh) {
+      continue;
+    }
+    if (/^[0-9*\-—–·•]+$/.test(it.clean)) {
+      collectedTokens.push(it.clean);
+      prevX = it.x;
+      prevClean = it.clean;
+      continue;
+    }
+    // Stop when hitting another field label or prose column to the right
+    if (collectedTokens.length > 0 || /[：:]/.test(it.clean) || /[\u4e00-\u9fa5]{2,}/.test(it.clean)) {
+      break;
+    }
+  }
+
+  if (collectedTokens.length > 0) {
+    const joined = cleanBankAccountToken(collectedTokens.join(''));
+    if (joined) return joined;
+  }
+
+  // Case 3: Stacked below the label (e.g. label header row -> grid-box digit row below)
+  const belowItems = usable
+    .filter(
+      (it) =>
+        labelBox!.y - it.y > 2 &&
+        labelBox!.y - it.y <= 36 &&
+        it.x >= labelBox!.x0 - 24 &&
+        /^[0-9*\-—–·•]+$/.test(it.clean)
+    )
+    .sort((a, b) => (Math.abs(a.y - b.y) > 5 ? b.y - a.y : a.x - b.x));
+
+  if (belowItems.length > 0) {
+    const firstY = belowItems[0].y;
+    const firstRow = belowItems.filter((it) => Math.abs(it.y - firstY) <= 5).sort((a, b) => a.x - b.x);
+    const stackedTokens: string[] = [];
+    let pX = -9999;
+    let pC = '';
+    for (const it of firstRow) {
+      const dupThresh = it.clean.length === 1 ? 2.0 : 6.0;
+      if (it.clean === pC && Math.abs(it.x - pX) <= dupThresh) continue;
+      stackedTokens.push(it.clean);
+      pX = it.x;
+      pC = it.clean;
+    }
+    const joined = cleanBankAccountToken(stackedTokens.join(''));
+    if (joined) return joined;
+  }
+
+  return null;
+}
+
+/**
+ * Fallback text-line extractor for 银行账号 / 银行卡号 supporting uncoloned grid-box
+ * rows, 4-digit grouped numbers, masked '*', pipe borders from OCR, and next-line values.
+ */
+export function extractBankAccountFromLines(lines: string[]): string | null {
+  if (!lines || lines.length === 0) return null;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = sanitizePdfText(lines[i]);
+    if (!BANK_ACCOUNT_LABEL_RE.test(line)) continue;
+    if (/[。？！；]/.test(line)) continue;
+
+    // 1. Same-line match (with or without colon, allowing spaces/pipes/hyphens inside the number)
+    const sameLineM = line.match(
+      /(?:银行账号|银行卡号|扣款账号|转账账号|交费账号|缴费账号|账户账号|银行账户)[：:\s|｜]*((?:[0-9*][ \t|｜\-—–·•]*){8,32})/
+    );
+    if (sameLineM?.[1]) {
+      const cleaned = cleanBankAccountToken(sameLineM[1]);
+      if (cleaned) return cleaned;
+    }
+
+    // 2. Stacked next-line fallback (when label sits in header row above the grid boxes)
+    for (let j = i + 1; j <= Math.min(i + 2, lines.length - 1); j++) {
+      const nextLine = sanitizePdfText(lines[j]);
+      if (!nextLine || /[。？！；：:]/.test(nextLine)) break;
+      const nextM = nextLine.match(/(?<![0-9A-Za-z*])((?:[0-9*][ \t|｜\-—–·•]*){8,32})(?![0-9A-Za-z*])/);
+      if (nextM?.[1]) {
+        const cleaned = cleanBankAccountToken(nextM[1]);
+        if (cleaned) return cleaned;
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Extracts structured Key-Value pairs from sanitized PDF lines (with optional 2D item coordinates
+ * for stacked/two-column fields like cover-page "投保险种" and grid-box "银行账号").
  */
 export function extractKeyValuesFromLines(
   lines: string[],
-  pageNumber: number
+  pageNumber: number,
+  items?: PdfTextItem[]
 ): PageKeyValueElement[] {
   const results: PageKeyValueElement[] = [];
   const seen = new Set<string>();
@@ -458,7 +927,11 @@ export function extractKeyValuesFromLines(
     if (!label || label.length > 18 || label.length < 2) return;
     if (/^[0-9]/.test(label)) return;
     if (/^(?:第|注|本|如|若|请|温馨|您|因|根据|★)/.test(label)) return;
-    const value = rawVal.replace(/^[：:\s]+/, '').trim() || '(空白)';
+    let value = rawVal.replace(/^[：:\s]+/, '').trim() || '(空白)';
+    if (BANK_ACCOUNT_LABEL_RE.test(label)) {
+      const normalizedBank = cleanBankAccountToken(value);
+      if (normalizedBank) value = normalizedBank;
+    }
     const key = `${normalizeKeyLabel(label)}=${value}`;
     if (seen.has(key)) return;
     seen.add(key);
@@ -475,20 +948,23 @@ export function extractKeyValuesFromLines(
   };
 
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
+    const line = sanitizePdfText(lines[i]);
     // Inject separator before packed multi-column labels that had <4pt gap in PDF
-    const normalizedLine = line.replace(
-      /(?!^)(?=(?:币值单位|合同成立日|投保单号|性别|证件类型|证件号码|证件有效期限|证件有效期|联系电话|出生日期|职业|邮编|网点销售人员工号|银行代理机构名称)[：:])/g,
-      ' | '
-    );
+    // and split trailing uncoloned right-column headings (e.g. "保险合同编号： 8808... 投保险种")
+    const normalizedLine = line
+      .replace(
+        /(?!^)(?=(?:币值单位|合同成立日|投保单号|性别|证件类型|证件号码|证件有效期限|证件有效期|联系电话|出生日期|职业|邮编|网点销售人员工号|银行代理机构名称|银行账号|银行卡号)\s*[：:])/g,
+        ' | '
+      )
+      .replace(/\s+(?=(?:投保险种|主险产品|投保产品)(?:\s*$|\s*[：:]))/g, ' | ');
     const segments = normalizedLine.split(/\s*[|｜]\s*/);
     for (const seg of segments) {
       const parts = seg.split(
-        /\s+(?=[\u4e00-\u9fa5A-Za-z][\u4e00-\u9fa5A-Za-z/（）()]{1,15}[：:])/
+        /\s+(?=[\u4e00-\u9fa5A-Za-z][\u4e00-\u9fa5A-Za-z/（）()]{1,15}\s*[：:])/
       );
       for (const part of parts) {
         const m = part.match(
-          /^([\u4e00-\u9fa5A-Za-z][\u4e00-\u9fa5A-Za-z/（）()]{1,16})[：:]\s*(.*)$/
+          /^([\u4e00-\u9fa5A-Za-z][\u4e00-\u9fa5A-Za-z/（）()]{1,16})\s*[：:]\s*(.*)$/
         );
         if (m) {
           pushKv(m[1], m[2]);
@@ -502,6 +978,37 @@ export function extractKeyValuesFromLines(
       const amounts = dataRow.match(/(?:RMB|CNY|¥|￥)\s*[0-9,]+\.\d{2}/gi) || [];
       if (amounts[0]) pushKv('基本保险金额', amounts[0].replace(/\s+/g, ''));
       if (amounts[1]) pushKv('每期保险费', amounts[1].replace(/\s+/g, ''));
+    }
+  }
+
+  // Extract stacked/two-column "投保险种" if not already captured by inline colon parsing
+  const hasRiskPlanKv = results.some((kv) =>
+    /^(?:投保险种|主险产品|投保产品)$/.test(normalizeKeyLabel(kv.label))
+  );
+  if (!hasRiskPlanKv) {
+    const riskPlans =
+      items && items.length > 0
+        ? extractStackedRiskPlansFromItems(items)
+        : [];
+    const resolvedPlans =
+      riskPlans.length > 0 ? riskPlans : extractStackedRiskPlansFromLines(lines);
+    if (resolvedPlans.length > 0) {
+      pushKv('投保险种', resolvedPlans.join('、'));
+    }
+  }
+
+  // Extract grid-box / uncoloned "银行账号" / "银行卡号" if not already captured
+  const hasBankAccKv = results.some(
+    (kv) =>
+      BANK_ACCOUNT_LABEL_RE.test(normalizeKeyLabel(kv.label)) &&
+      kv.value !== '(空白)'
+  );
+  if (!hasBankAccKv) {
+    const fromItems =
+      items && items.length > 0 ? extractBankAccountFromItems(items) : null;
+    const bankAcc = fromItems || extractBankAccountFromLines(lines);
+    if (bankAcc) {
+      pushKv('银行账号', bankAcc);
     }
   }
 
@@ -877,7 +1384,7 @@ export function extractPageElementsFromVector(
     }
   }
 
-  const keyValues = extractKeyValuesFromLines(sanitizedLines, page.pageNumber);
+  const keyValues = extractKeyValuesFromLines(sanitizedLines, page.pageNumber, page.items);
   const tables = extractTablesFromLines(
     sanitizedLines,
     sectionName,
@@ -989,15 +1496,21 @@ export function mergeVisionOcrIntoPageElements(
 
   if (!keepVectorText) {
     for (const item of ocr.keyValues || []) {
-      const k = `${normalizeKeyLabel(item.label)}=${normalizeCompareValue(item.value)}`;
-      if (!existingKvKeys.has(k) && item.label.trim()) {
+      const cleanLabel = item.label.trim();
+      let cleanValue = item.value.trim() || '(空白)';
+      if (BANK_ACCOUNT_LABEL_RE.test(cleanLabel)) {
+        const normalizedBank = cleanBankAccountToken(cleanValue);
+        if (normalizedBank) cleanValue = normalizedBank;
+      }
+      const k = `${normalizeKeyLabel(cleanLabel)}=${normalizeCompareValue(cleanValue)}`;
+      if (!existingKvKeys.has(k) && cleanLabel) {
         existingKvKeys.add(k);
         mergedKv.push({
           id: `P${base.pageNumber}-OCR-KV-${mergedKv.length + 1}`,
-          label: item.label.trim(),
-          value: item.value.trim() || '(空白)',
-          category: item.category || 'meta',
-          importance: item.importance || 'standard',
+          label: cleanLabel,
+          value: cleanValue,
+          category: item.category || inferCategory(cleanLabel).category,
+          importance: item.importance || inferCategory(cleanLabel).importance,
           source: 'ocr',
         });
       }

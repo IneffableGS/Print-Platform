@@ -8,6 +8,7 @@ from typing import Any, Protocol
 from app.services.pdf_compare.normalize import (
     are_semantically_equivalent_text,
     is_margin_sidebar_text,
+    is_outer_margin_ribbon,
     normalize_text,
     tokens_differ,
 )
@@ -17,6 +18,8 @@ logger = logging.getLogger(__name__)
 _NUM_TOKEN = re.compile(r"(?<!\d)\d+(?:,\d{3})*(?:\.\d+)?(?!\d)")
 _PROTECTED_TYPES = {"numeric", "table_data", "qr", "page_structure"}
 _RELOCATABLE_KV_RE = re.compile(r"^\s*([\u4e00-\u9fff]{2,10})\s*[：:]\s*([^\s，。；;]{1,24})\s*$")
+_OCR_PUNCT_ONLY_STRIP_RE = re.compile(r"[^\u4e00-\u9fffA-Za-z0-9]+")
+_TINY_ASCII_RE = re.compile(r"^[A-Za-z]{1,4}$")
 
 
 class SemanticVerifier(Protocol):
@@ -427,11 +430,51 @@ def refine_semantic_diffs(
     new_map = {int(p["pageNumber"]): p for p in new_pages}
     refined: list[dict[str, Any]] = []
 
+    def _page_size(page_map: dict[int, dict[str, Any]], pno: int | None) -> tuple[float, float] | None:
+        if pno is None or int(pno) not in page_map:
+            return None
+        pg = page_map[int(pno)]
+        return (float(pg.get("width") or 0.0), float(pg.get("height") or 0.0))
+
+    def _edit_dist_le_1(a: str, b: str) -> bool:
+        if a == b:
+            return True
+        if abs(len(a) - len(b)) > 1:
+            return False
+        if len(a) == len(b):
+            return sum(1 for x, y in zip(a, b) if x != y) <= 1
+        short, long = (a, b) if len(a) < len(b) else (b, a)
+        i = j = diff_cnt = 0
+        while i < len(short) and j < len(long):
+            if short[i] == long[j]:
+                i += 1
+                j += 1
+            else:
+                diff_cnt += 1
+                if diff_cnt > 1:
+                    return False
+                j += 1
+        return True
+
     for diff in diffs:
         diff_type = str(diff.get("diffType") or "")
         old_text = str(diff.get("oldText") or "")
         new_text = str(diff.get("newText") or "")
         ev = diff.get("evidence") or {}
+
+        if diff_type == "layout" and ev.get("kind") == "position":
+            old_sz = _page_size(old_map, diff.get("oldPage"))
+            new_sz = _page_size(new_map, diff.get("newPage"))
+            if (old_text and is_outer_margin_ribbon(old_text, diff.get("oldBBoxPdf"), old_sz)) or (
+                new_text and is_outer_margin_ribbon(new_text, diff.get("newBBoxPdf"), new_sz)
+            ):
+                diff["risk"] = "low"
+                diff["needsReview"] = False
+                ev_mut = diff.setdefault("evidence", {})
+                ev_mut["riskReason"] = "margin_sidebar_chrome"
+                ev_mut["informational"] = True
+                refined.append(diff)
+                continue
 
         if diff_type in {"text", "business_content"}:
             # 1. Pure semantically equivalent replacement (checkbox glyph, currency comma, date style, etc.)
@@ -440,10 +483,40 @@ def refine_semantic_diffs(
                 if sem_eq:
                     continue
 
-            # 2. Vertical margin sidebar chrome (e.g. "01/02 保险单", "08/22 电子投保单")
-            if (old_text and is_margin_sidebar_text(old_text) and (not new_text or is_margin_sidebar_text(new_text))) or (
-                new_text and is_margin_sidebar_text(new_text) and not old_text
-            ):
+            # 1b. Safe OCR-only noise guard for unverified non-1:1 / reflow OCR diffs:
+            # - pure OCR punctuation jitter with identical CJK/alphanumeric text & no critical token change
+            # - tiny low-confidence pure-ASCII decorative fragments (e.g. cover artwork RUI vs RUF / RU)
+            if ev.get("hasOcrSource") and not ev.get("visualPatchVerified") and old_text and new_text:
+                if not tokens_differ(old_text, new_text):
+                    old_core = _OCR_PUNCT_ONLY_STRIP_RE.sub("", normalize_text(old_text))
+                    new_core = _OCR_PUNCT_ONLY_STRIP_RE.sub("", normalize_text(new_text))
+                    if old_core and old_core == new_core:
+                        continue
+                    if (
+                        _TINY_ASCII_RE.fullmatch(old_core)
+                        and _TINY_ASCII_RE.fullmatch(new_core)
+                        and _edit_dist_le_1(old_core.upper(), new_core.upper())
+                    ):
+                        scores = [
+                            float(ev[k])
+                            for k in ("oldOcrScore", "newOcrScore")
+                            if ev.get(k) is not None
+                        ]
+                        if not scores or min(scores) < 0.82:
+                            continue
+
+            # 2. Vertical margin sidebar chrome (e.g. "01/02 保险单", "08/22 电子投保单", ". 福 0 临 版 门 少 儿 3 01/24")
+            old_sz = _page_size(old_map, diff.get("oldPage"))
+            new_sz = _page_size(new_map, diff.get("newPage"))
+            old_is_margin = bool(old_text) and (
+                is_margin_sidebar_text(old_text)
+                or is_outer_margin_ribbon(old_text, diff.get("oldBBoxPdf"), old_sz)
+            )
+            new_is_margin = bool(new_text) and (
+                is_margin_sidebar_text(new_text)
+                or is_outer_margin_ribbon(new_text, diff.get("newBBoxPdf"), new_sz)
+            )
+            if (old_is_margin and (not new_text or new_is_margin)) or (new_is_margin and not old_text):
                 diff["diffType"] = "layout"
                 diff["risk"] = "low"
                 diff["needsReview"] = False

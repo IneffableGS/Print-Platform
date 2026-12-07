@@ -1,8 +1,8 @@
 # 瑞智核芯•电子保单核验与排障工作台
 
-单机质检工作台：比对承保 XML、打印服务商 PDF 和打印平台 PDF，定位模板缺陷并归档验证记录。
+面向保险电子保单打印平台上线质检的 Web 工作台：对**打印服务商 PDF** 与 **打印平台 PDF** 执行高精度、低资源、可审计、Fail-Closed 的双版本差异检测，定位模板与数据缺陷并归档验证记录。
 
-默认**不需要 Docker，也不需要独立数据库**。数据落在本地 SQLite 文件 `.data/print_platform.db`；API 与前端可由同一个进程托管。
+默认主库为 **MySQL 8.0+（`DATABASE_URL=mysql+pymysql://...`）**，应用启动自动幂等建表；无 MySQL 的本地离线调试环境可显式指定 SQLite（`DATABASE_URL=sqlite+pysqlite:///../.data/print_platform.db`），API 与构建后的前端静态页由同一进程托管。
 
 ## Linux 服务器
 
@@ -27,7 +27,7 @@ chmod +x start.sh
 
 浏览器打开 `http://127.0.0.1:8001`。未设置 `DATABASE_URL` 时使用 `.data/print_platform.db`。生产库用 MySQL 时，先执行 `docs/mysql-schema.sql`，再把 `DATABASE_URL` 设为 `mysql+pymysql://...`。青云对象存储或 AI 基座没配时，手工比对仍可启动，批量扫描和 AI 终验会降级。
 
-批量只认两侧合同，不读 XML：新合同仍在青云 `ppf/new/年/月/日/时/`，旧合同放到仓库里的 `old-contracts/`（或 `OLD_CONTRACT_DIR`）。文件名要带合同号。配对成功后旧合同会从该目录移走。
+批量只认双版本 PDF，不读 XML：新合同在青云对象存储 `pdf/`（`S3_NEW_PDF_ROOT`），旧合同支持本地只读目录（默认 `/tmp/pdf`，可配 `OLD_CONTRACT_DIR`）或双端对象存储（`OLD_S3_PREFIX`）。**系统对所有源 PDF 严格保持原路径只读，绝不移动、重命名或删除源 PDF**；批量结果仅写入青云 `pdf-verify/{yyyy}/{mm}/{dd}/{policyNo}/result.json`。
 
 用 systemd 常驻时，单元文件见 `deploy/print-platform.service`。把 `WorkingDirectory` 改成实际目录后：
 
@@ -105,13 +105,14 @@ Vite 在 `http://127.0.0.1:3000`，并把 `/api` 转到 `8001`。
 
 不配置时：有文字层的页直接用矢量文字；纯图片页走浏览器内 Tesseract。AI 基座不参与新旧 PDF 的文本差异判定。
 
-## 打印服务商与打印平台 PDF 差异
+## 打印服务商与打印平台 PDF 差异（Engine v3.0）
 
-两侧 PDF 都上传后，页面会把原件提交到 `POST /api/v1/pdf-compare/tasks`。后端比较原生文字、表格、矢量/图片、页面视觉（含配准前后热力图），并在无原生文字的页上补充 OCR；二维码用 zxing 解码后比较。浏览器负责预览、同步缩放、同步滚动、坐标高亮和热力图切换。
+两侧 PDF 上传后，页面将原件提交至 `POST /api/v1/pdf-compare/tasks`。后端 `engine-v3.0` 采用五层确定性架构（L5 运行时 → L4 原生检测 → L3 逻辑文档理解 → L2 确定性裁决 → L1 只读解释审计）：
+- **零模型原生主干**：`LogicalDocument` IR + 多页高频聚类页眉/页脚/边栏剥离、章节锚点跨页逻辑流、基于 `get_drawings()` 的矢量拓扑/斑马纹建表（含表头单位强制比对）、矢量印章 150 DPI 局部 ROI、`seqno` 矢量遮挡、局部 ROI `zxing-cpp` 二维码解码、PDF 内部对象与国密 SM2/SM3 签章校验；离线 `PaddleOCR` 仅对损坏 CMap/纯图/未覆盖扫描 ROI 懒加载兜底。
+- **精确定位与排版体检**：按需局部 `rawdict(clip=...)` 字符级精确高亮框、打印模板排版健康度体检（文字重叠、页边/单元格截断溢出、红字/免责加粗样式退化）、同句修订卡片（`diffCards[]`）与五级低噪分层（`noiseTier`）。
+- **双视觉模式与特性回滚开关**：默认 `PDF_COMPARE_VISUAL_MODE=native_roi_fast`（100% 健康原生页免全页光栅化，异常/扫描/遮挡/位移页自动升格 96 DPI 全页视觉与热力图），可随时通过环境变量切换回 `strict_full_raster` 或单独关闭任意 `PDF_COMPARE_*` 特性开关（详见 `backend/app/core/config.py` 与 `docs/superpowers/plans/2026-12-07-insurance-pdf-diff-engine-v3-plan.md`）。
 
-结论分四档：一致、存在异常、需复核、无法判定。解析失败或覆盖不足时不会显示为一致。点击差异会跳到对应页。结构化报告从「导出结构化报告」下载 JSON。第五阶段标注样本的 Precision/Recall 见后端 `tests/test_pdf_compare_metrics.py`。
-
-原件保存在 `.data/pdf-compare/{任务号}/`，任务和差异保存在 SQLite。复核标记不会改写机器结论。
+结论分四档：一致（`PASS`）、存在异常（`FAIL`）、需复核（`REVIEW_REQUIRED`）、无法判定（`INCOMPLETE`），严格遵循 `FAIL > INCOMPLETE > REVIEW_REQUIRED > PASS` Fail-Closed 优先级。长保单性能与 RSS 基准剖析脚本见 `backend/scripts/benchmark_pdf_compare.py`；Ground Truth 评测见 `backend/tests/test_baseline_evaluation.py`。
 
 ## 检查
 
@@ -119,17 +120,14 @@ Vite 在 `http://127.0.0.1:3000`，并把 `/api` 转到 `8001`。
 npm run check
 ```
 
-后端（默认内存 SQLite，无需 Postgres）：
+后端（单测默认注入内存 SQLite，无需 MySQL）：
 
 ```bash
 cd backend
-.\.venv\Scripts\python -m pytest
+.\.venv\Scripts\python.exe -m pytest
 ```
 
-## 工作台里要分清的三种状态
+## 工作台里要分清的两种手工状态
 
-- **样例推演**：还没上传 PDF。差异来自内置示例，不能当作上线结论。
-- **单边预核对**：只上传了一侧 PDF。可以和 XML 预核对，不能判定打印服务商与打印平台一致。
-- **三方比对**：XML 与两侧 PDF 都在。这时顶栏的通过 / 严禁上线才针对本次合同。
-
-「多险种缺陷场景演练」页是预置场景，不读取当前工作台文件，也不连接打印平台。
+- **单边预核对**：只上传了一侧 PDF，仅做单侧要素与字段检查，不能判定打印服务商与打印平台一致。
+- **双版本比对**：打印服务商与打印平台两侧 PDF 都在，顶栏通过 / 严禁上线与核心字段核对矩阵（`coreChecks`）针对本次合同。

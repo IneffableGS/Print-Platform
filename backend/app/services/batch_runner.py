@@ -72,6 +72,8 @@ from app.services.workbench_settings import ensure_settings
 logger = logging.getLogger(__name__)
 _S3_URI_DATE_RE = re.compile(r"(?:^|/)(?P<yyyy>\d{4})/(?P<mm>\d{2})/(?P<dd>\d{2})(?:/|$)")
 _BATCH_TRIGGER_LOCK = threading.Lock()
+_GLOBAL_BATCH_SLOT_LOCK = threading.Lock()
+_GLOBAL_ACTIVE_BATCH_SLOTS = 0
 
 
 @contextmanager
@@ -567,9 +569,9 @@ def _execute_ready_bundles(
         mp_ctx = multiprocessing.get_context("spawn")
         s3_pfx = settings.s3_prefix if settings.s3_prefix.endswith("/") else f"{settings.s3_prefix}/"
 
-        def _make_process_pool() -> ProcessPoolExecutor:
+        def _make_slot_pool() -> ProcessPoolExecutor:
             return ProcessPoolExecutor(
-                max_workers=max_workers,
+                max_workers=1,
                 mp_context=mp_ctx,
                 max_tasks_per_child=max_tasks,
             )
@@ -593,6 +595,19 @@ def _execute_ready_bundles(
             except Exception:  # noqa: BLE001
                 pass
 
+        def _acquire_global_slot(limit: int) -> bool:
+            global _GLOBAL_ACTIVE_BATCH_SLOTS
+            with _GLOBAL_BATCH_SLOT_LOCK:
+                if _GLOBAL_ACTIVE_BATCH_SLOTS >= limit:
+                    return False
+                _GLOBAL_ACTIVE_BATCH_SLOTS += 1
+                return True
+
+        def _release_global_slot() -> None:
+            global _GLOBAL_ACTIVE_BATCH_SLOTS
+            with _GLOBAL_BATCH_SLOT_LOCK:
+                _GLOBAL_ACTIVE_BATCH_SLOTS = max(0, _GLOBAL_ACTIVE_BATCH_SLOTS - 1)
+
         def _upload_crash_error_json(bnd: PolicyBundle, err_msg: str) -> None:
             result_prefix = build_verify_result_prefix(
                 settings.s3_prefix, bnd.yyyy, bnd.mm, bnd.dd, bnd.policy_no
@@ -614,33 +629,48 @@ def _execute_ready_bundles(
                 logger.debug("crash error.json upload skipped policy=%s", bnd.policy_no, exc_info=True)
 
         queue: deque[tuple[str, PolicyBundle]] = deque(ready)
-        in_flight: dict[Future[str], tuple[str, PolicyBundle, float]] = {}
+        # Per-slot single-worker pools: timeout or crash kills ONLY that slot's PID without disrupting healthy siblings.
+        slot_pools: list[ProcessPoolExecutor | None] = [None] * max_workers
+        free_slots: deque[int] = deque(range(max_workers))
+        in_flight: dict[Future[str], tuple[int, str, PolicyBundle, float]] = {}
         poll_interval = (
             min(2.0, max(0.25, float(item_timeout) / 2.0)) if item_timeout > 0 else 2.0
         )
-        pool: ProcessPoolExecutor | None = _make_process_pool()
         try:
             while queue or in_flight:
-                while queue and len(in_flight) < max_workers:
+                while queue and free_slots:
                     if _job_is_cancelling():
                         while queue:
                             cancel_id, _ = queue.popleft()
                             _skip_cancelled(cancel_id)
                         break
-                    if pool is None:
-                        pool = _make_process_pool()
+                    if not _acquire_global_slot(max_workers):
+                        if not in_flight:
+                            time.sleep(0.25)
+                        break
+                    slot_idx = free_slots.popleft()
+                    if slot_pools[slot_idx] is None:
+                        slot_pools[slot_idx] = _make_slot_pool()
                     next_id, next_bundle = queue.popleft()
-                    fut = pool.submit(
-                        run_policy_bundle_in_subprocess,
-                        settings_payload,
-                        storage_spec,
-                        job_id,
-                        next_id,
-                        asdict(next_bundle),
-                    )
-                    in_flight[fut] = (next_id, next_bundle, time.monotonic())
+                    try:
+                        fut = slot_pools[slot_idx].submit(  # type: ignore[union-attr]
+                            run_policy_bundle_in_subprocess,
+                            settings_payload,
+                            storage_spec,
+                            job_id,
+                            next_id,
+                            asdict(next_bundle),
+                        )
+                    except Exception:
+                        _release_global_slot()
+                        free_slots.appendleft(slot_idx)
+                        queue.appendleft((next_id, next_bundle))
+                        raise
+                    in_flight[fut] = (slot_idx, next_id, next_bundle, time.monotonic())
 
                 if not in_flight:
+                    if queue:
+                        continue
                     break
 
                 done, _ = wait(
@@ -648,13 +678,15 @@ def _execute_ready_bundles(
                     timeout=poll_interval,
                     return_when=FIRST_COMPLETED,
                 )
-                pool_broken = False
                 for fut in done:
-                    item_id, bundle, _submit_ts = in_flight.pop(fut)
+                    slot_idx, item_id, bundle, _submit_ts = in_flight.pop(fut)
+                    _release_global_slot()
                     try:
                         fut.result()
                     except BrokenProcessPool as exc:
-                        pool_broken = True
+                        if slot_pools[slot_idx] is not None:
+                            _kill_process_pool(slot_pools[slot_idx])  # type: ignore[arg-type]
+                            slot_pools[slot_idx] = None
                         with factory() as err_session:
                             row = err_session.get(BatchJobItemRow, item_id)
                             if row is not None and row.status in {"PENDING", "RUNNING"}:
@@ -672,29 +704,29 @@ def _execute_ready_bundles(
                             _mark_unhandled_failure(
                                 err_session, item_id, bundle, exc, traceback.format_exc()
                             )
+                    finally:
+                        free_slots.append(slot_idx)
 
                 if in_flight:
                     _touch_heartbeat()
 
-                expired_futs: set[Future[str]] = set()
                 if item_timeout > 0 and in_flight:
                     now_mono = time.monotonic()
-                    for fut, (_iid, _bnd, submit_ts) in in_flight.items():
-                        if (now_mono - submit_ts) > item_timeout:
-                            expired_futs.add(fut)
-
-                if expired_futs or (pool_broken and in_flight):
-                    if pool is not None:
-                        _kill_process_pool(pool)
-                        pool = None
-                    survivors: list[tuple[str, PolicyBundle]] = []
-                    for fut, (iid, bnd, _submit_ts) in list(in_flight.items()):
-                        in_flight.pop(fut, None)
+                    expired_futs = [
+                        fut
+                        for fut, (_sidx, _iid, _bnd, submit_ts) in in_flight.items()
+                        if (now_mono - submit_ts) > item_timeout
+                    ]
+                    for fut in expired_futs:
+                        slot_idx, iid, bnd, _submit_ts = in_flight.pop(fut)
+                        _release_global_slot()
+                        if slot_pools[slot_idx] is not None:
+                            _kill_process_pool(slot_pools[slot_idx])  # type: ignore[arg-type]
+                            slot_pools[slot_idx] = None
+                        free_slots.append(slot_idx)
                         with factory() as rec_session:
                             row = rec_session.get(BatchJobItemRow, iid)
-                            if row is None or row.status in {"SUCCESS", "SKIPPED", "FAILED"}:
-                                continue
-                            if fut in expired_futs:
+                            if row is not None and row.status not in {"SUCCESS", "SKIPPED", "FAILED"}:
                                 timeout_msg = f"单份合同比对子进程超时（超过 {item_timeout} 秒），已强制终止隔离工作进程"
                                 _upload_crash_error_json(bnd, timeout_msg)
                                 _mark_unhandled_failure(
@@ -704,25 +736,17 @@ def _execute_ready_bundles(
                                     TimeoutError(timeout_msg),
                                     "",
                                 )
-                            else:
-                                # Non-expired sibling interrupted by pool reset: source PDFs are untouched, re-queue directly.
-                                with _sqlite_write_guard(rec_session):
-                                    row.status = "PENDING"
-                                    row.started_at = None
-                                    row.updated_at = _now()
-                                    _commit_with_retry(rec_session)
-                                survivors.append((iid, bnd))
-                    for item_pair in reversed(survivors):
-                        queue.appendleft(item_pair)
-                    if queue:
-                        pool = _make_process_pool()
-                elif pool_broken and queue:
-                    if pool is not None:
-                        _kill_process_pool(pool)
-                    pool = _make_process_pool()
         finally:
-            if pool is not None:
-                pool.shutdown(wait=True, cancel_futures=False)
+            for fut in list(in_flight.keys()):
+                in_flight.pop(fut, None)
+                _release_global_slot()
+            for idx, sp in enumerate(slot_pools):
+                if sp is not None:
+                    try:
+                        sp.shutdown(wait=True, cancel_futures=False)
+                    except Exception:  # noqa: BLE001
+                        _kill_process_pool(sp)
+                    slot_pools[idx] = None
     elif factory is None or settings.batch_concurrency <= 1 or len(ready) <= 1:
         for item_id, bundle in ready:
             try:

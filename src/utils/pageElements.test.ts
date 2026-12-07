@@ -373,4 +373,152 @@ test('contractRecognizer defaults to auto so reliable vector pages skip remote V
   assert.equal(contractRecognizer('new'), 'auto');
 });
 
+test('two-column cover page extracts 投保险种, 保险合同编号, 投保人姓名, 被保险人姓名 without cross-column bleed', () => {
+  // Exact 2D layout reproduced from contract_50e0d41e.pdf
+  const items = [
+    { str: '保单验真&时空保单', x: 557, y: 371.6, width: 55.3, height: 6.5 },
+    { str: '保险合同编号：', x: 95.2, y: 313.4, width: 77, height: 11 },
+    { str: '8808128327101488', x: 184, y: 313.4, width: 88, height: 11 },
+    { str: '投保险种', x: 362.8, y: 313.4, width: 44, height: 11 },
+    { str: '瑞众福临门（少儿3.0版）年金保险（分红型）', x: 362.8, y: 297.2, width: 225.5, height: 11 },
+    { str: '投 保 人 姓 名 ：', x: 95.2, y: 290.7, width: 76.7, height: 11 },
+    { str: '陈一', x: 184, y: 290.1, width: 22, height: 11 },
+    { str: '被保险人姓名：', x: 95.2, y: 268, width: 77, height: 11 },
+    { str: '陈小八', x: 184, y: 267.5, width: 33, height: 11 },
+    { str: '瑞众人寿保险有限责任公司签章', x: 460, y: 117.3, width: 154, height: 11 },
+  ];
+  const lines = [
+    '保单验真&时空保单',
+    '保险合同编号： 8808128327101488 投保险种',
+    '瑞众福临门（少儿3.0版）年金保险（分红型）',
+    '投保人姓名： 陈一',
+    '被保险人姓名： 陈小八',
+    '瑞众人寿保险有限责任公司签章',
+  ];
+  const page: PdfPageData = {
+    pageNumber: 1,
+    lines,
+    fullText: lines.join('\n'),
+    items,
+    hasEmbeddedImages: true,
+    imageOpCount: 3,
+  };
+  const el = extractPageElementsFromVector(page);
+  const byLabel = new Map(el.keyValues.map((kv) => [kv.label, kv]));
+
+  assert.equal(byLabel.get('保险合同编号')?.value, '8808128327101488');
+  assert.equal(byLabel.get('投保人姓名')?.value, '陈一');
+  assert.equal(byLabel.get('被保险人姓名')?.value, '陈小八');
+  assert.equal(byLabel.get('投保险种')?.value, '瑞众福临门（少儿3.0版）年金保险（分红型）');
+  assert.equal(byLabel.get('投保险种')?.category, 'plan');
+  assert.equal(byLabel.get('投保险种')?.importance, 'critical');
+
+  // Half-width vs full-width parentheses in 投保险种 must compare as MATCH
+  const halfWidthPage = extractPageElementsFromVector({
+    ...page,
+    items: items.map((it) =>
+      it.str.includes('瑞众福临门')
+        ? { ...it, str: '瑞众福临门(少儿3.0版)年金保险(分红型)' }
+        : it
+    ),
+    lines: lines.map((l) =>
+      l.includes('瑞众福临门') ? '瑞众福临门(少儿3.0版)年金保险(分红型)' : l
+    ),
+    fullText: lines.join('\n').replace(/（/g, '(').replace(/）/g, ')'),
+  });
+  const cmp = comparePageElements(1, el, halfWidthPage);
+  const riskDiff = cmp.diffs.find((d) => d.elementLabel.includes('投保险种'));
+  assert.equal(riskDiff, undefined);
+});
+
+test('stacked 投保险种 handles shifted-Y interleaving, wrapped 2-line names, and ignores prose sentences', () => {
+  // Shifted-Y where 投保人姓名 appears on the exact same Y line as wrapped line 1 of product name
+  const shiftedPage: PdfPageData = {
+    pageNumber: 1,
+    lines: [
+      '保险合同编号： 8808128327101488 投保险种',
+      '投 保 人 姓 名 ： 陈一 瑞众传家宝（鑫享2026珍藏升级版）终身寿险',
+      '被保险人姓名： 陈小八 （分红型）',
+      '瑞众人寿保险有限责任公司签章',
+    ],
+    fullText: '',
+    items: [],
+    hasEmbeddedImages: false,
+    imageOpCount: 0,
+  };
+  const shiftedEl = extractPageElementsFromVector(shiftedPage);
+  assert.equal(
+    shiftedEl.keyValues.find((kv) => kv.label === '投保险种')?.value,
+    '瑞众传家宝（鑫享2026珍藏升级版）终身寿险（分红型）'
+  );
+
+  // Prose sentence mentioning 投保险种 must NOT produce a false KV entry
+  const prosePage: PdfPageData = {
+    pageNumber: 12,
+    lines: ['如果您选择的投保险种为分红保险，保单红利是不保证的。'],
+    fullText: '如果您选择的投保险种为分红保险，保单红利是不保证的。',
+    items: [],
+    hasEmbeddedImages: false,
+    imageOpCount: 0,
+  };
+  const proseEl = extractPageElementsFromVector(prosePage);
+  assert.equal(proseEl.keyValues.find((kv) => kv.label === '投保险种'), undefined);
+});
+
+test('grid-box 银行账号 extracts all 19 digits accurately (including repeated 1 1, Y-baseline shift, and masked *)', () => {
+  // Exact 2D layout reproduced from number_7a053d40.pdf (including repeated '1','1' and 6pt baseline shift test)
+  const digits = '1234971127489374593'.split('');
+  const items = [
+    { str: 'E．转账信息', x: 66.6, y: 412.8, width: 50.8, height: 9 },
+    { str: '投保人账户名：陈一', x: 71.5, y: 400.7, width: 69, height: 7.5 },
+    { str: '开户银行：中国农业银行', x: 391.5, y: 400.7, width: 83.5, height: 7.5 },
+    { str: '银行账号', x: 71.5, y: 382.5, width: 30.8, height: 7.5 },
+    ...digits.map((d, idx) => ({
+      str: d,
+      x: 121 + idx * 22.7,
+      y: 383.5,
+      width: 3.8,
+      height: 7.5,
+    })),
+    // Faux-bold double-strike duplicate of first digit '1' at +0.5pt must be deduped,
+    // while adjacent grid-box '1','1' at +22.7pt must BOTH be preserved.
+    { str: '1', x: 121.5, y: 383.5, width: 3.8, height: 7.5 },
+  ];
+  const page: PdfPageData = {
+    pageNumber: 1,
+    lines: [
+      'E．转账信息',
+      '投保人账户名：陈一 开户银行：中国农业银行',
+      '银行账号 1 2 3 4 9 7 1 1 2 7 4 8 9 3 7 4 5 9 3',
+      '第二部分授权与声明',
+    ],
+    fullText: '',
+    items,
+    hasEmbeddedImages: false,
+    imageOpCount: 0,
+  };
+  const el = extractPageElementsFromVector(page);
+  const bankKv = el.keyValues.find((kv) => kv.label === '银行账号');
+  assert.equal(bankKv?.value, '1234971127489374593');
+  assert.equal(bankKv?.category, 'bank');
+  assert.equal(bankKv?.importance, 'critical');
+
+  // Masked grid-box + OCR pipe borders + 4-digit grouped fallback without 2D items
+  const maskedPage: PdfPageData = {
+    pageNumber: 1,
+    lines: ['银行卡号 | 6 | 2 | 2 | 8 | * | * | * | * | * | * | * | * | 4 | 5 | 9 | 3'],
+    fullText: '',
+    items: [],
+    hasEmbeddedImages: false,
+    imageOpCount: 0,
+  };
+  const maskedEl = extractPageElementsFromVector(maskedPage);
+  assert.equal(
+    maskedEl.keyValues.find((kv) => kv.label === '银行账号')?.value,
+    '6228********4593'
+  );
+});
+
+
+
 

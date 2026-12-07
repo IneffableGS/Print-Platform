@@ -18,8 +18,10 @@ import {
   COVERAGE_STATUS_LABEL,
   DOCUMENT_TYPE_LABELS,
   LLM_ASSIST_STATUS_LABEL,
+  formatReadableDiffText,
   hasReflowOrMultiPageMatches,
   isInformationalDiff,
+  isOversizedOrWholePageHighlight,
   resolveHeatmapPair,
   shouldIncludeLocalComparisonDiffs,
 } from '../utils/pdfCompareHelpers';
@@ -42,6 +44,10 @@ interface PdfHighlight {
   selected: boolean;
   side: 'old' | 'new';
   pulse: boolean;
+  tier?: 'critical' | 'substantive' | 'review' | 'informational' | 'noise';
+  charLevel?: boolean;
+  /** 超大面积（>50% 页面积）或整页技术类差异：默认不铺满红底，仅在选中时用细虚线外框提示 */
+  oversizedOrWholePage?: boolean;
 }
 
 interface PdfCanvasViewProps {
@@ -261,14 +267,35 @@ const PdfCanvasView: React.FC<PdfCanvasViewProps> = ({
             />
             {highlights.length > 0 && (
               <div className={`wb-diff-layer absolute inset-0 ${highlightsVisible ? '' : 'is-off'}`}>
-                {highlights.map((item) => {
-                  const width = Math.min(Math.max(item.box.w, 1.2), Math.max(1.2, 100 - item.box.x));
-                  const height = Math.min(Math.max(item.box.h, 1.2), Math.max(1.2, 100 - item.box.y));
+                {highlights.map((item, idx) => {
+                  const width = Math.min(Math.max(item.box.w, item.charLevel ? 0.6 : 1.2), Math.max(0.6, 100 - item.box.x));
+                  const height = Math.min(Math.max(item.box.h, item.charLevel ? 0.8 : 1.2), Math.max(0.8, 100 - item.box.y));
+                  const isOversized = Boolean(item.oversizedOrWholePage) || (width * height) / 10000 > 0.5;
+                  // 超大面积（>50% 页面积）或整页技术类差异：默认不在画布上铺满半透明红底，仅在选中该卡片时用细虚线外框提示
+                  if (isOversized && !item.selected) {
+                    return null;
+                  }
+                  const isLowNoise = item.tier === 'informational' || item.tier === 'noise';
+                  const isReview = item.tier === 'review';
+                  const borderColor = isLowNoise
+                    ? 'var(--color-ink-400)'
+                    : isReview
+                      ? 'var(--color-brand-600)'
+                      : 'var(--color-danger)';
+                  const bgColor = isOversized
+                    ? 'transparent'
+                    : isLowNoise
+                      ? 'color-mix(in srgb, var(--color-ink-400) 14%, transparent)'
+                      : isReview
+                        ? 'color-mix(in srgb, var(--color-brand-600) 18%, transparent)'
+                        : 'color-mix(in srgb, var(--color-danger) 28%, transparent)';
                   return (
                     <button
-                      key={`${item.id}-${item.pulse ? pulseKey : 'still'}`}
+                      key={`${item.id}-${idx}-${item.pulse ? pulseKey : 'still'}`}
                       type="button"
-                      className={`wb-diff-box absolute pointer-events-auto rounded-[2px] border-2 border-danger ${
+                      className={`wb-diff-box absolute pointer-events-auto rounded-[2px] ${
+                        isOversized || isLowNoise ? 'border border-dashed' : 'border-2'
+                      } ${
                         item.selected ? 'ring-2 ring-brand-600' : ''
                       } ${item.pulse ? 'is-pulse' : ''}`}
                       style={{
@@ -276,7 +303,8 @@ const PdfCanvasView: React.FC<PdfCanvasViewProps> = ({
                         top: `${item.box.y}%`,
                         width: `${width}%`,
                         height: `${height}%`,
-                        background: 'color-mix(in srgb, var(--color-danger) 28%, transparent)',
+                        borderColor,
+                        background: bgColor,
                       }}
                       aria-label={`${label} 差异 ${item.id}`}
                       onClick={(event) => {
@@ -607,16 +635,62 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
       if (diff.exempted) return [];
       const page = side === 'old' ? diff.oldPage : diff.newPage;
       const box = side === 'old' ? diff.oldBBox : diff.newBBox;
-      if (page !== pageNumber || !box) return [];
-      return [
-        {
-          id: diff.id,
-          box,
-          selected: diff.id === selectedDiffId || diff.id === pulseId,
-          side,
-          pulse: diff.id === pulseId,
-        },
-      ];
+      const charBoxes = side === 'old' ? diff.oldCharBBoxes : diff.newCharBBoxes;
+      const extraBoxes = side === 'old' ? diff.oldExtraBoxes : diff.newExtraBoxes;
+      const tier =
+        diff.noiseTier ??
+        (isInformationalDiff(diff)
+          ? 'informational'
+          : diff.risk === 'high'
+            ? 'critical'
+            : diff.risk === 'medium'
+              ? 'review'
+              : 'informational');
+      const selected = diff.id === selectedDiffId || diff.id === pulseId;
+      const pulse = diff.id === pulseId;
+      const out: PdfHighlight[] = [];
+      if (page === pageNumber) {
+        if (charBoxes && charBoxes.length > 0) {
+          for (const cb of charBoxes) {
+            out.push({
+              id: diff.id,
+              box: cb,
+              selected,
+              side,
+              pulse,
+              tier,
+              charLevel: true,
+              oversizedOrWholePage: isOversizedOrWholePageHighlight(cb, diff),
+            });
+          }
+        } else if (box) {
+          out.push({
+            id: diff.id,
+            box,
+            selected,
+            side,
+            pulse,
+            tier,
+            oversizedOrWholePage: isOversizedOrWholePageHighlight(box, diff),
+          });
+        }
+      }
+      if (extraBoxes && extraBoxes.length > 0) {
+        for (const eb of extraBoxes) {
+          if (eb.page === pageNumber && eb.bbox) {
+            out.push({
+              id: diff.id,
+              box: eb.bbox,
+              selected,
+              side,
+              pulse,
+              tier,
+              oversizedOrWholePage: isOversizedOrWholePageHighlight(eb.bbox, diff),
+            });
+          }
+        }
+      }
+      return out;
     });
   };
 
@@ -670,8 +744,8 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
     const engineDiffs = (engineTask?.diffs || []) as AnnotatedPdfCompareDiff[];
     for (const diff of engineDiffs) {
       const page = diff.oldPage || diff.newPage || 1;
-      const oldText = diff.oldText || '';
-      const newText = diff.newText || '';
+      const oldText = formatReadableDiffText(diff, 'old');
+      const newText = formatReadableDiffText(diff, 'new');
       seen.add(normKey(page, oldText, newText));
       const severity = severityOfRisk(diff.risk, Boolean(diff.exempted));
       cards.push({

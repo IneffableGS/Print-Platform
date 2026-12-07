@@ -183,7 +183,13 @@ export function applyIgnoreRulesClient(
       if (r.ruleType === 'field') {
         const col =
           typeof diff.evidence?.column === 'string' ? diff.evidence.column : '';
-        return fieldMatchesText(r, [diff.oldText, diff.newText, col]);
+        return fieldMatchesText(r, [
+          diff.fieldKey ?? '',
+          diff.fieldLabel ?? '',
+          diff.oldText,
+          diff.newText,
+          col,
+        ]);
       }
       if (r.ruleType === 'region') {
         return regionMatchesDiff(r, diff);

@@ -132,10 +132,16 @@ def _extract_pages_text(pdf_bytes: bytes) -> list[tuple[int, str]]:
                     deduped.append((x, y, txt))
                 joined_line = " ".join(item[2] for item in deduped)
                 joined_line = re.sub(
-                    r"(?:\b[0-9Xx]\s+){5,}[0-9Xx]\b",
+                    r"(?<![0-9A-Za-z*])(?:[0-9Xx*][ \t]+){5,}[0-9Xx*](?![0-9A-Za-z*])",
                     lambda m: re.sub(r"\s+", "", m.group(0)),
                     joined_line,
                 )
+                joined_line = re.sub(
+                    r"(?<![\u4e00-\u9fa5])[\u4e00-\u9fa5](?:[ \t]+[\u4e00-\u9fa5](?![\u4e00-\u9fa5]))+",
+                    lambda m: re.sub(r"\s+", "", m.group(0)),
+                    joined_line,
+                )
+                joined_line = re.sub(r"([\u4e00-\u9fa5])\s+([：:])", r"\1\2", joined_line)
                 line_strs.append(joined_line)
             pages_out.append((idx + 1, "\n".join(line_strs)))
         return pages_out

@@ -145,9 +145,111 @@ def test_bnf_table_multi_beneficiary_order_independent_and_canonicalization() ->
     assert canonicalize_policy_field_value("InsuredIdTypeValidDate", "3000-01-01") == "长期"
     assert canonicalize_policy_field_value("InsuredIdTypeValidDate", "2024-01-01至长期") == "长期"
     assert canonicalize_policy_field_value("InsuredIdTypeValidDate", "2044年10月21日") == "2044-10-21"
+    assert (
+        canonicalize_policy_field_value("RiskName", "瑞众福临门(少儿3.0版)年金保险(分红型)")
+        == "瑞众福临门（少儿3.0版）年金保险（分红型）"
+    )
+
+
+def test_cover_page_stacked_risk_name_and_spaced_cjk_labels() -> None:
+    old_pages = [
+        (
+            1,
+            "\n".join(
+                [
+                    "保单验真&时空保单",
+                    "保险合同编号： 8808128327101488 投保险种",
+                    "瑞众福临门（少儿3.0版）年金保险（分红型）",
+                    "投 保 人 姓 名 ： 陈一",
+                    "被保险人姓名： 陈小八",
+                    "瑞众人寿保险有限责任公司签章",
+                ]
+            ),
+        )
+    ]
+    new_pages = [
+        (
+            1,
+            "\n".join(
+                [
+                    "保险合同编号： 8808128327101488 投保险种",
+                    "投 保 人 姓 名 ： 陈一 瑞众福临门(少儿3.0版)年金保险",
+                    "被保险人姓名： 陈小八 (分红型)",
+                ]
+            ),
+        )
+    ]
+    checks, product_name, applicant_name, _ = extract_policy_core_checks(
+        policy_no="8808128327101488",
+        old_pages=old_pages,
+        new_pages=new_pages,
+    )
+    by_key = _check_map(checks)
+    assert by_key["RiskName"]["oldPdfValue"] == "瑞众福临门（少儿3.0版）年金保险（分红型）"
+    assert by_key["RiskName"]["newPdfValue"] == "瑞众福临门(少儿3.0版)年金保险(分红型)"
+    assert by_key["RiskName"]["status"] == "MATCH"
+    assert by_key["AppntName"]["oldPdfValue"] == "陈一"
+    assert by_key["AppntName"]["newPdfValue"] == "陈一"
+    assert by_key["AppntName"]["status"] == "MATCH"
+    assert product_name == "瑞众福临门(少儿3.0版)年金保险(分红型)"
+    assert applicant_name == "陈一"
+
+    # Prose mentioning 投保险种 must not produce a false match
+    prose_checks, _, _, _ = extract_policy_core_checks(
+        policy_no="8808128327101488",
+        old_pages=[(1, "如果您选择的投保险种为分红保险，红利是不保证的。")],
+        new_pages=[(1, "如果您选择的投保险种为分红保险，红利是不保证的。")],
+    )
+    assert _check_map(prose_checks)["RiskName"]["oldPdfValue"] == ""
+
+
+def test_grid_box_bank_account_extraction() -> None:
+    old_pages = [
+        (
+            4,
+            "\n".join(
+                [
+                    "E．转账信息",
+                    "投保人账户名：陈一 开户银行：中国农业银行",
+                    "银行账号 1 2 3 4 9 7 1 1 2 7 4 8 9 3 7 4 5 9 3",
+                    "第二部分授权与声明",
+                ]
+            ),
+        )
+    ]
+    new_pages = [
+        (
+            4,
+            "银行卡号：1234-9711-2748-9374-593",
+        )
+    ]
+    checks, _, _, _ = extract_policy_core_checks(
+        policy_no="8808128327101488",
+        old_pages=old_pages,
+        new_pages=new_pages,
+    )
+    by_key = _check_map(checks)
+    assert by_key["AppntBankAccNo"]["oldPdfValue"] == "1234971127489374593"
+    assert by_key["AppntBankAccNo"]["newPdfValue"] == "1234971127489374593"
+    assert by_key["AppntBankAccNo"]["status"] == "MATCH"
+
+    # Masked grid-box with pipe borders
+    masked_checks, _, _, _ = extract_policy_core_checks(
+        policy_no="8808128327101488",
+        old_pages=[(4, "银行账号 | 6 | 2 | 2 | 8 | * | * | * | * | 4 | 5 | 9 | 3")],
+        new_pages=[(4, "银行账号：6228****4593")],
+    )
+    masked_acc = _check_map(masked_checks)["AppntBankAccNo"]
+    assert masked_acc["oldPdfValue"] == "6228****4593"
+    assert masked_acc["newPdfValue"] == "6228****4593"
+    assert masked_acc["status"] == "MATCH"
 
 
 if __name__ == "__main__":
     test_pay_intv_years_bnf_and_valid_date_semantic_parity()
     test_bnf_table_multi_beneficiary_order_independent_and_canonicalization()
+    test_cover_page_stacked_risk_name_and_spaced_cjk_labels()
+    test_grid_box_bank_account_extraction()
     print("ALL PYTHON POLICY CONTRACT TESTS PASSED")
+
+

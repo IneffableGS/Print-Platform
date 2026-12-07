@@ -19,6 +19,125 @@ _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 SEED_ROADMAP_ENTRIES: list[dict[str, Any]] = [
     {
+        "id": "RM-20261207-04",
+        "entryDate": "2026-12-07",
+        "title": "Engine v3.0 五层轻量化高精度引擎落地：80 页提速 7.5 倍、原生零光栅化防线与 P0 漏报清零",
+        "summary": "构建「运行时基础 → 原生检测 → 逻辑文档理解 → 确定性裁决 → 只读解释审计」五层单向架构（主链路零重型视觉神经网络），80 页合成原生保单总耗时由 124.4 秒降至 16.6 秒（-86.7%），全页光栅化由 480 次降至 0 次，峰值 RSS 控制在 164.2 MB，跨引擎 0.6pt 微偏移误报从 641 条收敛至 2 条精确业务差异。",
+        "category": "engine",
+        "status": "done",
+        "module": "PDF 引擎",
+        "highlights": [
+            "清零六类 P0 确定性漏报：强制比对表格表头单位（元/万元）、修复无主键回退跳过主键列、页脚/边栏规则增加边缘带几何门控（根治受益比例 1/2→1/3 与标题误杀）、修复 reflow uncertain 死代码并上报 DP 超限阻塞区、新增子集字体级 CMap 坏码检测、语义层增补否定词/极性/实体硬拦截",
+            "落地 LogicalDocument IR、零模型多页高频聚类剥离页眉/页脚/100+页边栏、章节锚点跨页逻辑流与跨页多段高亮坐标、基于 get_drawings() 的矢量交点/斑马纹建表（支持 1 矩形拆边、0 宽线、虚线与任意列合并单元格）及跨行/全页伪粗体去重",
+            "上线 native_roi_fast / strict_full_raster 双视觉模式、按 xref 缓存+矢量 ROI 裁切 QR 解码（耗时 9.6s→23ms）、矢量印章 150 DPI 局部 ROI 验真、seqno 矢量盖字遮挡检出、灰度 SSIM 与 10 项环境变量一键回滚开关",
+            "新增按需局部 rawdict 字符级精确 BBox、打印模板排版健康度体检（文字重叠撞车、页边/单元格溢出截断、红字/免责加粗退化）、增量 diffCards[] 红删绿增修订卡片、五级 noiseTier 低噪分层与受控内网 LLM 语义折叠缓存",
+        ],
+        "affectedPaths": [
+            "backend/app/services/pdf_compare/logical_doc.py",
+            "backend/app/services/pdf_compare/chrome_stripper.py",
+            "backend/app/services/pdf_compare/logical_flow.py",
+            "backend/app/services/pdf_compare/vector_table.py",
+            "backend/app/services/pdf_compare/char_bbox.py",
+            "backend/app/services/pdf_compare/layout_health.py",
+            "backend/app/services/pdf_compare/diff_cards.py",
+            "backend/app/services/pdf_compare/feature_flags.py",
+            "backend/scripts/benchmark_pdf_compare.py",
+            "docs/superpowers/plans/2026-12-07-insurance-pdf-diff-engine-v3-plan.md",
+        ],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261207-03",
+        "entryDate": "2026-12-07",
+        "title": "双屏画布升级字符级精确高亮与五级低噪分层着色，对齐前后端白名单契约",
+        "summary": "在不新增视觉色相的前提下升级前端双屏对比契约与画布高亮层，优先按字符级精确框与跨页续句多段框定位差异，并按风险分层区分实线樱桃红、品牌蓝与低噪虚线灰框，同步补齐前端白名单对 fieldKey/fieldLabel 的匹配对齐。",
+        "category": "ui",
+        "status": "done",
+        "module": "对比验证",
+        "highlights": [
+            "RealPdfDualViewer 画布优先渲染 oldCharBBoxes/newCharBBoxes 精确字符框（改 1 位数字精准框选该数字）及跨页续句 oldExtraBoxes/newExtraBoxes 末页高亮框",
+            "严格遵循 DESIGN.md 既有色板实现五级低噪着色：critical/substantive 采用樱桃红实线、review 采用品牌蓝实线、informational/noise 采用中性灰虚线弱化展示",
+            "同步扩展 pdfCompare.ts 增量契约（diffCards、noiseTier、layoutHealth、visualAuditMode、uninspectedRegions）并补齐 src/utils/ignoreRules.ts 字段键匹配一致性",
+        ],
+        "affectedPaths": [
+            "src/types/pdfCompare.ts",
+            "src/components/RealPdfDualViewer.tsx",
+            "src/utils/ignoreRules.ts",
+            "DESIGN.md",
+        ],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261207-01",
+        "entryDate": "2026-12-07",
+        "title": "Engine v3.0 Phase 5：真实业务长保单双轨对拍、并发长稳压测与灰度回滚演练",
+        "summary": "规划在预发与 Linux 离线部署环境下使用真实脱敏/只读长保单样本，开展 native_roi_fast 与 strict_full_raster 双轨零漏报对拍、12–24 小时并发长稳 RSS 监测及单开关 5 分钟回滚演练。",
+        "category": "infra",
+        "status": "planned",
+        "module": "性能与验收",
+        "highlights": [
+            "覆盖主险、附加险、分红/万能及 60–128 页长保单真实样本，验证 native_roi_fast 对比 strict_full_raster 漏报率为 0%",
+            "在混入扫描/坏字体页触发冷门 OCR 场景下监测 24 小时 Worker RSS 回收曲线、FD 与临时目录无泄漏、300s 超时率为 0%",
+            "实操验证环境变量单开关回退至旧视觉/旧匹配路径及历史任务详情 100% 兼容读取",
+        ],
+        "affectedPaths": [
+            "backend/scripts/benchmark_pdf_compare.py",
+            "backend/app/core/config.py",
+            "docs/superpowers/plans/2026-12-07-insurance-pdf-diff-engine-v3-plan.md",
+        ],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261206-02",
+        "entryDate": "2026-12-06",
+        "title": "五大架构体检短板全链路修复：Fail-Closed 收口、国密 SM2/SM3 验签与进程级隔离",
+        "summary": "按 P0 至 P2 优先级完成五大核心短板的代码级落地与多维度回归验收：收紧跨页移位降噪与短整数保护、补齐透明通道与矢量勾选/印章/OCR 表格/矢量二维码覆盖、落地单文档与批量单槽位进程故障隔离、增强多附险与中文大写金额互核并收敛前后端核心核验口径，同时零第三方依赖实现国密 SM2/SM3 密码学验签。",
+        "category": "fix",
+        "status": "done",
+        "module": "PDF 引擎",
+        "highlights": [
+            "严守 Fail-Closed 与防漏报底线：跨页移位字段收紧为相邻 1 页严格标签-数值配对，千分位归一并保留 1–5 位短整数拦截等待期与比例漏检，顺序反转实质编辑不再被吞噬，OCR/二维码异常强制拒判一致，终验护栏覆盖全量 16 项保单核心字段与多附险表",
+            "补齐视觉与对象覆盖盲区：嵌入图片合成透明掩码与 Alpha 通道，激活扫描页 OCR 表格重建（含精度门控），新增矢量勾选框、红蓝印章与密集矢量方块二维码检测，保单与产品说明书双轨统一消费后端权威核心核验矩阵",
+            "强化并发与进程级隔离：单文档比对默认运行于独立子进程（300 秒超时强杀、支持取消抢占终止与 300 页上限，代理层同步对齐 100MB/360s），批量跑批拆分为按槽位独立单 Worker 进程池并解耦 OCR 线程配额",
+            "落地多附险结构化核对、中文大写人民币与万元/元互核、等比微缩放与扁平页精细微改视觉检出，以及零外部依赖的国密 SM3/SM2 密码学验签、多签名遍历、防阴影攻击字节区间核查与逻辑校准评分模型",
+        ],
+        "affectedPaths": [
+            "backend/app/services/pdf_compare/objects.py",
+            "backend/app/services/pdf_compare/graphics.py",
+            "backend/app/services/pdf_compare/ocr_qr.py",
+            "backend/app/services/pdf_compare/semantic.py",
+            "backend/app/services/pdf_compare/normalize.py",
+            "backend/app/services/doc_policies/policy_contract.py",
+            "backend/app/services/batch_runner.py",
+            "backend/app/services/pdf_compare_store.py",
+            "backend/app/services/final_verify.py",
+            "src/App.tsx",
+        ],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261206-01",
+        "entryDate": "2026-12-06",
+        "title": "PDF 比对引擎架构级只读评估（五大维度全面体检）",
+        "summary": "从比对维度覆盖矩阵、算法鲁棒性与语义准确性、可信度与 Fail-Closed 安全性、性能内存与并发规模上限、综合能力分级五大维度对双 PDF 比对引擎开展基于代码事实与实测数据的全面体检，定位出 5 项 P0/P1/P2 核心短板并制定修复方案。",
+        "category": "infra",
+        "status": "done",
+        "module": "评测与架构",
+        "highlights": [
+            "系统核查矢量文本、跨页表格、勾选符号、矢量图形与印章、透明通道图片、扫描 OCR、二维码、PDF 内部对象与国密签章九大维度的真实落地边界与覆盖盲区",
+            "逐项审计页面对齐、双通道配准、证据融合去噪、核心字段语义归一与跨险种通用性，并复核单份 10/60/120 页保单耗时、内存峰值与批处理隔离风险",
+            "形成可直接上线、需人工兜底与暂不具备三级能力清单，明确 5 项高优先级短板改造路线并进入全链路闭环修复",
+        ],
+        "affectedPaths": [
+            "backend/app/services/pdf_compare/engine.py",
+            "PRODUCT.md",
+            "AGENTS.md",
+            "ROADMAP.md",
+            "ARCHITECTURE.md",
+        ],
+        "author": "研发团队",
+    },
+    {
         "id": "RM-20261205-04",
         "entryDate": "2026-12-05",
         "title": "内网连通后执行本地历史数据迁入 MySQL 生产库核验",
@@ -671,7 +790,20 @@ def to_api(row: RoadmapEntryRow) -> dict[str, Any]:
     }
 
 
+_SUPERSEDED_SEED_TITLES: dict[str, str] = {
+    "RM-20261207-02": "五大架构体检短板全链路补漏：Fail-Closed 收口、国密 SM2/SM3 验签与进程级隔离",
+}
+
+
 def ensure_seed_roadmap_entries(session: Session) -> int:
+    changed = False
+    for old_id, old_title in _SUPERSEDED_SEED_TITLES.items():
+        stale_row = session.get(RoadmapEntryRow, old_id)
+        if stale_row is not None and stale_row.title == old_title:
+            session.delete(stale_row)
+            changed = True
+    if changed:
+        session.flush()
     existing_ids = set(session.scalars(select(RoadmapEntryRow.id)).all())
     now = _now()
     inserted = 0

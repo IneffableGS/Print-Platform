@@ -32,6 +32,11 @@ _EXPLAINED_ELEMENT_KINDS = {
     "added_image",
     "image_shift",
     "image_changed",
+    "image_content",
+    "stamp_missing",
+    "stamp_added",
+    "stamp_changed",
+    "vector_checkbox_change",
     "missing_qr",
     "added_qr",
 }
@@ -215,9 +220,22 @@ def _table_rows_strictly_paired_on_opposite(
     matched_rows = 0
     for row_toks in non_empty_rows:
         found_at = -1
+        consumed = 1
         for k in range(opp_idx, len(opp_lines)):
             if _row_tokens_match_line_in_order(row_toks, opp_lines[k]):
                 found_at = k
+                consumed = 1
+                break
+            # Support multi-line wrapped table cells spanning 2-3 consecutive visual lines
+            if k + 1 < len(opp_lines) and _row_tokens_match_line_in_order(row_toks, opp_lines[k] + opp_lines[k + 1]):
+                found_at = k
+                consumed = 2
+                break
+            if k + 2 < len(opp_lines) and _row_tokens_match_line_in_order(
+                row_toks, opp_lines[k] + opp_lines[k + 1] + opp_lines[k + 2]
+            ):
+                found_at = k
+                consumed = 3
                 break
         if found_at < 0:
             all_present_unordered = all(tok.replace(",", "") in opposite_norm for tok in all_tokens)
@@ -225,7 +243,7 @@ def _table_rows_strictly_paired_on_opposite(
                 return False, "conflict", "对侧虽包含相同单元格子串，但行序或同行键值配对不一致，疑为跨行互换/篡改"
             return False, "missing", "对侧视觉文本行未能严格匹配该表格所有有序行"
         matched_rows += 1
-        opp_idx = found_at + 1
+        opp_idx = found_at + consumed
 
     if matched_rows == len(non_empty_rows):
         return True, "strict_row_order", "行序与同行键值配对严格一致，确认属于单侧框线缺失的结构退化"

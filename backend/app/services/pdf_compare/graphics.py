@@ -124,6 +124,23 @@ def get_page_image_rects_fast(
     return list(images), rects_by_xref
 
 
+def _evaluate_thumb_pair(l_arr: np.ndarray, r_arr: np.ndarray, *, max_mad: float, max_peak: float, max_strong: float, min_ssim: float) -> bool:
+    abs_diff = cv2.absdiff(l_arr, r_arr)
+    mad = float(np.mean(abs_diff))
+    if mad > max_mad:
+        return False
+    # Guard against localized text/number/stamp changes inside large embedded images
+    # that get diluted in global mean/SSIM: inspect blurred local-patch peak delta.
+    gray_diff = cv2.cvtColor(abs_diff, cv2.COLOR_RGB2GRAY)
+    local_peak = float(np.max(cv2.GaussianBlur(gray_diff.astype(np.float32), (5, 5), 1.0)))
+    if local_peak >= max_peak:
+        return False
+    strong_ratio = float(np.count_nonzero(gray_diff >= 24)) / float(max(1, gray_diff.size))
+    if strong_ratio >= max_strong:
+        return False
+    return _thumb_ssim(l_arr, r_arr) >= min_ssim
+
+
 def _images_perceptually_similar(left_item: dict[str, Any], right_item: dict[str, Any]) -> bool:
     l_sha = left_item.get("sha256") or ""
     r_sha = right_item.get("sha256") or ""
@@ -141,22 +158,48 @@ def _images_perceptually_similar(left_item: dict[str, Any], right_item: dict[str
     if l_thumb.shape != r_thumb.shape:
         r_thumb = cv2.resize(r_thumb, (l_thumb.shape[1], l_thumb.shape[0]), interpolation=cv2.INTER_AREA)
     hamming = (int(l_dhash, 16) ^ int(r_dhash, 16)).bit_count()
-    if hamming > 6:
+    if hamming > 10:
         return False
-    abs_diff = cv2.absdiff(l_thumb, r_thumb)
-    mad = float(np.mean(abs_diff))
-    if mad > 6.0:
+    if hamming <= 6 and _evaluate_thumb_pair(
+        l_thumb,
+        r_thumb,
+        max_mad=6.0,
+        max_peak=16.0,
+        max_strong=0.0015,
+        min_ssim=0.96,
+    ):
+        return True
+
+    # Bounded ±4px shift-tolerant check on the 128x128 thumbnail to absorb 1-3% page margin/crop
+    # and JPEG re-compression shifts between print-vendor and print-platform PDFs while still
+    # strictly flagging any localized stamp/logo/number/text edit.
+    h, w = l_thumb.shape[:2]
+    margin = 4
+    if h <= 2 * margin + 16 or w <= 2 * margin + 16:
         return False
-    # Guard against localized text/number/stamp changes inside large embedded images
-    # that get diluted in global mean/SSIM: inspect blurred local-patch peak delta.
-    gray_diff = cv2.cvtColor(abs_diff, cv2.COLOR_RGB2GRAY)
-    local_peak = float(np.max(cv2.GaussianBlur(gray_diff.astype(np.float32), (5, 5), 1.0)))
-    if local_peak >= 16.0:
+    l_inner = l_thumb[margin : h - margin, margin : w - margin]
+    l_gray = cv2.cvtColor(l_inner, cv2.COLOR_RGB2GRAY)
+    r_gray = cv2.cvtColor(r_thumb, cv2.COLOR_RGB2GRAY)
+    try:
+        res = cv2.matchTemplate(r_gray, l_gray, cv2.TM_CCOEFF_NORMED)
+        _, max_val, _, max_loc = cv2.minMaxLoc(res)
+    except Exception:
         return False
-    strong_ratio = float(np.count_nonzero(gray_diff >= 24)) / float(max(1, gray_diff.size))
-    if strong_ratio >= 0.0015:
+    if float(max_val) < 0.94:
         return False
-    return _thumb_ssim(l_thumb, r_thumb) >= 0.96
+    rx0, ry0 = int(max_loc[0]), int(max_loc[1])
+    ih, iw = l_inner.shape[:2]
+    r_aligned = r_thumb[ry0 : ry0 + ih, rx0 : rx0 + iw]
+    if r_aligned.shape != l_inner.shape:
+        return False
+    return _evaluate_thumb_pair(
+        l_inner,
+        r_aligned,
+        max_mad=6.5,
+        max_peak=18.0,
+        max_strong=0.002,
+        min_ssim=0.95,
+    )
 
 
 def extract_drawings(
@@ -753,6 +796,53 @@ def _diff_page_drawings(
     return diffs
 
 
+_LARGE_PAGE_IMAGE_RATIO = 0.45
+
+
+def _box_area_ratio(bbox: list[float] | None, page_size: tuple[float, float]) -> float:
+    if not bbox or len(bbox) < 4:
+        return 0.0
+    pw, ph = float(page_size[0] or 0.0), float(page_size[1] or 0.0)
+    if pw <= 0.0 or ph <= 0.0:
+        return 0.0
+    x0 = max(0.0, min(pw, float(bbox[0])))
+    y0 = max(0.0, min(ph, float(bbox[1])))
+    x1 = max(0.0, min(pw, float(bbox[2])))
+    y1 = max(0.0, min(ph, float(bbox[3])))
+    if x1 <= x0 or y1 <= y0:
+        return 0.0
+    return ((x1 - x0) * (y1 - y0)) / (pw * ph)
+
+
+def _page_has_large_raster_or_mask(page: dict[str, Any], threshold: float = _LARGE_PAGE_IMAGE_RATIO) -> bool:
+    psize = _page_size(page)
+    for img in page.get("images") or []:
+        if _box_area_ratio(img.get("bbox"), psize) >= threshold:
+            return True
+    return False
+
+
+def _dedupe_stacked_images(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Collapse identical stacked XObject references drawn twice at the same bbox (e.g. duplicate bg xref)."""
+    if len(items) <= 1:
+        return items
+    kept: list[dict[str, Any]] = []
+    for item in items:
+        xref = int(item.get("xref") or 0)
+        sha = str(item.get("sha256") or "")
+        bbox = item.get("bbox")
+        is_dup = False
+        if bbox and (xref or sha):
+            for prev in kept:
+                same_id = (xref and int(prev.get("xref") or 0) == xref) or (sha and str(prev.get("sha256") or "") == sha)
+                if same_id and prev.get("bbox") and raw_iou(bbox, prev["bbox"]) >= 0.90:
+                    is_dup = True
+                    break
+        if not is_dup:
+            kept.append(item)
+    return kept
+
+
 def _dense_drawing_diff(old_page, new_page, left, right) -> list[dict[str, Any]]:
     left_box = _union([item["bbox"] for item in left])
     right_box = _union([item["bbox"] for item in right])
@@ -761,6 +851,22 @@ def _dense_drawing_diff(old_page, new_page, left, right) -> list[dict[str, Any]]
         count_delta <= max(3, int(0.05 * max(len(left), len(right), 1)))
         and norm_iou(left_box or [0, 0, 1, 1], right_box or [0, 0, 1, 1], _page_size(old_page), _page_size(new_page)) >= 0.85
     ):
+        return []
+    # When one side is a flattened full-page raster (<=2 drawings + >=45% page image) and the other
+    # side renders the same page as background image + vector-outlined text/graphics (>80 drawings),
+    # defer comparison to rendered page-pixel space instead of emitting a giant dense_drawing_mismatch box.
+    left_is_flat_raster = len(left) <= 2 and _page_has_large_raster_or_mask(old_page)
+    right_is_flat_raster = len(right) <= 2 and _page_has_large_raster_or_mask(new_page)
+    if (left_is_flat_raster and len(right) > 80) or (right_is_flat_raster and len(left) > 80):
+        old_page.setdefault("deferredLargeImageAudits", []).append(
+            {
+                "kind": "raster_vs_vector_layering",
+                "oldPage": old_page["pageNumber"],
+                "newPage": new_page["pageNumber"],
+                "oldDrawingCount": len(left),
+                "newDrawingCount": len(right),
+            }
+        )
         return []
     return [
         _make(
@@ -799,12 +905,51 @@ def _diff_page_images(
     *,
     anchor_bands: list[dict[str, float]] | None = None,
 ) -> list[dict[str, Any]]:
-    left = list(old_page.get("images") or [])
-    right = list(new_page.get("images") or [])
+    raw_left = list(old_page.get("images") or [])
+    raw_right = list(new_page.get("images") or [])
+    if not raw_left and not raw_right:
+        return []
+    # PDF stencil/clipping masks (colorspace=None, maskOnly=True, width=0x0) are non-pixel alpha/clip
+    # helpers produced by MRC/JBIG2 compressors on one side only; never emit HIGH risk missing/added
+    # image diffs for them—record them under uninspectedImageRegions (covered by full-page visual render).
+    for mask_item in raw_left:
+        if mask_item.get("maskOnly"):
+            old_page.setdefault("uninspectedImageRegions", []).append(
+                {
+                    "page": old_page["pageNumber"],
+                    "newPage": new_page["pageNumber"],
+                    "bbox": mask_item.get("bbox"),
+                    "maskOnly": True,
+                    "reason": "mask_only_image_skipped",
+                }
+            )
+    for mask_item in raw_right:
+        if mask_item.get("maskOnly"):
+            old_page.setdefault("uninspectedImageRegions", []).append(
+                {
+                    "page": old_page["pageNumber"],
+                    "newPage": new_page["pageNumber"],
+                    "bbox": mask_item.get("bbox"),
+                    "maskOnly": True,
+                    "reason": "mask_only_image_skipped",
+                }
+            )
+    left = _dedupe_stacked_images([item for item in raw_left if not item.get("maskOnly")])
+    right = _dedupe_stacked_images([item for item in raw_right if not item.get("maskOnly")])
     if not left and not right:
         return []
     old_size = _page_size(old_page)
     new_size = _page_size(new_page)
+    old_has_layered_content = (
+        _page_has_large_raster_or_mask(old_page)
+        or len(old_page.get("drawings") or []) > 20
+        or int(old_page.get("charCount") or 0) >= 10
+    )
+    new_has_layered_content = (
+        _page_has_large_raster_or_mask(new_page)
+        or len(new_page.get("drawings") or []) > 20
+        or int(new_page.get("charCount") or 0) >= 10
+    )
     pairs, missing, added = _match_by_iou(
         left,
         right,
@@ -864,6 +1009,20 @@ def _diff_page_images(
         if index in shifted_left:
             continue
         item = left[index]
+        # Large background/foreground layer (>=45% page area) when the opposite side also has
+        # layered raster/mask/vector/text content: defer to rendered page-pixel visual residual audit
+        # instead of painting a full-page red missing_image box.
+        if _box_area_ratio(item.get("bbox"), old_size) >= _LARGE_PAGE_IMAGE_RATIO and new_has_layered_content:
+            old_page.setdefault("deferredLargeImageAudits", []).append(
+                {
+                    "kind": "deferred_large_missing_image",
+                    "oldPage": old_page["pageNumber"],
+                    "newPage": new_page["pageNumber"],
+                    "bbox": item.get("bbox"),
+                    "oldSha256": item.get("sha256"),
+                }
+            )
+            continue
         diffs.append(
             _make(
                 "graphic",
@@ -886,6 +1045,17 @@ def _diff_page_images(
         if index in shifted_right:
             continue
         item = right[index]
+        if _box_area_ratio(item.get("bbox"), new_size) >= _LARGE_PAGE_IMAGE_RATIO and old_has_layered_content:
+            old_page.setdefault("deferredLargeImageAudits", []).append(
+                {
+                    "kind": "deferred_large_added_image",
+                    "oldPage": old_page["pageNumber"],
+                    "newPage": new_page["pageNumber"],
+                    "bbox": item.get("bbox"),
+                    "newSha256": item.get("sha256"),
+                }
+            )
+            continue
         diffs.append(
             _make(
                 "graphic",
@@ -945,6 +1115,29 @@ def _diff_page_images(
             continue
         if _images_perceptually_similar(left_item, right_item):
             continue
+        # Large embedded image (>=45% page area: full-page cover, background paper, scan, or
+        # flattened vs layered foreground): NEVER emit a full-page red SHA256 diff directly.
+        # Defer to rendered page-pixel registration & localized residual localization in visual.py.
+        if (
+            _box_area_ratio(left_item.get("bbox"), old_size) >= _LARGE_PAGE_IMAGE_RATIO
+            or _box_area_ratio(right_item.get("bbox"), new_size) >= _LARGE_PAGE_IMAGE_RATIO
+        ):
+            old_page.setdefault("deferredLargeImageAudits", []).append(
+                {
+                    "kind": "deferred_large_image_content",
+                    "oldPage": old_page["pageNumber"],
+                    "newPage": new_page["pageNumber"],
+                    "oldBBox": left_item.get("bbox"),
+                    "newBBox": right_item.get("bbox"),
+                    "oldSha256": left_item.get("sha256"),
+                    "newSha256": right_item.get("sha256"),
+                }
+            )
+            continue
+        lw_i, lh_i = int(left_item.get("width") or 0), int(left_item.get("height") or 0)
+        rw_i, rh_i = int(right_item.get("width") or 0), int(right_item.get("height") or 0)
+        old_label = f"局部图像（{lw_i}×{lh_i}）" if lw_i and lh_i else "局部图像内容（基准）"
+        new_label = f"局部图像（{rw_i}×{rh_i}）" if rw_i and rh_i else "局部图像内容（候选）"
         diffs.append(
             _make(
                 "graphic",
@@ -953,8 +1146,8 @@ def _diff_page_images(
                 True,
                 old_page["pageNumber"],
                 new_page["pageNumber"],
-                left_item.get("sha256", "")[:12],
-                right_item.get("sha256", "")[:12],
+                old_label,
+                new_label,
                 left_item["bbox"],
                 right_item["bbox"],
                 old_size,

@@ -147,15 +147,8 @@ def _classify_with_evidence(
                 {"changedSpans": spans, "changedChars": changed_chars, "riskReason": "checkbox_selection_change"},
             )
 
-    # 2. Numeric/date/ID/amount token mutation (MUST run before list-prefix check so date/number edits never downgrade)
-    if tokens_differ(old_text, new_text):
-        return (
-            "numeric",
-            "high",
-            {"changedSpans": spans, "changedChars": changed_chars, "riskReason": "numeric_token_change"},
-        )
-
-    # 2b. Pure list-number prefix difference (e.g. "1.瑞众..." vs "瑞众...", "特别约定:1.瑞众..." vs "特别约定:瑞众...")
+    # 2a. Pure list-number prefix difference (e.g. "1.瑞众..." vs "瑞众...", "特别约定:1.瑞众..." vs "特别约定:瑞众...")
+    # Strictly requires clause/colon start boundary, rejects numeric/unit suffixes, and confirms no other token differs.
     if old_norm and new_norm and len(spans) == 1:
         sp = spans[0]
         added_or_removed = sp["old"] or sp["new"]
@@ -164,7 +157,9 @@ def _classify_with_evidence(
             span_start, span_end = sp["oldSpan"] if sp["old"] else sp["newSpan"]
             prev_ch = src_str[span_start - 1] if span_start > 0 else ""
             next_ch = src_str[span_end] if span_end < len(src_str) else ""
-            if not prev_ch.isdigit() and not next_ch.isdigit():
+            at_boundary = span_start == 0 or prev_ch in ":;。！？；\n"
+            unit_suffix = next_ch in "元万千百亿%年月日天周岁份期倍次"
+            if at_boundary and not prev_ch.isdigit() and not next_ch.isdigit() and not unit_suffix:
                 return (
                     "text",
                     "low",
@@ -175,6 +170,14 @@ def _classify_with_evidence(
                         "informational": True,
                     },
                 )
+
+    # 2b. Numeric/date/ID/amount/short-integer token mutation
+    if tokens_differ(old_text, new_text):
+        return (
+            "numeric",
+            "high",
+            {"changedSpans": spans, "changedChars": changed_chars, "riskReason": "numeric_token_change"},
+        )
 
     # 3. Inspect ACTUAL changed substrings & their immediate entities instead of the whole sentence.
     substantive_reason = ""
@@ -302,9 +305,14 @@ def _units(page: dict[str, Any], *, exclude_tables: bool = True) -> list[dict[st
     ]
     units: list[dict[str, Any]] = []
     for block in page.get("blocks") or []:
+        block_source = str(block.get("source") or "")
         clauses = block.get("clauses") or []
         if clauses:
-            units.extend(clauses)
+            for clause in clauses:
+                if block_source and not clause.get("source"):
+                    units.append({**clause, "source": block_source})
+                else:
+                    units.append(clause)
         else:
             units.append(
                 {
@@ -313,6 +321,7 @@ def _units(page: dict[str, Any], *, exclude_tables: bool = True) -> list[dict[st
                     "bbox": block.get("bbox"),
                     "font": "",
                     "size": 0,
+                    "source": block_source or "native",
                 }
             )
     if not tables:
@@ -555,10 +564,20 @@ def _build_text_op_diff(
         new_fonts=_unit_fonts(right),
     )
     ev: dict[str, Any] = {"kind": op_kind, **cls_ev}
+    left_is_ocr = bool(left and (left.get("source") == "ocr" or left.get("method") == "paddleocr"))
+    right_is_ocr = bool(right and (right.get("source") == "ocr" or right.get("method") == "paddleocr"))
     if left is not None:
         ev["oldNorm"] = left.get("norm") or ""
+        ev["oldSource"] = "ocr" if left_is_ocr else "native"
+        if left_is_ocr and left.get("score") is not None:
+            ev["oldOcrScore"] = round(float(left["score"]), 4)
     if right is not None:
         ev["newNorm"] = right.get("norm") or ""
+        ev["newSource"] = "ocr" if right_is_ocr else "native"
+        if right_is_ocr and right.get("score") is not None:
+            ev["newOcrScore"] = round(float(right["score"]), 4)
+    if left_is_ocr or right_is_ocr:
+        ev["hasOcrSource"] = True
     if from_split_merge:
         ev["fromSplitMerge"] = from_split_merge
     pua_ev: dict[str, Any] = {}
@@ -693,6 +712,18 @@ def diff_matched_pages(
                     dx, dy = _normalized_shift(left.get("bbox"), right.get("bbox"), old_size, new_size)
                     limit = max(8.0, 0.015 * max(old_size[1], new_size[1]))
                     if dx > limit or dy > limit:
+                        left_is_ocr = bool(left.get("source") == "ocr" or left.get("method") == "paddleocr")
+                        right_is_ocr = bool(right.get("source") == "ocr" or right.get("method") == "paddleocr")
+                        pos_ev: dict[str, Any] = {
+                            "kind": "position",
+                            "dx": round(dx, 2),
+                            "dy": round(dy, 2),
+                            "oldSource": "ocr" if left_is_ocr else "native",
+                            "newSource": "ocr" if right_is_ocr else "native",
+                            "note": "配准前的文字坐标。本阶段不做图像配准，位移不会被抹平。",
+                        }
+                        if left_is_ocr or right_is_ocr:
+                            pos_ev["hasOcrSource"] = True
                         diffs.append(
                             _make(
                                 "layout",
@@ -708,12 +739,7 @@ def diff_matched_pages(
                                 old_size,
                                 new_size,
                                 method,
-                                {
-                                    "kind": "position",
-                                    "dx": round(dx, 2),
-                                    "dy": round(dy, 2),
-                                    "note": "配准前的文字坐标。本阶段不做图像配准，位移不会被抹平。",
-                                },
+                                pos_ev,
                             )
                         )
                     old_font = font_key(str(left.get("font") or ""))

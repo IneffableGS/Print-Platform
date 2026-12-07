@@ -16,6 +16,7 @@ dependencies = [
   "pymysql>=1.1",
   "python-multipart>=0.0.9",
   "rapidfuzz>=3.9",
+  "scipy>=1.11",
   "sqlalchemy>=2.0",
   "uvicorn[standard]>=0.32",
   "zxing-cpp>=2.2",

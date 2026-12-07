@@ -56,7 +56,249 @@ _XMP_SEMANTIC_TAGS = {
 
 
 # ---------------------------------------------------------------------------
-# 轻量 ASN.1 DER TLV 解析器与 CMS/国密签章校验
+# 国密 SM3 (GM/T 0004-2012) 与 SM2 (GM/T 0003.2-2012) 零外部依赖密码学验签
+# ---------------------------------------------------------------------------
+_SM2_P = 0xFFFFFFFEFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF00000000FFFFFFFFFFFFFFFF
+_SM2_A = 0xFFFFFFFEFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF00000000FFFFFFFFFFFFFFFC
+_SM2_B = 0x28E9FA9E9D9F5E344D5A9E4BCF6509A7F39789F515AB8F92DDBCBD414D940E93
+_SM2_N = 0xFFFFFFFEFFFFFFFFFFFFFFFFFFFFFFFF7203DF6B21C6052B53BBF40939D54123
+_SM2_GX = 0x32C4AE2C1F1981195F9904466A39C9948FE30BBFF2660BE1715A4589334C74C7
+_SM2_GY = 0xBC3736A2F4F6779C59BDCEE36B692153D0A9877CC62A474002DF32E52139F0A0
+_SM2_DEFAULT_ID = b"1234567812345678"
+
+
+def _sm3_rotl(x: int, n: int) -> int:
+    n &= 31
+    return ((x << n) | (x >> (32 - n))) & 0xFFFFFFFF
+
+
+def _sm3_digest_pure(data: bytes) -> bytes:
+    """Pure-Python GM/T 0004-2012 SM3 hash fallback when OpenSSL lacks sm3."""
+    iv = [
+        0x7380166F, 0x4914B2B9, 0x172442D7, 0xDA8A0600,
+        0xA96F30BC, 0x163138AA, 0xE38DEE4D, 0xB0FB0E4E,
+    ]
+    bit_len = len(data) * 8
+    padded = bytearray(data)
+    padded.append(0x80)
+    while (len(padded) % 64) != 56:
+        padded.append(0)
+    padded.extend(bit_len.to_bytes(8, "big"))
+    v = list(iv)
+    for offset in range(0, len(padded), 64):
+        blk = padded[offset : offset + 64]
+        w = [int.from_bytes(blk[i : i + 4], "big") for i in range(0, 64, 4)]
+        for j in range(16, 68):
+            x = w[j - 16] ^ w[j - 9] ^ _sm3_rotl(w[j - 3], 15)
+            p1 = x ^ _sm3_rotl(x, 15) ^ _sm3_rotl(x, 23)
+            w.append((p1 ^ _sm3_rotl(w[j - 13], 7) ^ w[j - 6]) & 0xFFFFFFFF)
+        w1 = [(w[j] ^ w[j + 4]) & 0xFFFFFFFF for j in range(64)]
+        a, b, c, d, e, f, g, h = v
+        for j in range(64):
+            t_j = 0x79CC4519 if j < 16 else 0x7A879D8A
+            ss1 = _sm3_rotl(((_sm3_rotl(a, 12) + e + _sm3_rotl(t_j, j)) & 0xFFFFFFFF), 7)
+            ss2 = ss1 ^ _sm3_rotl(a, 12)
+            ff = (a ^ b ^ c) if j < 16 else ((a & b) | (a & c) | (b & c))
+            gg = (e ^ f ^ g) if j < 16 else ((e & f) | ((~e & 0xFFFFFFFF) & g))
+            tt1 = (ff + d + ss2 + w1[j]) & 0xFFFFFFFF
+            tt2 = (gg + h + ss1 + w[j]) & 0xFFFFFFFF
+            d = c
+            c = _sm3_rotl(b, 9)
+            b = a
+            a = tt1
+            h = g
+            g = _sm3_rotl(f, 19)
+            f = e
+            e = (tt2 ^ _sm3_rotl(tt2, 9) ^ _sm3_rotl(tt2, 17)) & 0xFFFFFFFF
+        v = [
+            v[0] ^ a, v[1] ^ b, v[2] ^ c, v[3] ^ d,
+            v[4] ^ e, v[5] ^ f, v[6] ^ g, v[7] ^ h,
+        ]
+    return b"".join(x.to_bytes(4, "big") for x in v)
+
+
+def _sm3_digest(data: bytes) -> bytes:
+    try:
+        return hashlib.new("sm3", data).digest()
+    except ValueError:
+        return _sm3_digest_pure(data)
+
+
+def _sm2_point_double(pt: tuple[int, int, int] | None) -> tuple[int, int, int] | None:
+    if pt is None:
+        return None
+    x1, y1, z1 = pt
+    if y1 == 0 or z1 == 0:
+        return None
+    p = _SM2_P
+    zz = (z1 * z1) % p
+    # Since A = -3 mod p on sm2p256v1: 3*x1^2 + A*z1^4 = 3*(x1 - z1^2)*(x1 + z1^2)
+    m = (3 * (x1 - zz) * (x1 + zz)) % p
+    yy = (y1 * y1) % p
+    s = (4 * x1 * yy) % p
+    x3 = (m * m - 2 * s) % p
+    y3 = (m * (s - x3) - 8 * yy * yy) % p
+    z3 = (2 * y1 * z1) % p
+    return (x3, y3, z3)
+
+
+def _sm2_point_add(
+    p1: tuple[int, int, int] | None,
+    p2: tuple[int, int, int] | None,
+) -> tuple[int, int, int] | None:
+    if p1 is None:
+        return p2
+    if p2 is None:
+        return p1
+    p = _SM2_P
+    x1, y1, z1 = p1
+    x2, y2, z2 = p2
+    z1z1 = (z1 * z1) % p
+    z2z2 = (z2 * z2) % p
+    u1 = (x1 * z2z2) % p
+    u2 = (x2 * z1z1) % p
+    s1 = (y1 * z2 * z2z2) % p
+    s2 = (y2 * z1 * z1z1) % p
+    if u1 == u2:
+        if s1 != s2:
+            return None
+        return _sm2_point_double(p1)
+    h = (u2 - u1) % p
+    r = (s2 - s1) % p
+    hh = (h * h) % p
+    hhh = (h * hh) % p
+    u1hh = (u1 * hh) % p
+    x3 = (r * r - hhh - 2 * u1hh) % p
+    y3 = (r * (u1hh - x3) - s1 * hhh) % p
+    z3 = (h * z1 * z2) % p
+    return (x3, y3, z3)
+
+
+def _sm2_scalar_mul(k: int, pt_affine: tuple[int, int]) -> tuple[int, int, int] | None:
+    k = k % _SM2_N
+    if k == 0:
+        return None
+    res: tuple[int, int, int] | None = None
+    addend: tuple[int, int, int] | None = (pt_affine[0], pt_affine[1], 1)
+    while k > 0:
+        if k & 1:
+            res = _sm2_point_add(res, addend)
+        addend = _sm2_point_double(addend)
+        k >>= 1
+    return res
+
+
+def _sm2_to_affine(pt: tuple[int, int, int] | None) -> tuple[int, int] | None:
+    if pt is None or pt[2] == 0:
+        return None
+    p = _SM2_P
+    z_inv = pow(pt[2], p - 2, p)
+    z_inv2 = (z_inv * z_inv) % p
+    z_inv3 = (z_inv2 * z_inv) % p
+    return ((pt[0] * z_inv2) % p, (pt[1] * z_inv3) % p)
+
+
+def _sm2_on_curve(x: int, y: int) -> bool:
+    p = _SM2_P
+    if not (0 <= x < p and 0 <= y < p):
+        return False
+    return (y * y - (x * x * x + _SM2_A * x + _SM2_B)) % p == 0
+
+
+def _sm2_compute_za(pub_xy: tuple[int, int], user_id: bytes = _SM2_DEFAULT_ID) -> bytes:
+    entl = (len(user_id) * 8).to_bytes(2, "big")
+    payload = (
+        entl
+        + user_id
+        + _SM2_A.to_bytes(32, "big")
+        + _SM2_B.to_bytes(32, "big")
+        + _SM2_GX.to_bytes(32, "big")
+        + _SM2_GY.to_bytes(32, "big")
+        + pub_xy[0].to_bytes(32, "big")
+        + pub_xy[1].to_bytes(32, "big")
+    )
+    return _sm3_digest(payload)
+
+
+def _parse_sm2_rs(sig_bytes: bytes) -> tuple[int, int] | None:
+    if not sig_bytes:
+        return None
+    if len(sig_bytes) == 64:
+        r = int.from_bytes(sig_bytes[:32], "big")
+        s = int.from_bytes(sig_bytes[32:], "big")
+        return (r, s)
+    try:
+        tag, val, _s, _n = _parse_der_node(sig_bytes, 0)
+        if tag == 0x30:
+            parts = _parse_der_children(val)
+            if len(parts) >= 2 and parts[0][0] == 0x02 and parts[1][0] == 0x02:
+                r = int.from_bytes(parts[0][1], "big")
+                s = int.from_bytes(parts[1][1], "big")
+                return (r, s)
+    except Exception:
+        pass
+    return None
+
+
+def _extract_sm2_pubkey_from_der(cert_der: bytes) -> tuple[int, int] | None:
+    """Scan DER BIT STRINGs inside an X.509 certificate for a valid uncompressed sm2p256v1 public key (0x04||X||Y)."""
+    def _walk(buf: bytes) -> tuple[int, int] | None:
+        pos = 0
+        while pos < len(buf):
+            try:
+                tag, val, _s, nxt = _parse_der_node(buf, pos)
+            except Exception:
+                break
+            if tag == 0x03 and len(val) == 66 and val[0] == 0x00 and val[1] == 0x04:
+                x = int.from_bytes(val[2:34], "big")
+                y = int.from_bytes(val[34:66], "big")
+                if _sm2_on_curve(x, y):
+                    return (x, y)
+            elif tag & 0x20:
+                hit = _walk(val)
+                if hit is not None:
+                    return hit
+            pos = nxt
+        return None
+
+    return _walk(cert_der)
+
+
+def _sm2_verify(
+    pub_xy: tuple[int, int],
+    message: bytes,
+    sig_bytes: bytes,
+    *,
+    user_id: bytes = _SM2_DEFAULT_ID,
+    prehashed: bool = False,
+) -> bool:
+    """Verify GM/T 0003.2-2012 SM2 digital signature over sm2p256v1."""
+    if not _sm2_on_curve(pub_xy[0], pub_xy[1]):
+        return False
+    rs = _parse_sm2_rs(sig_bytes)
+    if rs is None:
+        return False
+    r, s = rs
+    if not (1 <= r < _SM2_N and 1 <= s < _SM2_N):
+        return False
+    t = (r + s) % _SM2_N
+    if t == 0:
+        return False
+    if prehashed and len(message) == 32:
+        e = int.from_bytes(message, "big")
+    else:
+        za = _sm2_compute_za(pub_xy, user_id=user_id)
+        e = int.from_bytes(_sm3_digest(za + message), "big")
+    p_s = _sm2_scalar_mul(s, (_SM2_GX, _SM2_GY))
+    p_t = _sm2_scalar_mul(t, pub_xy)
+    pt = _sm2_to_affine(_sm2_point_add(p_s, p_t))
+    if pt is None:
+        return False
+    return ((e + pt[0]) % _SM2_N) == r
+
+
+# ---------------------------------------------------------------------------
+# 轻量 ASN.1 DER/BER TLV 解析器与 CMS/国密签章校验
 # ---------------------------------------------------------------------------
 def _read_der_len(buf: bytes, pos: int) -> tuple[int, int]:
     if pos >= len(buf):
@@ -65,15 +307,18 @@ def _read_der_len(buf: bytes, pos: int) -> tuple[int, int]:
     pos += 1
     if first < 0x80:
         return first, pos
+    if first == 0x80:
+        # BER indefinite length sentinel (-1 handled by _parse_der_node)
+        return -1, pos
     n_bytes = first & 0x7F
     if n_bytes == 0 or pos + n_bytes > len(buf):
-        raise ValueError("Unsupported indefinite or truncated DER length")
+        raise ValueError("Unsupported or truncated DER length")
     val = int.from_bytes(buf[pos : pos + n_bytes], "big")
     return val, pos + n_bytes
 
 
 def _parse_der_node(buf: bytes, pos: int = 0) -> tuple[int, bytes, int, int]:
-    """返回 (tag, value_bytes, node_start, next_pos)。"""
+    """返回 (tag, value_bytes, node_start, next_pos)，兼容 BER 不定长编码（0x80 ... 0x00 0x00）。"""
     if pos >= len(buf):
         raise ValueError("DER EOF")
     tag = buf[pos]
@@ -83,6 +328,18 @@ def _parse_der_node(buf: bytes, pos: int = 0) -> tuple[int, bytes, int, int]:
             cur += 1
         cur += 1
     length, val_start = _read_der_len(buf, cur)
+    if length < 0:
+        if not (tag & 0x20):
+            raise ValueError("Indefinite length only allowed on constructed BER tags")
+        scan = val_start
+        while scan + 1 < len(buf):
+            if buf[scan] == 0x00 and buf[scan + 1] == 0x00:
+                return tag, buf[val_start:scan], pos, scan + 2
+            _ctag, _cval, _cs, nxt = _parse_der_node(buf, scan)
+            if nxt <= scan:
+                raise ValueError("BER indefinite-length parse stalled")
+            scan = nxt
+        raise ValueError("BER indefinite-length missing EOC")
     val_end = val_start + length
     if val_end > len(buf):
         raise ValueError("DER value out of bounds")
@@ -277,6 +534,29 @@ def _hash_bytes(alg_name: str, data: bytes) -> bytes | None:
         return hashlib.sha512(data).digest()
     if alg_name == "sha1":
         return hashlib.sha1(data).digest()
+    if alg_name == "sm3":
+        return _sm3_digest(data)
+    return None
+
+
+def _hash_byte_ranges(alg_name: str, pdf_bytes: bytes, byte_range: list[int]) -> bytes | None:
+    """Zero-copy streaming hash over the two ByteRange slices using memoryview."""
+    mv = memoryview(pdf_bytes)
+    part1 = mv[byte_range[0] : byte_range[0] + byte_range[1]]
+    part2 = mv[byte_range[2] : byte_range[2] + byte_range[3]]
+    if alg_name in {"sha256", "sha384", "sha512", "sha1"}:
+        h = hashlib.new(alg_name)
+        h.update(part1)
+        h.update(part2)
+        return h.digest()
+    if alg_name == "sm3":
+        try:
+            h = hashlib.new("sm3")
+            h.update(part1)
+            h.update(part2)
+            return h.digest()
+        except ValueError:
+            return _sm3_digest_pure(bytes(part1) + bytes(part2))
     return None
 
 
@@ -338,7 +618,7 @@ def _inspect_single_signature(
         or any(str(oid).startswith(_SM_OID_PREFIX) for oid in oids)
     )
 
-    # 校验 ByteRange 结构合法性与覆盖边界
+    # 校验 ByteRange 结构合法性、覆盖边界与间隙 /Contents 一致性（防 ByteRange 影子替换攻击）
     file_len = len(pdf_bytes)
     byte_range_ok = False
     end_offset = 0
@@ -354,18 +634,25 @@ def _inspect_single_signature(
         ):
             gap = pdf_bytes[off1 + len1 : off2].strip()
             if gap.startswith(b"<") and gap.endswith(b">"):
-                byte_range_ok = True
+                gap_hex = re.sub(rb"\s+", b"", gap[1:-1]).upper()
+                contents_hex = re.sub(r"\s+", "", hex_match.group(1)).upper().encode("ascii") if hex_match else b""
+                if not contents_hex or gap_hex == contents_hex or gap_hex.startswith(contents_hex.rstrip(b"0")):
+                    byte_range_ok = True
 
-    # 提取证书元信息（X.509 优先，若 cryptography 暂不支持国密曲线 OID 则用 ASN.1 可读字段降级）
+    # 提取证书元信息（X.509 优先，同时提取 SM2 裸椭圆曲线公钥供国密验签）
     subjects: list[str] = []
     cert_expired = False
     certs_loaded: list[Any] = []
+    sm2_pubkeys: list[tuple[int, int]] = []
     if parsed.get("certs_der"):
         try:
             from cryptography import x509
 
             now_utc = datetime.now(timezone.utc)
             for cder in parsed["certs_der"]:
+                sm2_pk = _extract_sm2_pubkey_from_der(cder)
+                if sm2_pk is not None and sm2_pk not in sm2_pubkeys:
+                    sm2_pubkeys.append(sm2_pk)
                 try:
                     cert = x509.load_der_x509_certificate(cder)
                     certs_loaded.append(cert)
@@ -379,37 +666,64 @@ def _inspect_single_signature(
                     if strs:
                         subjects.append(" / ".join(strs[:4]))
         except Exception:
-            pass
+            for cder in parsed["certs_der"]:
+                sm2_pk = _extract_sm2_pubkey_from_der(cder)
+                if sm2_pk is not None and sm2_pk not in sm2_pubkeys:
+                    sm2_pubkeys.append(sm2_pk)
     if not subjects and der_raw:
         fallback_strs = _scan_der_readable_strings(der_raw[: parsed.get("trimmed_len") or len(der_raw)])
         if fallback_strs:
             subjects = [" / ".join(fallback_strs[:4])]
 
-    # 密码学校验
+    # 密码学校验（支持标准 CMS RSA/ECDSA 及国密 SM2/SM3，多 SignerInfo 全量核验）
     if not byte_range_ok:
         crypto_status = "BYTERANGE_TAMPERED"
-    elif is_gm:
-        crypto_status = "UNSUPPORTED_GM_ALGORITHM"
     elif not parsed.get("valid_der") or not parsed.get("signer_infos"):
-        crypto_status = "MALFORMED_CMS"
+        crypto_status = "UNSUPPORTED_GM_ALGORITHM" if is_gm else "MALFORMED_CMS"
     else:
-        # 标准 CMS 验签（RSA / ECDSA + SHA-1/256/384/512）
-        signed_data = pdf_bytes[byte_range[0] : byte_range[0] + byte_range[1]] + pdf_bytes[byte_range[2] : byte_range[2] + byte_range[3]]
-        si = parsed["signer_infos"][0]
-        alg = si.get("digestAlg") or ""
-        actual_digest = _hash_bytes(alg, signed_data)
-        expected_md = si.get("messageDigest")
-        if actual_digest is None:
-            crypto_status = f"UNSUPPORTED_DIGEST_{alg or 'UNKNOWN'}"
-        elif expected_md is not None and actual_digest != expected_md:
-            crypto_status = "CRYPTO_INVALID_DIGEST"
-        else:
-            # 用加载到的证书尝试验签
+        signed_data_cache: bytes | None = None
+        signer_statuses: list[str] = []
+        for si in parsed["signer_infos"]:
+            alg = si.get("digestAlg") or ("sm3" if is_gm else "")
+            actual_digest = _hash_byte_ranges(alg, pdf_bytes, byte_range)
+            expected_md = si.get("messageDigest")
+            if actual_digest is None:
+                signer_statuses.append("UNSUPPORTED_GM_ALGORITHM" if is_gm else f"UNSUPPORTED_DIGEST_{alg or 'UNKNOWN'}")
+                continue
+            if expected_md is not None and actual_digest != expected_md:
+                signer_statuses.append("CRYPTO_INVALID_DIGEST")
+                continue
+            signed_attrs_bytes = si.get("signedAttrsForVerify")
+            if signed_attrs_bytes:
+                to_verify = signed_attrs_bytes
+            else:
+                if signed_data_cache is None:
+                    signed_data_cache = (
+                        pdf_bytes[byte_range[0] : byte_range[0] + byte_range[1]]
+                        + pdf_bytes[byte_range[2] : byte_range[2] + byte_range[3]]
+                    )
+                to_verify = signed_data_cache
+            sig_bytes = si.get("signatureValue") or b""
+            if is_gm or alg == "sm3" or str(si.get("signatureAlgOid") or "").startswith(_SM_OID_PREFIX):
+                if not sm2_pubkeys or not sig_bytes:
+                    signer_statuses.append("UNSUPPORTED_GM_ALGORITHM")
+                    continue
+                gm_verified = False
+                for pk in sm2_pubkeys:
+                    if _sm2_verify(pk, to_verify, sig_bytes) or (
+                        not si.get("signedAttrsForVerify") and _sm2_verify(pk, actual_digest, sig_bytes, prehashed=True)
+                    ):
+                        gm_verified = True
+                        break
+                if gm_verified:
+                    signer_statuses.append("CERT_EXPIRED" if cert_expired else "CRYPTO_VALID")
+                else:
+                    signer_statuses.append("CRYPTO_INVALID_SIGNATURE")
+                continue
+
             from cryptography.hazmat.primitives.asymmetric import ec, padding as asym_padding, rsa
 
             h_obj = _crypto_hash_obj(alg)
-            to_verify = si.get("signedAttrsForVerify") or signed_data
-            sig_bytes = si.get("signatureValue") or b""
             verified_any = False
             tried_any = False
             for cert in certs_loaded:
@@ -428,11 +742,23 @@ def _inspect_single_signature(
                 except Exception:
                     continue
             if verified_any:
-                crypto_status = "CERT_EXPIRED" if cert_expired else "CRYPTO_VALID"
+                signer_statuses.append("CERT_EXPIRED" if cert_expired else "CRYPTO_VALID")
             elif tried_any:
-                crypto_status = "CRYPTO_INVALID_SIGNATURE"
+                signer_statuses.append("CRYPTO_INVALID_SIGNATURE")
             else:
-                crypto_status = "UNSUPPORTED_CMS_KEY"
+                signer_statuses.append("UNSUPPORTED_CMS_KEY")
+
+        # Worst-status-wins across all SignerInfos
+        if "CRYPTO_INVALID_DIGEST" in signer_statuses:
+            crypto_status = "CRYPTO_INVALID_DIGEST"
+        elif "CRYPTO_INVALID_SIGNATURE" in signer_statuses:
+            crypto_status = "CRYPTO_INVALID_SIGNATURE"
+        elif any(st == "UNSUPPORTED_GM_ALGORITHM" for st in signer_statuses):
+            crypto_status = "UNSUPPORTED_GM_ALGORITHM"
+        elif all(st in {"CRYPTO_VALID", "CERT_EXPIRED"} for st in signer_statuses):
+            crypto_status = "CERT_EXPIRED" if "CERT_EXPIRED" in signer_statuses else "CRYPTO_VALID"
+        else:
+            crypto_status = signer_statuses[0] if signer_statuses else "MALFORMED_CMS"
 
     return {
         "xref": xref,
@@ -472,10 +798,18 @@ def _collect_signatures(doc: pymupdf.Document, pdf_bytes: bytes) -> dict[str, An
 
     for xr in range(1, doc.xref_length()):
         try:
+            if doc.xref_is_stream(xr):
+                continue
+            type_kind, type_val = doc.xref_get_key(xr, "Type")
+            ft_kind, ft_val = doc.xref_get_key(xr, "FT")
+            is_sig_val = type_kind == "name" and type_val == "/Sig"
+            is_sig_widget = ft_kind == "name" and ft_val == "/Sig"
+            if not is_sig_val and not is_sig_widget:
+                continue
             obj = doc.xref_object(xr, compressed=False)
         except Exception:
             continue
-        if "/FT /Sig" in obj or "/FT/Sig" in obj:
+        if is_sig_widget or "/FT /Sig" in obj or "/FT/Sig" in obj:
             v_match = re.search(r"/V\s+(\d+)\s+\d+\s+R", obj)
             p_match = re.search(r"/P\s+(\d+)\s+\d+\s+R", obj)
             r_match = re.search(r"/Rect\s*\[\s*([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s*\]", obj)
@@ -522,9 +856,33 @@ def _collect_signatures(doc: pymupdf.Document, pdf_bytes: bytes) -> dict[str, An
                     if int(s.get("endOffset") or 0) == latest_end:
                         s["postSigModified"] = True
 
+    # 检测 /Perms /DocMDP 认证权限级别（P=1 禁止修改 / P=2 仅填表签章 / P=3 允许批注）
+    docmdp_level: int | None = None
+    try:
+        cat_xref = doc.pdf_catalog()
+        if cat_xref:
+            cat_str = doc.xref_object(cat_xref, compressed=False)
+            if "/Perms" in cat_str or "/DocMDP" in cat_str:
+                m_p = re.search(r"/DocMDP.*?/P\s+([123])", cat_str, re.DOTALL)
+                if m_p:
+                    docmdp_level = int(m_p.group(1))
+    except Exception:
+        pass
+    if docmdp_level is None and signatures:
+        for v_xr in sig_val_xrefs:
+            try:
+                so = doc.xref_object(v_xr, compressed=False)
+                m_p = re.search(r"/DocMDP.*?/P\s+([123])", so, re.DOTALL)
+                if m_p:
+                    docmdp_level = int(m_p.group(1))
+                    break
+            except Exception:
+                continue
+
     return {
         "count": len(signatures),
         "postSigModified": post_sig_modified,
+        "docMdpLevel": docmdp_level,
         "signatures": signatures,
     }
 
@@ -1092,11 +1450,35 @@ def inspect_pdf_objects(
                 integrity_state = "failed"
             elif old_sigs["count"] == 0:
                 integrity_state = "not_present"
-            elif any(s.get("isGm") for s in old_sigs.get("signatures") or []):
+            elif any(s.get("cryptoStatus") == "UNSUPPORTED_GM_ALGORITHM" for s in old_sigs.get("signatures") or []):
                 integrity_state = "partial_gm"
             else:
                 integrity_state = "verified"
             return diffs, "verified", integrity_state, summary
+
+        # DocMDP 认证权限变更检测
+        if old_sigs.get("docMdpLevel") != new_sigs.get("docMdpLevel"):
+            diffs.append(
+                _obj_diff(
+                    "digital_signature",
+                    "pymupdf-object-signature",
+                    "high",
+                    True,
+                    None,
+                    None,
+                    f"DocMDP P={old_sigs.get('docMdpLevel')}",
+                    f"DocMDP P={new_sigs.get('docMdpLevel')}",
+                    None,
+                    None,
+                    None,
+                    None,
+                    {
+                        "change": "docmdp_changed",
+                        "oldDocMdpLevel": old_sigs.get("docMdpLevel"),
+                        "newDocMdpLevel": new_sigs.get("docMdpLevel"),
+                    },
+                )
+            )
 
         # 非同字节：双版签章存在性/数量/签署方/摘要内容对比
         if old_sigs["count"] != new_sigs["count"]:
@@ -1410,8 +1792,11 @@ def inspect_pdf_objects(
             integrity_state = "failed"
         elif old_sigs["count"] == 0 and new_sigs["count"] == 0:
             integrity_state = "not_present"
-        elif any(s.get("isGm") for s in old_sigs["signatures"] + new_sigs["signatures"]):
-            # 国密签章已完成 ByteRange 边界与增量篡改核验，但密码学算法诚实标注 UNSUPPORTED_GM_ALGORITHM
+        elif any(
+            s.get("cryptoStatus") == "UNSUPPORTED_GM_ALGORITHM"
+            for s in old_sigs["signatures"] + new_sigs["signatures"]
+        ):
+            # 非标准容器国密签章已完成 ByteRange 边界与增量篡改核验，密码学算法诚实标注 UNSUPPORTED_GM_ALGORITHM
             integrity_state = "partial_gm"
         else:
             integrity_state = "verified"

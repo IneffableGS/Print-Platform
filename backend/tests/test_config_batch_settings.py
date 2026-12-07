@@ -63,3 +63,61 @@ def test_batch_and_s3_settings_defaults(monkeypatch):
     assert s.oracle_edor_url_column == "EDOR_URL"
     assert s.oracle_user == ""
     assert s.oracle_password == ""
+
+
+def test_engine_v3_feature_flags_defaults_and_overrides(monkeypatch):
+    from app.services.pdf_compare.feature_flags import resolve_feature_flags
+
+    for key in (
+        "PDF_COMPARE_SKIP_NATIVE_DHASH",
+        "PDF_COMPARE_QR_ROI_ONLY",
+        "PDF_COMPARE_GRAYSCALE_SSIM",
+        "PDF_COMPARE_LOGICAL_FLOW",
+        "PDF_COMPARE_VECTOR_TSR",
+        "PDF_COMPARE_VISUAL_MODE",
+        "PDF_COMPARE_CHAR_BBOX",
+        "PDF_COMPARE_LAYOUT_HEALTH",
+        "PDF_COMPARE_LLM_SEMANTIC_FOLD",
+        "BATCH_WORKER_RSS_RECYCLE_MB",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    s = Settings(database_url="sqlite+pysqlite:///:memory:")
+    assert s.pdf_compare_visual_mode == "native_roi_fast"
+    assert s.batch_worker_rss_recycle_mb == 0
+
+    flags = resolve_feature_flags()
+    assert flags.visual_mode == "native_roi_fast"
+    assert flags.skip_native_dhash is True
+    assert flags.qr_roi_only is True
+    assert flags.grayscale_ssim is True
+    assert flags.logical_flow is True
+    assert flags.vector_tsr is True
+
+    rollback = resolve_feature_flags(
+        env={
+            "PDF_COMPARE_SKIP_NATIVE_DHASH": "false",
+            "PDF_COMPARE_QR_ROI_ONLY": "0",
+            "PDF_COMPARE_GRAYSCALE_SSIM": "off",
+        }
+    )
+    assert rollback.skip_native_dhash is False
+    assert rollback.qr_roi_only is False
+    assert rollback.grayscale_ssim is False
+
+    custom = resolve_feature_flags(
+        env={
+            "PDF_COMPARE_SKIP_NATIVE_DHASH": "true",
+            "PDF_COMPARE_QR_ROI_ONLY": "1",
+            "PDF_COMPARE_VISUAL_MODE": "native_roi_fast",
+            "BATCH_WORKER_RSS_RECYCLE_MB": "850",
+        }
+    )
+    assert custom.skip_native_dhash is True
+    assert custom.qr_roi_only is True
+    assert custom.visual_mode == "native_roi_fast"
+    assert custom.batch_worker_rss_recycle_mb == 850
+
+    # Invalid visual mode fails closed to strict_full_raster
+    bad = resolve_feature_flags(env={"PDF_COMPARE_VISUAL_MODE": "unknown_mode"})
+    assert bad.visual_mode == "strict_full_raster"

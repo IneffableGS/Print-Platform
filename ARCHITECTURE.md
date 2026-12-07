@@ -1,6 +1,9 @@
 # Print-Platform — 当前技术架构（ARCHITECTURE）
 
-> **文档基线**：基于仓库 `HEAD = 084e0c8` 实际源代码、依赖配置与运行环境的静态事实梳理。  
+> **文档基线**：本正文保留仓库 `HEAD = 084e0c8` 静态架构基线快照；最新产品边界与演进状态请同时参阅 [PRODUCT.md](file:///d:/Print-Platform/PRODUCT.md)、[ROADMAP.md](file:///d:/Print-Platform/ROADMAP.md) 及 [AGENTS.md](file:///d:/Print-Platform/AGENTS.md)。  
+> **2026-12-02 ~ 2026-12-07 增量落地摘要（最新引擎 `engine-v3.0`）**：
+> - **v2.0 底座封板（2026-12-02）与五大短板补漏（2026-12-06）**：① 全局 DP 对齐、双通道安全配准、不可变 `DifferenceEvidence`、三维可信度与严格 Fail-Closed 四态裁定；② `objects.py` 零渲染 PDF 对象检查及零第三方依赖国密 SM2/SM3 密码学验签、多 `SignerInfo` 与防阴影攻击校验；③ `/SMask` 透明合成、OCR 表格重建、矢量二维码/勾选框/红蓝印章；④ 单文档 `spawn` 子进程隔离、批量按槽位单 Worker 进程池、`coreChecks` 后端单源化、`scipy>=1.11` 显式声明及 `gt-v1.0.0` 三层评测体系。
+> - **Engine v3.0 五层轻量化高精度演进（Phase 0–4 已落地，Phase 5 真实生产压测待执行）**：收敛为自底向上单向依赖的五层能力架构（**L5 资源与运行时基础层 → L4 原生 PDF 确定性检测层 → L3 逻辑文档理解层 → L2 确定性风险裁决层 → L1 差异解释与审计层**），新增 `feature_flags.py`、`chrome_stripper.py`、`logical_doc.py`、`logical_flow.py`、`vector_table.py`、`char_bbox.py`、`layout_health.py`、`diff_cards.py`；实现零模型多页高频聚类剥离页眉/页脚/边栏、章节锚点跨页逻辑流、`get_drawings()` 矢量拓扑/斑马纹建表与表头单位强检、矢量印章 150 DPI 局部 ROI、`seqno` 矢量遮挡、双视觉模式（`native_roi_fast` 默认 / `strict_full_raster` 回滚）、按需 `rawdict` 字符级精确框、排版健康度体检（重叠/截断/样式退化）、同句修订卡片（`diffCards[]`）+ 五级低噪分层（`noiseTier`）与受控内网 LLM 语义折叠缓存；80 页合成原生保单基准耗时由 `124.4s` 降至 `16.6s`（-86.7%），全页光栅化由 `480` 次降至 `0` 次，峰值 RSS `164.2 MB`。规划详文见 [2026-12-07-insurance-pdf-diff-engine-v3-plan.md](file:///d:/Print-Platform/docs/superpowers/plans/2026-12-07-insurance-pdf-diff-engine-v3-plan.md)。
 > **阅读约定**：严格区分 **已实现**、**部分实现**、**仅有接口/默认未启用**、**尚未实现** 与 **遗留兼容未启用**，不将规划设计写成既成事实。演进规划见 [ROADMAP.md](file:///d:/Print-Platform/ROADMAP.md)，前端视觉规范见 [DESIGN.md](file:///d:/Print-Platform/DESIGN.md)。
 
 ---
@@ -76,9 +79,14 @@ flowchart TD
         GOV["ignore_rules.py (白名单) + final_verify.py (终验) + evidence_crop.py (截图固化) + alert_notify.py (邮件)"]
     end
 
-    subgraph CORE["4. 双 PDF 确定性比对内核 (backend/app/services/pdf_compare/)"]
-        ENG["engine.py: compare_pdf_bytes"]
-        MODS["session -> extract/normalize/layout -> ocr_qr -> match -> text_diff/tables/graphics/anchors -> fusion -> visual -> semantic"]
+    subgraph CORE["4. 双 PDF 确定性比对内核 Engine v3.0 (backend/app/services/pdf_compare/)"]
+        ENG["engine.py: compare_pdf_bytes + feature_flags.py (10项回滚开关)"]
+        L5["L5 运行时: session.py (单次打开/有界LRU/阶段释放)"]
+        L4["L4 原生检测: extract/normalize/graphics(矢量印章ROI+遮挡)/ocr_qr(ROI解码)/objects(SM2/SM3)/visual(双模式)"]
+        L3["L3 逻辑理解: chrome_stripper -> logical_doc -> logical_flow + vector_table + layout_health"]
+        L2["L2 确定性裁决: evidence + fusion + verdict_contract + doc_policies + semantic"]
+        L1["L1 只读解释: char_bbox + diff_cards(五级低噪) + llm_triage(缓存语义折叠)"]
+        ENG --> L5 --> L4 --> L3 --> L2 --> L1
     end
 
     subgraph INFRA["5. 持久化与外部集成层"]
@@ -93,7 +101,7 @@ flowchart TD
     STORE --> ENG
     BATCH -->|"batch_verify.py"| ENG
     BATCH --> GOV
-    ENG --> MODS
+    ENG --> L5
     STORE & BATCH & GOV --> DB & FS
     BATCH --> EXT
     GOV --> EXT

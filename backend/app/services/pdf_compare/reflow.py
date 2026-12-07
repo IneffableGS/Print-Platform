@@ -276,9 +276,14 @@ def _finalize_window(pair_indices: list[int], pairs: list[dict[str, Any]]) -> di
 def _extract_raw_page_units(page: dict[str, Any]) -> list[dict[str, Any]]:
     units: list[dict[str, Any]] = []
     for block in page.get("blocks") or []:
+        block_source = str(block.get("source") or "")
         clauses = block.get("clauses") or []
         if clauses:
-            units.extend(clauses)
+            for clause in clauses:
+                if block_source and not clause.get("source"):
+                    units.append({**clause, "source": block_source})
+                else:
+                    units.append(clause)
         elif block.get("norm"):
             units.append(
                 {
@@ -287,6 +292,7 @@ def _extract_raw_page_units(page: dict[str, Any]) -> list[dict[str, Any]]:
                     "bbox": block.get("bbox"),
                     "font": "",
                     "size": 0,
+                    "source": block_source or "native",
                 }
             )
     return [u for u in units if u.get("norm")]
@@ -355,6 +361,11 @@ def _stitch_cross_page_units(
                 pages_list.append(nxt_page)
             cur["pages"] = pages_list
             cur["crossPageStitched"] = True
+            if nxt.get("source") == "ocr" or nxt.get("method") == "paddleocr":
+                cur["source"] = "ocr"
+                if nxt.get("score") is not None:
+                    cur_sc = cur.get("score")
+                    cur["score"] = min(float(cur_sc), float(nxt["score"])) if cur_sc is not None else float(nxt["score"])
             stitches += 1
             idx += 1
         out.append(cur)

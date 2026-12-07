@@ -47,7 +47,7 @@ from app.services.pdf_compare.verdict_contract import (
     resolve_standard_verdict,
     to_standard_verdict,
 )
-from app.services.pdf_compare.visual import compare_visual
+from app.services.pdf_compare.visual import compare_visual, verify_ocr_diffs_visually
 
 LIMITATIONS = [
     "表格按线条、文字坐标或 pdfplumber 重建。带保单年度的表按年度对齐，不按视觉行序硬比。",
@@ -748,6 +748,14 @@ def compare_pdf_bytes(
                     old_pages=old_doc["pages"],
                     new_pages=new_doc["pages"],
                     ledger=ledger,
+                )
+                diffs = verify_ocr_diffs_visually(
+                    diffs,
+                    old_doc["pages"],
+                    new_doc["pages"],
+                    pairs,
+                    old_session=old_session,
+                    new_session=new_session,
                 )
                 explained = collect_explained_boxes(diffs)
                 heat_path = Path(heatmap_dir) if heatmap_dir else None

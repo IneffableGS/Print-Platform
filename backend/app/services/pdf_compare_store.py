@@ -1,13 +1,18 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import json
+import multiprocessing
 import re
 import secrets
+import sys
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import pymupdf
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -22,6 +27,155 @@ REVIEW_STATUSES = {"unreviewed", "confirmed", "rejected"}
 _EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="pdf-compare")
 _CANCEL_LOCK = threading.Lock()
 _CANCELLED: set[str] = set()
+_ACTIVE_PROCS: dict[str, Any] = {}
+
+
+def _check_pdf_page_limit(old_bytes: bytes, new_bytes: bytes, settings: Settings) -> None:
+    max_pages = int(getattr(settings, "compare_max_pages", 300) or 0)
+    if max_pages <= 0:
+        return
+    for raw in (old_bytes, new_bytes):
+        if not raw or b"%PDF" not in raw[:1024]:
+            continue
+        try:
+            doc = pymupdf.open(stream=raw, filetype="pdf")
+            try:
+                if doc.page_count > max_pages:
+                    raise ApiError(
+                        413,
+                        "too_many_pages",
+                        f"单个 PDF 页数超过上限（{doc.page_count} > {max_pages} 页）",
+                    )
+            finally:
+                doc.close()
+        except ApiError:
+            raise
+        except Exception:
+            # Corrupt or encrypted PDFs proceed to fail-closed INCOMPLETE verdict in engine.
+            continue
+
+
+def _compare_pdf_subprocess_entry(
+    old_path_str: str,
+    new_path_str: str,
+    task_id: str,
+    old_name: str,
+    new_name: str,
+    heatmap_dir_str: str,
+    document_type: str | None,
+    llm_cfg: dict[str, Any] | None,
+    llm_enabled: bool | None,
+    out_json_path_str: str,
+) -> None:
+    """Isolated OS child process for interactive single-document PDF comparison."""
+    old_bytes = Path(old_path_str).read_bytes()
+    new_bytes = Path(new_path_str).read_bytes()
+    result = compare_pdf_bytes(
+        old_bytes,
+        new_bytes,
+        task_id=task_id,
+        old_name=old_name,
+        new_name=new_name,
+        heatmap_dir=Path(heatmap_dir_str),
+        document_type=document_type,
+        include_core_checks=True,
+        llm_assist_config=llm_cfg,
+        llm_enabled=llm_enabled,
+    )
+    Path(out_json_path_str).write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+
+
+def _can_use_compare_subprocess(settings: Settings) -> bool:
+    if not bool(getattr(settings, "compare_use_subprocess", True)):
+        return False
+    if getattr(compare_pdf_bytes, "__module__", "") != "app.services.pdf_compare.engine":
+        return False
+    if "pytest" in sys.modules and not bool(getattr(settings, "_force_subprocess_in_test", False)):
+        return False
+    return True
+
+
+def _run_compare_isolated(
+    *,
+    settings: Settings,
+    task_id: str,
+    old_path: Path,
+    new_path: Path,
+    old_bytes: bytes,
+    new_bytes: bytes,
+    old_name: str,
+    new_name: str,
+    heatmap_dir: Path,
+    document_type: str | None,
+    llm_cfg: dict[str, Any] | None,
+    llm_enabled: bool | None,
+) -> dict[str, Any]:
+    if not _can_use_compare_subprocess(settings):
+        return compare_pdf_bytes(
+            old_bytes,
+            new_bytes,
+            task_id=task_id,
+            old_name=old_name,
+            new_name=new_name,
+            heatmap_dir=heatmap_dir,
+            document_type=document_type,
+            include_core_checks=True,
+            llm_assist_config=llm_cfg,
+            llm_enabled=llm_enabled,
+        )
+
+    timeout_sec = max(1, int(getattr(settings, "compare_task_timeout_seconds", 300) or 300))
+    out_json_path = old_path.parent / "_compare_result.tmp.json"
+    mp_ctx = multiprocessing.get_context("spawn")
+    proc = mp_ctx.Process(
+        target=_compare_pdf_subprocess_entry,
+        args=(
+            str(old_path),
+            str(new_path),
+            task_id,
+            old_name,
+            new_name,
+            str(heatmap_dir),
+            document_type,
+            llm_cfg,
+            llm_enabled,
+            str(out_json_path),
+        ),
+        daemon=True,
+    )
+    with _CANCEL_LOCK:
+        if task_id in _CANCELLED:
+            raise InterruptedError("任务已取消")
+        _ACTIVE_PROCS[task_id] = proc
+    started = time.monotonic()
+    try:
+        proc.start()
+        while proc.is_alive():
+            proc.join(timeout=0.25)
+            if _is_cancelled(task_id):
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+                proc.join(timeout=2.0)
+                raise InterruptedError("任务已取消")
+            if (time.monotonic() - started) > timeout_sec:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+                proc.join(timeout=2.0)
+                raise TimeoutError(f"单文档比对子进程超时（超过 {timeout_sec} 秒），已强制终止")
+        if proc.exitcode != 0 or not out_json_path.is_file():
+            raise RuntimeError(f"比对隔离子进程异常退出（exitcode={proc.exitcode}）")
+        return json.loads(out_json_path.read_text(encoding="utf-8"))
+    finally:
+        with _CANCEL_LOCK:
+            _ACTIVE_PROCS.pop(task_id, None)
+        try:
+            out_json_path.unlink(missing_ok=True)
+        except Exception:
+            pass
 
 
 def new_task_id() -> str:
@@ -52,6 +206,7 @@ def run_task(
         raise ApiError(413, "payload_too_large", "单个 PDF 不能超过 40MB")
     if not old_bytes or not new_bytes:
         raise ApiError(400, "validation_error", "打印服务商 PDF 和打印平台 PDF 都不能为空")
+    _check_pdf_page_limit(old_bytes, new_bytes, settings)
 
     task_id = new_task_id()
     root = Path(settings.pdf_compare_dir)
@@ -93,16 +248,18 @@ def run_task(
     new_file_name = row.new_file_name
 
     try:
-        result = compare_pdf_bytes(
-            old_bytes,
-            new_bytes,
+        result = _run_compare_isolated(
+            settings=settings,
             task_id=task_id,
+            old_path=old_path,
+            new_path=new_path,
+            old_bytes=old_bytes,
+            new_bytes=new_bytes,
             old_name=old_file_name,
             new_name=new_file_name,
             heatmap_dir=folder / "heatmaps",
             document_type=document_type,
-            include_core_checks=True,
-            llm_assist_config=llm_cfg,
+            llm_cfg=llm_cfg,
             llm_enabled=llm_enabled,
         )
         next_status = "succeeded"
@@ -299,16 +456,18 @@ def _execute_queued_task(engine: Any, settings: Settings, task_id: str) -> None:
         return
 
     try:
-        result = compare_pdf_bytes(
-            old_bytes,
-            new_bytes,
+        result = _run_compare_isolated(
+            settings=settings,
             task_id=task_id,
+            old_path=Path(row.old_path),
+            new_path=Path(row.new_path),
+            old_bytes=old_bytes,
+            new_bytes=new_bytes,
             old_name=old_name,
             new_name=new_name,
             heatmap_dir=folder / "heatmaps",
             document_type=queued_doc_type,
-            include_core_checks=True,
-            llm_assist_config=llm_cfg,
+            llm_cfg=llm_cfg,
             llm_enabled=queued_llm_enabled,
         )
         next_status = "succeeded"
@@ -405,6 +564,7 @@ def enqueue_task(
         raise ApiError(413, "payload_too_large", "单个 PDF 不能超过 40MB")
     if not old_bytes or not new_bytes:
         raise ApiError(400, "validation_error", "打印服务商 PDF 和打印平台 PDF 都不能为空")
+    _check_pdf_page_limit(old_bytes, new_bytes, settings)
 
     task_id = new_task_id()
     root = Path(settings.pdf_compare_dir)
@@ -512,6 +672,12 @@ def cancel_task(session: Session, task_id: str) -> dict:
         raise ApiError(404, "not_found", "未找到比对任务")
     with _CANCEL_LOCK:
         _CANCELLED.add(task_id)
+        active_proc = _ACTIVE_PROCS.get(task_id)
+    if active_proc is not None and active_proc.is_alive():
+        try:
+            active_proc.kill()
+        except Exception:
+            pass
     if row.status in {"queued", "running"}:
         now = _now()
         row.status = "cancelled"

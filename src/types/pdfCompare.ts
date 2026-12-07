@@ -62,10 +62,32 @@ export interface PdfPageMatch {
   reason: string;
 }
 
+export type PdfDiffNoiseTier =
+  | 'critical'
+  | 'substantive'
+  | 'review'
+  | 'informational'
+  | 'noise';
+
+export interface PdfLlmSemanticHint {
+  label: 'SUBSTANTIVE' | 'SEMANTIC_EQUIVALENT' | 'UNCERTAIN';
+  rationale: string;
+  authoritative: false;
+  cached?: boolean;
+}
+
+export interface PdfExtraBoxRef {
+  page: number;
+  bbox: PdfBBoxPct | null;
+  bboxPdf: PdfBBoxPdf | null;
+}
+
 export interface PdfCompareDiff {
   id: string;
   diffType: PdfCompareDiffType;
   risk: 'high' | 'medium' | 'low';
+  noiseTier?: PdfDiffNoiseTier;
+  cardId?: string;
   confidence: number;
   needsReview: boolean;
   oldPage: number | null;
@@ -76,8 +98,61 @@ export interface PdfCompareDiff {
   newBBox: PdfBBoxPct | null;
   oldBBoxPdf: PdfBBoxPdf | null;
   newBBoxPdf: PdfBBoxPdf | null;
+  oldCharBBoxes?: PdfBBoxPct[];
+  newCharBBoxes?: PdfBBoxPct[];
+  oldCharBBoxesPdf?: PdfBBoxPdf[];
+  newCharBBoxesPdf?: PdfBBoxPdf[];
+  oldExtraBoxes?: PdfExtraBoxRef[];
+  newExtraBoxes?: PdfExtraBoxRef[];
+  llmSemanticHint?: PdfLlmSemanticHint;
+  evidenceIds?: string[];
+  fieldKey?: string;
+  fieldLabel?: string;
   method: string;
   evidence: Record<string, unknown>;
+}
+
+export interface PdfDiffCardInlineOp {
+  op: 'equal' | 'delete' | 'insert';
+  text: string;
+}
+
+export interface PdfDiffCard {
+  cardId: string;
+  diffIds: string[];
+  primaryDiffId: string;
+  diffType: PdfCompareDiffType;
+  risk: 'high' | 'medium' | 'low';
+  noiseTier: PdfDiffNoiseTier;
+  needsReview: boolean;
+  oldPage: number | null;
+  newPage: number | null;
+  oldText: string;
+  newText: string;
+  oldBBox: PdfBBoxPct | null;
+  newBBox: PdfBBoxPct | null;
+  oldCharBBoxes?: PdfBBoxPct[];
+  newCharBBoxes?: PdfBBoxPct[];
+  inlineOps?: PdfDiffCardInlineOp[];
+  memberCount: number;
+  llmSemanticHint?: PdfLlmSemanticHint;
+}
+
+export interface PdfLayoutHealthFinding {
+  kind: string;
+  subkind?: string;
+  page: number;
+  bbox: number[];
+  text: string;
+  overlapRatio?: number;
+  overflowPt?: number;
+}
+
+export interface PdfLayoutHealthSummary {
+  oldCount: number;
+  newCount: number;
+  newAccidentsCount: number;
+  findings?: PdfLayoutHealthFinding[];
 }
 
 export interface PdfVisualPage {
@@ -159,8 +234,11 @@ export interface PdfCompareTask {
   id: string;
   status: string;
   verdict: PdfCompareVerdict;
+  verdictCode?: string;
   standardVerdict?: string;
+  verdictReasons?: string[];
   engineVersion?: string;
+  visualAuditMode?: 'native_roi_fast' | 'strict_full_raster' | string;
   documentType?: string;
   policyInfo?: PdfPolicyInfo;
   documentIdentity?: PdfDocumentIdentity;
@@ -205,9 +283,23 @@ export interface PdfCompareTask {
       windowCount?: number;
       windows?: Array<Record<string, unknown>>;
     };
+    visualAudit?: {
+      mode?: string;
+      nativeRoiVerifiedPages?: number;
+      fullRasterPages?: number;
+    };
+    noiseBreakdown?: Record<string, number>;
+    layoutHealth?: {
+      oldCount: number;
+      newCount: number;
+      newAccidentsCount: number;
+    };
   };
   pageMatches: PdfPageMatch[];
   diffs: PdfCompareDiff[];
+  diffCards?: PdfDiffCard[];
+  layoutHealth?: PdfLayoutHealthSummary;
+  uninspectedRegions?: Array<Record<string, unknown>>;
   visualPages?: PdfVisualPage[];
   limitations: string[];
   error: string;

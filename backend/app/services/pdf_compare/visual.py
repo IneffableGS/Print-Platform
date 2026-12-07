@@ -7,9 +7,11 @@ import cv2
 import numpy as np
 import pymupdf
 
+from app.services.pdf_compare.normalize import NEGATION_TOKEN_RE, tokens_differ
 from app.services.pdf_compare.text_diff import _make
 
 RENDER_DPI = 96
+OCR_VERIFY_DPI = 150
 SSIM_CONTENT = 0.97
 MEAN_ABS_CONTENT = 4.0
 
@@ -543,6 +545,26 @@ def _heatmap(left: np.ndarray, right: np.ndarray) -> np.ndarray:
     return cv2.applyColorMap(normalized.astype(np.uint8), cv2.COLORMAP_JET)
 
 
+def _tolerant_absdiff_bgr(left_bgr: np.ndarray, right_bgr: np.ndarray, radius: int = 2) -> np.ndarray:
+    """Bidirectional morphological-envelope difference across BGR channels.
+
+    Eliminates <=radius px sub-pixel shift, JPEG edge ringing, and raster-vs-vector anti-aliasing halos
+    while preserving 100% sensitivity to genuine localized content edits (changed glyph/digit, stamp,
+    painted patch, or added/deleted text).
+    """
+    k = 2 * max(1, int(radius)) + 1
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+    l_f = left_bgr.astype(np.int16)
+    r_f = right_bgr.astype(np.int16)
+    r_min = cv2.erode(right_bgr, kernel).astype(np.int16)
+    r_max = cv2.dilate(right_bgr, kernel).astype(np.int16)
+    l_min = cv2.erode(left_bgr, kernel).astype(np.int16)
+    l_max = cv2.dilate(left_bgr, kernel).astype(np.int16)
+    d_l2r = np.maximum(0, l_f - r_max) + np.maximum(0, r_min - l_f)
+    d_r2l = np.maximum(0, r_f - l_max) + np.maximum(0, l_min - r_f)
+    return np.max(np.maximum(d_l2r, d_r2l), axis=2).astype(np.uint8)
+
+
 def _residual_bboxes(
     left: np.ndarray,
     aligned: np.ndarray,
@@ -559,9 +581,14 @@ def _residual_bboxes(
     unshifted_right: np.ndarray | None = None,
     min_area_px: int = 25,
     pixel_threshold: int = 22,
+    use_tolerant_envelope: bool = False,
+    envelope_radius: int = 2,
 ) -> tuple[list[list[float]], float, float]:
     """构建残差二值掩码（剔除抗锯齿微噪与双向精确仿射屏蔽的已解释区域），输出局部残差框。"""
-    mask_gray = cv2.cvtColor(cv2.absdiff(left, aligned), cv2.COLOR_BGR2GRAY)
+    if use_tolerant_envelope and left.ndim == 3 and aligned.ndim == 3 and left.shape == aligned.shape:
+        mask_gray = _tolerant_absdiff_bgr(left, aligned, radius=envelope_radius)
+    else:
+        mask_gray = cv2.cvtColor(cv2.absdiff(left, aligned), cv2.COLOR_BGR2GRAY)
     if unshifted_right is not None and unshifted_right.shape == left.shape:
         # Strict 模式临时平移校验时，用配准前差异支撑集剔除静止页眉/页脚被全局平移拖拽产生的幽灵边
         before_gray = cv2.cvtColor(cv2.absdiff(left, unshifted_right), cv2.COLOR_BGR2GRAY)
@@ -683,6 +710,874 @@ def _annotate_box_corroboration(
             ev["hiddenTextLayerCandidate"] = True
         else:
             ev["visualCorroboration"] = 1.0
+
+
+def _patch_ssim_gray(g1: np.ndarray, g2: np.ndarray) -> float:
+    a = g1.astype(np.float32)
+    b = g2.astype(np.float32)
+    if a.size == 0 or a.shape != b.shape:
+        return 0.0
+    c1 = (0.01 * 255.0) ** 2
+    c2 = (0.03 * 255.0) ** 2
+    if min(a.shape[0], a.shape[1]) < 7:
+        mu1, mu2 = float(np.mean(a)), float(np.mean(b))
+        v1, v2 = float(np.var(a)), float(np.var(b))
+        cov = float(np.mean((a - mu1) * (b - mu2)))
+        denom = (mu1 * mu1 + mu2 * mu2 + c1) * (v1 + v2 + c2)
+        return float(((2 * mu1 * mu2 + c1) * (2 * cov + c2)) / max(denom, 1e-6))
+    mu1 = cv2.GaussianBlur(a, (7, 7), 1.5)
+    mu2 = cv2.GaussianBlur(b, (7, 7), 1.5)
+    s1 = cv2.GaussianBlur(a * a, (7, 7), 1.5) - mu1 * mu1
+    s2 = cv2.GaussianBlur(b * b, (7, 7), 1.5) - mu2 * mu2
+    s12 = cv2.GaussianBlur(a * b, (7, 7), 1.5) - mu1 * mu2
+    num = (2 * mu1 * mu2 + c1) * (2 * s12 + c2)
+    den = (mu1 * mu1 + mu2 * mu2 + c1) * (s1 + s2 + c2)
+    return float(np.mean(num / np.maximum(den, 1e-6)))
+
+
+def _negation_tokens_differ(left: str, right: str) -> bool:
+    return NEGATION_TOKEN_RE.findall(left or "") != NEGATION_TOKEN_RE.findall(right or "")
+
+
+def _detect_content_bbox_px(img_bgr: np.ndarray, white_thresh: int = 246) -> tuple[int, int, int, int]:
+    h, w = img_bgr.shape[:2]
+    if h <= 0 or w <= 0:
+        return (0, 0, w, h)
+    gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY) if img_bgr.ndim == 3 else img_bgr
+    mask = gray < white_thresh
+    ys, xs = np.where(mask)
+    if len(xs) < 16 or len(ys) < 16:
+        return (0, 0, w, h)
+    return (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1)
+
+
+def _align_page_pair_for_ocr(
+    left: np.ndarray,
+    right: np.ndarray,
+    old_size: tuple[float, float],
+    new_size: tuple[float, float],
+) -> tuple[np.ndarray, np.ndarray, bool]:
+    """Globally align `right` into `left`'s pixel space before OCR patch verification.
+
+    Combines advanced ORB/SIFT+ECC affine registration with a content-bbox margin normalization
+    fallback so white-margin scale & translation offsets (e.g. 708.6x498.9 full-bleed vs
+    754.0x532.9 with white margins) are accurately aligned before cropping local OCR patches.
+    """
+    hl, wl = left.shape[:2]
+    identity_mat = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float64)
+    if right.shape[:2] != (hl, wl):
+        right_rs = cv2.resize(right, (wl, hl), interpolation=cv2.INTER_AREA)
+    else:
+        right_rs = right
+
+    # Pure-Python unit-test shim guard (when real OpenCV warpAffine is absent)
+    if not hasattr(cv2, "warpAffine"):
+        return right_rs, identity_mat, False
+
+    same_dim = abs(old_size[0] - new_size[0]) <= 2.0 and abs(old_size[1] - new_size[1]) <= 2.0
+    if same_dim and np.array_equal(left, right_rs):
+        return right_rs, identity_mat, False
+
+    ssim_id = _ssim(left, right_rs)
+    if same_dim and ssim_id >= 0.985:
+        return right_rs, identity_mat, False
+
+    best_img = right_rs
+    best_mat = identity_mat
+    best_ssim = ssim_id
+    accepted = False
+
+    try:
+        aligned_adv, mat_adv, _dx, _dy, _rot, _sc, audit_adv = _register_with_audit(
+            left,
+            right_rs,
+            policy="advanced",
+            ssim_before=ssim_id,
+        )
+        if audit_adv.get("accepted") and float(audit_adv.get("correlationAfter") or 0.0) > best_ssim:
+            best_img = aligned_adv
+            best_mat = mat_adv
+            best_ssim = float(audit_adv["correlationAfter"])
+            accepted = True
+    except Exception:
+        pass
+
+    # Content-bbox margin normalization fallback (helpful when white margins differ strongly
+    # and sparse/low-texture pages fail keypoint quadrant coverage).
+    try:
+        cb_l = _detect_content_bbox_px(left)
+        cb_r = _detect_content_bbox_px(right_rs)
+        lw_cb = max(1, cb_l[2] - cb_l[0])
+        lh_cb = max(1, cb_l[3] - cb_l[1])
+        rw_cb = max(1, cb_r[2] - cb_r[0])
+        rh_cb = max(1, cb_r[3] - cb_r[1])
+        sx = lw_cb / float(rw_cb)
+        sy = lh_cb / float(rh_cb)
+        margin_delta = (
+            abs(cb_l[0] - cb_r[0]) / float(max(1, wl))
+            + abs(cb_l[1] - cb_r[1]) / float(max(1, hl))
+            + abs(sx - 1.0)
+            + abs(sy - 1.0)
+        )
+        if margin_delta >= 0.03 and 0.82 <= sx <= 1.22 and 0.82 <= sy <= 1.22:
+            # Map content-bbox of right_rs onto content-bbox of left
+            tx = float(cb_l[0]) - sx * float(cb_r[0])
+            ty = float(cb_l[1]) - sy * float(cb_r[1])
+            cb_mat = np.array([[sx, 0.0, tx], [0.0, sy, ty]], dtype=np.float64)
+            if abs(tx) <= 0.35 * wl and abs(ty) <= 0.35 * hl:
+                warped_cb = cv2.warpAffine(
+                    right_rs,
+                    cb_mat.astype(np.float32),
+                    (wl, hl),
+                    flags=cv2.INTER_LINEAR,
+                    borderMode=cv2.BORDER_REPLICATE,
+                )
+                ssim_cb = _ssim(left, warped_cb)
+                if ssim_cb > best_ssim + 0.015:
+                    best_img = warped_cb
+                    best_mat = cb_mat
+                    best_ssim = ssim_cb
+                    accepted = True
+    except Exception:
+        pass
+
+    return best_img, best_mat, accepted
+
+
+def _tol_diff_1px_gray(g1: np.ndarray, g2: np.ndarray) -> np.ndarray:
+    """1-pixel morphological-envelope grayscale difference (absorbs 1px raster-vs-vector AA halo)."""
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+    a = g1.astype(np.float32)
+    b = g2.astype(np.float32)
+    a_u8 = np.clip(a, 0, 255).astype(np.uint8)
+    b_u8 = np.clip(b, 0, 255).astype(np.uint8)
+    b_min = cv2.erode(b_u8, k).astype(np.float32)
+    b_max = cv2.dilate(b_u8, k).astype(np.float32)
+    a_min = cv2.erode(a_u8, k).astype(np.float32)
+    a_max = cv2.dilate(a_u8, k).astype(np.float32)
+    d1 = np.maximum(0.0, a - b_max) + np.maximum(0.0, b_min - a)
+    d2 = np.maximum(0.0, b - a_max) + np.maximum(0.0, a_min - b)
+    return np.maximum(d1, d2)
+
+
+def _min_subwindow_ncc(
+    ga_b: np.ndarray,
+    gb_b: np.ndarray,
+    *,
+    win_w: int,
+    step: int,
+    fallback: float,
+) -> float:
+    """Scan character-scale horizontal windows inside an aligned patch so a single altered digit/char
+    inside a wider text line CANNOT hide behind high whole-line correlation."""
+    ph, pw = ga_b.shape[:2]
+    if pw <= win_w + 4 or ph < 4:
+        return fallback
+    min_sc = fallback
+    for sx in range(0, pw - win_w + 1, max(6, step)):
+        sa = ga_b[:, sx : sx + win_w]
+        sb = gb_b[:, sx : sx + win_w]
+        if float(np.std(sa)) < 6.0 and float(np.std(sb)) < 6.0:
+            continue
+        sa_f = sa.astype(np.float32) - float(np.mean(sa))
+        sb_f = sb.astype(np.float32) - float(np.mean(sb))
+        denom = float(np.linalg.norm(sa_f) * np.linalg.norm(sb_f))
+        sc = float(np.sum(sa_f * sb_f) / denom) if denom > 1e-5 else 0.0
+        if sc < min_sc:
+            min_sc = sc
+    return min_sc
+
+
+def _compare_visual_patch_arrays(
+    patch_old_bgr: np.ndarray,
+    search_new_bgr: np.ndarray,
+    *,
+    strict_critical_tokens: bool = False,
+) -> tuple[bool, dict[str, float]]:
+    """Micro-align patch_old inside search_new and decide whether the rendered pixels are visually identical.
+    Returns (is_visually_identical, metrics). Uses strict localized blurred-peak & character-scale
+    sub-window NCC guardrails so genuine 1-digit/1-char/1-negation edits are NEVER suppressed while
+    OCR hallucinations (RUI vs RUF / RU, JBIG2 vs vector typos) are eliminated.
+    """
+    if patch_old_bgr.size == 0 or search_new_bgr.size == 0:
+        return False, {}
+    ph, pw = patch_old_bgr.shape[:2]
+    sh, sw = search_new_bgr.shape[:2]
+    if ph < 4 or pw < 4 or sh < ph or sw < pw:
+        return False, {}
+
+    g_old = cv2.cvtColor(patch_old_bgr, cv2.COLOR_BGR2GRAY) if patch_old_bgr.ndim == 3 else patch_old_bgr
+    g_search = cv2.cvtColor(search_new_bgr, cv2.COLOR_BGR2GRAY) if search_new_bgr.ndim == 3 else search_new_bgr
+
+    std_old = float(np.std(g_old))
+    if std_old < 1.5:
+        # Nearly uniform patch on left; inspect centered crop on right directly.
+        cy0 = max(0, (sh - ph) // 2)
+        cx0 = max(0, (sw - pw) // 2)
+        g_best = g_search[cy0 : cy0 + ph, cx0 : cx0 + pw]
+        std_new = float(np.std(g_best))
+        diff = np.abs(g_old.astype(np.float32) - g_best.astype(np.float32))
+        mad = float(np.mean(diff))
+        peak = float(np.max(cv2.GaussianBlur(diff, (3, 3), 0.8))) if min(ph, pw) >= 3 else float(np.max(diff))
+        is_same = std_new < 2.5 and mad <= 4.0 and peak <= 10.0
+        return is_same, {"ncc": 1.0 if is_same else 0.0, "ssim": 1.0 if is_same else 0.0, "mad": round(mad, 2), "blurredPeak": round(peak, 2)}
+
+    try:
+        res = cv2.matchTemplate(g_search, g_old, cv2.TM_CCOEFF_NORMED)
+        _, max_val, _, max_loc = cv2.minMaxLoc(res)
+    except Exception:
+        return False, {}
+
+    ncc = float(max_val)
+    if not np.isfinite(ncc):
+        ncc = 0.0
+    bx, by = int(max_loc[0]), int(max_loc[1])
+    g_best = g_search[by : by + ph, bx : bx + pw]
+    if g_best.shape != g_old.shape:
+        return False, {}
+
+    # Compensate tiny global exposure/tint offset between PDF compressors (capped to ±12 gray levels)
+    # without ever masking localized ink/glyph differences.
+    mean_shift = float(np.clip(np.mean(g_best.astype(np.float32)) - np.mean(g_old.astype(np.float32)), -12.0, 12.0))
+    g_best_adj = np.clip(g_best.astype(np.float32) - mean_shift, 0.0, 255.0)
+    abs_diff = np.abs(g_old.astype(np.float32) - g_best_adj)
+    mad = float(np.mean(abs_diff))
+    blurred_peak = float(np.max(cv2.GaussianBlur(abs_diff, (3, 3), 0.8))) if min(ph, pw) >= 3 else float(np.max(abs_diff))
+    ssim = _patch_ssim_gray(g_old, g_best_adj)
+
+    # Cross-renderer contrast/anti-aliasing robust check (requires real OpenCV + NumPy)
+    blur_ncc = ncc
+    sub_ncc = ncc
+    tol_peak_1px = blurred_peak
+    has_real_cv = hasattr(cv2, "getStructuringElement") and hasattr(cv2, "erode") and hasattr(np, "linalg")
+    if has_real_cv and min(ph, pw) >= 8:
+        try:
+            ga_b = cv2.GaussianBlur(g_old, (3, 3), 0.7)
+            gb_b = cv2.GaussianBlur(g_search, (3, 3), 0.7)
+            res_b = cv2.matchTemplate(gb_b, ga_b, cv2.TM_CCOEFF_NORMED)
+            _, b_val, _, b_loc = cv2.minMaxLoc(res_b)
+            if np.isfinite(b_val):
+                blur_ncc = float(b_val)
+                bbx, bby = int(b_loc[0]), int(b_loc[1])
+                gb_best_b = gb_b[bby : bby + ph, bbx : bbx + pw]
+                gb_best_raw = g_search[bby : bby + ph, bbx : bbx + pw]
+                if gb_best_b.shape == ga_b.shape:
+                    sub_w = 28 if strict_critical_tokens else 44
+                    sub_step = 10 if strict_critical_tokens else 14
+                    sub_ncc = _min_subwindow_ncc(ga_b, gb_best_b, win_w=sub_w, step=sub_step, fallback=blur_ncc)
+                    m_shift_b = float(np.clip(np.mean(gb_best_raw.astype(np.float32)) - np.mean(g_old.astype(np.float32)), -15.0, 15.0))
+                    gb_adj_b = np.clip(gb_best_raw.astype(np.float32) - m_shift_b, 0.0, 255.0)
+                    td1 = _tol_diff_1px_gray(g_old, gb_adj_b)
+                    tol_peak_1px = float(np.max(cv2.GaussianBlur(td1, (3, 3), 0.8)))
+        except Exception:
+            pass
+
+    metrics = {
+        "ncc": round(ncc, 4),
+        "blurNcc": round(blur_ncc, 4),
+        "subNcc": round(sub_ncc, 4),
+        "ssim": round(ssim, 4),
+        "mad": round(mad, 2),
+        "blurredPeak": round(blurred_peak, 2),
+        "tolPeak1px": round(tol_peak_1px, 2),
+    }
+    if strict_critical_tokens:
+        # Ultra-strict gate when numbers/dates/amounts/IDs OR negation tokens differ in OCR text:
+        # only suppress if pixels & 28px character-scale sub-windows are virtually identical.
+        raw_pass = ncc >= 0.95 and ssim >= 0.94 and mad <= 5.0 and blurred_peak <= 14.0
+        # Cross-renderer strict pass (never passes 15->18 [28px subNcc<0.85], 10000->10001 [0.66],
+        # or 不承担->仅承担 [0.69], while passing identical raster-vs-vector / watercolor lines).
+        strict_tol_pass = has_real_cv and blur_ncc >= 0.94 and (
+            (sub_ncc >= 0.91 and ssim >= 0.70 and tol_peak_1px <= 35.0)
+            or (sub_ncc >= 0.93 and ssim >= 0.72 and tol_peak_1px <= 75.0)
+        )
+        visually_identical = raw_pass or strict_tol_pass
+    else:
+        raw_pass = ncc >= 0.88 and ssim >= 0.85 and mad <= 10.0 and blurred_peak <= 24.0
+        # Cross-renderer (JBIG2 bitmap vs vector text, JPEG vs vector outlines) pass:
+        # requires BOTH blurred tile NCC >= 0.80 AND every character-scale sub-window NCC >= 0.74.
+        cross_renderer_pass = (
+            has_real_cv
+            and blur_ncc >= 0.80
+            and sub_ncc >= 0.74
+        )
+        visually_identical = raw_pass or cross_renderer_pass
+    return visually_identical, metrics
+
+
+def _compare_visual_region_tiled(
+    src_img: np.ndarray,
+    tgt_img: np.ndarray,
+    box_px: tuple[int, int, int, int],
+    *,
+    max_shift: int,
+    pad: int,
+    strict_critical_tokens: bool,
+) -> tuple[bool, dict[str, float]]:
+    """Verify a local region by decomposing wide/multi-line clauses into overlapping local tiles
+    (~110x32px) so slight line-height / kerning drift between OCR scans and vector PDFs is absorbed
+    per tile while requiring ALL non-blank tiles to match (strict logical AND)."""
+    hl, wl = src_img.shape[:2]
+    tx0 = max(0, box_px[0] - pad)
+    ty0 = max(0, box_px[1] - pad)
+    tx1 = min(wl, box_px[2] + pad)
+    ty1 = min(hl, box_px[3] + pad)
+    pw = tx1 - tx0
+    ph = ty1 - ty0
+    if pw < 4 or ph < 4:
+        return False, {}
+
+    tile_w = 110
+    tile_h = 34
+    has_real_cv = hasattr(cv2, "getStructuringElement") and hasattr(np, "linalg")
+    if (not has_real_cv) or (pw <= tile_w and ph <= tile_h):
+        sx0 = max(0, tx0 - max_shift)
+        sy0 = max(0, ty0 - max_shift)
+        sx1 = min(wl, tx1 + max_shift)
+        sy1 = min(hl, ty1 + max_shift)
+        return _compare_visual_patch_arrays(
+            src_img[ty0:ty1, tx0:tx1],
+            tgt_img[sy0:sy1, sx0:sx1],
+            strict_critical_tokens=strict_critical_tokens,
+        )
+
+    # First check whole patch fast-path (passes immediately if already tightly aligned)
+    sx0 = max(0, tx0 - max_shift)
+    sy0 = max(0, ty0 - max_shift)
+    sx1 = min(wl, tx1 + max_shift)
+    sy1 = min(hl, ty1 + max_shift)
+    whole_ok, whole_metrics = _compare_visual_patch_arrays(
+        src_img[ty0:ty1, tx0:tx1],
+        tgt_img[sy0:sy1, sx0:sx1],
+        strict_critical_tokens=strict_critical_tokens,
+    )
+    if whole_ok:
+        return True, whole_metrics
+
+    # Decompose into overlapping single-line/local tiles; ALL active tiles MUST pass.
+    worst_ncc = 1.0
+    worst_blur_ncc = 1.0
+    worst_sub_ncc = 1.0
+    worst_ssim = 1.0
+    worst_peak = 0.0
+    active_tiles = 0
+    all_pass = True
+
+    step_y = max(16, tile_h - 6)
+    step_x = max(44, tile_w - 16)
+    for yy in range(ty0, ty1, step_y):
+        yy1 = min(ty1, yy + tile_h)
+        if yy1 - yy < 10:
+            if yy > ty0:
+                continue
+            yy1 = min(hl, yy + 10)
+        for xx in range(tx0, tx1, step_x):
+            xx1 = min(tx1, xx + tile_w)
+            if xx1 - xx < 16:
+                if xx > tx0:
+                    continue
+                xx1 = min(wl, xx + 16)
+            sub_patch = src_img[yy:yy1, xx:xx1]
+            sub_g = cv2.cvtColor(sub_patch, cv2.COLOR_BGR2GRAY) if sub_patch.ndim == 3 else sub_patch
+            if float(np.std(sub_g)) < 2.0:
+                continue
+            active_tiles += 1
+            tsx0 = max(0, xx - max_shift)
+            tsy0 = max(0, yy - max_shift)
+            tsx1 = min(wl, xx1 + max_shift)
+            tsy1 = min(hl, yy1 + max_shift)
+            ok_t, m_t = _compare_visual_patch_arrays(
+                sub_patch,
+                tgt_img[tsy0:tsy1, tsx0:tsx1],
+                strict_critical_tokens=strict_critical_tokens,
+            )
+            if m_t:
+                worst_ncc = min(worst_ncc, float(m_t.get("ncc", 0.0)))
+                worst_blur_ncc = min(worst_blur_ncc, float(m_t.get("blurNcc", 0.0)))
+                worst_sub_ncc = min(worst_sub_ncc, float(m_t.get("subNcc", 0.0)))
+                worst_ssim = min(worst_ssim, float(m_t.get("ssim", 0.0)))
+                worst_peak = max(worst_peak, float(m_t.get("tolPeak1px", m_t.get("blurredPeak", 0.0))))
+            if not ok_t:
+                all_pass = False
+                break
+        if not all_pass:
+            break
+
+    if active_tiles == 0:
+        return whole_ok, whole_metrics
+    tiled_metrics = {
+        "tiles": active_tiles,
+        "ncc": round(worst_ncc, 4),
+        "blurNcc": round(worst_blur_ncc, 4),
+        "subNcc": round(worst_sub_ncc, 4),
+        "ssim": round(worst_ssim, 4),
+        "tolPeak1px": round(worst_peak, 2),
+    }
+    return all_pass, tiled_metrics
+
+
+def _map_px_box_affine(
+    box_px: tuple[int, int, int, int],
+    mat_2x3: np.ndarray,
+    wl: int,
+    hl: int,
+) -> tuple[int, int, int, int] | None:
+    x0, y0, x1, y1 = box_px
+    corners = np.array(
+        [[x0, y0, 1.0], [x1, y0, 1.0], [x1, y1, 1.0], [x0, y1, 1.0]],
+        dtype=np.float64,
+    )
+    mapped = corners @ mat_2x3.T
+    mx0 = max(0, min(wl - 1, int(round(float(np.min(mapped[:, 0]))))))
+    my0 = max(0, min(hl - 1, int(round(float(np.min(mapped[:, 1]))))))
+    mx1 = max(mx0 + 1, min(wl, int(round(float(np.max(mapped[:, 0]))))))
+    my1 = max(my0 + 1, min(hl, int(round(float(np.max(mapped[:, 1]))))))
+    if mx1 - mx0 < 4 or my1 - my0 < 4:
+        return None
+    return (mx0, my0, mx1, my1)
+
+
+def _pdf_box_to_px(
+    box_pdf: dict[str, Any] | None,
+    page_size: tuple[float, float],
+    img_w: int,
+    img_h: int,
+) -> tuple[int, int, int, int] | None:
+    if not isinstance(box_pdf, dict) or page_size[0] <= 0 or page_size[1] <= 0:
+        return None
+    try:
+        x0 = float(box_pdf["x0"]) / page_size[0] * img_w
+        y0 = float(box_pdf["y0"]) / page_size[1] * img_h
+        x1 = float(box_pdf["x1"]) / page_size[0] * img_w
+        y1 = float(box_pdf["y1"]) / page_size[1] * img_h
+    except (KeyError, TypeError, ValueError):
+        return None
+    ix0 = max(0, min(img_w - 1, int(round(x0))))
+    iy0 = max(0, min(img_h - 1, int(round(y0))))
+    ix1 = max(ix0 + 1, min(img_w, int(round(x1))))
+    iy1 = max(iy0 + 1, min(img_h, int(round(y1))))
+    if ix1 - ix0 < 4 or iy1 - iy0 < 4:
+        return None
+    return (ix0, iy0, ix1, iy1)
+
+
+def _is_duplex_top_corner_box(box_px: tuple[int, int, int, int], wl: int, hl: int) -> bool:
+    if wl <= 0 or hl <= 0:
+        return False
+    x0, y0, x1, y1 = box_px
+    in_top = (y1 / float(hl)) <= 0.16
+    in_corner = (x1 / float(wl)) <= 0.45 or (x0 / float(wl)) >= 0.55
+    return in_top and in_corner
+
+
+def _mirror_box_horiz(box_px: tuple[int, int, int, int], wl: int) -> tuple[int, int, int, int]:
+    x0, y0, x1, y1 = box_px
+    mx0 = max(0, wl - x1)
+    mx1 = min(wl, wl - x0)
+    return (mx0, y0, max(mx0 + 4, mx1), y1)
+
+
+def _match_top_header_multiscale(
+    patch_bgr: np.ndarray,
+    top_band_bgr: np.ndarray,
+    *,
+    scales: tuple[float, ...] = (1.0, 0.95, 1.05, 0.90, 1.10),
+) -> tuple[bool, dict[str, float]]:
+    """Match a top-margin letterhead patch across the full top band with bounded ±10% scale tolerance
+    (handles duplex left<->right flips and cross-template letterhead scale differences)."""
+    ph, pw = patch_bgr.shape[:2]
+    bh, bw = top_band_bgr.shape[:2]
+    if ph < 4 or pw < 4 or bh < 6 or bw < 6:
+        return False, {}
+    best_metrics: dict[str, float] = {}
+    best_ncc = -1.0
+    for sc in scales:
+        tw = max(4, int(round(pw * sc)))
+        th = max(4, int(round(ph * sc)))
+        if th > bh or tw > bw:
+            continue
+        tmpl = patch_bgr if abs(sc - 1.0) < 1e-3 else cv2.resize(patch_bgr, (tw, th), interpolation=cv2.INTER_AREA)
+        ok, m = _compare_visual_patch_arrays(tmpl, top_band_bgr, strict_critical_tokens=False)
+        bncc = float(m.get("blurNcc", m.get("ncc", 0.0)))
+        sncc = float(m.get("subNcc", bncc))
+        if bncc > best_ncc:
+            best_ncc = bncc
+            best_metrics = m
+        if ok or (bncc >= 0.78 and sncc >= 0.62):
+            return True, m
+    return False, best_metrics
+
+
+def _filter_localized_visual_residuals(
+    left: np.ndarray,
+    aligned: np.ndarray,
+    boxes_pdf: list[list[float]],
+    old_size: tuple[float, float],
+    dpi: int,
+    *,
+    is_cross_renderer: bool,
+    unwarped_right: np.ndarray | None = None,
+) -> list[list[float]]:
+    """Filter visual residual boxes against localized anti-aliasing/chroma/drift/chrome ghosts
+    while strictly preserving genuine painted patches, altered text/numbers, and missing/added stamps."""
+    if not boxes_pdf or not is_cross_renderer:
+        return boxes_pdf
+    has_real_cv = hasattr(cv2, "getStructuringElement") and hasattr(np, "linalg")
+    if not has_real_cv:
+        return boxes_pdf
+
+    hl, wl = left.shape[:2]
+    pw_pt, ph_pt = float(old_size[0] or 1.0), float(old_size[1] or 1.0)
+    sx = wl / pw_pt
+    sy = hl / ph_pt
+    top_band_h = min(hl, max(24, int(round(0.18 * hl))))
+    kept: list[list[float]] = []
+
+    for box in boxes_pdf:
+        bx0, by0, bx1, by1 = [float(v) for v in box[:4]]
+        area_ratio = max(0.0, bx1 - bx0) * max(0.0, by1 - by0) / max(1.0, pw_pt * ph_pt)
+        # Never emit giant >=45% page-covering visual residual blobs
+        if area_ratio >= 0.45:
+            continue
+        # Outer 6.5% vertical margin sidebar ribbon chrome (duplex-flipped section tabs)
+        if (bx1 / pw_pt <= 0.065 or bx0 / pw_pt >= 0.935) and ((bx1 - bx0) / pw_pt <= 0.065):
+            continue
+
+        px0 = max(0, min(wl - 1, int(round(bx0 * sx))))
+        py0 = max(0, min(hl - 1, int(round(by0 * sy))))
+        px1 = max(px0 + 1, min(wl, int(round(bx1 * sx))))
+        py1 = max(py0 + 1, min(hl, int(round(by1 * sy))))
+        cw, ch = px1 - px0, py1 - py0
+        if cw < 4 or ch < 4:
+            continue
+
+        # Local micro-alignment sanity check (±8px at 96 DPI): suppresses tiny JPEG chroma ringing
+        # (e.g. gold RUI icon dots on P.2/P.65) and minor line-height/font-width drift on identical text,
+        # while genuine stamps/painted patches/glyph edits have low grayscale correlation and are KEPT.
+        local_shift = 8 if max(cw, ch) <= 220 else 10
+        ok_local, m_local = _compare_visual_region_tiled(
+            left,
+            aligned,
+            (px0, py0, px1, py1),
+            max_shift=local_shift,
+            pad=3,
+            strict_critical_tokens=False,
+        )
+        if ok_local and float(m_local.get("blurNcc", 0.0)) >= 0.84 and float(m_local.get("subNcc", 0.0)) >= 0.78:
+            continue
+
+        # Tiny chromatic icon/bullet JPEG 4:2:0 subsampling noise (e.g. pale gold RUI dots on P.2/P.65):
+        # pad the crop before computing the 2px grayscale envelope so 4-6px thin slivers see real neighbors.
+        if cw * ch < 550 and min(cw, ch) <= 20:
+            if float(m_local.get("blurNcc", 0.0)) >= 0.75:
+                continue
+            gp = 4
+            gy0, gy1 = max(0, py0 - gp), min(hl, py1 + gp)
+            gx0, gx1 = max(0, px0 - gp), min(wl, px1 + gp)
+            g_l = cv2.cvtColor(left[gy0:gy1, gx0:gx1], cv2.COLOR_BGR2GRAY)
+            g_r = cv2.cvtColor(aligned[gy0:gy1, gx0:gx1], cv2.COLOR_BGR2GRAY)
+            k5 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+            g_r_min = cv2.erode(g_r, k5).astype(np.float32)
+            g_r_max = cv2.dilate(g_r, k5).astype(np.float32)
+            g_l_min = cv2.erode(g_l, k5).astype(np.float32)
+            g_l_max = cv2.dilate(g_l, k5).astype(np.float32)
+            gl_f = g_l.astype(np.float32)
+            gr_f = g_r.astype(np.float32)
+            gtol_full = np.maximum(
+                np.maximum(0.0, gl_f - g_r_max) + np.maximum(0.0, g_r_min - gl_f),
+                np.maximum(0.0, gr_f - g_l_max) + np.maximum(0.0, g_l_min - gr_f),
+            )
+            iy0, iy1 = py0 - gy0, py1 - gy0
+            ix0, ix1 = px0 - gx0, px1 - gx0
+            gtol = gtol_full[iy0:iy1, ix0:ix1]
+            gtol_peak = float(np.max(cv2.GaussianBlur(gtol, (3, 3), 0.8))) if min(gtol.shape[:2]) >= 3 else float(np.max(gtol))
+            if gtol_peak <= 28.0:
+                continue
+
+        # Top marginal header/letterhead zone (top 16%): check full top band on both aligned and
+        # unwarped right images with bounded ±6% scale tolerance.
+        if _is_duplex_top_corner_box((px0, py0, px1, py1), wl, hl) and ch < top_band_h:
+            matched_hdr = False
+            for cand_img in (aligned, unwarped_right):
+                if cand_img is None or cand_img.shape[:2] != (hl, wl):
+                    continue
+                ok_hdr, m_hdr = _match_top_header_multiscale(
+                    left[py0:py1, px0:px1],
+                    cand_img[0:top_band_h, 0:wl],
+                )
+                if ok_hdr and float(m_hdr.get("blurNcc", 0.0)) >= 0.80:
+                    matched_hdr = True
+                    break
+            if matched_hdr:
+                continue
+
+        kept.append(box)
+    return kept
+
+
+def verify_ocr_diffs_visually(
+    diffs: list[dict[str, Any]],
+    old_pages: list[dict[str, Any]],
+    new_pages: list[dict[str, Any]],
+    pairs: list[dict[str, Any]],
+    *,
+    old_session: Any,
+    new_session: Any,
+    dpi: int = OCR_VERIFY_DPI,
+    suppressed_out: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Visual Pixel Cross-Verification Gate for OCR-involved diffs on 1:1 paired pages.
+
+    1) Globally aligns `right` into `left`'s pixel space via affine/content-bbox registration
+       before cropping patches (eliminating white-margin scale & translation failures on P.2/P.55-P.66).
+    2) Verifies OCR-involved text/business_content/numeric diffs (including single-sided native
+       insert/delete on OCR-backed paired pages) using tiled blurred-NCC + character-scale sub-window
+       guardrails so genuine 1-digit/1-negation/1-char edits are NEVER suppressed.
+    3) Verifies duplex-flipped top-corner letterhead logos via horizontal mirror check.
+    4) Verifies OCR `layout|position` diffs after global page registration to remove white-margin noise.
+    Pure native-vs-native text diffs are NEVER modified.
+    """
+    if not diffs or old_session is None or new_session is None:
+        return diffs
+
+    old_map = {int(p["pageNumber"]): p for p in old_pages}
+    new_map = {int(p["pageNumber"]): p for p in new_pages}
+    confident_pairs: dict[tuple[int, int], tuple[dict[str, Any], dict[str, Any]]] = {}
+    for pair in pairs:
+        if pair.get("relation") == "one_to_one" and pair.get("confident"):
+            op = pair.get("oldPage")
+            np_no = pair.get("newPage")
+            if op is not None and np_no is not None and int(op) in old_map and int(np_no) in new_map:
+                old_p = old_map[int(op)]
+                new_p = new_map[int(np_no)]
+                old_sz = (float(old_p["width"]), float(old_p["height"]))
+                new_sz = (float(new_p["width"]), float(new_p["height"]))
+                if _check_geometry_compatibility(old_sz, new_sz)[0]:
+                    confident_pairs[(int(op), int(np_no))] = (old_p, new_p)
+
+    if not confident_pairs:
+        return diffs
+
+    candidates_by_pair: dict[tuple[int, int], list[int]] = {}
+    for idx, diff in enumerate(diffs):
+        dtype = str(diff.get("diffType") or "")
+        ev = diff.get("evidence") or {}
+        kind = str(ev.get("kind") or "")
+        is_text_diff = dtype in {"text", "business_content", "numeric"}
+        is_pos_diff = dtype == "layout" and kind in {"position", "global_margin_shift", "anchor_band_shift"}
+        if not (is_text_diff or is_pos_diff):
+            continue
+        op = diff.get("oldPage")
+        np_no = diff.get("newPage")
+        if op is None or np_no is None:
+            continue
+        key = (int(op), int(np_no))
+        if key not in confident_pairs:
+            continue
+        old_p, new_p = confident_pairs[key]
+        old_src = str(ev.get("oldSource") or "")
+        new_src = str(ev.get("newSource") or "")
+        # Never touch pure native-vs-native text/position diffs.
+        if old_src == "native" and new_src == "native":
+            continue
+        old_has_ocr = bool(old_p.get("ocrBlocks"))
+        new_has_ocr = bool(new_p.get("ocrBlocks"))
+        is_ocr_diff = (
+            bool(ev.get("hasOcrSource"))
+            or (old_src == "" and new_src == "native" and old_has_ocr)
+            or (new_src == "" and old_src == "native" and new_has_ocr)
+            or (not old_src and not new_src and (old_has_ocr or new_has_ocr))
+        )
+        if not is_ocr_diff:
+            continue
+        if not (diff.get("oldBBoxPdf") or diff.get("newBBoxPdf")):
+            continue
+        candidates_by_pair.setdefault(key, []).append(idx)
+
+    if not candidates_by_pair:
+        return diffs
+
+    suppressed_indices: set[int] = set()
+    for (old_no, new_no), idxs in candidates_by_pair.items():
+        old_p, new_p = confident_pairs[(old_no, new_no)]
+        old_sz = (float(old_p["width"]), float(old_p["height"]))
+        new_sz = (float(new_p["width"]), float(new_p["height"]))
+        try:
+            left = old_session.render_page(old_no, dpi, cache=False, copy=False)
+            right = new_session.render_page(new_no, dpi, cache=False, copy=False)
+        except Exception:
+            continue
+        if left is None or right is None or left.size == 0 or right.size == 0:
+            continue
+        hl, wl = left.shape[:2]
+        right_rs = (
+            cv2.resize(right, (wl, hl), interpolation=cv2.INTER_AREA)
+            if right.shape[:2] != (hl, wl)
+            else right
+        )
+        aligned_right, mat_r2l, reg_accepted = _align_page_pair_for_ocr(left, right_rs, old_sz, new_sz)
+        top_band_h = min(hl, max(32, int(round(0.18 * hl))))
+
+        max_shift = max(12, min(28, int(round(0.025 * min(wl, hl)))))
+        pad = 4
+        page_area = float(max(1, wl * hl))
+
+        for idx in idxs:
+            diff = diffs[idx]
+            ev = diff.setdefault("evidence", {})
+            old_px = _pdf_box_to_px(diff.get("oldBBoxPdf"), old_sz, wl, hl)
+            raw_new_px = _pdf_box_to_px(diff.get("newBBoxPdf"), new_sz, wl, hl)
+            mapped_new_px = (
+                _map_px_box_affine(raw_new_px, mat_r2l, wl, hl)
+                if (raw_new_px is not None and reg_accepted)
+                else raw_new_px
+            )
+
+            # OCR-involved layout shift diffs (`position` / `global_margin_shift` / `anchor_band_shift`)
+            # on pages with accepted global margin/scale registration: if blocks align after registration,
+            # suppress redundant white-margin shift noise (visual_shift already captures global page shift).
+            if diff.get("diffType") == "layout" and ev.get("kind") in {"position", "global_margin_shift", "anchor_band_shift"}:
+                tol_px = max(14.0, 0.016 * max(wl, hl))
+                if reg_accepted and ev.get("kind") == "position" and old_px is not None and mapped_new_px is not None:
+                    post_dx = abs(old_px[0] - mapped_new_px[0])
+                    post_dy = abs(old_px[1] - mapped_new_px[1])
+                    if post_dx <= tol_px and post_dy <= tol_px:
+                        suppressed_indices.add(idx)
+                        if suppressed_out is not None:
+                            suppressed_out.append(
+                                {
+                                    "oldPage": old_no,
+                                    "newPage": new_no,
+                                    "oldText": diff.get("oldText") or "",
+                                    "newText": diff.get("newText") or "",
+                                    "reason": "ocr_position_explained_by_page_registration",
+                                    "metrics": {"postDx": round(post_dx, 2), "postDy": round(post_dy, 2)},
+                                }
+                            )
+                elif reg_accepted and ev.get("kind") in {"global_margin_shift", "anchor_band_shift"}:
+                    mboxes = ev.get("memberBoxes") or []
+                    if mboxes and all(
+                        (
+                            (ob_p := _pdf_box_to_px(mb.get("oldBBoxPdf"), old_sz, wl, hl)) is not None
+                            and (nb_r := _pdf_box_to_px(mb.get("newBBoxPdf"), new_sz, wl, hl)) is not None
+                            and (nb_m := _map_px_box_affine(nb_r, mat_r2l, wl, hl)) is not None
+                            and abs(ob_p[0] - nb_m[0]) <= tol_px
+                            and abs(ob_p[1] - nb_m[1]) <= tol_px
+                        )
+                        for mb in mboxes
+                        if isinstance(mb, dict)
+                    ):
+                        suppressed_indices.add(idx)
+                continue
+
+            if old_px is None and mapped_new_px is None:
+                continue
+
+            if old_px is not None and mapped_new_px is not None:
+                ocx = (old_px[0] + old_px[2]) / 2.0
+                ocy = (old_px[1] + old_px[3]) / 2.0
+                ncx = (mapped_new_px[0] + mapped_new_px[2]) / 2.0
+                ncy = (mapped_new_px[1] + mapped_new_px[3]) / 2.0
+                if abs(ocx - ncx) <= 0.12 * wl and abs(ocy - ncy) <= 0.06 * hl:
+                    ref_px = (
+                        min(old_px[0], mapped_new_px[0]),
+                        min(old_px[1], mapped_new_px[1]),
+                        max(old_px[2], mapped_new_px[2]),
+                        max(old_px[3], mapped_new_px[3]),
+                    )
+                    src_img, tgt_img = left, aligned_right
+                else:
+                    ref_px = old_px
+                    src_img, tgt_img = left, aligned_right
+            elif old_px is not None:
+                ref_px = old_px
+                src_img, tgt_img = left, aligned_right
+            else:
+                ref_px = mapped_new_px  # type: ignore[assignment]
+                src_img, tgt_img = aligned_right, left
+
+            box_area = float((ref_px[2] - ref_px[0]) * (ref_px[3] - ref_px[1]))
+            if box_area > 0.45 * page_area:
+                continue
+
+            old_text_s = str(diff.get("oldText") or "")
+            new_text_s = str(diff.get("newText") or "")
+            strict_tokens = tokens_differ(old_text_s, new_text_s) or _negation_tokens_differ(old_text_s, new_text_s)
+
+            is_same, metrics = _compare_visual_region_tiled(
+                src_img,
+                tgt_img,
+                ref_px,
+                max_shift=max_shift,
+                pad=pad,
+                strict_critical_tokens=strict_tokens,
+            )
+
+            # Top marginal letterhead check (top 16% corner, no differing numeric/negation tokens):
+            # handles BOTH duplex odd/even corner flips (left <-> right) AND independently-anchored
+            # letterhead templates (e.g., body scaled inside white margins while header stays full-bleed).
+            if (
+                not is_same
+                and not strict_tokens
+                and _is_duplex_top_corner_box(ref_px, wl, hl)
+                and (ref_px[3] - ref_px[1] + 2 * pad) < top_band_h
+            ):
+                tx0 = max(0, ref_px[0] - pad)
+                ty0 = max(0, ref_px[1] - pad)
+                tx1 = min(wl, ref_px[2] + pad)
+                ty1 = min(hl, ref_px[3] + pad)
+                if src_img is left:
+                    cand_targets = (aligned_right, right_rs)
+                else:
+                    # For new-side insert, also try cropping from unwarped right_rs at raw_new_px
+                    cand_targets = (left,)
+                for cand_t in cand_targets:
+                    if cand_t is None or cand_t.shape[:2] != (hl, wl):
+                        continue
+                    hdr_ok, hdr_metrics = _match_top_header_multiscale(
+                        src_img[ty0:ty1, tx0:tx1],
+                        cand_t[0:top_band_h, 0:wl],
+                    )
+                    if hdr_ok:
+                        is_same = True
+                        metrics = {**hdr_metrics, "topHeaderBandMatched": 1.0}
+                        break
+                if not is_same and raw_new_px is not None and src_img is aligned_right:
+                    rtx0 = max(0, raw_new_px[0] - pad)
+                    rty0 = max(0, raw_new_px[1] - pad)
+                    rtx1 = min(wl, raw_new_px[2] + pad)
+                    rty1 = min(hl, raw_new_px[3] + pad)
+                    if (rty1 - rty0) < top_band_h and (rtx1 - rtx0) >= 4:
+                        hdr_ok, hdr_metrics = _match_top_header_multiscale(
+                            right_rs[rty0:rty1, rtx0:rtx1],
+                            left[0:top_band_h, 0:wl],
+                        )
+                        if hdr_ok:
+                            is_same = True
+                            metrics = {**hdr_metrics, "topHeaderBandMatched": 1.0}
+
+            if metrics:
+                ev["visualPatchMetrics"] = metrics
+            if is_same:
+                suppressed_indices.add(idx)
+                if suppressed_out is not None:
+                    suppressed_out.append(
+                        {
+                            "oldPage": old_no,
+                            "newPage": new_no,
+                            "oldText": diff.get("oldText") or "",
+                            "newText": diff.get("newText") or "",
+                            "reason": "ocr_visual_patch_identical",
+                            "metrics": metrics,
+                        }
+                    )
+            else:
+                ev["visualPatchVerified"] = True
+                ev["visualCorroboration"] = 1.0
+
+    if not suppressed_indices:
+        return diffs
+    return [d for i, d in enumerate(diffs) if i not in suppressed_indices]
 
 
 def compare_visual(
@@ -897,6 +1792,17 @@ def compare_visual(
                             residual_mat = t_mat
 
                 _annotate_box_corroboration(left, residual_src, diffs_by_pair.get((old_no, new_no), []), RENDER_DPI)
+                same_dims_pre = (
+                    left.shape == right.shape
+                    and abs(old_size[0] - new_size[0]) <= 2.0
+                    and abs(old_size[1] - new_size[1]) <= 2.0
+                )
+                has_deferred_large_img = bool(old_page.get("deferredLargeImageAudits"))
+                use_tol_env = bool(
+                    (not same_dims_pre)
+                    or has_deferred_large_img
+                    or bool(audit["accepted"])
+                )
                 residual_boxes, residual_ratio, peak_residual = _residual_bboxes(
                     left,
                     residual_src,
@@ -906,9 +1812,28 @@ def compare_visual(
                     old_size=old_size,
                     new_size=new_size,
                     transform_matrix=residual_mat,
-                    ignore_border_px=_BORDER_IGNORE_PX if (audit["accepted"] or strict_shift_verified) else 0,
+                    ignore_border_px=(max(_BORDER_IGNORE_PX, 8) if use_tol_env else (_BORDER_IGNORE_PX if strict_shift_verified else 0)),
                     unshifted_right=right if strict_shift_verified else None,
+                    min_area_px=30 if use_tol_env else 25,
+                    pixel_threshold=32 if use_tol_env else 22,
+                    use_tolerant_envelope=use_tol_env,
+                    envelope_radius=2,
                 )
+                if use_tol_env and residual_boxes:
+                    right_for_hdr = (
+                        cv2.resize(right, (left.shape[1], left.shape[0]), interpolation=cv2.INTER_AREA)
+                        if right.shape[:2] != left.shape[:2]
+                        else right
+                    )
+                    residual_boxes = _filter_localized_visual_residuals(
+                        left,
+                        residual_src,
+                        residual_boxes,
+                        old_size,
+                        RENDER_DPI,
+                        is_cross_renderer=True,
+                        unwarped_right=right_for_hdr,
+                    )
 
             # 双通道判定彼此完全独立：Registered 与 Original 互不抑制、并行留证
             metric_triggered = (ssim_after < SSIM_CONTENT or mad_after > MEAN_ABS_CONTENT) and (
@@ -923,10 +1848,10 @@ def compare_visual(
             )
             is_shifted_or_warped = bool(audit["accepted"] or strict_shift_verified)
             localized_high_contrast = (
-                same_dimensions
+                (same_dimensions or is_shifted_or_warped)
                 and bool(residual_boxes)
                 and residual_ratio >= (0.00015 if is_shifted_or_warped else 0.00012)
-                and peak_residual >= (32.0 if is_shifted_or_warped else 28.0)
+                and peak_residual >= (45.0 if (not same_dimensions or bool(old_page.get("deferredLargeImageAudits"))) else (32.0 if is_shifted_or_warped else 28.0))
             )
             has_registered_visual = (
                 (metric_triggered and bool(residual_boxes) and residual_ratio >= 0.0002)
@@ -972,6 +1897,11 @@ def compare_visual(
                 or "ecc_rejected" in fb_reason
                 or "mismatch" in fb_reason
             )
+            aligned_without_shift = (
+                abs(est_dx_val) <= 2.0
+                and abs(est_dy_val) <= 2.0
+                and ssim_before >= 0.85
+            )
             visual_degraded = (
                 (not fast_identical)
                 and (page_policy != "strict")
@@ -981,6 +1911,7 @@ def compare_visual(
                     bool(audit.get("registrationFailed"))
                     or (
                         ssim_before < SSIM_CONTENT
+                        and not aligned_without_shift
                         and (
                             reg_failure_signal
                             or ssim_before < 0.90

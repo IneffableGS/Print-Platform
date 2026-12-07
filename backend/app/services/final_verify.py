@@ -27,16 +27,34 @@ DEFAULT_CORE_FIELDS = [
     "BnfNames",
 ]
 
-# 上一版默认关注字段。库里仍是这份清单时，升级到上面的新默认。
+# 强确定性护栏字段：覆盖全部核心保单要素与产品说明书关键条款，禁止 AI 将真实差异静默放行
 _HARD_CRITICAL_FIELDS = {
     "ContNo",
     "PrtNo",
+    "AppntName",
     "AppntIDNo",
+    "InsuredName",
     "InsuredIDNo",
+    "InsuredIdTypeValidDate",
+    "RiskName",
+    "RiderSchedule",
     "Amnt",
+    "PayIntv",
+    "PayYears",
+    "Years",
     "ShiftPremAndPrem",
     "CValiDate",
     "AppntBankAccNo",
+    "BnfNames",
+    "InsurerName",
+    "ProductName",
+    "ClauseReference",
+    "EligibilityCondition",
+    "BenefitScope",
+    "Exclusions",
+    "PayoutFormula",
+    "DisclaimerNote",
+    "VersionOrFiling",
 }
 
 LEGACY_DEFAULT_CORE_FIELDS = [
@@ -197,13 +215,22 @@ def final_verify_with_ai(
     summary = str(data.get("summary") or "AI 终验完成")
     if verdict in {"PASS", "PENDING_RETEST"} and any(
         str(c.get("fieldKey") or "") in _HARD_CRITICAL_FIELDS
-        and str(c.get("status") or "") in {"NEW_PLATFORM_ERR", "BOTH_DIFF"}
-        and (str(c.get("oldPdfValue") or "").strip() or str(c.get("newPdfValue") or "").strip())
-        and str(c.get("oldPdfValue") or "").strip() != str(c.get("newPdfValue") or "").strip()
+        and (
+            (
+                str(c.get("status") or "") in {"NEW_PLATFORM_ERR", "BOTH_DIFF", "OLD_PLATFORM_DIFF"}
+                and (str(c.get("oldPdfValue") or "").strip() or str(c.get("newPdfValue") or "").strip())
+                and str(c.get("oldPdfValue") or "").strip() != str(c.get("newPdfValue") or "").strip()
+            )
+            or (
+                str(c.get("status") or "") == "BOTH_DIFF"
+                and not str(c.get("oldPdfValue") or "").strip()
+                and not str(c.get("newPdfValue") or "").strip()
+            )
+        )
         for c in active_focused
     ):
         verdict = "FAIL"
-        summary = f"{summary}（确定性护栏：核心数值/编号字段不一致，禁止 AI 静默放行）"
+        summary = f"{summary}（确定性护栏：核心业务字段不一致或双侧抽取缺失，禁止 AI 静默放行）"
     return {
         "verdict": verdict,
         "summary": summary,

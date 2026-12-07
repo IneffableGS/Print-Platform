@@ -14,6 +14,8 @@ JSON 字段：
 - pageCode：页码编码，没有则空字符串
 - headings：标题数组
 - keyValues：数组，每项含 label、value、category、importance。category 取 policy、applicant、insured、beneficiary、plan、agent、bank、meta 之一；importance 取 critical 或 standard
+  - 注意左右分栏版式（如合同扉页左侧为“保险合同编号 / 投保人姓名 / 被保险人姓名”，右侧为无冒号且产品全称位于正下方的“投保险种”）：严禁把右侧标题“投保险种”拼进左侧“保险合同编号”的 value 中；必须将“投保险种”单独抽取为一条 keyValues（category 为 "plan"，importance 为 "critical"），完整保留产品全称（含括号版本、分红型/万能型等后缀，若产品名称折行则拼接完整）。
+  - 注意方格填数版式（如转账信息表中的“银行账号 / 银行卡号”按单格逐位填写）：必须严格从左到右逐格读取每一位数字或脱敏星号 `*`（特别注意连续重复数字如 `1 1` 不得漏位，竖向表格边框线不得误识为数字 `1`，右侧空白格忽略），去除格间空格与竖线后合并为连续字符串，单独输出为一条 keyValues（label 为 "银行账号"，category 为 "bank"，importance 为 "critical"）。
 - tables：数组，每项含 title、headers、rows
 - visualElements：数组，每项含 type、label、detail、checked。type 取 seal、qrcode、barcode、checkbox、signature、other 之一
 - paragraphs：段落原文数组

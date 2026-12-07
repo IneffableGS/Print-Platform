@@ -13,7 +13,8 @@ import cv2
 import numpy as np
 import pymupdf
 
-from app.services.pdf_compare.normalize import normalize_text
+from app.services.pdf_compare.layout import order_blocks_reading
+from app.services.pdf_compare.normalize import BUSINESS_KV_LABEL_RE, normalize_text
 from app.services.pdf_compare.tables import _from_blocks
 from app.services.pdf_compare.text_diff import _make
 from app.services.pdf_compare.visual import _render_page
@@ -26,10 +27,18 @@ _OCR_LOCK = threading.Lock()
 OCR_METHOD = "paddleocr"
 OCR_RENDER_DPI = 200
 QR_RENDER_DPI = 150
-_OCR_MAX_SIDE_PX = 1800
+_OCR_MAX_SIDE_PX = 2400
 _OCR_REC_BATCH_NUM = 6
 _OCR_REC_BUCKETS = (8.0, 16.0, 24.0)
 _OCR_MAX_CROP_WH = 24.0
+_OCR_ASCII_ONLY_RE = re.compile(r"^[A-Za-z._\-]+$")
+_OCR_HEADING_START_RE = re.compile(
+    r"^(?:第[一二三四五六七八九十百0-9]+[条章节款项]|"
+    r"\d+(?:\.\d+)*[.、）)\s]|"
+    r"[（(][0-9一二三四五六七八九十]+[）)]|"
+    r"[一二三四五六七八九十]+[、.])"
+)
+_OCR_CLAUSE_SPLIT_RE = re.compile(r"(?<=[。！？；;])")
 
 
 def _vendor_paddle_dir() -> Path:
@@ -37,12 +46,7 @@ def _vendor_paddle_dir() -> Path:
 
 
 def _preload_bundled_runtime_libs() -> None:
-    """让最小化 Linux 服务器在缺 libgomp.so.1 时也能加载 paddle。
-
-    paddle 的 libdnnl/libpaddle 依赖系统 libgomp.so.1，而最小化安装（尤其 RHEL/Rocky 系）常常没有它。
-    先试系统库；失败则以 RTLD_GLOBAL 预加载离线包自带的 backend/vendor/syslibs/<arch>/libgomp.so.1，
-    之后动态链接器会按 soname 复用已加载的库，无需 root、无需改 LD_LIBRARY_PATH。
-    """
+    """让最小化 Linux 服务器在缺 libgomp.so.1 时也能加载 paddle。"""
     if not sys.platform.startswith("linux"):
         return
     import ctypes
@@ -499,10 +503,16 @@ def _ocr_image(
         text = str(payload[0] if isinstance(payload, (list, tuple)) else payload or "")
         score = float(payload[1]) if isinstance(payload, (list, tuple)) and len(payload) > 1 else 0.0
         norm = normalize_text(text)
-        if not norm or score < 0.5:
+        if not norm or score < 0.55:
             continue
         # 过滤 PaddleOCR 对纯色几何矩形产生的单符号幻觉（如 '■'、'□'）
         if len(norm) < 3 and not re.search(r"[\u4e00-\u9fffA-Za-z0-9]", norm):
+            continue
+        # 过滤低置信度的短英文/装饰性封面浮雕文字（如封面 3D 浮雕 RUI 误识为 RUF/RU）
+        if len(norm) <= 4 and _OCR_ASCII_ONLY_RE.fullmatch(norm) and score < 0.78:
+            continue
+        # 过滤低置信度的单字背景噪点（保留清晰单字如 '男'/'女'/'是'/'否'）
+        if len(norm) == 1 and re.search(r"[\u4e00-\u9fff]", norm) and score < 0.68:
             continue
         xs = [float(point[0]) for point in box]
         ys = [float(point[1]) for point in box]
@@ -515,15 +525,204 @@ def _ocr_image(
         units.append(
             {
                 "text": text,
-                "norm": normalize_text(text),
+                "norm": norm,
                 "bbox": bbox,
                 "font": "",
                 "size": 0,
-                "score": score,
+                "score": round(score, 4),
                 "method": OCR_METHOD,
+                "source": "ocr",
             }
         )
     return units
+
+
+def _should_merge_ocr_lines(
+    prev_lines: list[dict[str, Any]],
+    curr: dict[str, Any],
+    page_width: float,
+) -> bool:
+    if not prev_lines:
+        return False
+    prev = prev_lines[-1]
+    pb = prev["bbox"]
+    cb = curr["bbox"]
+    ph = max(4.0, pb[3] - pb[1])
+    ch = max(4.0, cb[3] - cb[1])
+    if max(ph, ch) / min(ph, ch) > 1.65:
+        return False
+    v_gap = cb[1] - pb[3]
+    if v_gap < -0.35 * min(ph, ch) or v_gap > max(12.0, 0.95 * max(ph, ch)):
+        return False
+    # Must overlap horizontally and share the same column band.
+    x_overlap = min(pb[2], cb[2]) - max(pb[0], cb[0])
+    min_w = max(8.0, min(pb[2] - pb[0], cb[2] - cb[0]))
+    if x_overlap < 0.25 * min_w:
+        return False
+    col_x0 = min(item["bbox"][0] for item in prev_lines)
+    if abs(cb[0] - col_x0) > max(32.0, 2.6 * ch):
+        return False
+    prev_text = str(prev.get("text") or "").strip()
+    curr_text = str(curr.get("text") or "").strip()
+    if not prev_text or not curr_text:
+        return False
+    prev_w = max(1.0, pb[2] - pb[0])
+    curr_w = max(1.0, cb[2] - cb[0])
+    prev_norm = str(prev.get("norm") or "")
+    # Never merge short decorative/title lines, colon-terminated salutations/headings,
+    # KV form rows, or standalone numbered headings into the following paragraph.
+    if len(prev_norm) < 6 and prev_w < 0.22 * max(page_width, 1.0):
+        return False
+    if prev_text.endswith(("：", ":")):
+        return False
+    if _OCR_HEADING_START_RE.match(curr_text) or BUSINESS_KV_LABEL_RE.match(curr_text):
+        return False
+    if BUSINESS_KV_LABEL_RE.match(prev_text) and len(prev_norm) <= 28:
+        return False
+    if (
+        len(prev_lines) == 1
+        and _OCR_HEADING_START_RE.match(prev_text)
+        and not prev_text.endswith(("，", ",", "、"))
+        and prev_w < 0.78 * max(curr_w, 0.45 * max(page_width, 1.0))
+    ):
+        return False
+    if (
+        len(prev_lines) == 1
+        and len(prev_norm) <= 14
+        and not prev_text.endswith(("，", ",", "、"))
+        and prev_w < 0.58 * curr_w
+    ):
+        return False
+    # If previous line ended cleanly with a sentence terminator and is noticeably shorter than
+    # column/next-line width, treat as paragraph boundary (even when prev_lines has only 1 line).
+    col_max_x1 = max(item["bbox"][2] for item in prev_lines)
+    col_w = max(1.0, col_max_x1 - col_x0, curr_w)
+    prev_ratio = prev_w / col_w
+    if prev_text.endswith(("。", "！", "？", "；", ";")) and prev_ratio < 0.85:
+        return False
+    return True
+
+
+def _build_ocr_clauses(lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Split a merged OCR paragraph into sentence clauses matching extract.py:_clauses_from_block."""
+    if len(lines) == 1:
+        line = lines[0]
+        parts = [p.strip() for p in _OCR_CLAUSE_SPLIT_RE.split(line["text"]) if p and p.strip()]
+        if len(parts) <= 1:
+            return [line]
+        out: list[dict[str, Any]] = []
+        for part in parts:
+            pn = normalize_text(part)
+            if pn:
+                out.append({**line, "text": part, "norm": pn})
+        return out or [line]
+
+    # Map each character index in joined paragraph text back to its constituent OCR line.
+    joined_parts: list[str] = []
+    char_line_idx: list[int] = []
+    for idx, line in enumerate(lines):
+        seg = str(line.get("text") or "").strip()
+        if not seg:
+            continue
+        if joined_parts:
+            prev_ch = joined_parts[-1][-1]
+            cur_ch = seg[0]
+            if prev_ch.isascii() and prev_ch.isalnum() and cur_ch.isascii() and cur_ch.isalnum():
+                joined_parts.append(" ")
+                char_line_idx.append(idx)
+        joined_parts.append(seg)
+        char_line_idx.extend([idx] * len(seg))
+    full_text = "".join(joined_parts)
+    if not full_text:
+        return lines
+
+    clauses: list[dict[str, Any]] = []
+    cursor = 0
+    for segment in _OCR_CLAUSE_SPLIT_RE.split(full_text):
+        seg_len = len(segment)
+        start = cursor
+        end = cursor + seg_len
+        cursor = end
+        cleaned = segment.strip()
+        norm = normalize_text(cleaned)
+        if not norm:
+            continue
+        touched = sorted({char_line_idx[pos] for pos in range(start, min(end, len(char_line_idx)))})
+        src_lines = [lines[i] for i in touched] if touched else lines
+        bbox = [
+            round(min(item["bbox"][0] for item in src_lines), 2),
+            round(min(item["bbox"][1] for item in src_lines), 2),
+            round(max(item["bbox"][2] for item in src_lines), 2),
+            round(max(item["bbox"][3] for item in src_lines), 2),
+        ]
+        total_w = sum(max(1, len(item.get("norm") or "")) for item in src_lines)
+        avg_score = sum(float(item.get("score") or 0.0) * max(1, len(item.get("norm") or "")) for item in src_lines) / float(max(1, total_w))
+        min_score = min(float(item.get("score") or 0.0) for item in src_lines)
+        clauses.append(
+            {
+                "text": cleaned,
+                "norm": norm,
+                "bbox": bbox,
+                "font": "",
+                "size": 0,
+                "score": round(avg_score, 4),
+                "minScore": round(min_score, 4),
+                "method": OCR_METHOD,
+                "source": "ocr",
+            }
+        )
+    return clauses or lines
+
+
+def _structure_ocr_blocks(
+    units: list[dict[str, Any]],
+    page_width: float,
+    page_height: float,
+) -> list[dict[str, Any]]:
+    """Order OCR line units in multi-column reading order, merge soft-wrapped prose lines,
+    and split paragraphs into sentence clauses aligned with native vector text extraction."""
+    if not units:
+        return []
+    raw_items = [
+        {
+            "text": u["text"],
+            "norm": u["norm"],
+            "bbox": u["bbox"],
+            "unit": u,
+        }
+        for u in units
+    ]
+    ordered, _cols = order_blocks_reading(raw_items, page_width or 1.0, page_height or 1.0)
+    ordered_units = [item["unit"] for item in ordered]
+
+    groups: list[list[dict[str, Any]]] = []
+    for unit in ordered_units:
+        if groups and _should_merge_ocr_lines(groups[-1], unit, page_width or 1.0):
+            groups[-1].append(unit)
+        else:
+            groups.append([unit])
+
+    blocks: list[dict[str, Any]] = []
+    for grp in groups:
+        clauses = _build_ocr_clauses(grp)
+        text = "".join(c["text"] for c in clauses) if len(clauses) > 1 else clauses[0]["text"]
+        bbox = [
+            round(min(u["bbox"][0] for u in grp), 2),
+            round(min(u["bbox"][1] for u in grp), 2),
+            round(max(u["bbox"][2] for u in grp), 2),
+            round(max(u["bbox"][3] for u in grp), 2),
+        ]
+        blocks.append(
+            {
+                "text": text,
+                "norm": normalize_text(text),
+                "bbox": bbox,
+                "spans": [],
+                "clauses": clauses,
+                "source": "ocr",
+            }
+        )
+    return blocks
 
 
 def _inside_existing_blocks(bbox: list[float], blocks: list[dict[str, Any]]) -> bool:
@@ -576,19 +775,10 @@ def _fill_ocr(page: dict[str, Any], image: np.ndarray, *, hybrid: bool = False) 
             if not units and _ocr_engine() is None:
                 page["ocrError"] = _OCR_ERROR or "ocr_unavailable"
             return
-        ocr_blocks = [
-            {
-                "text": unit["text"],
-                "norm": unit["norm"],
-                "bbox": unit["bbox"],
-                "spans": [],
-                "clauses": [unit],
-                "source": "ocr",
-            }
-            for unit in supplemental
-        ]
-        merged = existing_blocks + ocr_blocks
-        merged.sort(key=lambda item: (item["bbox"][1], item["bbox"][0]))
+        pw = float(page.get("width") or 0.0)
+        ph = float(page.get("height") or 0.0)
+        ocr_blocks = _structure_ocr_blocks(supplemental, pw, ph)
+        merged, _cols = order_blocks_reading(existing_blocks + ocr_blocks, pw or 1.0, ph or 1.0)
         page["blocks"] = merged
         page["rawText"] = "\n".join(block["text"] for block in merged)
         page["normText"] = normalize_text(page["rawText"])
@@ -604,22 +794,15 @@ def _fill_ocr(page: dict[str, Any], image: np.ndarray, *, hybrid: bool = False) 
         if _ocr_engine() is None:
             page["ocrError"] = _OCR_ERROR or "ocr_unavailable"
         return
+    pw = float(page.get("width") or 0.0)
+    ph = float(page.get("height") or 0.0)
+    blocks = _structure_ocr_blocks(units, pw, ph)
     page["textExtractable"] = True
-    page["charCount"] = sum(len(unit["norm"]) for unit in units)
-    page["rawText"] = "\n".join(unit["text"] for unit in units)
+    page["blocks"] = blocks
+    page["rawText"] = "\n".join(block["text"] for block in blocks)
     page["lineText"] = page["rawText"]
     page["normText"] = normalize_text(page["rawText"])
-    page["blocks"] = [
-        {
-            "text": unit["text"],
-            "norm": unit["norm"],
-            "bbox": unit["bbox"],
-            "spans": [],
-            "clauses": [unit],
-            "source": "ocr",
-        }
-        for unit in units
-    ]
+    page["charCount"] = len(page["normText"])
     if not page.get("tables"):
         page["tables"] = _from_blocks(page["blocks"])
     refresh_page_features(page)

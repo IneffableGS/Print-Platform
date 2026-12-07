@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import logging
 import re
@@ -564,3 +565,77 @@ def run_batch_llm_assist(
             "conflicts": [],
             "fallbackReason": f"LLM 辅助分析异常降级（{type(exc).__name__}），已完整保留确定性比对结果",
         }
+
+
+# ---------------------------------------------------------------------------
+# Phase 3: Controlled read-only semantic equivalence fold hint with content-hash cache
+# ---------------------------------------------------------------------------
+_SEMANTIC_FOLD_CACHE: dict[str, dict[str, Any]] = {}
+_SEMANTIC_FOLD_CACHE_MAX = 1024
+_EQUIVALENT_HINT_RE = re.compile(r"语义等价|表述等价|含义一致|同义|仅格式|无实质差异|equivalent", re.IGNORECASE)
+
+
+def is_eligible_for_semantic_fold(diff: dict[str, Any]) -> bool:
+    """Strict red-line gate: NEVER allow semantic folding on numeric/date/ID/negation/entity/table/graphic/sig diffs."""
+    from app.services.pdf_compare.semantic import _has_protected_semantic_change
+
+    if diff.get("diffType") not in {"text", "business_content"}:
+        return False
+    if diff.get("risk") not in {"medium", "low"}:
+        return False
+    old_text = str(diff.get("oldText") or "")
+    new_text = str(diff.get("newText") or "")
+    if not old_text.strip() or not new_text.strip():
+        return False
+    if _has_protected_semantic_change(old_text, new_text):
+        return False
+    return True
+
+
+def annotate_controlled_semantic_hints(
+    diffs: list[dict[str, Any]],
+    diff_cards: list[dict[str, Any]],
+    *,
+    llm_assist: dict[str, Any] | None,
+    policy_id: str,
+) -> None:
+    """Attach read-only `llmSemanticHint` onto eligible medium/low non-numeric diffs & cards.
+
+    Strictly read-only: NEVER mutates `risk`, `needsReview`, `diffType`, or deterministic `verdict`.
+    """
+    if not isinstance(llm_assist, dict) or llm_assist.get("status") != "completed":
+        return
+    notes = llm_assist.get("diffNotes") if isinstance(llm_assist.get("diffNotes"), dict) else {}
+    diff_by_id = {str(d.get("id") or ""): d for d in diffs}
+
+    for d in diffs:
+        did = str(d.get("id") or "")
+        if not is_eligible_for_semantic_fold(d):
+            continue
+        cache_key = hashlib.sha256(
+            f"{policy_id}|{normalize_text(str(d.get('oldText') or ''))}|{normalize_text(str(d.get('newText') or ''))}".encode("utf-8")
+        ).hexdigest()
+        cached_val = _SEMANTIC_FOLD_CACHE.get(cache_key)
+        if cached_val is not None:
+            d["llmSemanticHint"] = {**cached_val, "cached": True}
+            continue
+        note_text = str(notes.get(did) or "").strip()
+        if not note_text:
+            continue
+        label = "SEMANTIC_EQUIVALENT" if _EQUIVALENT_HINT_RE.search(note_text) else "SUBSTANTIVE"
+        hint = {
+            "label": label,
+            "rationale": note_text[:160],
+            "authoritative": False,
+            "cached": False,
+        }
+        if len(_SEMANTIC_FOLD_CACHE) >= _SEMANTIC_FOLD_CACHE_MAX:
+            _SEMANTIC_FOLD_CACHE.clear()
+        _SEMANTIC_FOLD_CACHE[cache_key] = hint
+        d["llmSemanticHint"] = hint
+
+    for card in diff_cards:
+        primary = diff_by_id.get(str(card.get("primaryDiffId") or ""))
+        if primary and primary.get("llmSemanticHint"):
+            card["llmSemanticHint"] = dict(primary["llmSemanticHint"])
+

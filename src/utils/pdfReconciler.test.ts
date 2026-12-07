@@ -766,4 +766,123 @@ test('groupPdfItemsIntoLines preserves grid-box repeated digits and extracts Ins
   assert.equal(vd?.page, 9);
 });
 
+test('reconcileThreeWay accurately extracts RiskName from two-column stacked cover pages and wrapped long names', () => {
+  const parsed = parseInsuranceXml('');
+
+  // Old PDF: 2D cover-page items matching contract_50e0d41e.pdf (same-Y 保险合同编号 + uncoloned 投保险种)
+  const oldItems = [
+    { str: '保险合同编号：', x: 95.2, y: 313.4, width: 77, height: 11 },
+    { str: '8808128327101488', x: 184, y: 313.4, width: 88, height: 11 },
+    { str: '投保险种', x: 362.8, y: 313.4, width: 44, height: 11 },
+    { str: '瑞众福临门（少儿3.0版）年金保险（分红型）', x: 362.8, y: 297.2, width: 225.5, height: 11 },
+    { str: '投 保 人 姓 名 ：', x: 95.2, y: 290.7, width: 76.7, height: 11 },
+    { str: '陈一', x: 184, y: 290.1, width: 22, height: 11 },
+    { str: '被保险人姓名：', x: 95.2, y: 268, width: 77, height: 11 },
+    { str: '陈小八', x: 184, y: 267.5, width: 33, height: 11 },
+  ];
+  const oldLines = groupPdfItemsIntoLines(oldItems);
+  const oldCover: PdfPageData[] = [
+    {
+      pageNumber: 1,
+      lines: oldLines,
+      fullText: oldLines.join('\n'),
+      items: oldItems,
+    },
+  ];
+
+  // New PDF: shifted-Y where 投保人姓名 sorts BEFORE product name + half-width parens
+  const newLines = [
+    '保险合同编号： 8808128327101488 投保险种',
+    '投保人姓名： 陈一',
+    '瑞众福临门(少儿3.0版)年金保险(分红型)',
+    '被保险人姓名： 陈小八',
+  ];
+  const newCover: PdfPageData[] = [
+    {
+      pageNumber: 1,
+      lines: newLines,
+      fullText: newLines.join('\n'),
+      items: [],
+    },
+  ];
+
+  const res = reconcileThreeWay(parsed, '', oldCover, newCover);
+  const risk = res.checks.find((c) => c.fieldKey === 'RiskName');
+  assert.equal(risk?.oldPdfValue, '瑞众福临门（少儿3.0版）年金保险（分红型）');
+  assert.equal(risk?.newPdfValue, '瑞众福临门(少儿3.0版)年金保险(分红型)');
+  assert.equal(risk?.status, 'MATCH');
+  assert.equal(res.checks.find((c) => c.fieldKey === 'AppntName')?.oldPdfValue, '陈一');
+
+  // Long (>26 chars) wrapped 2-line product name must NOT truncate
+  const longName = '瑞众传家宝（鑫享2026珍藏升级版）终身寿险（分红型）';
+  const wrappedOld: PdfPageData[] = [
+    {
+      pageNumber: 1,
+      lines: [
+        '保险合同编号： 8808128327101488 投保险种',
+        '瑞众传家宝（鑫享2026珍藏升级版）终身寿险',
+        '（分红型）',
+        '投保人姓名： 陈一',
+      ],
+      fullText: '',
+      items: [],
+    },
+  ];
+  const wrappedNew: PdfPageData[] = [
+    {
+      pageNumber: 1,
+      lines: [`投保险种：${longName}`],
+      fullText: `投保险种：${longName}`,
+      items: [],
+    },
+  ];
+  const resLong = reconcileThreeWay(parsed, '', wrappedOld, wrappedNew);
+  const riskLong = resLong.checks.find((c) => c.fieldKey === 'RiskName');
+  assert.equal(riskLong?.oldPdfValue, longName);
+  assert.equal(riskLong?.newPdfValue, longName);
+  assert.equal(riskLong?.status, 'MATCH');
+});
+
+test('reconcileThreeWay accurately extracts AppntBankAccNo from grid-box rows even with Y-baseline shift and spaced formatting', () => {
+  const parsed = parseInsuranceXml('');
+  const digits = '1234971127489374593'.split('');
+  // Simulate 6pt Y-baseline difference between 银行账号 label and grid-box digits
+  // (which splits them onto separate lines in groupPdfItemsIntoLines, testing 2D coordinate extraction)
+  const oldItems = [
+    { str: '银行账号', x: 71.5, y: 382.5, width: 30.8, height: 7.5 },
+    ...digits.map((d, idx) => ({
+      str: d,
+      x: 121 + idx * 22.7,
+      y: 388.5,
+      width: 3.8,
+      height: 7.5,
+    })),
+  ];
+  const oldLines = groupPdfItemsIntoLines(oldItems);
+  const oldPages: PdfPageData[] = [
+    {
+      pageNumber: 4,
+      lines: oldLines,
+      fullText: oldLines.join('\n'),
+      items: oldItems,
+    },
+  ];
+  const newPages: PdfPageData[] = [
+    {
+      pageNumber: 4,
+      lines: ['银行卡号：1234-9711-2748-9374-593'],
+      fullText: '银行卡号：1234-9711-2748-9374-593',
+      items: [],
+    },
+  ];
+
+  const res = reconcileThreeWay(parsed, '', oldPages, newPages);
+  const acc = res.checks.find((c) => c.fieldKey === 'AppntBankAccNo');
+  assert.equal(acc?.oldPdfValue, '1234971127489374593');
+  assert.equal(acc?.newPdfValue, '1234971127489374593');
+  assert.equal(acc?.status, 'MATCH');
+});
+
+
+
 

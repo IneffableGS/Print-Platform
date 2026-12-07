@@ -6,9 +6,11 @@ from typing import Any
 
 from rapidfuzz import fuzz
 
+from app.services.pdf_compare.feature_flags import resolve_feature_flags
 from app.services.pdf_compare.normalize import normalize_text
 from app.services.pdf_compare.session import norm_iou, transform_bbox
 from app.services.pdf_compare.text_diff import _make
+from app.services.pdf_compare.vector_table import extract_vector_topology_tables
 
 _YEAR = re.compile(
     r"^(?:第|保单年度|年度|year)?0*(\d{1,3})(?:年|年度)?$",
@@ -16,7 +18,7 @@ _YEAR = re.compile(
 )
 _AMOUNT = re.compile(r"^-?\d+(?:\.\d+)?$")
 _HEADER_HINT = re.compile(
-    r"年度|现金|金额|数量|保费|保额|项目|科目|名称|责任|险种|费率|比例|限额|给付|标准|期间|合计|总计|备注|序号|代码|账户|年龄|year|cash|amount|value|item|rate|total|fee",
+    r"年度|现金|金额|数量|保费|保额|项目|科目|名称|责任|险种|费率|比例|限额|给付|标准|期间|合计|总计|备注|序号|代码|账户|年龄|year|cash|amount|value|item|rate|total|fee|plan|benefit|coverage|insured|policy|\bno\b",
     re.IGNORECASE,
 )
 
@@ -321,12 +323,27 @@ def _split_header(rows: list[list[str]]) -> tuple[list[str], list[list[str]]]:
 def _key_column(header: list[str], rows: list[list[str]]) -> int | None:
     if not rows:
         return None
+    # Multi-rider / coverage schedule tables should NEVER be keyed by "交费年期"/"交费期间"/"保险期间"
+    # when a coverage-name column ("险种名称") is present.
+    has_risk_name_col = any(
+        "险种" in normalize_text(h) or "产品名称" in normalize_text(h)
+        for h in header
+    )
     best_index = None
     best_hits = 0
     for index in range(len(rows[0])):
         label = header[index] if index < len(header) else ""
-        if _HEADER_HINT.search(label) and "年" in label or normalize_text(label).lower() in {"year", "保单年度", "年度"}:
+        label_norm = normalize_text(label).lower()
+        is_pay_or_cover_period = any(
+            kw in label_norm for kw in ("交费年期", "交费期间", "缴费年期", "缴费期间", "保险期间", "保障期间")
+        )
+        if not is_pay_or_cover_period and (
+            label_norm in {"year", "保单年度", "年度", "保单年度末", "保单年度终了"}
+            or ("年度" in label_norm and _HEADER_HINT.search(label))
+        ):
             return index
+        if has_risk_name_col and is_pay_or_cover_period:
+            continue
         hits = sum(1 for row in rows if year_key(row[index] if index < len(row) else ""))
         if hits > best_hits:
             best_hits = hits
@@ -574,27 +591,74 @@ def _filled_rows(table: dict[str, Any]) -> int:
     return _filled([table.get("header") or []] + list(table.get("rows") or []))
 
 
+def _has_multicolumn_text_candidates(blocks: list[dict[str, Any]]) -> bool:
+    """Fast O(S) pre-filter: only invoke slow PyMuPDF find_tables(strategy='text') when >=3 rows have >=2 separated columns."""
+    spans = _spans(blocks)
+    if len(spans) < 6:
+        return False
+    rows: list[list[dict[str, Any]]] = []
+    for sp in sorted(spans, key=lambda s: (float(s["bbox"][1]), float(s["bbox"][0]))):
+        y = float(sp["bbox"][1])
+        if rows and abs(float(rows[-1][0]["bbox"][1]) - y) <= 4.5:
+            rows[-1].append(sp)
+        else:
+            rows.append([sp])
+    multi_col_rows = 0
+    for row in rows:
+        if len(row) < 2:
+            continue
+        row.sort(key=lambda s: float(s["bbox"][0]))
+        cols = 1
+        prev_x1 = float(row[0]["bbox"][2])
+        for sp in row[1:]:
+            if float(sp["bbox"][0]) - prev_x1 >= 6.0:
+                cols += 1
+                prev_x1 = float(sp["bbox"][2])
+            else:
+                prev_x1 = max(prev_x1, float(sp["bbox"][2]))
+        if cols >= 2:
+            multi_col_rows += 1
+            if multi_col_rows >= 3:
+                return True
+    return False
+
+
 def collect_page_tables_with_continuations(
     page: Any,
     blocks: list[dict[str, Any]],
     rot_mat: Any = None,
     *,
     page_height: float = 842.0,
+    drawing_count: int | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str]:
     try:
         single_row_regions: list[dict[str, Any]] = []
-        found = _from_finder(
-            page,
-            "lines",
-            rot_mat=rot_mat,
-            single_row_out=single_row_regions,
-            page_height=page_height,
-        )
+        flags = resolve_feature_flags()
+        if drawing_count is None or drawing_count >= 4:
+            found = _from_finder(
+                page,
+                "lines",
+                rot_mat=rot_mat,
+                single_row_out=single_row_regions,
+                page_height=page_height,
+            )
+            if flags.vector_tsr:
+                vec_tables = extract_vector_topology_tables(page, blocks, rot_mat=rot_mat)
+                for vt in vec_tables:
+                    if not any(_same_table_region(vt["bbox"], item["bbox"]) for item in found):
+                        found.append(vt)
+                    elif vt.get("hasMergedCells"):
+                        found = [
+                            vt if _same_table_region(vt["bbox"], item["bbox"]) else item
+                            for item in found
+                        ]
+        else:
+            found = []
         for grid in _from_blocks(blocks):
             if not any(_same_table_region(grid["bbox"], item["bbox"]) for item in found + single_row_regions):
                 found.append(grid)
         text_blocks = [block for block in blocks if block.get("norm")]
-        if not found and len(text_blocks) >= 4:
+        if not found and len(text_blocks) >= 4 and _has_multicolumn_text_candidates(blocks):
             found = _from_finder(page, "text", rot_mat=rot_mat)
         merged = _merge(found)
         dedup_single = [
@@ -633,7 +697,17 @@ def supplement_pdfplumber(data: bytes, pages: list[dict[str, Any]]) -> None:
                 found: list[dict[str, Any]] = []
                 for table in extracted:
                     rows = table.extract() or []
-                    item = _as_table(rows, _bbox_of(table.bbox) or [0, 0, 0, 0], [], "pdfplumber")
+                    cell_boxes: list[list[list[float] | None]] = []
+                    try:
+                        raw_rows = getattr(table, "rows", None) or []
+                        for r_obj in raw_rows:
+                            r_cells = getattr(r_obj, "cells", None) or []
+                            cell_boxes.append(
+                                [_bbox_of(c) if c is not None else None for c in r_cells]
+                            )
+                    except Exception:
+                        cell_boxes = []
+                    item = _as_table(rows, _bbox_of(table.bbox) or [0, 0, 0, 0], cell_boxes, "pdfplumber")
                     if item and item["bbox"][2] > item["bbox"][0]:
                         found.append(item)
                 page["tables"] = _merge(found)
@@ -659,9 +733,24 @@ def _has_grid_drawings(drawings: list[dict[str, Any]]) -> bool:
 def _looks_tabular(page: dict[str, Any]) -> bool:
     blocks = page.get("blocks") or []
     spans = _spans(blocks)
-    years = sum(1 for span in spans if year_key(span["text"]))
-    amounts = sum(1 for span in spans if amount_key(span["text"]))
-    if years >= 2 and amounts >= 2:
+    # Only count short cell-like numeric spans across >=2 distinct Y rows so narrative prose with numbers never triggers pdfplumber.
+    year_ys: set[int] = set()
+    amount_ys: set[int] = set()
+    years = 0
+    amounts = 0
+    for span in spans:
+        txt = str(span.get("text") or "").strip()
+        if not txt or len(txt) > 24:
+            continue
+        bb = span.get("bbox")
+        y_bucket = int(round(float(bb[1]) / 6.0)) if bb and len(bb) >= 4 else 0
+        if year_key(txt):
+            years += 1
+            year_ys.add(y_bucket)
+        if amount_key(txt):
+            amounts += 1
+            amount_ys.add(y_bucket)
+    if years >= 2 and amounts >= 2 and len(year_ys) >= 2 and len(amount_ys) >= 2:
         return True
     if _from_blocks(blocks):
         return True
@@ -958,6 +1047,8 @@ def _table_has_preceding_body(page: dict[str, Any], table_bbox: list[float]) -> 
     if top_y <= max(145.0, 0.22 * page_h):
         return False
     for blk in page.get("blocks") or []:
+        if blk.get("isChrome"):
+            continue
         bb = blk.get("bbox")
         if not bb or float(bb[3]) >= top_y - 2.0:
             continue
@@ -977,6 +1068,8 @@ def _table_has_following_body(page: dict[str, Any], table_bbox: list[float]) -> 
     bot_y = float(table_bbox[3])
     page_h = float(page.get("height") or 842.0)
     for blk in page.get("blocks") or []:
+        if blk.get("isChrome"):
+            continue
         bb = blk.get("bbox")
         if not bb or float(bb[1]) <= bot_y + 4.0:
             continue
@@ -987,6 +1080,8 @@ def _table_has_following_body(page: dict[str, Any], table_bbox: list[float]) -> 
             continue
         raw = str(blk.get("text") or "").strip()
         if re.match(r"^第?\s*\d+\s*页", raw):
+            continue
+        if re.match(r"^(?:注[：:0-9]|说明[：:]|接下页|续下页|下页续)", txt):
             continue
         return True
     return False
@@ -1718,6 +1813,18 @@ def _diff_one_table(old_page, new_page, left: dict[str, Any], right: dict[str, A
         row = left["rows"][index]
         label = _row_label(left, row, index)
         r_page, r_size = _row_ctx(left, index, old_page)
+        row_boxes = [_cell_box(left, index, c) for c in range(len(row))]
+        row_boxes = [b for b in row_boxes if b and len(b) >= 4]
+        row_bbox = (
+            [
+                min(b[0] for b in row_boxes),
+                min(b[1] for b in row_boxes),
+                max(b[2] for b in row_boxes),
+                max(b[3] for b in row_boxes),
+            ]
+            if row_boxes
+            else _cell_box(left, index, left.get("keyColumn") or 0)
+        )
         diffs.append(
             _make(
                 "table_data",
@@ -1728,7 +1835,7 @@ def _diff_one_table(old_page, new_page, left: dict[str, Any], right: dict[str, A
                 new_page["pageNumber"],
                 f"{label}：" + " | ".join(cell for cell in row if cell),
                 "",
-                _cell_box(left, index, left.get("keyColumn") or 0),
+                row_bbox,
                 None,
                 r_size,
                 new_size,
@@ -1740,6 +1847,18 @@ def _diff_one_table(old_page, new_page, left: dict[str, Any], right: dict[str, A
         row = right["rows"][index]
         label = _row_label(right, row, index)
         r_page, r_size = _row_ctx(right, index, new_page)
+        row_boxes = [_cell_box(right, index, c) for c in range(len(row))]
+        row_boxes = [b for b in row_boxes if b and len(b) >= 4]
+        row_bbox = (
+            [
+                min(b[0] for b in row_boxes),
+                min(b[1] for b in row_boxes),
+                max(b[2] for b in row_boxes),
+                max(b[3] for b in row_boxes),
+            ]
+            if row_boxes
+            else _cell_box(right, index, right.get("keyColumn") or 0)
+        )
         diffs.append(
             _make(
                 "table_data",
@@ -1751,7 +1870,7 @@ def _diff_one_table(old_page, new_page, left: dict[str, Any], right: dict[str, A
                 "",
                 f"{label}：" + " | ".join(cell for cell in row if cell),
                 None,
-                _cell_box(right, index, right.get("keyColumn") or 0),
+                row_bbox,
                 old_size,
                 r_size,
                 method,
@@ -1778,14 +1897,66 @@ def _diff_one_table(old_page, new_page, left: dict[str, Any], right: dict[str, A
             )
         )
 
+    # P0-1: Always compare paired column headers so header unit/title mutations (e.g. 元 -> 万元) are never silently missed.
+    left_headers = list(left.get("header") or [])
+    right_headers = list(right.get("header") or [])
+    if left_headers and right_headers:
+        for left_col, right_col in columns:
+            if left_col >= len(left_headers) or right_col >= len(right_headers):
+                continue
+            lh_raw = str(left_headers[left_col] or "").strip()
+            rh_raw = str(right_headers[right_col] or "").strip()
+            if not lh_raw and not rh_raw:
+                continue
+            if _cells_equal(lh_raw, rh_raw):
+                continue
+            lh_box = left.get("bbox")
+            rh_box = right.get("bbox")
+            # Narrow header highlight box to top band of table when full bbox is available.
+            if lh_box and len(lh_box) >= 4:
+                lh_box = [lh_box[0], lh_box[1], lh_box[2], min(lh_box[3], lh_box[1] + 42.0)]
+            if rh_box and len(rh_box) >= 4:
+                rh_box = [rh_box[0], rh_box[1], rh_box[2], min(rh_box[3], rh_box[1] + 42.0)]
+            diffs.append(
+                _make(
+                    "table_data",
+                    "high",
+                    0.94,
+                    True,
+                    old_page["pageNumber"],
+                    new_page["pageNumber"],
+                    f"表头 / 列{left_col + 1}：{lh_raw}",
+                    f"表头 / 列{right_col + 1}：{rh_raw}",
+                    lh_box,
+                    rh_box,
+                    old_size,
+                    new_size,
+                    method,
+                    {
+                        "kind": "header_change",
+                        "column": lh_raw or rh_raw or f"列{left_col + 1}",
+                        "oldRaw": lh_raw,
+                        "newRaw": rh_raw,
+                        "source": left["source"],
+                    },
+                )
+            )
+
     for left_index, right_index in rows:
         o_page, o_size = _row_ctx(left, left_index, old_page)
         n_page, n_size = _row_ctx(right, right_index, new_page)
         for left_col, right_col in columns:
-            if left_col in key_columns and right_col in key_columns and left.get("keyColumn") == left_col:
-                continue
             old_value = left["rows"][left_index][left_col]
             new_value = right["rows"][right_index][right_col]
+            if left_col in key_columns and right_col in key_columns and left.get("keyColumn") == left_col:
+                # P0-2: Only skip key column when keys actually represent the same year/key;
+                # never suppress key-column edits when Hungarian fallback paired different keys.
+                old_yk = year_key(old_value)
+                new_yk = year_key(new_value)
+                if old_yk and new_yk and old_yk == new_yk:
+                    continue
+                if _cells_equal(old_value, new_value):
+                    continue
             if _cells_equal(old_value, new_value):
                 continue
             label = _row_label(left, left["rows"][left_index], left_index)

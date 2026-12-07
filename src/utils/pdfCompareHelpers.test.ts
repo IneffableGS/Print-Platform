@@ -4,8 +4,10 @@ import {
   COVERAGE_STATUS_LABEL,
   DOCUMENT_TYPE_LABELS,
   formatDiffTypeLabel,
+  formatReadableDiffText,
   hasReflowOrMultiPageMatches,
   isInformationalDiff,
+  isOversizedOrWholePageHighlight,
   LLM_ASSIST_STATUS_LABEL,
   mapEngineCoreChecksToThreeWay,
   recordGroupKey,
@@ -159,4 +161,50 @@ test('mapEngineCoreChecksToThreeWay & recordGroupKey map non-policy checks and l
     }),
     'product_manual::RZ:111107:瑞众一号版',
   );
+});
+
+test('isOversizedOrWholePageHighlight protects >50% boxes and whole-page technical diffs while keeping localized highlights', () => {
+  assert.equal(isOversizedOrWholePageHighlight({ w: 98, h: 98 }), true);
+  assert.equal(isOversizedOrWholePageHighlight({ w: 72, h: 72 }), true);
+  assert.equal(isOversizedOrWholePageHighlight({ w: 12, h: 4 }), false);
+  assert.equal(
+    isOversizedOrWholePageHighlight({ w: 10, h: 5 }, { diffType: 'layout', evidence: { kind: 'global_margin_shift' } }),
+    true,
+  );
+  assert.equal(
+    isOversizedOrWholePageHighlight({ w: 10, h: 5 }, { diffType: 'technical', evidence: { kind: 'font' } }),
+    true,
+  );
+  assert.equal(
+    isOversizedOrWholePageHighlight({ w: 15, h: 8 }, { diffType: 'graphic', evidence: { kind: 'visual_content' } }),
+    false,
+  );
+});
+
+test('formatReadableDiffText replaces raw SHA256 hex prefixes with readable Chinese descriptions', () => {
+  const imgDiff = {
+    diffType: 'graphic' as const,
+    oldText: '1e617c9eae29',
+    newText: '6b696b677b57',
+    oldBBox: { x: 10, y: 12, w: 18, h: 10 },
+    newBBox: { x: 10, y: 12, w: 18, h: 10 },
+    evidence: { kind: 'image_content' },
+  };
+  const oldLabel = formatReadableDiffText(imgDiff, 'old');
+  const newLabel = formatReadableDiffText(imgDiff, 'new');
+  assert.ok(!oldLabel.includes('1e617c9eae29'));
+  assert.ok(!newLabel.includes('6b696b677b57'));
+  assert.ok(oldLabel.includes('局部图像内容存在差异'));
+  assert.ok(newLabel.includes('候选版'));
+
+  const textDiff = {
+    diffType: 'numeric' as const,
+    oldText: '保额 10000 元',
+    newText: '保额 10001 元',
+    oldBBox: { x: 20, y: 40, w: 20, h: 4 },
+    newBBox: { x: 20, y: 40, w: 20, h: 4 },
+    evidence: { kind: 'replace' },
+  };
+  assert.equal(formatReadableDiffText(textDiff, 'old'), '保额 10000 元');
+  assert.equal(formatReadableDiffText(textDiff, 'new'), '保额 10001 元');
 });

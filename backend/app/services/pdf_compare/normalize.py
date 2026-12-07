@@ -112,6 +112,11 @@ MARGIN_SIDEBAR_RE = re.compile(
 )
 
 
+_MARGIN_COUNTER_RAW_RE = re.compile(r"(?:^|\s|[^\d/／\-])(\d{2})/(\d{2})(?:\s|$)")
+_MARGIN_DATE_RE = re.compile(r"\d{4}\s*[/／\-]\s*\d{1,2}\s*[/／\-]\s*\d{1,2}")
+_MARGIN_DISQUALIFIER_RE = re.compile(r"[：:。！？!?¥￥%元万元年月日]|金额|保费|保额|身份证|账号|合同号|保单号")
+
+
 def strip_invisible_nonchars(value: str) -> str:
     """Remove PDF noncharacter/control padding such as U+FFFF runs without altering readable content."""
     if not value:
@@ -119,18 +124,79 @@ def strip_invisible_nonchars(value: str) -> str:
     return _NONCHAR_RE.sub("", value)
 
 
+def _is_product_margin_counter_ribbon(raw_value: str, norm_value: str) -> bool:
+    """Recognize vertical outer-margin product/section ribbons like '. 福 0 临 版 门 少 儿 3 01/24'."""
+    if (
+        not norm_value
+        or len(norm_value) > 28
+        or _MARGIN_DISQUALIFIER_RE.search(raw_value or "")
+        or _MARGIN_DATE_RE.search(raw_value or "")
+    ):
+        return False
+    match = _MARGIN_COUNTER_RAW_RE.search((raw_value or "").strip())
+    if not match:
+        return False
+    num, denom = int(match.group(1)), int(match.group(2))
+    if not (1 <= num <= denom <= 99 and denom >= 2):
+        return False
+    # Strip the counter token from raw text and verify remaining text is a compact CJK section/product label.
+    remainder = normalize_text((raw_value or "")[: match.start(1)] + (raw_value or "")[match.end(2) :])
+    if not remainder or len(remainder) > 18:
+        return False
+    cjk_count = sum(1 for ch in remainder if "\u4e00" <= ch <= "\u9fff")
+    return cjk_count >= 2
+
+
 def is_margin_sidebar_text(value: str) -> bool:
     norm = normalize_text(value)
     if not norm or len(norm) > 28:
         return False
-    return bool(MARGIN_SIDEBAR_RE.fullmatch(norm))
+    if MARGIN_SIDEBAR_RE.fullmatch(norm):
+        return True
+    return _is_product_margin_counter_ribbon(value or "", norm)
+
+
+def is_outer_margin_ribbon(
+    value: str,
+    bbox: list[float] | dict[str, float] | None,
+    page_size: tuple[float, float] | None,
+) -> bool:
+    """Detect narrow vertical outer-margin ribbons (left/right 8.5% edge) carrying page counters or section chrome."""
+    if is_margin_sidebar_text(value):
+        return True
+    if not bbox or not page_size or page_size[0] <= 0 or page_size[1] <= 0:
+        return False
+    norm = normalize_text(value)
+    if not norm or len(norm) > 32 or _MARGIN_DISQUALIFIER_RE.search(value or ""):
+        return False
+    if isinstance(bbox, dict):
+        try:
+            x0, y0, x1, y1 = float(bbox["x0"]), float(bbox["y0"]), float(bbox["x1"]), float(bbox["y1"])
+        except (KeyError, TypeError, ValueError):
+            return False
+    elif len(bbox) >= 4:
+        x0, y0, x1, y1 = float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3])
+    else:
+        return False
+    pw, ph = float(page_size[0]), float(page_size[1])
+    in_outer_edge = (x1 / pw) <= 0.085 or (x0 / pw) >= 0.915
+    narrow_vertical = ((x1 - x0) / pw) <= 0.065 and ((y1 - y0) / ph) >= 0.10
+    if in_outer_edge and narrow_vertical and bool(re.search(r"\d{1,2}\s*/\s*\d{1,2}", value or "")):
+        return True
+    # Single or stacked narrow characters inside the extreme outer 6% vertical margin ribbon
+    # (e.g., duplex-mirrored vertical tab labels '电/子/投/保/单', '福/临/门/./0/版').
+    in_extreme_edge = (x1 / pw) <= 0.06 or (x0 / pw) >= 0.94
+    very_narrow = ((x1 - x0) / pw) <= 0.045
+    if in_extreme_edge and very_narrow and len(norm) <= 4 and not re.fullmatch(r"\d+(?:\.\d+)?", norm):
+        return True
+    return False
 
 
 def is_page_footer(value: str) -> bool:
     norm = normalize_text(value)
     if not norm:
         return False
-    return bool(PAGE_FOOTER_RE.fullmatch(norm) or MARGIN_SIDEBAR_RE.fullmatch(norm))
+    return bool(PAGE_FOOTER_RE.fullmatch(norm) or is_margin_sidebar_text(value))
 
 
 def normalize_pua_text(
@@ -395,18 +461,28 @@ def _canonical_date(m: re.Match[str]) -> str:
     return f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
 
 
+_THOUSANDS_COMMA_RE = re.compile(r"(?<=\d),(?=\d{3}(?:,\d{3})*(?!\d))")
+_DECIMAL_NUM_RE = re.compile(r"\d+\.\d+")
+_SHORT_INT_RE = re.compile(r"(?<!\d)\d{1,5}(?!\d)")
+
+
 def critical_tokens(value: str) -> dict[str, list[str]]:
-    """金额、日期、长编号。从规范化文本提取并做格式归一（千分位/日期分隔符/前导零），避免误报格式差异。"""
+    """金额、日期、长编号与短整数。先剥离日期并归一千分位逗号再提取数值，确保等待期/比例/纯整数金额不可被洗白。"""
     text = normalize_text(value)
     dates = [_canonical_date(m) for m in _DATE.finditer(text)]
-    # Remove matched dates before scanning amounts/ids so date digits don't double-count inconsistently
+    # Remove matched dates before scanning amounts/ids/integers so date digits don't double-count inconsistently
     text_no_dates = _DATE.sub(" ", text)
-    amounts = [_canonical_amount(tok) for tok in _AMOUNT.findall(text_no_dates)]
-    ids = _LONG_ID.findall(text_no_dates)
+    text_norm_nums = _THOUSANDS_COMMA_RE.sub("", text_no_dates)
+    amounts = _DECIMAL_NUM_RE.findall(text_norm_nums)
+    text_no_dec = _DECIMAL_NUM_RE.sub(" ", text_norm_nums)
+    ids = _LONG_ID.findall(text_no_dec)
+    text_no_ids = _LONG_ID.sub(" ", text_no_dec)
+    integers = _SHORT_INT_RE.findall(text_no_ids)
     return {
         "amounts": amounts,
         "dates": dates,
         "ids": ids,
+        "integers": integers,
     }
 
 

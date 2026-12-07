@@ -73,9 +73,9 @@ POLICY_CONTRACT_PATTERNS: list[tuple[str, str, list[str]]] = [
         "RiskName",
         "主险产品名称",
         [
-            r"投保险种[：:][^\S\n]+([^\s(（\d：:][^\s：:]{2,30})",
-            r"主险产品[：:][^\S\n]+([^\s(（\d：:][^\s：:]{2,30})",
-            r"险种名称[：:][^\S\n]+(?!基本|每期|保险期间|投保人)([^\s(（\d：:][^\s：:]{2,30})",
+            r"投保险种[：:\s]+(?!投保人|被保险人|被保人|保险合同编号|保单号|基本|每期|保险期间)([^\s(（\d：:。？！；，,][^\s：:。？！；，,]{2,60})",
+            r"主险产品[：:\s]+(?!投保人|被保险人|被保人|保险合同编号|保单号|基本|每期|保险期间)([^\s(（\d：:。？！；，,][^\s：:。？！；，,]{2,60})",
+            r"险种名称[：:\s]+(?!基本|每期|保险期间|投保人|被保险人)([^\s(（\d：:。？！；，,][^\s：:。？！；，,]{2,60})",
         ],
     ),
     (
@@ -126,7 +126,10 @@ POLICY_CONTRACT_PATTERNS: list[tuple[str, str, list[str]]] = [
     (
         "AppntBankAccNo",
         "银行账号",
-        [r"银行账号[：:][^\S\n]*([0-9*]{8,30})", r"账号[：:][^\S\n]*([0-9*]{8,30})"],
+        [
+            r"(?:银行账号|银行卡号|扣款账号|转账账号|交费账号|缴费账号|账户账号)[：:\s]*([0-9*]{8,30})",
+            r"账号[：:\s]*([0-9*]{8,30})",
+        ],
     ),
     (
         "BnfNames",
@@ -247,10 +250,31 @@ def _normalize_iso_date_token(raw: str) -> str | None:
     return None
 
 
+def _normalize_spaced_cjk_line(line: str) -> str:
+    if not line:
+        return ""
+    s = re.sub(
+        r"(?<![0-9A-Za-z*])(?:[0-9Xx*][ \t]+){5,}[0-9Xx*](?![0-9A-Za-z*])",
+        lambda m: re.sub(r"\s+", "", m.group(0)),
+        line,
+    )
+    s = re.sub(
+        r"(?<![\u4e00-\u9fa5])[\u4e00-\u9fa5](?:[ \t]+[\u4e00-\u9fa5](?![\u4e00-\u9fa5]))+",
+        lambda m: re.sub(r"\s+", "", m.group(0)),
+        s,
+    )
+    s = re.sub(r"([\u4e00-\u9fa5])\s+([：:])", r"\1\2", s)
+    return re.sub(r"[ \t]+", " ", s).strip()
+
+
 def canonicalize_policy_field_value(field_key: str, val: str) -> str:
     norm = re.sub(r"[。，、；.,;]+$", "", _norm(val))
     if not norm:
         return ""
+    if field_key == "RiskName":
+        return norm.replace("(", "（").replace(")", "）")
+    if field_key == "AppntBankAccNo":
+        return re.sub(r"[-—–|｜·•]+", "", norm)
     if field_key in ("Amnt", "ShiftPremAndPrem"):
         m = re.search(r"([0-9,]+\.\d{2})", norm)
         if m:
@@ -1080,40 +1104,19 @@ def extract_policy_field_from_pages(
                             return re.sub(r"\s+", "", py_m.group(1)), page_no
 
     if field_key == "RiskName":
-        for page_no, text in pages:
-            lines = text.splitlines()
-            for i, line in enumerate(lines):
-                if "险种名称" in line:
-                    for j in range(i + 1, min(i + 6, len(lines))):
-                        cand = lines[j]
-                        rm = re.search(
-                            r"(?:^(?:\d{4,8}|主险|附加险|险)?\s*)([^\s]+(?:终身寿险|年金保险|重大疾病保险|两全保险|意外伤害保险|医疗保险|养老年金保险|年金)(?:（[^）]+）|\([^)]+\))*)",
-                            cand,
-                        )
-                        if rm:
-                            r_name = re.sub(r"^保险(?=瑞众|华夏)", "", rm.group(1))
-                            if not r_name.endswith("）") and j + 1 < len(lines):
-                                next_m = re.search(r"(?:^|\s)(保险（[^）]+）)", lines[j + 1].strip())
-                                if next_m:
-                                    r_name += next_m.group(1)
-                            return r_name, page_no
+        hit = _extract_risk_name_from_pages(pages)
+        if hit:
+            return hit
 
     if field_key == "AppntBankAccNo":
-        for page_no, text in pages:
-            lines = text.splitlines()
-            for i, line in enumerate(lines):
-                if "银行账号" in line:
-                    inline_m = re.search(r"银行账号[：:\s]+([0-9*]{8,30})", line)
-                    if inline_m:
-                        return inline_m.group(1).strip(), page_no
-                    for j in range(i + 1, min(i + 3, len(lines))):
-                        cand = lines[j].strip()
-                        acc_m = re.search(r"(?<![0-9])([0-9*]{10,30})(?![0-9])", cand)
-                        if acc_m:
-                            return acc_m.group(1).strip(), page_no
+        hit = _extract_bank_account_from_pages(pages)
+        if hit:
+            return hit
 
     for page_no, text in pages:
-        for line in text.splitlines():
+        norm_lines = [_normalize_spaced_cjk_line(l) for l in text.splitlines()]
+        norm_text = "\n".join(norm_lines)
+        for line in norm_lines:
             if field_key in ("PayIntv", "Years", "PayYears") and _is_product_guide_option_list(
                 line
             ):
@@ -1127,12 +1130,12 @@ def extract_policy_field_from_pages(
                     ):
                         return val, page_no
         for rx in patterns:
-            for match in re.finditer(rx, text):
+            for match in re.finditer(rx, norm_text):
                 if not match.group(1):
                     continue
-                line_start = text.rfind("\n", 0, match.start()) + 1
-                line_end = text.find("\n", match.start())
-                hit_line = text[line_start : None if line_end < 0 else line_end]
+                line_start = norm_text.rfind("\n", 0, match.start()) + 1
+                line_end = norm_text.find("\n", match.start())
+                hit_line = norm_text[line_start : None if line_end < 0 else line_end]
                 if field_key in ("PayIntv", "Years", "PayYears") and _is_product_guide_option_list(
                     hit_line
                 ):
@@ -1144,6 +1147,226 @@ def extract_policy_field_from_pages(
                     return val, page_no
 
     return "", 1
+
+
+_RISK_STOP_RE = re.compile(
+    r"签章|有限责任公司|股份有限公司|保单验真|时空保单|合同目录|本栏以下空白|以下空白|"
+    r"特别约定|基本保险金额|每期保险费|首期保险费|保险期间|保障期间|交费期间|交费年期|"
+    r"交费方式|交费频率|投保人声明|客户须知|温馨提示"
+)
+_LEFT_COL_KV_PREFIX_RE = re.compile(
+    r"^(?:保险合同编号|保单合同号|保单号|投保单号|投保单印刷号|投保人姓名|投保人|"
+    r"被保险人姓名|被保险人|被保人|合同生效日(?:期)?|生效日(?:期)?|合同成立日|"
+    r"证件类型|证件号码|证件有效(?:期限|期)?)\s*[：:]\s*[^\s]+(?:\s+|$)"
+)
+_COMPLETE_RISK_SUFFIX_RE = re.compile(
+    r"(?:保险|寿险|年金|医疗|重疾|护理|意外|两全|分红型|万能型|投资连结型|计划|条款)[）)]?$"
+)
+_RISK_KEYWORD_RE = re.compile(
+    r"(?:终身寿险|定期寿险|养老年金保险|年金保险|重大疾病保险|两全保险|意外伤害保险|"
+    r"医疗保险|护理保险|失能收入损失保险|保险(?:[（(][^）)]*[）)])?)$"
+)
+
+
+def _has_unclosed_paren(text: str) -> bool:
+    return (text.count("（") + text.count("(")) > (text.count("）") + text.count(")"))
+
+
+def _clean_risk_candidate(raw: str) -> str:
+    s = _normalize_spaced_cjk_line(raw)
+    s = re.sub(r"^[：:\s|｜]+", "", s)
+    s = re.sub(r"[。，、；.,;\s|｜]+$", "", s)
+    return s.strip()
+
+
+def _is_plausible_risk_value(text: str) -> bool:
+    if not text or len(text) < 4 or len(text) > 80:
+        return False
+    if re.fullmatch(r"[0-9.%¥￥\-—/]+", text):
+        return False
+    if re.search(r"[：:。？！；，,]", text):
+        return False
+    if _RISK_STOP_RE.search(text):
+        return False
+    if re.match(
+        r"^(?:投保人|被保险人|被保人|受益人|保险合同编号|保单号|基本保险金额|每期保险费|"
+        r"险种名称|投保险种|为|的|是|有|可|将|应|请|如|若|您|本|该|其|并|及|与|按|由|自|经)",
+        text,
+    ):
+        return False
+    if re.search(r"(?:一览表|明细表|列表|信息|清单|说明|代码|编码|名称)$", text):
+        return False
+    return bool(re.search(r"[\u4e00-\u9fa5]{2,}", text))
+
+
+def _join_wrapped_risk_lines(rows: list[str]) -> list[str]:
+    merged: list[str] = []
+    for raw in rows:
+        t = _clean_risk_candidate(raw)
+        if not _is_plausible_risk_value(t):
+            continue
+        if merged:
+            prev = merged[-1]
+            looks_cont = (
+                _has_unclosed_paren(prev)
+                or bool(re.match(r"^[）)]|^[（(][^）)]+[）)]$", t))
+                or not _COMPLETE_RISK_SUFFIX_RE.search(prev)
+                or bool(re.match(r"^保险(?:[（(][^）)]*[）)])?$", t))
+            )
+            if looks_cont and len(prev) + len(t) <= 80:
+                merged[-1] = f"{prev}{t}"
+                continue
+        merged.append(t)
+    return merged
+
+
+def _extract_risk_name_from_pages(pages: list[tuple[int, str]]) -> tuple[str, int] | None:
+    # Pass 1: Cover-page / two-column stacked or inline 投保险种 / 主险产品 / 投保产品
+    for page_no, text in pages:
+        lines = [_normalize_spaced_cjk_line(l) for l in text.splitlines()]
+        for i, line in enumerate(lines):
+            if not re.search(
+                r"(?:^|[\s|｜])(?:投保险种|主险产品|投保产品)(?:[：:\s]|$|[\u4e00-\u9fa5])",
+                line,
+            ):
+                continue
+            if re.search(r"[。？！；]", line):
+                continue
+
+            inline_m = re.search(
+                r"(?:^|[\s|｜])(?:投保险种|主险产品|投保产品)(\s*[：:]\s*|\s+|(?=[\u4e00-\u9fa5]{2,}))([^\n|｜]+)$",
+                line,
+            )
+            if inline_m and inline_m.group(2):
+                sep = inline_m.group(1) or ""
+                candidate = _clean_risk_candidate(
+                    re.split(
+                        r"(?:保险合同编号|保单号|投保人|被保险人|基本保险金额|每期保险费|保险期间|交费)",
+                        inline_m.group(2),
+                    )[0]
+                )
+                sep_explicit = bool(re.search(r"[：:\s]", sep))
+                if _is_plausible_risk_value(candidate) and (
+                    sep_explicit or bool(_COMPLETE_RISK_SUFFIX_RE.search(candidate))
+                ):
+                    rows = [candidate]
+                    if i + 1 < len(lines):
+                        next_clean = _clean_risk_candidate(lines[i + 1])
+                        if _is_plausible_risk_value(next_clean) and (
+                            _has_unclosed_paren(candidate)
+                            or bool(re.match(r"^保险(?:[（(][^）)]*[）)])?$", next_clean))
+                            or bool(re.match(r"^[（(][^）)]+[）)]$", next_clean))
+                        ):
+                            rows.append(next_clean)
+                    joined = _join_wrapped_risk_lines(rows)
+                    if joined:
+                        return joined[0], page_no
+
+            collected: list[str] = []
+            for j in range(i + 1, min(i + 7, len(lines))):
+                raw_next = lines[j]
+                if not raw_next:
+                    continue
+                if _RISK_STOP_RE.search(raw_next):
+                    break
+                if _LEFT_COL_KV_PREFIX_RE.match(raw_next):
+                    stripped = _clean_risk_candidate(_LEFT_COL_KV_PREFIX_RE.sub("", raw_next))
+                    if _is_plausible_risk_value(stripped) and (
+                        collected or bool(_RISK_KEYWORD_RE.search(stripped)) or len(stripped) >= 6
+                    ):
+                        collected.append(stripped)
+                    continue
+                if re.search(r"[：:]", raw_next):
+                    if collected:
+                        break
+                    continue
+                if _is_plausible_risk_value(raw_next):
+                    collected.append(raw_next)
+                    next_peek = lines[j + 1] if j + 1 < len(lines) else ""
+                    next_is_cont = (
+                        bool(re.match(r"^[）)]|^[（(][^）)]+[）)]$", next_peek))
+                        or bool(_RISK_KEYWORD_RE.search(next_peek))
+                        or bool(re.match(r"^保险(?:[（(][^）)]*[）)])?$", next_peek))
+                    )
+                    if (
+                        _COMPLETE_RISK_SUFFIX_RE.search(raw_next)
+                        and not _has_unclosed_paren(raw_next)
+                        and not next_is_cont
+                    ):
+                        break
+                elif collected:
+                    break
+            joined = _join_wrapped_risk_lines(collected)
+            if joined:
+                return joined[0], page_no
+
+    # Pass 2: Schedule table (险种名称 header -> data row below)
+    for page_no, text in pages:
+        lines = [_normalize_spaced_cjk_line(l) for l in text.splitlines()]
+        for i, line in enumerate(lines):
+            if "险种名称" in line:
+                for j in range(i + 1, min(i + 6, len(lines))):
+                    cand = lines[j]
+                    rm = re.search(
+                        r"(?:^(?:\d{4,8}|主险|附加险|险)?\s*)([^\s：:]+(?:终身寿险|定期寿险|养老年金保险|年金保险|重大疾病保险|两全保险|意外伤害保险|医疗保险|护理保险|年金)(?:（[^）]+）|\([^)]+\))*)",
+                        cand,
+                    )
+                    if rm:
+                        r_name = re.sub(r"^保险(?=瑞众|华夏)", "", rm.group(1))
+                        if not r_name.endswith(("）", ")")) and j + 1 < len(lines):
+                            next_m = re.search(
+                                r"(?:^|\s)((?:保险)?(?:（[^）]+）|\([^)]+\)))",
+                                lines[j + 1].strip(),
+                            )
+                            if next_m:
+                                r_name += next_m.group(1)
+                        return r_name, page_no
+    return None
+
+
+_BANK_ACC_LABEL_RE = re.compile(
+    r"(?:银行账号|银行卡号|扣款账号|转账账号|交费账号|缴费账号|账户账号|银行账户)"
+)
+
+
+def _clean_bank_account_token(raw: str) -> str | None:
+    cleaned = re.sub(r"[\s|｜\-—–·•]+", "", raw or "")
+    if not re.fullmatch(r"[0-9*]{8,30}", cleaned):
+        return None
+    if len(re.findall(r"[0-9]", cleaned)) < 6:
+        return None
+    return cleaned
+
+
+def _extract_bank_account_from_pages(pages: list[tuple[int, str]]) -> tuple[str, int] | None:
+    for page_no, text in pages:
+        lines = [_normalize_spaced_cjk_line(l) for l in text.splitlines()]
+        for i, line in enumerate(lines):
+            if not _BANK_ACC_LABEL_RE.search(line):
+                continue
+            if re.search(r"[。？！；]", line):
+                continue
+            same_m = re.search(
+                r"(?:银行账号|银行卡号|扣款账号|转账账号|交费账号|缴费账号|账户账号|银行账户)[：:\s|｜]*((?:[0-9*][ \t|｜\-—–·•]*){8,32})",
+                line,
+            )
+            if same_m and same_m.group(1):
+                cleaned = _clean_bank_account_token(same_m.group(1))
+                if cleaned:
+                    return cleaned, page_no
+            for j in range(i + 1, min(i + 3, len(lines))):
+                cand = lines[j].strip()
+                if not cand or re.search(r"[。？！；：:]", cand):
+                    break
+                next_m = re.search(
+                    r"(?<![0-9A-Za-z*])((?:[0-9*][ \t|｜\-—–·•]*){8,32})(?![0-9A-Za-z*])",
+                    cand,
+                )
+                if next_m and next_m.group(1):
+                    cleaned = _clean_bank_account_token(next_m.group(1))
+                    if cleaned:
+                        return cleaned, page_no
+    return None
 
 
 def extract_policy_core_checks(

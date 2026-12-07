@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services.pdf_compare.tables import _match_table_pair
-
 
 def _collect_text_units(page: dict[str, Any]) -> list[dict[str, Any]]:
     units: list[dict[str, Any]] = []
@@ -78,6 +76,8 @@ def compute_page_anchor_bands(
 
     old_tables = list(old_page.get("tables") or [])
     new_tables = list(new_page.get("tables") or [])
+    if old_tables and new_tables:
+        from app.services.pdf_compare.tables import _match_table_pair
     for lt in old_tables:
         best: tuple[float, dict[str, Any] | None] = (0.0, None)
         for rt in new_tables:
