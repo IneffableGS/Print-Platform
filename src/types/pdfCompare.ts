@@ -255,6 +255,11 @@ export interface PdfCompareTask {
   }>;
   llmAssist?: PdfLlmAssistResult;
   statement: string;
+  progress?: {
+    stage: string;
+    message: string;
+    percent: number;
+  };
   createdAt: string;
   finishedAt: string | null;
   oldFile: PdfCompareFile;

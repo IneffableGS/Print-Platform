@@ -157,11 +157,16 @@ def _try_rapidocr_fallback() -> Any | None:
 
 
 def _resolve_ocr_cpu_threads() -> int:
-    for env_key in ("PADDLE_OCR_CPU_THREADS", "OMP_NUM_THREADS"):
-        raw = os.environ.get(env_key, "").strip()
-        if raw.isdigit() and int(raw) >= 1:
-            return min(8, int(raw))
-    return min(8, max(4, os.cpu_count() or 4))
+    """Resolve PaddleOCR CPU thread count explicitly.
+
+    Never let `OMP_NUM_THREADS=1` (injected by `import paddleocr` or test harnesses)
+    choke PaddleOCR down to a single CPU thread.
+    """
+    raw = os.environ.get("PADDLE_OCR_CPU_THREADS", "").strip()
+    if raw.isdigit() and int(raw) >= 1:
+        return min(8, int(raw))
+    cpu_n = os.cpu_count() or 4
+    return min(4, max(2, cpu_n))
 
 
 def _ocr_engine():
@@ -185,6 +190,8 @@ def _ocr_engine():
                 bool(keys),
             )
         else:
+            # Resolve CPU threads BEFORE importing paddleocr (which sets OMP_NUM_THREADS=1 on import).
+            cpu_threads = _resolve_ocr_cpu_threads()
             try:
                 _preload_bundled_runtime_libs()
                 from paddleocr import PaddleOCR
@@ -196,7 +203,6 @@ def _ocr_engine():
                 PaddleOCR = None  # type: ignore[assignment]
 
             if PaddleOCR is not None:
-                cpu_threads = _resolve_ocr_cpu_threads()
                 disable_mkldnn_env = os.environ.get("PADDLE_OCR_DISABLE_MKLDNN", "").strip().lower() in {
                     "1",
                     "true",
@@ -817,6 +823,7 @@ def apply_ocr_and_qr(
     *,
     old_session: Any = None,
     new_session: Any = None,
+    progress_callback: Any = None,
 ) -> tuple[list[dict[str, Any]], str, str]:
     from app.services.pdf_compare.session import DocumentSession
 
@@ -837,6 +844,18 @@ def apply_ocr_and_qr(
     ocr_ran = False
     ocr_failed = False
     rendered_pages = 0
+    total_ocr_pages = sum(
+        1
+        for pages in (old_pages, new_pages)
+        for page in pages
+        if (not page.get("textExtractable")) or bool(page.get("needsHybridOcr"))
+    )
+    done_ocr_pages = 0
+    if progress_callback is not None and total_ocr_pages > 0:
+        try:
+            progress_callback("ocr", f"正在执行 OCR 与二维码识别（0/{total_ocr_pages} 页）...", 15)
+        except Exception:
+            pass
     try:
         for pages, sess in ((old_pages, active_old), (new_pages, active_new)):
             for page in pages:
@@ -869,7 +888,19 @@ def apply_ocr_and_qr(
                         ocr_failed = True
                     continue
                 try:
-                    page["qrCodes"] = _decode_qr(image, dpi=target_dpi) if needs_qr else []
+                    if needs_qr:
+                        if target_dpi > QR_RENDER_DPI and image.shape[0] > 0 and image.shape[1] > 0:
+                            qr_scale = QR_RENDER_DPI / float(target_dpi)
+                            qr_img = cv2.resize(
+                                image,
+                                (max(1, int(round(image.shape[1] * qr_scale))), max(1, int(round(image.shape[0] * qr_scale)))),
+                                interpolation=cv2.INTER_AREA,
+                            )
+                            page["qrCodes"] = _decode_qr(qr_img, dpi=QR_RENDER_DPI)
+                        else:
+                            page["qrCodes"] = _decode_qr(image, dpi=target_dpi)
+                    else:
+                        page["qrCodes"] = []
                     if not needs_full_ocr and not needs_hybrid_ocr:
                         page["ocrBlocks"] = []
                     else:
@@ -877,6 +908,17 @@ def apply_ocr_and_qr(
                         _fill_ocr(page, image, hybrid=needs_hybrid_ocr and not needs_full_ocr)
                         if page.get("ocrError"):
                             ocr_failed = True
+                        done_ocr_pages += 1
+                        if progress_callback is not None and total_ocr_pages > 0:
+                            pct = min(72, 15 + int(57 * done_ocr_pages / total_ocr_pages))
+                            try:
+                                progress_callback(
+                                    "ocr",
+                                    f"正在执行 OCR 与二维码识别（{done_ocr_pages}/{total_ocr_pages} 页）...",
+                                    pct,
+                                )
+                            except Exception:
+                                pass
                 finally:
                     del image
                     rendered_pages += 1

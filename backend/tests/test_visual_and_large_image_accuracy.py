@@ -240,3 +240,74 @@ def test_stacked_duplicate_background_xref_deduplicated() -> None:
     diffs = _diff_page_images(old_page, new_page)
     assert diffs == []
     assert old_page.get("deferredLargeImageAudits"), "Large image mismatch should be deferred to visual audit"
+
+
+def test_ocr_cpu_threads_not_choked_by_omp_num_threads_1(monkeypatch) -> None:
+    from app.services.pdf_compare.ocr_qr import _resolve_ocr_cpu_threads
+
+    monkeypatch.delenv("PADDLE_OCR_CPU_THREADS", raising=False)
+    monkeypatch.setenv("OMP_NUM_THREADS", "1")
+    assert _resolve_ocr_cpu_threads() >= 2
+
+    monkeypatch.setenv("PADDLE_OCR_CPU_THREADS", "3")
+    assert _resolve_ocr_cpu_threads() == 3
+
+
+def test_failed_task_result_surfaces_timeout_and_fail_closed() -> None:
+    from app.services.pdf_compare_store import _build_failed_task_result
+
+    payload, err = _build_failed_task_result(
+        task_id="PC-DEAD0001",
+        old_name="old.pdf",
+        new_name="new.pdf",
+        old_size=1024,
+        new_size=2048,
+        exc=TimeoutError("单文档比对子进程超时（超过 480 秒），已强制终止"),
+    )
+    assert payload["status"] == "failed"
+    assert payload["verdict"] == "无法判定"
+    assert "不能把失败当成两份 PDF 一致" in payload["statement"]
+    assert "480 秒" in payload["statement"]
+    assert "TimeoutError" in err
+    assert "480 秒" in payload["summary"]["coverage"]["notes"][0]
+
+
+def test_compare_visual_registration_cache_cross_size_unaccepted_safe() -> None:
+    """Reusing an unaccepted 96-DPI cached registration across different page sizes must resize cleanly without OpenCV error."""
+    from app.services.pdf_compare.visual import compare_visual
+
+    canvas = np.full((600, 800, 3), 255, dtype=np.uint8)
+    cv2.rectangle(canvas, (80, 80), (720, 520), (40, 40, 40), 2)
+    old_pdf = _make_full_page_image_pdf(canvas, page_w=709.0, page_h=499.0)
+    new_pdf = _make_full_page_image_pdf(canvas, page_w=754.0, page_h=533.0)
+    old_pages = [{"pageNumber": 1, "width": 709.0, "height": 499.0, "textExtractable": False, "ocrBlocks": []}]
+    new_pages = [{"pageNumber": 1, "width": 754.0, "height": 533.0, "textExtractable": False, "ocrBlocks": []}]
+    pairs = [{"relation": "one_to_one", "confident": True, "oldPage": 1, "newPage": 1}]
+    # Pre-seed an unaccepted registration entry matching left's 96-DPI shape (666x945)
+    reg_cache = {
+        (1, 1): {
+            "policy": "advanced",
+            "shape96": (666, 945),
+            "mat96": np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float64),
+            "dx": 0.0,
+            "dy": 0.0,
+            "rot": 0.0,
+            "scale": 1.0,
+            "ssim_before": 0.85,
+            "mad_before": 12.0,
+            "ssim_after": 0.85,
+            "mad_after": 12.0,
+            "audit": {"policy": "advanced", "transformType": "identity", "accepted": False, "fallbackReason": "test"},
+        }
+    }
+    diffs, summaries, state = compare_visual(
+        old_pdf,
+        new_pdf,
+        old_pages,
+        new_pages,
+        pairs,
+        None,
+        registration_cache=reg_cache,
+    )
+    assert state in {"verified", "degraded"}
+    assert len(summaries) == 1

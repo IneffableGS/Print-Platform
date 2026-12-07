@@ -571,7 +571,17 @@ def compare_pdf_bytes(
     llm_assist_config: dict[str, Any] | None = None,
     llm_enabled: bool | None = None,
     llm_client: Any = None,
+    progress_callback: Any = None,
 ) -> dict[str, Any]:
+    def _report_progress(stage: str, message: str, percent: int) -> None:
+        if progress_callback is None:
+            return
+        try:
+            progress_callback(stage, message, percent)
+        except Exception:
+            pass
+
+    _report_progress("extract", "正在解析两份 PDF 文档结构与文本层...", 5)
     with ExitStack() as stack:
         identical_bytes = (
             bool(old_bytes)
@@ -677,7 +687,9 @@ def compare_pdf_bytes(
                     new_doc["pages"],
                     old_session=old_session,
                     new_session=new_session,
+                    progress_callback=progress_callback,
                 )
+                _report_progress("align_diff", "正在执行页面对齐、表格与条款差异分析...", 75)
                 pairs = match_pages(old_doc["pages"], new_doc["pages"])
                 qr_diffs = diff_qr_pages(old_doc["pages"], new_doc["pages"], pairs)
                 qr_state, qr_uninspected = evaluate_qr_coverage(old_doc["pages"], new_doc["pages"], pairs)
@@ -749,6 +761,8 @@ def compare_pdf_bytes(
                     new_pages=new_doc["pages"],
                     ledger=ledger,
                 )
+                _report_progress("visual_verify", "正在执行 OCR 像素级视觉复核...", 84)
+                visual_reg_cache: dict[tuple[int, int], dict[str, Any]] = {}
                 diffs = verify_ocr_diffs_visually(
                     diffs,
                     old_doc["pages"],
@@ -756,9 +770,11 @@ def compare_pdf_bytes(
                     pairs,
                     old_session=old_session,
                     new_session=new_session,
+                    registration_cache=visual_reg_cache,
                 )
                 explained = collect_explained_boxes(diffs)
                 heat_path = Path(heatmap_dir) if heatmap_dir else None
+                _report_progress("visual_compare", "正在执行全页配准与局部视觉比对...", 91)
                 visual_diffs, visual_pages, visual_state = compare_visual(
                     old_bytes,
                     new_bytes,
@@ -771,10 +787,12 @@ def compare_pdf_bytes(
                     old_session=old_session,
                     new_session=new_session,
                     structural_diffs=diffs,
+                    registration_cache=visual_reg_cache,
                 )
                 ledger.record(visual_diffs, source_hint="visual")
                 diffs.extend(visual_diffs)
 
+            _report_progress("finalize", "正在生成核验结论与核心字段对照...", 96)
             diffs = refine_semantic_diffs(diffs, old_doc["pages"], new_doc["pages"])
             apply_calibrated_confidence(diffs, old_doc["pages"], new_doc["pages"], pairs)
             if enable_semantic_verify or semantic_verifier is not None:

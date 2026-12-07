@@ -61,7 +61,7 @@ class Settings(BaseSettings):
 
     # 单文档交互比对安全隔离与上限
     compare_use_subprocess: bool = True
-    compare_task_timeout_seconds: int = 300
+    compare_task_timeout_seconds: int = 480
     compare_max_pages: int = 300
 
     # Engine v3.0 特性与灰度回滚开关（逐项可通过环境变量安全启停）

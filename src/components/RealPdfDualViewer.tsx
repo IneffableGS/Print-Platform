@@ -334,6 +334,8 @@ interface RealPdfDualViewerProps {
   engineTask?: PdfCompareTask | null;
   enginePhase?: 'idle' | 'running' | 'succeeded' | 'failed';
   engineError?: string | null;
+  engineElapsedSec?: number;
+  engineProgressText?: string;
   visionConfigured?: boolean;
   modelPlatformConfigured: boolean;
   modelPlatformModel: string;
@@ -493,6 +495,8 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
   engineTask = null,
   enginePhase = 'idle',
   engineError = null,
+  engineElapsedSec = 0,
+  engineProgressText = '',
   visionConfigured: _visionConfigured,
   modelPlatformConfigured: _modelPlatformConfigured,
   modelPlatformModel: _modelPlatformModel,
@@ -1255,7 +1259,12 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
 
         {(enginePhase === 'running' || engineError || ocrInProgress.active || ocrError) && (
           <div className="px-4 sm:px-5 pb-3 flex flex-wrap items-center gap-2">
-            {enginePhase === 'running' && <span className="wb-meta text-ink-700">全量对比引擎扫描中...</span>}
+            {enginePhase === 'running' && (
+              <span className="wb-meta text-ink-700">
+                {engineProgressText || '全量对比引擎扫描中...'}
+                {engineElapsedSec > 0 ? `（已用时 ${engineElapsedSec}s）` : ''}
+              </span>
+            )}
             {engineError && <span className="wb-meta text-danger">{engineError}</span>}
             {ocrInProgress.active && (
               <span className="wb-badge wb-badge-brand">

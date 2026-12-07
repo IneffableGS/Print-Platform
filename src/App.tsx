@@ -222,6 +222,8 @@ export default function App() {
   const [engineTask, setEngineTask] = useState<PdfCompareTask | null>(null);
   const [enginePhase, setEnginePhase] = useState<'idle' | 'running' | 'succeeded' | 'failed'>('idle');
   const [engineError, setEngineError] = useState<string | null>(null);
+  const [engineElapsedSec, setEngineElapsedSec] = useState<number>(0);
+  const [engineProgressText, setEngineProgressText] = useState<string>('');
   const [selectedDocumentType, setSelectedDocumentType] = useState<DocumentTypeOption>('auto');
   const [taskLlmEnabled, setTaskLlmEnabled] = useState<boolean>(true);
   const engineToken = useRef(0);
@@ -599,6 +601,8 @@ export default function App() {
       setEngineTask(null);
       setEnginePhase('idle');
       setEngineError(null);
+      setEngineElapsedSec(0);
+      setEngineProgressText('');
       setVerifySettled(false);
       return;
     }
@@ -607,6 +611,8 @@ export default function App() {
     engineToken.current = token;
     setEnginePhase('running');
     setEngineError(null);
+    setEngineElapsedSec(0);
+    setEngineProgressText('正在提交全量比对任务...');
     setCompareDurationMs(null);
     const startedAt = performance.now();
     const form = new FormData();
@@ -616,36 +622,113 @@ export default function App() {
     form.append('llmEnabled', String(taskLlmEnabled));
     const controller = new AbortController();
     let active = true;
+    let activeTaskId: string | null = null;
+    let settled = false;
+    let pollTimer: number | null = null;
+    const elapsedTimer = window.setInterval(() => {
+      if (active && !settled) {
+        setEngineElapsedSec(Math.max(0, Math.floor((performance.now() - startedAt) / 1000)));
+      }
+    }, 1000);
+
+    const finalizeTask = (task: PdfCompareTask) => {
+      settled = true;
+      window.clearInterval(elapsedTimer);
+      setCompareDurationMs(Math.max(1, Math.round(performance.now() - startedAt)));
+      setEngineTask(task);
+      const ok = task.status === 'succeeded';
+      setEnginePhase(ok ? 'succeeded' : 'failed');
+      if (!ok) {
+        setEngineError(task.statement || task.error || '后端比对失败，结论为无法判定');
+      }
+      void fetchLatestAuditLog();
+    };
+
+    const failRun = (message: string) => {
+      settled = true;
+      window.clearInterval(elapsedTimer);
+      setCompareDurationMs(Math.max(1, Math.round(performance.now() - startedAt)));
+      setEnginePhase('failed');
+      setEngineTask(null);
+      setEngineError(message);
+    };
+
+    const pollTask = async (taskId: string) => {
+      if (!active || token !== engineToken.current || settled) return;
+      try {
+        const { response, data } = await apiJson<{
+          data?: { task?: PdfCompareTask };
+          error?: { message?: string };
+        }>(`/api/v1/pdf-compare/tasks/${encodeURIComponent(taskId)}`, {
+          method: 'GET',
+          signal: controller.signal,
+        });
+        if (!active || token !== engineToken.current || settled) return;
+        if (!response.ok || !data.data?.task) {
+          failRun(data.error?.message || '获取比对任务状态失败，结论为无法判定');
+          return;
+        }
+        const task = data.data.task;
+        if (task.status === 'queued' || task.status === 'running') {
+          setEngineProgressText(
+            task.progress?.message ||
+              (task.status === 'queued' ? '比对任务排队执行中...' : '全量对比引擎扫描中...')
+          );
+          pollTimer = window.setTimeout(() => void pollTask(taskId), 1200);
+          return;
+        }
+        setEngineProgressText('');
+        finalizeTask(task);
+      } catch (err: unknown) {
+        if (!active || token !== engineToken.current || settled) return;
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        failRun(err instanceof Error ? err.message : '后端比对失败，结论为无法判定');
+      }
+    };
+
     apiJson<{ data?: { task?: PdfCompareTask }; error?: { message?: string } }>(
-      '/api/v1/pdf-compare/tasks',
+      '/api/v1/pdf-compare/tasks?async=true',
       { method: 'POST', body: form, signal: controller.signal }
     )
       .then(({ response, data }) => {
         if (!active || token !== engineToken.current) return;
-        setCompareDurationMs(Math.max(1, Math.round(performance.now() - startedAt)));
         if (!response.ok || !data.data?.task) {
-          setEnginePhase('failed');
-          setEngineError(data.error?.message || '后端比对失败，结论为无法判定');
-          setEngineTask(null);
+          failRun(data.error?.message || '后端比对失败，结论为无法判定');
           return;
         }
-        setEngineTask(data.data.task);
-        setEnginePhase(data.data.task.status === 'succeeded' ? 'succeeded' : 'failed');
-        if (data.data.task.status !== 'succeeded') {
-          setEngineError(data.data.task.statement || '后端比对失败，结论为无法判定');
+        const task = data.data.task;
+        activeTaskId = task.id;
+        if (task.status === 'queued' || task.status === 'running') {
+          setEngineProgressText(
+            task.progress?.message ||
+              (task.status === 'queued' ? '比对任务排队执行中...' : '全量对比引擎扫描中...')
+          );
+          pollTimer = window.setTimeout(() => void pollTask(task.id), 1000);
+          return;
         }
-        void fetchLatestAuditLog();
+        setEngineProgressText('');
+        finalizeTask(task);
       })
       .catch((err: unknown) => {
         if (!active || token !== engineToken.current) return;
         if (err instanceof DOMException && err.name === 'AbortError') return;
-        setEnginePhase('failed');
-        setEngineTask(null);
-        setEngineError(err instanceof Error ? err.message : '后端比对失败，结论为无法判定');
+        failRun(err instanceof Error ? err.message : '后端比对失败，结论为无法判定');
       });
+
     return () => {
       active = false;
+      window.clearInterval(elapsedTimer);
+      if (pollTimer !== null) {
+        window.clearTimeout(pollTimer);
+      }
       controller.abort();
+      if (activeTaskId && !settled) {
+        void apiJson(`/api/v1/pdf-compare/tasks/${encodeURIComponent(activeTaskId)}/cancel`, {
+          method: 'POST',
+        }).catch(() => {
+          // best-effort cancel to avoid zombie comparison subprocesses
+        });
+      }
     };
   }, [oldFile, newFile, selectedDocumentType, taskLlmEnabled]);
 
@@ -2108,6 +2191,8 @@ export default function App() {
                   engineTask={effectiveEngineTask}
                   enginePhase={enginePhase}
                   engineError={engineError}
+                  engineElapsedSec={engineElapsedSec}
+                  engineProgressText={engineProgressText}
                   visionConfigured={visionConfigured}
                   modelPlatformConfigured={modelPlatformConfigured}
                   modelPlatformModel={modelPlatformModel}

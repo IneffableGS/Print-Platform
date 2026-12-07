@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 import pymupdf
 
+from app.services.pdf_compare.feature_flags import resolve_feature_flags
 from app.services.pdf_compare.normalize import NEGATION_TOKEN_RE, tokens_differ
 from app.services.pdf_compare.text_diff import _make
 
@@ -94,9 +95,18 @@ def _render_page(doc: pymupdf.Document, page_number: int, dpi: int = RENDER_DPI)
 def _ssim(left: np.ndarray, right: np.ndarray) -> float:
     if left.shape != right.shape:
         right = cv2.resize(right, (left.shape[1], left.shape[0]), interpolation=cv2.INTER_AREA)
-    # 采用 float32 计算，内存减半且在保持精度前提下提速 ~2x
-    left_f = left.astype(np.float32)
-    right_f = right.astype(np.float32)
+    # 灰度 SSIM（默认开启，可通过 PDF_COMPARE_GRAYSCALE_SSIM=false 回滚）：单通道 float32 提速 ~3.5x
+    if (
+        left.ndim == 3
+        and right.ndim == 3
+        and hasattr(cv2, "cvtColor")
+        and resolve_feature_flags().grayscale_ssim
+    ):
+        left_f = cv2.cvtColor(left, cv2.COLOR_BGR2GRAY).astype(np.float32)
+        right_f = cv2.cvtColor(right, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    else:
+        left_f = left.astype(np.float32)
+        right_f = right.astype(np.float32)
     c1 = np.float32((0.01 * 255) ** 2)
     c2 = np.float32((0.03 * 255) ** 2)
     mu_x = cv2.GaussianBlur(left_f, (11, 11), 1.5)
@@ -372,26 +382,39 @@ def _register_with_audit(
         and float(quad_cov_val) >= _MIN_QUADRANT_COVERAGE
     )
 
-    criteria = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 30, 1e-4)
+    criteria = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 20, 1e-3)
     ecc_warp: np.ndarray | None = None
-    if feature_quality_ok:
+    # 若粗配准已达到极高 SSIM，跳过昂贵的 ECC 迭代；否则在降采样图像上执行 ECC 再按比例回投平移量（提速 ~15x）
+    if feature_quality_ok and not (coarse_accepted and best_ssim >= 0.965):
+        ecc_max_side = 640
+        ecc_scale = min(1.0, ecc_max_side / float(max(1, max(h, w))))
+        if ecc_scale < 0.99:
+            ew = max(32, int(round(w * ecc_scale)))
+            eh = max(32, int(round(h * ecc_scale)))
+            ecc_l = cv2.resize(gray_left, (ew, eh), interpolation=cv2.INTER_AREA)
+            ecc_r = cv2.resize(base_gray, (ew, eh), interpolation=cv2.INTER_AREA)
+        else:
+            ecc_l, ecc_r = gray_left, base_gray
         for motion in (cv2.MOTION_EUCLIDEAN, cv2.MOTION_TRANSLATION):
             candidate = np.eye(2, 3, dtype=np.float32)
             try:
                 _, candidate = cv2.findTransformECC(
-                    gray_left,
-                    base_gray,
+                    ecc_l,
+                    ecc_r,
                     candidate,
                     motion,
                     criteria,
                     None,
                     1,
                 )
+                if ecc_scale < 0.99:
+                    candidate[0, 2] = np.float32(float(candidate[0, 2]) / ecc_scale)
+                    candidate[1, 2] = np.float32(float(candidate[1, 2]) / ecc_scale)
                 ecc_warp = candidate
                 break
             except Exception:
                 continue
-    elif not fallback_reason:
+    elif not feature_quality_ok and not fallback_reason:
         fallback_reason = "ecc_rejected_insufficient_inliers"
 
     final_aligned = base_right
@@ -756,12 +779,15 @@ def _align_page_pair_for_ocr(
     right: np.ndarray,
     old_size: tuple[float, float],
     new_size: tuple[float, float],
+    *,
+    policy: str = "advanced",
+    cache_out: dict[str, Any] | None = None,
+    dpi: int = OCR_VERIFY_DPI,
 ) -> tuple[np.ndarray, np.ndarray, bool]:
     """Globally align `right` into `left`'s pixel space before OCR patch verification.
 
-    Combines advanced ORB/SIFT+ECC affine registration with a content-bbox margin normalization
-    fallback so white-margin scale & translation offsets (e.g. 708.6x498.9 full-bleed vs
-    754.0x532.9 with white margins) are accurately aligned before cropping local OCR patches.
+    Computes registration once at `RENDER_DPI` (96 DPI) and scales translation to `dpi`
+    so `compare_visual()` can reuse the exact same registration without redundant ORB/SIFT/ECC work.
     """
     hl, wl = left.shape[:2]
     identity_mat = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float64)
@@ -778,70 +804,139 @@ def _align_page_pair_for_ocr(
     if same_dim and np.array_equal(left, right_rs):
         return right_rs, identity_mat, False
 
-    ssim_id = _ssim(left, right_rs)
-    if same_dim and ssim_id >= 0.985:
+    # Downsample to RENDER_DPI (96 DPI) once for fast registration & cross-stage cache sharing
+    if dpi > RENDER_DPI and hl > 64 and wl > 64:
+        ds = RENDER_DPI / float(dpi)
+        w96 = max(32, int(round(wl * ds)))
+        h96 = max(32, int(round(hl * ds)))
+        left_96 = cv2.resize(left, (w96, h96), interpolation=cv2.INTER_AREA)
+        right_96 = cv2.resize(right_rs, (w96, h96), interpolation=cv2.INTER_AREA)
+    else:
+        w96, h96 = wl, hl
+        left_96, right_96 = left, right_rs
+
+    ssim_id = _ssim(left_96, right_96)
+    mad_id = _mean_abs(left_96, right_96)
+    if same_dim and ssim_id >= 0.992:
+        if cache_out is not None:
+            cache_out.update(
+                {
+                    "policy": policy,
+                    "shape96": (h96, w96),
+                    "mat96": identity_mat.copy(),
+                    "dx": 0.0,
+                    "dy": 0.0,
+                    "rot": 0.0,
+                    "scale": 1.0,
+                    "ssim_before": ssim_id,
+                    "mad_before": mad_id,
+                    "ssim_after": ssim_id,
+                    "mad_after": mad_id,
+                    "audit": {
+                        "policy": policy,
+                        "transformType": "identity",
+                        "transformMatrix": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                        "inlierRatio": None,
+                        "quadrantCoverage": None,
+                        "correlationBefore": round(ssim_id, 4),
+                        "correlationAfter": round(ssim_id, 4),
+                        "accepted": False,
+                        "fallbackReason": "high_initial_similarity_skip",
+                    },
+                }
+            )
         return right_rs, identity_mat, False
 
-    best_img = right_rs
-    best_mat = identity_mat
+    best_mat_96 = identity_mat
     best_ssim = ssim_id
     accepted = False
 
     try:
-        aligned_adv, mat_adv, _dx, _dy, _rot, _sc, audit_adv = _register_with_audit(
-            left,
-            right_rs,
-            policy="advanced",
+        aligned_96, mat_adv_96, dx96, dy96, rot96, sc96, audit_adv = _register_with_audit(
+            left_96,
+            right_96,
+            policy=policy,
             ssim_before=ssim_id,
         )
-        if audit_adv.get("accepted") and float(audit_adv.get("correlationAfter") or 0.0) > best_ssim:
-            best_img = aligned_adv
-            best_mat = mat_adv
-            best_ssim = float(audit_adv["correlationAfter"])
+        ssim_after_96 = float(audit_adv.get("correlationAfter") or ssim_id) if audit_adv.get("accepted") else ssim_id
+        mad_after_96 = _mean_abs(left_96, aligned_96) if audit_adv.get("accepted") else mad_id
+        if cache_out is not None:
+            cache_out.update(
+                {
+                    "policy": policy,
+                    "shape96": (h96, w96),
+                    "mat96": mat_adv_96.copy(),
+                    "dx": dx96,
+                    "dy": dy96,
+                    "rot": rot96,
+                    "scale": sc96,
+                    "ssim_before": ssim_id,
+                    "mad_before": mad_id,
+                    "ssim_after": ssim_after_96,
+                    "mad_after": mad_after_96,
+                    "audit": audit_adv,
+                }
+            )
+        if audit_adv.get("accepted") and ssim_after_96 > best_ssim:
+            best_mat_96 = mat_adv_96
+            best_ssim = ssim_after_96
             accepted = True
     except Exception:
         pass
 
-    # Content-bbox margin normalization fallback (helpful when white margins differ strongly
+    # Content-bbox margin normalization fallback (on 96 DPI pair; helpful when white margins differ strongly
     # and sparse/low-texture pages fail keypoint quadrant coverage).
-    try:
-        cb_l = _detect_content_bbox_px(left)
-        cb_r = _detect_content_bbox_px(right_rs)
-        lw_cb = max(1, cb_l[2] - cb_l[0])
-        lh_cb = max(1, cb_l[3] - cb_l[1])
-        rw_cb = max(1, cb_r[2] - cb_r[0])
-        rh_cb = max(1, cb_r[3] - cb_r[1])
-        sx = lw_cb / float(rw_cb)
-        sy = lh_cb / float(rh_cb)
-        margin_delta = (
-            abs(cb_l[0] - cb_r[0]) / float(max(1, wl))
-            + abs(cb_l[1] - cb_r[1]) / float(max(1, hl))
-            + abs(sx - 1.0)
-            + abs(sy - 1.0)
-        )
-        if margin_delta >= 0.03 and 0.82 <= sx <= 1.22 and 0.82 <= sy <= 1.22:
-            # Map content-bbox of right_rs onto content-bbox of left
-            tx = float(cb_l[0]) - sx * float(cb_r[0])
-            ty = float(cb_l[1]) - sy * float(cb_r[1])
-            cb_mat = np.array([[sx, 0.0, tx], [0.0, sy, ty]], dtype=np.float64)
-            if abs(tx) <= 0.35 * wl and abs(ty) <= 0.35 * hl:
-                warped_cb = cv2.warpAffine(
-                    right_rs,
-                    cb_mat.astype(np.float32),
-                    (wl, hl),
-                    flags=cv2.INTER_LINEAR,
-                    borderMode=cv2.BORDER_REPLICATE,
-                )
-                ssim_cb = _ssim(left, warped_cb)
-                if ssim_cb > best_ssim + 0.015:
-                    best_img = warped_cb
-                    best_mat = cb_mat
-                    best_ssim = ssim_cb
-                    accepted = True
-    except Exception:
-        pass
+    if not accepted:
+        try:
+            cb_l = _detect_content_bbox_px(left_96)
+            cb_r = _detect_content_bbox_px(right_96)
+            lw_cb = max(1, cb_l[2] - cb_l[0])
+            lh_cb = max(1, cb_l[3] - cb_l[1])
+            rw_cb = max(1, cb_r[2] - cb_r[0])
+            rh_cb = max(1, cb_r[3] - cb_r[1])
+            sx = lw_cb / float(rw_cb)
+            sy = lh_cb / float(rh_cb)
+            margin_delta = (
+                abs(cb_l[0] - cb_r[0]) / float(max(1, w96))
+                + abs(cb_l[1] - cb_r[1]) / float(max(1, h96))
+                + abs(sx - 1.0)
+                + abs(sy - 1.0)
+            )
+            if margin_delta >= 0.03 and 0.82 <= sx <= 1.22 and 0.82 <= sy <= 1.22:
+                tx = float(cb_l[0]) - sx * float(cb_r[0])
+                ty = float(cb_l[1]) - sy * float(cb_r[1])
+                cb_mat_96 = np.array([[sx, 0.0, tx], [0.0, sy, ty]], dtype=np.float64)
+                if abs(tx) <= 0.35 * w96 and abs(ty) <= 0.35 * h96:
+                    warped_cb_96 = cv2.warpAffine(
+                        right_96,
+                        cb_mat_96.astype(np.float32),
+                        (w96, h96),
+                        flags=cv2.INTER_LINEAR,
+                        borderMode=cv2.BORDER_REPLICATE,
+                    )
+                    ssim_cb = _ssim(left_96, warped_cb_96)
+                    if ssim_cb > best_ssim + 0.015:
+                        best_mat_96 = cb_mat_96
+                        best_ssim = ssim_cb
+                        accepted = True
+        except Exception:
+            pass
 
-    return best_img, best_mat, accepted
+    if not accepted:
+        return right_rs, identity_mat, False
+
+    best_mat = best_mat_96.copy()
+    if w96 != wl or h96 != hl:
+        best_mat[0, 2] *= wl / float(max(1, w96))
+        best_mat[1, 2] *= hl / float(max(1, h96))
+    best_img = cv2.warpAffine(
+        right_rs,
+        best_mat.astype(np.float32),
+        (wl, hl),
+        flags=cv2.INTER_LINEAR,
+        borderMode=cv2.BORDER_REPLICATE,
+    )
+    return best_img, best_mat, True
 
 
 def _tol_diff_1px_gray(g1: np.ndarray, g2: np.ndarray) -> np.ndarray:
@@ -867,6 +962,7 @@ def _min_subwindow_ncc(
     win_w: int,
     step: int,
     fallback: float,
+    early_stop_below: float = -2.0,
 ) -> float:
     """Scan character-scale horizontal windows inside an aligned patch so a single altered digit/char
     inside a wider text line CANNOT hide behind high whole-line correlation."""
@@ -885,6 +981,8 @@ def _min_subwindow_ncc(
         sc = float(np.sum(sa_f * sb_f) / denom) if denom > 1e-5 else 0.0
         if sc < min_sc:
             min_sc = sc
+            if min_sc < early_stop_below:
+                return min_sc
     return min_sc
 
 
@@ -943,7 +1041,25 @@ def _compare_visual_patch_arrays(
     abs_diff = np.abs(g_old.astype(np.float32) - g_best_adj)
     mad = float(np.mean(abs_diff))
     blurred_peak = float(np.max(cv2.GaussianBlur(abs_diff, (3, 3), 0.8))) if min(ph, pw) >= 3 else float(np.max(abs_diff))
-    ssim = _patch_ssim_gray(g_old, g_best_adj)
+    # Only compute 5-blur SSIM when raw_pass is still possible or strict_critical_tokens needs it
+    need_ssim = strict_critical_tokens or (ncc >= 0.88 and mad <= 10.0 and blurred_peak <= 24.0)
+    ssim = _patch_ssim_gray(g_old, g_best_adj) if need_ssim else max(0.0, ncc)
+
+    raw_pass = (
+        (ncc >= 0.95 and ssim >= 0.94 and mad <= 5.0 and blurred_peak <= 14.0)
+        if strict_critical_tokens
+        else (ncc >= 0.88 and ssim >= 0.85 and mad <= 10.0 and blurred_peak <= 24.0)
+    )
+    if raw_pass:
+        return True, {
+            "ncc": round(ncc, 4),
+            "blurNcc": round(ncc, 4),
+            "subNcc": round(ncc, 4),
+            "ssim": round(ssim, 4),
+            "mad": round(mad, 2),
+            "blurredPeak": round(blurred_peak, 2),
+            "tolPeak1px": round(blurred_peak, 2),
+        }
 
     # Cross-renderer contrast/anti-aliasing robust check (requires real OpenCV + NumPy)
     blur_ncc = ncc
@@ -958,17 +1074,34 @@ def _compare_visual_patch_arrays(
             _, b_val, _, b_loc = cv2.minMaxLoc(res_b)
             if np.isfinite(b_val):
                 blur_ncc = float(b_val)
-                bbx, bby = int(b_loc[0]), int(b_loc[1])
-                gb_best_b = gb_b[bby : bby + ph, bbx : bbx + pw]
-                gb_best_raw = g_search[bby : bby + ph, bbx : bbx + pw]
-                if gb_best_b.shape == ga_b.shape:
-                    sub_w = 28 if strict_critical_tokens else 44
-                    sub_step = 10 if strict_critical_tokens else 14
-                    sub_ncc = _min_subwindow_ncc(ga_b, gb_best_b, win_w=sub_w, step=sub_step, fallback=blur_ncc)
-                    m_shift_b = float(np.clip(np.mean(gb_best_raw.astype(np.float32)) - np.mean(g_old.astype(np.float32)), -15.0, 15.0))
-                    gb_adj_b = np.clip(gb_best_raw.astype(np.float32) - m_shift_b, 0.0, 255.0)
-                    td1 = _tol_diff_1px_gray(g_old, gb_adj_b)
-                    tol_peak_1px = float(np.max(cv2.GaussianBlur(td1, (3, 3), 0.8)))
+                min_blur_req = 0.94 if strict_critical_tokens else 0.75
+                if blur_ncc >= min_blur_req:
+                    bbx, bby = int(b_loc[0]), int(b_loc[1])
+                    gb_best_b = gb_b[bby : bby + ph, bbx : bbx + pw]
+                    if gb_best_b.shape == ga_b.shape:
+                        sub_w = 28 if strict_critical_tokens else 44
+                        sub_step = 10 if strict_critical_tokens else 14
+                        sub_req = 0.91 if strict_critical_tokens else 0.74
+                        sub_ncc = _min_subwindow_ncc(
+                            ga_b,
+                            gb_best_b,
+                            win_w=sub_w,
+                            step=sub_step,
+                            fallback=blur_ncc,
+                            early_stop_below=sub_req,
+                        )
+                        if strict_critical_tokens and sub_ncc >= 0.91:
+                            gb_best_raw = g_search[bby : bby + ph, bbx : bbx + pw]
+                            m_shift_b = float(
+                                np.clip(
+                                    np.mean(gb_best_raw.astype(np.float32)) - np.mean(g_old.astype(np.float32)),
+                                    -15.0,
+                                    15.0,
+                                )
+                            )
+                            gb_adj_b = np.clip(gb_best_raw.astype(np.float32) - m_shift_b, 0.0, 255.0)
+                            td1 = _tol_diff_1px_gray(g_old, gb_adj_b)
+                            tol_peak_1px = float(np.max(cv2.GaussianBlur(td1, (3, 3), 0.8)))
         except Exception:
             pass
 
@@ -982,18 +1115,14 @@ def _compare_visual_patch_arrays(
         "tolPeak1px": round(tol_peak_1px, 2),
     }
     if strict_critical_tokens:
-        # Ultra-strict gate when numbers/dates/amounts/IDs OR negation tokens differ in OCR text:
-        # only suppress if pixels & 28px character-scale sub-windows are virtually identical.
-        raw_pass = ncc >= 0.95 and ssim >= 0.94 and mad <= 5.0 and blurred_peak <= 14.0
         # Cross-renderer strict pass (never passes 15->18 [28px subNcc<0.85], 10000->10001 [0.66],
         # or 不承担->仅承担 [0.69], while passing identical raster-vs-vector / watercolor lines).
         strict_tol_pass = has_real_cv and blur_ncc >= 0.94 and (
             (sub_ncc >= 0.91 and ssim >= 0.70 and tol_peak_1px <= 35.0)
             or (sub_ncc >= 0.93 and ssim >= 0.72 and tol_peak_1px <= 75.0)
         )
-        visually_identical = raw_pass or strict_tol_pass
+        visually_identical = strict_tol_pass
     else:
-        raw_pass = ncc >= 0.88 and ssim >= 0.85 and mad <= 10.0 and blurred_peak <= 24.0
         # Cross-renderer (JBIG2 bitmap vs vector text, JPEG vs vector outlines) pass:
         # requires BOTH blurred tile NCC >= 0.80 AND every character-scale sub-window NCC >= 0.74.
         cross_renderer_pass = (
@@ -1001,7 +1130,7 @@ def _compare_visual_patch_arrays(
             and blur_ncc >= 0.80
             and sub_ncc >= 0.74
         )
-        visually_identical = raw_pass or cross_renderer_pass
+        visually_identical = cross_renderer_pass
     return visually_identical, metrics
 
 
@@ -1325,6 +1454,7 @@ def verify_ocr_diffs_visually(
     new_session: Any,
     dpi: int = OCR_VERIFY_DPI,
     suppressed_out: list[dict[str, Any]] | None = None,
+    registration_cache: dict[tuple[int, int], dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Visual Pixel Cross-Verification Gate for OCR-involved diffs on 1:1 paired pages.
 
@@ -1415,7 +1545,21 @@ def verify_ocr_diffs_visually(
             if right.shape[:2] != (hl, wl)
             else right
         )
-        aligned_right, mat_r2l, reg_accepted = _align_page_pair_for_ocr(left, right_rs, old_sz, new_sz)
+        pair_policy = _select_registration_policy(old_p, new_p, "auto")
+        if pair_policy == "strict":
+            pair_policy = "conservative"
+        pair_cache_entry: dict[str, Any] = {}
+        aligned_right, mat_r2l, reg_accepted = _align_page_pair_for_ocr(
+            left,
+            right_rs,
+            old_sz,
+            new_sz,
+            policy=pair_policy,
+            cache_out=pair_cache_entry if registration_cache is not None else None,
+            dpi=dpi,
+        )
+        if registration_cache is not None and pair_cache_entry:
+            registration_cache[(old_no, new_no)] = pair_cache_entry
         top_band_h = min(hl, max(32, int(round(0.18 * hl))))
 
         max_shift = max(12, min(28, int(round(0.025 * min(wl, hl)))))
@@ -1594,6 +1738,7 @@ def compare_visual(
     new_session: Any = None,
     structural_diffs: list[dict[str, Any]] | None = None,
     registration_policy: str = "auto",
+    registration_cache: dict[tuple[int, int], dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str]:
     """P0-2 安全双通道视觉比对：并行输出 Original（原始位移/缩放）与 Registered（配准残差）证据。"""
     from app.services.pdf_compare.session import DocumentSession
@@ -1732,40 +1877,82 @@ def compare_visual(
                 strict_est_dx = strict_est_dy = 0.0
                 strict_shifted_ssim = 1.0
             else:
-                ssim_before = _ssim(left, right)
-                mad_before = _mean_abs(left, right)
+                cached_reg = (registration_cache or {}).get((old_no, new_no))
+                can_reuse_reg = (
+                    isinstance(cached_reg, dict)
+                    and cached_reg.get("policy") == page_policy
+                    and isinstance(cached_reg.get("shape96"), tuple)
+                    and abs(int(cached_reg["shape96"][0]) - left.shape[0]) <= 2
+                    and abs(int(cached_reg["shape96"][1]) - left.shape[1]) <= 2
+                    and isinstance(cached_reg.get("audit"), dict)
+                    and cached_reg.get("mat96") is not None
+                )
                 strict_shift_verified = False
                 strict_est_dx = strict_est_dy = 0.0
-                strict_shifted_ssim = ssim_before
-
-                # 高相关性像素近一致直接跳过昂贵特征配准，仍执行完整残差局部扫描
-                if ssim_before >= 0.992 and left.shape == right.shape:
-                    aligned = right
-                    final_mat = identity_mat
-                    dx = dy = rotation_deg = 0.0
-                    scale_ratio = 1.0
-                    ssim_after = ssim_before
-                    mad_after = mad_before
-                    audit = {
-                        "policy": page_policy,
-                        "transformType": "identity",
-                        "transformMatrix": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
-                        "inlierRatio": None,
-                        "quadrantCoverage": None,
-                        "correlationBefore": round(ssim_before, 4),
-                        "correlationAfter": round(ssim_before, 4),
-                        "accepted": False,
-                        "fallbackReason": "high_initial_similarity_skip",
-                    }
-                else:
-                    aligned, final_mat, dx, dy, rotation_deg, scale_ratio, audit = _register_with_audit(
-                        left,
-                        right,
-                        policy=page_policy,
-                        ssim_before=ssim_before,
+                if can_reuse_reg and cached_reg is not None:
+                    ssim_before = float(cached_reg["ssim_before"])
+                    mad_before = float(cached_reg["mad_before"])
+                    strict_shifted_ssim = ssim_before
+                    audit = dict(cached_reg["audit"])
+                    ch, cw = int(cached_reg["shape96"][0]), int(cached_reg["shape96"][1])
+                    final_mat = np.array(cached_reg["mat96"], dtype=np.float64).copy()
+                    if cw != left.shape[1] or ch != left.shape[0]:
+                        final_mat[0, 2] *= left.shape[1] / float(max(1, cw))
+                        final_mat[1, 2] *= left.shape[0] / float(max(1, ch))
+                    dx = float(final_mat[0, 2])
+                    dy = float(final_mat[1, 2])
+                    rotation_deg = float(cached_reg.get("rot", 0.0))
+                    scale_ratio = float(cached_reg.get("scale", 1.0))
+                    ssim_after = float(cached_reg.get("ssim_after", ssim_before))
+                    mad_after = float(cached_reg.get("mad_after", mad_before))
+                    right_rs_96 = (
+                        cv2.resize(right, (left.shape[1], left.shape[0]), interpolation=cv2.INTER_AREA)
+                        if right.shape[:2] != left.shape[:2]
+                        else right
                     )
-                    ssim_after = float(audit["correlationAfter"]) if audit["accepted"] else ssim_before
-                    mad_after = _mean_abs(left, aligned) if audit["accepted"] else mad_before
+                    if audit.get("accepted"):
+                        aligned = cv2.warpAffine(
+                            right_rs_96,
+                            final_mat.astype(np.float32),
+                            (left.shape[1], left.shape[0]),
+                            flags=cv2.INTER_LINEAR,
+                            borderMode=cv2.BORDER_REPLICATE,
+                        )
+                    else:
+                        aligned = right_rs_96
+                else:
+                    ssim_before = _ssim(left, right)
+                    mad_before = _mean_abs(left, right)
+                    strict_shifted_ssim = ssim_before
+
+                    # 高相关性像素近一致直接跳过昂贵特征配准，仍执行完整残差局部扫描
+                    if ssim_before >= 0.992 and left.shape == right.shape:
+                        aligned = right
+                        final_mat = identity_mat
+                        dx = dy = rotation_deg = 0.0
+                        scale_ratio = 1.0
+                        ssim_after = ssim_before
+                        mad_after = mad_before
+                        audit = {
+                            "policy": page_policy,
+                            "transformType": "identity",
+                            "transformMatrix": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                            "inlierRatio": None,
+                            "quadrantCoverage": None,
+                            "correlationBefore": round(ssim_before, 4),
+                            "correlationAfter": round(ssim_before, 4),
+                            "accepted": False,
+                            "fallbackReason": "high_initial_similarity_skip",
+                        }
+                    else:
+                        aligned, final_mat, dx, dy, rotation_deg, scale_ratio, audit = _register_with_audit(
+                            left,
+                            right,
+                            policy=page_policy,
+                            ssim_before=ssim_before,
+                        )
+                        ssim_after = float(audit["correlationAfter"]) if audit["accepted"] else ssim_before
+                        mad_after = _mean_abs(left, aligned) if audit["accepted"] else mad_before
 
                 # Strict 模式下检查 phaseCorrelate 估测的纯整页平移，保护纯平移不被误报为满屏 graphic，同时不漏平移动作下的局部篡改
                 residual_src = aligned

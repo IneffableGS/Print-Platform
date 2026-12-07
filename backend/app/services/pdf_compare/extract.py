@@ -7,6 +7,7 @@ from typing import Any
 import cv2
 import pymupdf
 
+from app.services.pdf_compare.feature_flags import resolve_feature_flags
 from app.services.pdf_compare.graphics import (
     _dhash_hex,
     enrich_document_graphics,
@@ -1007,7 +1008,14 @@ def extract_page(
         ]
     )
     visual_hash = ""
-    if text_extractable or image_count > 0 or drawing_count > 0:
+    skip_native_dhash = resolve_feature_flags().skip_native_dhash
+    need_visual_hash = (
+        (not text_extractable and (image_count > 0 or drawing_count > 0))
+        or needs_hybrid_ocr
+        or char_count < 80
+        or (not skip_native_dhash and (text_extractable or image_count > 0 or drawing_count > 0))
+    )
+    if need_visual_hash:
         visual_hash = _page_visual_hash(
             page_number,
             images,
