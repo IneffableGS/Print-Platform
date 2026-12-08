@@ -996,7 +996,7 @@ def _run_qingcloud_oracle_scan(
             session,
             job_id,
             "scan",
-            f"{pol} 在青云存在 {len(dup_list)} 份同名旧平台 PDF，已按最新路径选取 {chosen.key}",
+            f"{pol} 在青云存在 {len(dup_list)} 份同名基准文档，已按最新路径选取 {chosen.key}",
             level="warning",
             detail="\n".join(d.key for d in dup_list),
         )
@@ -1086,7 +1086,7 @@ def _run_qingcloud_oracle_scan(
             pairing_state="WAITING_PAIR",
             old_source_kind="S3",
             new_source_kind="ORACLE_URL",
-            error_message=f"青云对象存储 {scan_root} 中未找到保单号 {missing_pol} 的旧平台 PDF",
+            error_message=f"青云对象存储 {scan_root} 中未找到文档 {missing_pol} 的基准文档",
             created_at=created,
             updated_at=created,
             finished_at=created,
@@ -1097,7 +1097,7 @@ def _run_qingcloud_oracle_scan(
             session,
             job_id,
             "scan",
-            f"{missing_pol} 跳过：青云未找到旧平台 PDF",
+            f"{missing_pol} 跳过：青云未找到基准文档",
             item_id=item.id,
             level="warning",
         )
@@ -1881,7 +1881,7 @@ def resume_batch_job(
                 old_fp = old_art.fingerprint
             if not old_key:
                 transition_item_status(item, "FAILED")
-                item.error_message = "续跑定位失败：青云对象存储中缺少旧平台 PDF"
+                item.error_message = "续跑定位失败：青云对象存储中缺少基准文档"
                 item.finished_at = now
                 item.updated_at = now
                 continue

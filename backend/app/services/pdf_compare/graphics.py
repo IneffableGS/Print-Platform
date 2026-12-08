@@ -115,7 +115,8 @@ def get_page_image_rects_fast(
         else:
             ambiguous_xrefs.update(candidates)
 
-    for xr in ambiguous_xrefs:
+    fallback_xrefs = ambiguous_xrefs | {xr for xr in seen_xrefs if not rects_by_xref.get(xr)}
+    for xr in fallback_xrefs:
         try:
             rects_by_xref[xr] = list(page.get_image_rects(xr) or [])
         except Exception:

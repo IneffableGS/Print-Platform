@@ -134,7 +134,7 @@ def _download_s3_with_retry(
             raise
         except Exception as exc:  # noqa: BLE001
             if attempt >= attempts:
-                raise RuntimeError(f"从青云对象存储拉取旧平台 PDF 失败（已重试 {attempt} 次）：{exc}") from exc
+                raise RuntimeError(f"从青云对象存储拉取基准文档失败（已重试 {attempt} 次）：{exc}") from exc
             time.sleep(max(0.0, backoff_seconds) * (2 ** (attempt - 1)))
 
 
@@ -277,13 +277,13 @@ def process_policy_bundle(
             shutil.copyfile(old_source, old_path)
 
         if new_is_oracle:
-            old_val = require_valid_pdf_file(old_path, label="旧平台 PDF")
+            old_val = require_valid_pdf_file(old_path, label="基准文档")
             with _sqlite_write_guard(session):
                 add_event(
                     session,
                     job_id,
                     "download",
-                    f"{bundle.policy_no} 已从青云获取旧平台 PDF（{old_val.page_count} 页，{old_val.file_size} 字节）",
+                    f"{bundle.policy_no} 已从青云获取基准文档（{old_val.page_count} 页，{old_val.file_size} 字节）",
                     item_id=item_id,
                 )
                 _commit_with_retry(session)
@@ -319,7 +319,7 @@ def process_policy_bundle(
                         session,
                         job_id,
                         "download",
-                        f"{bundle.policy_no} 新平台 PDF 下载/校验失败：{str(dl_exc)[:220]}",
+                        f"{bundle.policy_no} 目标文档下载/校验失败：{str(dl_exc)[:220]}",
                         item_id=item_id,
                         level="error",
                         detail="\n".join(dl_exc.attempt_errors)
@@ -342,7 +342,7 @@ def process_policy_bundle(
                     session,
                     job_id,
                     "download",
-                    f"{bundle.policy_no} 新平台 PDF 下载并校验成功（HTTP {dl_res.http_status}，尝试 {dl_res.attempts} 次，{dl_res.page_count} 页）",
+                    f"{bundle.policy_no} 目标文档下载并校验成功（HTTP {dl_res.http_status}，尝试 {dl_res.attempts} 次，{dl_res.page_count} 页）",
                     item_id=item_id,
                     detail=f"URL: {dl_res.url}\nSaved: {actual_new_path}\nSHA256: {dl_res.sha256}",
                 )

@@ -320,6 +320,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except Exception:
             logger.warning("batch scheduler not started", exc_info=True)
 
+        try:
+            from app.services.pdf_compare_store import prewarm_compare_worker_async
+
+            prewarm_compare_worker_async(resolved)
+        except Exception:
+            logger.debug("compare worker prewarm skipped", exc_info=True)
+
         yield
 
         try:
@@ -329,10 +336,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             stop_scheduler(_app)
         except Exception:
             pass
+        try:
+            from app.services.pdf_compare_store import shutdown_compare_workers
+
+            shutdown_compare_workers()
+        except Exception:
+            pass
         engine.dispose()
 
     app = FastAPI(
-        title="保险电子保单比对工作台 API",
+        title="瑞智核芯 · 通用文档比对工作台 API",
         version=resolved.service_version,
         docs_url="/docs",
         openapi_url="/openapi.json",

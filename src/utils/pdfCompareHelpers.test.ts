@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   COVERAGE_STATUS_LABEL,
   DOCUMENT_TYPE_LABELS,
+  filterSidebarEngineDiffs,
   formatDiffTypeLabel,
   formatReadableDiffText,
   hasReflowOrMultiPageMatches,
@@ -12,8 +13,13 @@ import {
   mapEngineCoreChecksToThreeWay,
   recordGroupKey,
   resolveArchiveIdentityPayload,
+  resolveCompareVerdictDisplay,
   resolveHeatmapPair,
+  shouldHideEmptyUnanchoredDiff,
+  shouldHideSameContentNonSubstantiveDiff,
+  shouldHideSidebarDiffForDocumentType,
   shouldIncludeLocalComparisonDiffs,
+  shouldShowSidebarDiffPanel,
 } from './pdfCompareHelpers.ts';
 import type { PdfCompareTask } from '../types/pdfCompare.ts';
 
@@ -208,3 +214,305 @@ test('formatReadableDiffText replaces raw SHA256 hex prefixes with readable Chin
   assert.equal(formatReadableDiffText(textDiff, 'old'), '保额 10000 元');
   assert.equal(formatReadableDiffText(textDiff, 'new'), '保额 10001 元');
 });
+
+test('sidebar stays hidden before comparison succeeds', () => {
+  const task = makeMinimalTask();
+  assert.equal(shouldShowSidebarDiffPanel('idle', null), false);
+  assert.equal(shouldShowSidebarDiffPanel('running', null), false);
+  assert.equal(shouldShowSidebarDiffPanel('running', task), false);
+  assert.equal(shouldShowSidebarDiffPanel('failed', null), false);
+  assert.equal(shouldShowSidebarDiffPanel('succeeded', null), false);
+  assert.equal(shouldShowSidebarDiffPanel('succeeded', task), true);
+});
+
+test('empty unanchored ghost diffs are filtered and legacy structural page-match diffs format cleanly', () => {
+  const ghost = {
+    diffType: 'page_structure' as const,
+    oldText: '',
+    newText: '',
+    oldBBox: null,
+    newBBox: null,
+    evidence: { kind: 'unknown_marker' },
+  };
+  assert.equal(shouldHideEmptyUnanchoredDiff(ghost, '', ''), true);
+
+  const reflowCoveredSplit = {
+    diffType: 'page_structure' as const,
+    oldPage: 1,
+    newPage: 1,
+    oldText: '第 1 页（跨页拆分源页）',
+    newText: '第 1–2 页（跨页拆分对应页）',
+    oldBBox: null,
+    newBBox: null,
+    evidence: { kind: 'split_candidate', oldPages: [1], newPages: [1, 2], reflowCovered: true },
+  };
+  assert.equal(
+    shouldHideEmptyUnanchoredDiff(reflowCoveredSplit, reflowCoveredSplit.oldText, reflowCoveredSplit.newText),
+    true,
+  );
+
+  const legacySplit = {
+    diffType: 'page_structure' as const,
+    oldPage: 1,
+    newPage: 1,
+    oldText: '',
+    newText: '',
+    oldBBox: null,
+    newBBox: null,
+    evidence: { kind: 'split_candidate', oldPages: [1], newPages: [1, 2] },
+  };
+  assert.equal(formatReadableDiffText(legacySplit, 'old'), '第 1 页（跨页拆分源页）');
+  assert.equal(formatReadableDiffText(legacySplit, 'new'), '第 1–2 页（跨页拆分对应页）');
+  assert.equal(
+    shouldHideEmptyUnanchoredDiff(
+      legacySplit,
+      formatReadableDiffText(legacySplit, 'old'),
+      formatReadableDiffText(legacySplit, 'new'),
+    ),
+    false,
+  );
+
+  const legacyReordered = {
+    diffType: 'page_structure' as const,
+    oldText: '',
+    newText: '',
+    oldBBox: null,
+    newBBox: null,
+    evidence: {
+      kind: 'reordered',
+      mapping: [
+        { oldPage: 1, newPage: 2 },
+        { oldPage: 2, newPage: 1 },
+      ],
+    },
+  };
+  assert.equal(formatReadableDiffText(legacyReordered, 'old'), '基准页序：P.1 → P.2');
+  assert.equal(formatReadableDiffText(legacyReordered, 'new'), '候选页序：P.2 → P.1');
+});
+
+test('product_manual hides PDF metadata and page_geometry diffs in sidebar while preserving policy_contract', () => {
+  const metadataDiff = {
+    diffType: 'pdf_object' as const,
+    method: 'pymupdf-object-metadata',
+    oldText: 'creator=Word',
+    newText: 'creator=WPS',
+    evidence: { kind: 'metadata' },
+  };
+  const geometryDiff = {
+    diffType: 'page_structure' as const,
+    method: 'pymupdf-object-geometry',
+    oldText: '595.0x842.0',
+    newText: '612.0x792.0',
+    evidence: { kind: 'page_geometry', boxChanges: { mediabox: {} } },
+  };
+  const missingPageDiff = {
+    diffType: 'page_structure' as const,
+    method: 'pymupdf-page-match',
+    oldText: '第 3 页条款正文',
+    newText: '',
+    evidence: { kind: 'missing' },
+  };
+
+  assert.equal(shouldHideSidebarDiffForDocumentType(metadataDiff, 'product_manual'), true);
+  assert.equal(shouldHideSidebarDiffForDocumentType(geometryDiff, 'product_manual'), true);
+  assert.equal(shouldHideSidebarDiffForDocumentType(missingPageDiff, 'product_manual'), false);
+
+  assert.equal(shouldHideSidebarDiffForDocumentType(metadataDiff, 'policy_contract'), false);
+  assert.equal(shouldHideSidebarDiffForDocumentType(geometryDiff, 'policy_contract'), false);
+});
+
+test('resolveCompareVerdictDisplay reports PDF consistency states without release-blocking jargon', () => {
+  assert.equal(
+    resolveCompareVerdictDisplay({
+      hasUploadedPdf: true,
+      isDualReady: true,
+      enginePhase: 'running',
+      blockerTotal: 2,
+      headlineDiffCount: 5,
+    }).label,
+    '比对中…',
+  );
+  const inconsistent = resolveCompareVerdictDisplay({
+    hasUploadedPdf: true,
+    isDualReady: true,
+    enginePhase: 'succeeded',
+    taskVerdict: '存在异常',
+    blockerTotal: 3,
+    headlineDiffCount: 4,
+  });
+  assert.equal(inconsistent.label, '不一致');
+  assert.ok(!inconsistent.label.includes('严禁上线'));
+  assert.ok(!inconsistent.label.includes('致命'));
+
+  assert.equal(
+    resolveCompareVerdictDisplay({
+      hasUploadedPdf: true,
+      isDualReady: true,
+      enginePhase: 'succeeded',
+      taskVerdict: '一致',
+      blockerTotal: 0,
+      headlineDiffCount: 0,
+    }).label,
+    '一致',
+  );
+  assert.equal(
+    resolveCompareVerdictDisplay({
+      hasUploadedPdf: true,
+      isDualReady: true,
+      enginePhase: 'succeeded',
+      taskVerdict: '需复核',
+      blockerTotal: 0,
+      headlineDiffCount: 0,
+    }).label,
+    '需复核',
+  );
+  assert.equal(
+    resolveCompareVerdictDisplay({
+      hasUploadedPdf: true,
+      isDualReady: true,
+      enginePhase: 'succeeded',
+      taskVerdict: '无法判定',
+      blockerTotal: 0,
+      headlineDiffCount: 0,
+    }).label,
+    '无法判定',
+  );
+});
+
+test('sidebar filters identical-content layout/style noise while preserving defects and distinct real diffs', () => {
+  const sameTextPos = {
+    diffType: 'layout' as const,
+    risk: 'low' as const,
+    method: 'pymupdf-text-block',
+    oldPage: 4,
+    newPage: 4,
+    oldText: '保险单',
+    newText: '保险单',
+    oldBBox: { x: 20, y: 30, w: 8, h: 3 },
+    newBBox: { x: 20, y: 35, w: 8, h: 3 },
+    evidence: { kind: 'position', informational: true, riskReason: 'margin_sidebar_chrome' },
+  };
+  const spaceOnlyPos = {
+    diffType: 'layout' as const,
+    risk: 'low' as const,
+    method: 'pymupdf-text-block',
+    oldPage: 4,
+    newPage: 4,
+    oldText: '2 页',
+    newText: '2页',
+    oldBBox: { x: 35, y: 30, w: 5, h: 3 },
+    newBBox: { x: 35, y: 35, w: 5, h: 3 },
+    evidence: { kind: 'position', dx: 0, dy: 14 },
+  };
+  const benignFont = {
+    diffType: 'technical' as const,
+    risk: 'low' as const,
+    method: 'pymupdf-text-block',
+    oldPage: 4,
+    newPage: 4,
+    oldText: '现金价值表',
+    newText: '现金价值表',
+    oldBBox: { x: 20, y: 40, w: 12, h: 3 },
+    newBBox: { x: 20, y: 40, w: 12, h: 3 },
+    evidence: { kind: 'font', styleDegradation: 'benign_font_family_mapping' },
+  };
+  const redEmphasisLost = {
+    diffType: 'technical' as const,
+    risk: 'medium' as const,
+    method: 'pymupdf-text-block',
+    oldPage: 4,
+    newPage: 4,
+    oldText: '责任免除条款',
+    newText: '责任免除条款',
+    oldBBox: { x: 20, y: 50, w: 20, h: 3 },
+    newBBox: { x: 20, y: 50, w: 20, h: 3 },
+    evidence: { kind: 'color', styleDegradation: 'emphasis_color_lost' },
+  };
+  const overlapDefect = {
+    diffType: 'layout' as const,
+    risk: 'high' as const,
+    method: 'layout-health',
+    oldPage: 4,
+    newPage: 4,
+    oldText: '保险单',
+    newText: '保险单',
+    oldBBox: { x: 20, y: 30, w: 8, h: 3 },
+    newBBox: { x: 20, y: 30, w: 8, h: 3 },
+    evidence: { kind: 'text_overlap_accident' },
+  };
+  const realDiff1 = {
+    diffType: 'text' as const,
+    risk: 'medium' as const,
+    method: 'pymupdf-text-block',
+    oldPage: 4,
+    newPage: 4,
+    oldText: '电子投保单',
+    newText: '投保单',
+    oldBBox: { x: 20, y: 60, w: 12, h: 3 },
+    newBBox: { x: 20, y: 60, w: 10, h: 3 },
+    evidence: { kind: 'replace' },
+  };
+  const realDiff1CoLocatedDup = {
+    ...realDiff1,
+    risk: 'high' as const,
+  };
+  const realDiff2Elsewhere = {
+    ...realDiff1,
+    oldBBox: { x: 20, y: 82, w: 12, h: 3 },
+    newBBox: { x: 20, y: 82, w: 10, h: 3 },
+  };
+
+  assert.equal(shouldHideSameContentNonSubstantiveDiff(sameTextPos, '保险单', '保险单'), true);
+  assert.equal(shouldHideSameContentNonSubstantiveDiff(spaceOnlyPos, '2 页', '2页'), true);
+  assert.equal(shouldHideSameContentNonSubstantiveDiff(benignFont, '现金价值表', '现金价值表'), true);
+  assert.equal(shouldHideSameContentNonSubstantiveDiff(redEmphasisLost, '责任免除条款', '责任免除条款'), false);
+  assert.equal(shouldHideSameContentNonSubstantiveDiff(overlapDefect, '保险单', '保险单'), false);
+
+  const filtered = filterSidebarEngineDiffs([
+    sameTextPos,
+    spaceOnlyPos,
+    benignFont,
+    redEmphasisLost,
+    overlapDefect,
+    realDiff1,
+    realDiff1CoLocatedDup,
+    realDiff2Elsewhere,
+  ]);
+  assert.equal(filtered.length, 4);
+  assert.equal(filtered[0], redEmphasisLost);
+  assert.equal(filtered[1], overlapDefect);
+  assert.equal(filtered[2].risk, 'high'); // higher-risk co-located duplicate wins
+  assert.equal(filtered[3], realDiff2Elsewhere); // distinct location preserved
+});
+
+test('shouldHideEmptyUnanchoredDiff hides reflow-verified uncertain markers but preserves unverified uncertain markers', () => {
+  const reflowVerifiedUncertain = {
+    oldBBox: null,
+    newBBox: null,
+    evidence: { kind: 'uncertain', oldPages: [15], newPages: [13], reflowCovered: true, reflowVerified: true },
+  };
+  const unverifiedUncertain = {
+    oldBBox: null,
+    newBBox: null,
+    evidence: { kind: 'uncertain', oldPages: [15], newPages: [13], reflowCovered: false, reflowVerified: false },
+  };
+  assert.equal(
+    shouldHideEmptyUnanchoredDiff(
+      reflowVerifiedUncertain,
+      '第 15 页（页码映射置信度不足，需人工复核）',
+      '第 13 页（页码映射置信度不足，需人工复核）',
+    ),
+    true,
+  );
+  assert.equal(
+    shouldHideEmptyUnanchoredDiff(
+      unverifiedUncertain,
+      '第 15 页（页码映射置信度不足，需人工复核）',
+      '第 13 页（页码映射置信度不足，需人工复核）',
+    ),
+    false,
+  );
+});
+
+
+

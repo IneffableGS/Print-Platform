@@ -444,7 +444,7 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
           >
             <div className="flex items-center justify-between gap-2 w-full">
               <span className="wb-meta font-medium text-ink-700">
-                {dedupByContract ? '已验证总合同' : '总验证流水'}
+                {dedupByContract ? '已验证总文档' : '总验证流水'}
               </span>
               <span className="wb-badge wb-badge-brand wb-num">
                 {isNoFilterActive ? '全部显示' : '查看全部'}
@@ -471,7 +471,7 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
             className={`wb-kpi-cell p-5 sm:p-6 text-left flex flex-col justify-between gap-3 group outline-none hover:bg-surface-0/30 focus-visible:shadow-[var(--wb-focus)] ${
               isPassActive ? 'is-active' : ''
             }`}
-            title="点击筛选验收通过合同"
+            title="点击筛选验收通过文档"
           >
             <div className="flex items-center justify-between gap-2 w-full">
               <span className="wb-meta font-medium text-ink-700">综合验收通过率</span>
@@ -502,7 +502,7 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
             className={`wb-kpi-cell p-5 sm:p-6 text-left flex flex-col justify-between gap-3 group outline-none hover:bg-surface-0/30 focus-visible:shadow-[var(--wb-focus)] ${
               isBlockerActive ? 'is-active' : ''
             }`}
-            title="点击筛选严禁上线（致命阻断）合同"
+            title="点击筛选严禁上线（致命阻断）文档"
           >
             <div className="flex items-center justify-between gap-2 w-full">
               <span className="wb-meta font-medium text-ink-700">严禁上线 (致命)</span>
@@ -541,7 +541,7 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
                 className={`wb-badge wb-badge-warning wb-num cursor-pointer transition-opacity hover:opacity-85 ${
                   isPendingActive ? 'ring-1 ring-warning/60' : ''
                 }`}
-                title="点击筛选待复测合同"
+                title="点击筛选待复测文档"
               >
                 待复测 {overall.pendingRetestCount}
               </button>
@@ -559,7 +559,7 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
                 className={`text-left pr-3 py-1 transition-colors outline-none focus-visible:shadow-[var(--wb-focus)] ${
                   isMajorActive ? 'text-brand-700' : 'hover:text-brand-700'
                 }`}
-                title="点击筛选严重缺陷合同"
+                title="点击筛选严重缺陷文档"
               >
                 <span className="wb-meta block text-[12px]">严重</span>
                 <span className="wb-kpi-value text-[22px] text-warning block mt-0.5">
@@ -579,7 +579,7 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
                 className={`text-left pl-3 py-1 transition-colors outline-none focus-visible:shadow-[var(--wb-focus)] ${
                   isMinorActive ? 'text-brand-700' : 'hover:text-brand-700'
                 }`}
-                title="点击筛选轻微缺陷合同"
+                title="点击筛选轻微缺陷文档"
               >
                 <span className="wb-meta block text-[12px]">轻微</span>
                 <span className="wb-kpi-value text-[22px] text-ink-900 block mt-0.5">
@@ -845,7 +845,7 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
                               )
                             }
                             className="group inline-flex items-center gap-2 text-left outline-none focus-visible:shadow-[var(--wb-focus)] rounded"
-                            title={`点击筛选命中字段「${item.fieldLabel}」的合同`}
+                            title={`点击筛选命中字段「${item.fieldLabel}」的文档`}
                           >
                             <span className="wb-eyebrow text-ink-400">
                               {String(idx + 1).padStart(2, '0')}
@@ -956,7 +956,7 @@ export const AcceptanceAnalyticsSection: React.FC<AcceptanceAnalyticsSectionProp
               <div className="space-y-3 flex-1 flex flex-col justify-between">
                 <StudioDualTrendChart
                   title="每日手工 vs 批量验收通过率趋势 (%)"
-                  subtitle="按日期对比双轨道每日通过率变化，底部标注每日新增致命阻断合同数"
+                  subtitle="按日期对比双轨道每日通过率变化，底部标注每日新增致命阻断文档数"
                   primaryLabel="手工通过率%"
                   primaryValues={trends.map((t) => t.manualPassRate)}
                   primaryTone="brand"

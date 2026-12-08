@@ -275,7 +275,7 @@ export async function downloadRecordsExport(
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `电子保单对比证据_${recordIds.length}份_${stamp}.${ext}`;
+  link.download = `文档对比证据_${recordIds.length}份_${stamp}.${ext}`;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);

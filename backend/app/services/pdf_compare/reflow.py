@@ -75,8 +75,18 @@ def _pair_pages(pair: dict[str, Any]) -> tuple[list[int], list[int]]:
     return olds, news
 
 
-def _unit_overlap_stats(src_page: dict[str, Any], target_pages: list[dict[str, Any]]) -> tuple[float, int]:
-    src_units = [u for u in _extract_raw_page_units(src_page) if len(str(u.get("norm") or "")) >= 8]
+def _unit_overlap_stats(
+    src_page: dict[str, Any],
+    target_pages: list[dict[str, Any]],
+    *,
+    ignore_norms: set[str] | None = None,
+) -> tuple[float, int]:
+    ignored = ignore_norms or set()
+    src_units = [
+        u
+        for u in _extract_raw_page_units(src_page)
+        if len(str(u.get("norm") or "")) >= 8 and str(u.get("norm") or "") not in ignored
+    ]
     total_chars = sum(len(str(u["norm"])) for u in src_units)
     if total_chars < 18 or not target_pages:
         return 0.0, 0
@@ -84,7 +94,7 @@ def _unit_overlap_stats(src_page: dict[str, Any], target_pages: list[dict[str, A
         (str(tu["norm"]), str(tu.get("text") or ""))
         for tp in target_pages
         for tu in _extract_raw_page_units(tp)
-        if len(str(tu.get("norm") or "")) >= 8
+        if len(str(tu.get("norm") or "")) >= 8 and str(tu.get("norm") or "") not in ignored
     ]
     if not target_units:
         return 0.0, 0
@@ -135,6 +145,23 @@ def select_reflow_windows(
             bridged_old_pages.update(ops)
             bridged_new_pages.update(nps)
 
+    # Exclude repeating running headers/footers (appearing on >=3 pages on a side with >=4 pages)
+    # so identical page headers (e.g. policy number) never snowball unrelated 1:1 pages into one giant reflow window.
+    repeated_norms: set[str] = set()
+    for side_pages in (old_pages, new_pages):
+        if len(side_pages) < 4:
+            continue
+        df_map: dict[str, int] = {}
+        for pg in side_pages:
+            seen_on_page = {
+                str(u.get("norm") or "")
+                for u in _extract_raw_page_units(pg)
+                if len(str(u.get("norm") or "")) >= 8
+            }
+            for un in seen_on_page:
+                df_map[un] = df_map.get(un, 0) + 1
+        repeated_norms.update(un for un, cnt in df_map.items() if cnt >= 3)
+
     # Seed split/merge candidates first
     in_window = [p.get("relation") in {"split_candidate", "merge_candidate"} for p in pairs]
 
@@ -156,12 +183,12 @@ def select_reflow_windows(
                             if o_p + step in old_owner:
                                 cand_old_idxs.add(old_owner[o_p + step])
             cand_old_pages = [old_map[o_p] for ci in cand_old_idxs for o_p in pair_olds[ci] if o_p in old_map]
-            ratio, matched = _unit_overlap_stats(np, cand_old_pages)
+            ratio, matched = _unit_overlap_stats(np, cand_old_pages, ignore_norms=repeated_norms)
             if ratio >= 0.25 and matched >= 18:
                 in_window[idx] = True
                 for ci in cand_old_idxs:
                     c_pages = [old_map[o_p] for o_p in pair_olds[ci] if o_p in old_map]
-                    if c_pages and _unit_overlap_stats(np, c_pages)[1] >= 10:
+                    if c_pages and _unit_overlap_stats(np, c_pages, ignore_norms=repeated_norms)[1] >= 10:
                         in_window[ci] = True
         elif rel == "missing" and pair_olds[idx]:
             op_no = pair_olds[idx][0]
@@ -178,13 +205,35 @@ def select_reflow_windows(
                             if n_p + step in new_owner:
                                 cand_new_idxs.add(new_owner[n_p + step])
             cand_new_pages = [new_map[n_p] for ci in cand_new_idxs for n_p in pair_news[ci] if n_p in new_map]
-            ratio, matched = _unit_overlap_stats(op, cand_new_pages)
+            ratio, matched = _unit_overlap_stats(op, cand_new_pages, ignore_norms=repeated_norms)
             if ratio >= 0.25 and matched >= 18:
                 in_window[idx] = True
                 for ci in cand_new_idxs:
                     c_pages = [new_map[n_p] for n_p in pair_news[ci] if n_p in new_map]
-                    if c_pages and _unit_overlap_stats(op, c_pages)[1] >= 10:
+                    if c_pages and _unit_overlap_stats(op, c_pages, ignore_norms=repeated_norms)[1] >= 10:
                         in_window[ci] = True
+
+    # Seed reflowSpillover pairs (pagination drift / partial spillover pages) along with overlapping neighbors
+    for idx, pair in enumerate(pairs):
+        if in_window[idx] or not pair.get("reflowSpillover"):
+            continue
+        if not (pair_olds[idx] and pair_news[idx]):
+            continue
+        in_window[idx] = True
+        o_pno = pair_olds[idx][0]
+        n_pno = pair_news[idx][0]
+        op = old_map.get(o_pno)
+        np = new_map.get(n_pno)
+        for adj_n in (n_pno - 1, n_pno + 1):
+            adj_np = new_map.get(adj_n)
+            owner = new_owner.get(adj_n)
+            if op and adj_np and owner is not None and _unit_overlap_stats(op, [adj_np], ignore_norms=repeated_norms)[1] >= 12:
+                in_window[owner] = True
+        for adj_o in (o_pno - 1, o_pno + 1):
+            adj_op = old_map.get(adj_o)
+            owner = old_owner.get(adj_o)
+            if np and adj_op and owner is not None and _unit_overlap_stats(np, [adj_op], ignore_norms=repeated_norms)[1] >= 12:
+                in_window[owner] = True
 
     if not any(in_window):
         return []
@@ -206,19 +255,22 @@ def select_reflow_windows(
             )
             if not adj_hit:
                 continue
-            if rel == "one_to_one" and pair_olds[idx] and pair_news[idx]:
+            if rel in {"one_to_one", "uncertain"} and pair_olds[idx] and pair_news[idx]:
                 o_pno = pair_olds[idx][0]
                 n_pno = pair_news[idx][0]
                 op = old_map.get(o_pno)
                 np = new_map.get(n_pno)
                 has_orient = bool(op and np and _page_aspect_differs(op, np))
                 has_bridge = (o_pno in bridged_old_pages) or (n_pno in bridged_new_pages)
-                low_conf = not pair.get("confident")
+                low_conf = rel == "one_to_one" and (not pair.get("confident") or bool(pair.get("reflowSpillover")))
                 adj_new_pages = [new_map[an] for an in active_news if abs(an - n_pno) <= 1 and an in new_map]
                 adj_old_pages = [old_map[ao] for ao in active_olds if abs(ao - o_pno) <= 1 and ao in old_map]
+                o_ratio, o_matched = _unit_overlap_stats(op, adj_new_pages, ignore_norms=repeated_norms) if (op and adj_new_pages) else (0.0, 0)
+                n_ratio, n_matched = _unit_overlap_stats(np, adj_old_pages, ignore_norms=repeated_norms) if (np and adj_old_pages) else (0.0, 0)
+                is_exact_match = rel == "one_to_one" and bool(pair.get("confident")) and float(pair.get("score") or 0.0) >= 0.94
                 has_spillover = bool(
-                    (op and adj_new_pages and _unit_overlap_stats(op, adj_new_pages)[1] >= 14)
-                    or (np and adj_old_pages and _unit_overlap_stats(np, adj_old_pages)[1] >= 14)
+                    (o_matched >= (24 if is_exact_match else 14) and (not is_exact_match or o_ratio >= 0.08))
+                    or (n_matched >= (24 if is_exact_match else 14) and (not is_exact_match or n_ratio >= 0.08))
                 )
                 if has_orient or has_bridge or low_conf or has_spillover:
                     in_window[idx] = True
@@ -467,7 +519,20 @@ def diff_reflow_window(
 
     ops = _align(old_body, new_body, is_one_to_one=False)
 
-    # Identify exact/near-exact relocated deletes+inserts across page/clause order swaps
+    # Identify exact/near-exact relocated deletes+inserts across page/clause order swaps.
+    # For exact matches, pick the nearest relative-position insert rather than greedily binding to the first
+    # unused occurrence (which falsely cross-wires repeated form labels like 男/女/是/否 across pages).
+    old_norm_counts: dict[str, int] = {}
+    for u in old_body:
+        k = str(u.get("norm") or "")
+        old_norm_counts[k] = old_norm_counts.get(k, 0) + 1
+    new_norm_counts: dict[str, int] = {}
+    for u in new_body:
+        k = str(u.get("norm") or "")
+        new_norm_counts[k] = new_norm_counts.get(k, 0) + 1
+
+    old_len_f = float(max(1, len(old_body)))
+    new_len_f = float(max(1, len(new_body)))
     del_positions = [idx for idx, (op, _i, _j) in enumerate(ops) if op == "delete"]
     ins_positions = [idx for idx, (op, _i, _j) in enumerate(ops) if op == "insert"]
     used_ins: set[int] = set()
@@ -478,8 +543,10 @@ def diff_reflow_window(
         lu = old_body[oi]
         ln = str(lu.get("norm") or "")
         lt = str(lu.get("text") or "")
+        rel_o = oi / old_len_f
         best_i_pos = -1
         best_sim = 0.0
+        best_dist = 1e9
         for i_pos in ins_positions:
             if i_pos in used_ins:
                 continue
@@ -487,15 +554,21 @@ def diff_reflow_window(
             ru = new_body[nj]
             rn = str(ru.get("norm") or "")
             rt = str(ru.get("text") or "")
+            dist = abs(rel_o - (nj / new_len_f))
             if ln == rn:
-                best_i_pos = i_pos
-                best_sim = 100.0
-                break
+                if best_sim < 100.0 or dist < best_dist:
+                    best_i_pos = i_pos
+                    best_sim = 100.0
+                    best_dist = dist
+                continue
+            if best_sim >= 100.0:
+                continue
             if min(len(ln), len(rn)) >= 8 and not tokens_differ(lt, rt):
                 sim = fuzz.ratio(ln, rn)
-                if sim >= 92.0 and sim > best_sim:
+                if sim >= 92.0 and (sim > best_sim or (sim == best_sim and dist < best_dist)):
                     best_sim = sim
                     best_i_pos = i_pos
+                    best_dist = dist
         if best_i_pos >= 0:
             used_ins.add(best_i_pos)
             nj = ops[best_i_pos][2]
@@ -503,7 +576,16 @@ def diff_reflow_window(
 
     relocated_del_set = {item[0] for item in relocated_pairs}
     relocated_ins_set = {item[2] for item in relocated_pairs}
-    inverted_indices = _find_order_inversions(relocated_pairs, ops)
+    raw_inverted_indices = _find_order_inversions(relocated_pairs, ops)
+    # Only flag substantive unique clauses as inverted relocations; short repeated form tokens
+    # (e.g. 男/女/是/否/姓名：/其他) naturally repeat across form grids and are not inverted clauses.
+    inverted_indices: set[int] = {
+        idx
+        for idx in raw_inverted_indices
+        if len(str(old_body[relocated_pairs[idx][1]].get("norm") or "")) >= 10
+        and old_norm_counts.get(str(old_body[relocated_pairs[idx][1]].get("norm") or ""), 0) == 1
+        and new_norm_counts.get(str(new_body[relocated_pairs[idx][3]].get("norm") or ""), 0) == 1
+    }
 
     diffs: list[dict[str, Any]] = []
     fallback_old_p = window["oldPages"][0] if window["oldPages"] else None
@@ -553,44 +635,45 @@ def diff_reflow_window(
         left = old_body[oi]
         right = new_body[nj]
         is_inv = d_idx in inverted_indices
-        if is_inv or left["norm"] != right["norm"]:
-            if left["norm"] != right["norm"] and not is_inv:
-                d = _build_text_op_diff(
-                    "replace",
-                    left,
-                    right,
+        if left["norm"] != right["norm"]:
+            d = _build_text_op_diff(
+                "replace",
+                left,
+                right,
+                left["pageNumber"],
+                right["pageNumber"],
+                left["pageSize"],
+                right["pageSize"],
+                method,
+            )
+            if is_inv:
+                d.setdefault("evidence", {})["orderInverted"] = True
+            diffs.append(_enrich_stitched_evidence(d, left, right))
+        elif is_inv:
+            diffs.append(
+                _make(
+                    "layout",
+                    "low",
+                    0.88,
+                    True,
                     left["pageNumber"],
                     right["pageNumber"],
+                    left["text"],
+                    right["text"],
+                    left.get("bbox"),
+                    right.get("bbox"),
                     left["pageSize"],
                     right["pageSize"],
                     method,
+                    {
+                        "kind": "relocated_clause",
+                        "orderInverted": True,
+                        "fromGlobalReflow": True,
+                        "oldNorm": left["norm"],
+                        "newNorm": right["norm"],
+                    },
                 )
-                diffs.append(_enrich_stitched_evidence(d, left, right))
-            else:
-                diffs.append(
-                    _make(
-                        "layout",
-                        "low",
-                        0.88,
-                        True,
-                        left["pageNumber"],
-                        right["pageNumber"],
-                        left["text"],
-                        right["text"],
-                        left.get("bbox"),
-                        right.get("bbox"),
-                        left["pageSize"],
-                        right["pageSize"],
-                        method,
-                        {
-                            "kind": "relocated_clause",
-                            "orderInverted": is_inv,
-                            "fromGlobalReflow": True,
-                            "oldNorm": left["norm"],
-                            "newNorm": right["norm"],
-                        },
-                    )
-                )
+            )
 
     for idx, (op, i, j) in enumerate(ops):
         if op == "delete" and idx not in relocated_del_set:
@@ -655,6 +738,9 @@ def diff_reflow_window(
     matched_body = sum(1 for op, _i, _j in ops if op == "match") + sum(
         1 for idx, _ in enumerate(relocated_pairs) if idx not in inverted_indices
     )
+    min_body_units = min(len(old_body), len(new_body))
+    match_ratio = matched_body / float(max(1, min_body_units)) if min_body_units > 0 else 0.0
+    reflow_verified = bool(min_body_units >= 3 and match_ratio >= 0.70)
     audit = {
         "oldPages": list(window["oldPages"]),
         "newPages": list(window["newPages"]),
@@ -665,5 +751,6 @@ def diff_reflow_window(
         "newCrossPageStitches": new_stitches,
         "relocatedClauses": len(inverted_indices),
         "diffCount": len(diffs),
+        "reflowVerified": reflow_verified,
     }
     return diffs, audit

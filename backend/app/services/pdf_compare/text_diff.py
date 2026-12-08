@@ -640,6 +640,7 @@ def diff_matched_pages(
                 new_to_old_hint.setdefault(int(npno), int(pair["oldPage"]))
 
     covered_pairs: set[int] = set()
+    verified_pairs: set[int] = set()
     window_diffs_by_first: dict[int, list[dict[str, Any]]] = {}
     for w in reflow_windows:
         w_diffs, w_audit = diff_reflow_window(
@@ -656,13 +657,51 @@ def diff_matched_pages(
             continue
         p_indices = w["pairIndices"]
         covered_pairs.update(p_indices)
+        if w_audit.get("reflowVerified"):
+            verified_pairs.update(p_indices)
         window_diffs_by_first[p_indices[0]] = w_diffs
         if reflow_audit_out is not None:
             reflow_audit_out.append(w_audit)
 
+    def _format_page_list(pages: list[Any] | None, fallback: Any) -> str:
+        nums = sorted({int(p) for p in (pages or []) if p is not None})
+        if not nums and fallback is not None:
+            nums = [int(fallback)]
+        if not nums:
+            return ""
+        if len(nums) == 1:
+            return f"第 {nums[0]} 页"
+        if nums == list(range(nums[0], nums[-1] + 1)):
+            return f"第 {nums[0]}–{nums[-1]} 页"
+        return "第 " + "、".join(str(n) for n in nums) + " 页"
+
+    def _describe_page_match(relation_name: str, pair_item: dict[str, Any]) -> tuple[str, str]:
+        old_lbl = _format_page_list(pair_item.get("oldPages"), pair_item.get("oldPage"))
+        new_lbl = _format_page_list(pair_item.get("newPages"), pair_item.get("newPage"))
+        if relation_name == "split_candidate":
+            return (
+                f"{old_lbl}（跨页拆分源页）" if old_lbl else "",
+                f"{new_lbl}（跨页拆分对应页）" if new_lbl else "",
+            )
+        if relation_name == "merge_candidate":
+            return (
+                f"{old_lbl}（跨页合并源页）" if old_lbl else "",
+                f"{new_lbl}（跨页合并对应页）" if new_lbl else "",
+            )
+        if relation_name == "unreadable":
+            return (
+                f"{old_lbl}（页面不可读或解析异常）" if old_lbl else "",
+                f"{new_lbl}（页面不可读或解析异常）" if new_lbl else "",
+            )
+        return (
+            f"{old_lbl}（页码映射置信度不足，需人工复核）" if old_lbl else "",
+            f"{new_lbl}（页码映射置信度不足，需人工复核）" if new_lbl else "",
+        )
+
     for pair_idx, pair in enumerate(pairs):
         relation = pair["relation"]
         if relation in {"uncertain", "split_candidate", "merge_candidate", "unreadable"}:
+            match_old_text, match_new_text = _describe_page_match(relation, pair)
             diffs.append(
                 _make(
                     "undetermined" if relation == "uncertain" else "page_structure",
@@ -671,8 +710,8 @@ def diff_matched_pages(
                     True,
                     pair.get("oldPage"),
                     pair.get("newPage"),
-                    "",
-                    "",
+                    match_old_text,
+                    match_new_text,
                     None,
                     None,
                     None,
@@ -684,6 +723,8 @@ def diff_matched_pages(
                         "oldPages": pair.get("oldPages") or [],
                         "newPages": pair.get("newPages") or [],
                         "score": pair.get("score"),
+                        "reflowCovered": pair_idx in covered_pairs,
+                        "reflowVerified": pair_idx in verified_pairs,
                     },
                 )
             )
@@ -857,6 +898,9 @@ def diff_matched_pages(
 
         if relation == "missing":
             page = old_map[pair["oldPage"]]
+            missing_text = (page.get("rawText") or "").strip()[:2000]
+            if not missing_text:
+                missing_text = f"第 {page['pageNumber']} 页（空白或纯图像页，候选版缺失该页）"
             diffs.append(
                 _make(
                     "page_structure",
@@ -865,7 +909,7 @@ def diff_matched_pages(
                     True,
                     page["pageNumber"],
                     None,
-                    (page.get("rawText") or "")[:2000],
+                    missing_text,
                     "",
                     None,
                     None,
@@ -883,6 +927,9 @@ def diff_matched_pages(
             )
         elif relation == "added":
             page = new_map[pair["newPage"]]
+            added_text = (page.get("rawText") or "").strip()[:2000]
+            if not added_text:
+                added_text = f"第 {page['pageNumber']} 页（空白或纯图像页，基准版无此页）"
             diffs.append(
                 _make(
                     "page_structure",
@@ -892,7 +939,7 @@ def diff_matched_pages(
                     None,
                     page["pageNumber"],
                     "",
-                    (page.get("rawText") or "")[:2000],
+                    added_text,
                     None,
                     None,
                     None,
@@ -996,6 +1043,9 @@ def diff_matched_pages(
     new_order = [pair["newPage"] for pair in ordered]
     # 插页或删页会改变页码，但保留的对应页仍然递增。只有对应新页不再按旧页顺序递增，才记顺序变化。
     if new_order and new_order != sorted(new_order):
+        suffix = " …" if len(ordered) > 12 else ""
+        old_seq_text = "基准页序：" + " → ".join(f"P.{pair['oldPage']}" for pair in ordered[:12]) + suffix
+        new_seq_text = "候选页序：" + " → ".join(f"P.{pair['newPage']}" for pair in ordered[:12]) + suffix
         diffs.append(
             _make(
                 "page_structure",
@@ -1004,8 +1054,8 @@ def diff_matched_pages(
                 True,
                 ordered[0]["oldPage"],
                 ordered[0]["newPage"],
-                "",
-                "",
+                old_seq_text,
+                new_seq_text,
                 None,
                 None,
                 None,

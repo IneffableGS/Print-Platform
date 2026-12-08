@@ -61,12 +61,20 @@ class Settings(BaseSettings):
 
     # 单文档交互比对安全隔离与上限
     compare_use_subprocess: bool = True
+    compare_worker_reuse: bool = True
+    compare_worker_prewarm: bool = True
+    compare_max_concurrency: int = 0  # 0=按宿主机核数/内存自动选择（<=4核或<=10G内存为1槽，避免换页抖动）
+    compare_worker_max_tasks: int = 24
+    compare_worker_rss_recycle_mb: int = 2048
     compare_task_timeout_seconds: int = 480
     compare_max_pages: int = 300
+    # OCR 推理引擎偏好：paddleocr（默认）或 rapidocr/onnx（4核纯 CPU 推荐，内存更低、推理更快）
+    ocr_engine_preference: str = "paddleocr"
 
     # Engine v3.0 特性与灰度回滚开关（逐项可通过环境变量安全启停）
     pdf_compare_skip_native_dhash: bool = True
     pdf_compare_qr_roi_only: bool = True
+    pdf_compare_skip_unchanged_hybrid_ocr: bool = True
     pdf_compare_grayscale_ssim: bool = True
     pdf_compare_logical_flow: bool = True
     pdf_compare_vector_tsr: bool = True

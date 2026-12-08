@@ -325,7 +325,7 @@ def download_pdf_from_url(
                     try:
                         validation = validate_pdf_file(
                             part_path,
-                            label="新平台 PDF",
+                            label="目标文档",
                             max_size_bytes=max_size_bytes,
                         )
                     except ValueError as val_exc:
@@ -370,7 +370,7 @@ def download_pdf_from_url(
                 attempt_errors.append(err_txt)
                 if attempt >= attempts_limit:
                     raise PdfDownloadError(
-                        f"下载新平台 PDF 网络异常（已重试 {attempt} 次）：{err_txt}",
+                        f"下载目标文档网络异常（已重试 {attempt} 次）：{err_txt}",
                         error_code="NETWORK_ERROR",
                         attempts=attempt,
                         http_status=last_http_status,
@@ -384,7 +384,7 @@ def download_pdf_from_url(
             active_client.close()
 
     raise PdfDownloadError(
-        "下载新平台 PDF 失败",
+        "下载目标文档失败",
         error_code="DOWNLOAD_FAILED",
         attempts=attempts_limit,
         http_status=last_http_status,

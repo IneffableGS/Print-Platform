@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import atexit
 from concurrent.futures import ThreadPoolExecutor
+import gc
 import json
 import multiprocessing
+import os
+import queue
 import re
 import secrets
 import sys
@@ -24,10 +28,66 @@ from app.services.records import ApiError
 MAX_BYTES = 40 * 1024 * 1024
 TASK_ID = re.compile(r"^PC-[0-9A-F]{8}$")
 REVIEW_STATUSES = {"unreviewed", "confirmed", "rejected"}
-_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="pdf-compare")
+def _host_memory_gib() -> float:
+    """Best-effort total host RAM in GiB (Linux /proc/meminfo)."""
+    try:
+        if sys.platform.startswith("linux"):
+            for line in Path("/proc/meminfo").read_text(encoding="ascii").splitlines():
+                if line.startswith("MemTotal:"):
+                    parts = line.split()
+                    if len(parts) >= 2:
+                        return int(parts[1]) / (1024.0 * 1024.0)
+    except Exception:
+        pass
+    return 0.0
+
+
+def _resolve_compare_max_slots(
+    configured: int = 0,
+    *,
+    cpu_count: int | None = None,
+    mem_gib: float | None = None,
+) -> int:
+    """Resolve interactive worker concurrency; 4-core / <=10GiB hosts default to 1 slot to avoid swap."""
+    eff = int(configured or 0)
+    if eff <= 0:
+        env_raw = (os.environ.get("COMPARE_MAX_CONCURRENCY") or "").strip()
+        if env_raw:
+            try:
+                eff = int(env_raw)
+            except ValueError:
+                eff = 0
+    if eff > 0:
+        return max(1, min(4, eff))
+    cpus = int(cpu_count) if cpu_count is not None else int(os.cpu_count() or 4)
+    mem = float(mem_gib) if mem_gib is not None else _host_memory_gib()
+    if cpus <= 4 or (0.0 < mem <= 10.0):
+        return 1
+    return 2
+
+
+_MAX_WARM_SLOTS = _resolve_compare_max_slots(0)
+_EXECUTOR = ThreadPoolExecutor(max_workers=max(2, _MAX_WARM_SLOTS), thread_name_prefix="pdf-compare")
 _CANCEL_LOCK = threading.Lock()
 _CANCELLED: set[str] = set()
 _ACTIVE_PROCS: dict[str, Any] = {}
+
+
+def _current_rss_mb() -> float:
+    """Best-effort current resident set size in MiB without external dependencies."""
+    try:
+        if sys.platform.startswith("linux"):
+            statm = Path("/proc/self/statm").read_text(encoding="ascii").split()
+            if len(statm) >= 2:
+                return (int(statm[1]) * os.sysconf("SC_PAGE_SIZE")) / (1024.0 * 1024.0)
+        import resource
+
+        usage = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        # macOS reports bytes; Linux/BSD report KiB.
+        divisor = (1024.0 * 1024.0) if sys.platform == "darwin" else 1024.0
+        return float(usage) / divisor
+    except Exception:
+        return 0.0
 
 
 def _check_pdf_page_limit(old_bytes: bytes, new_bytes: bytes, settings: Settings) -> None:
@@ -55,6 +115,50 @@ def _check_pdf_page_limit(old_bytes: bytes, new_bytes: bytes, settings: Settings
             continue
 
 
+def _execute_compare_job_files(
+    *,
+    old_path_str: str,
+    new_path_str: str,
+    task_id: str,
+    old_name: str,
+    new_name: str,
+    heatmap_dir_str: str,
+    document_type: str | None,
+    llm_cfg: dict[str, Any] | None,
+    llm_enabled: bool | None,
+    out_json_path_str: str,
+    progress_json_path_str: str,
+) -> None:
+    progress_path = Path(progress_json_path_str)
+
+    def _write_progress(stage: str, message: str, percent: int) -> None:
+        try:
+            payload = json.dumps(
+                {"stage": stage, "message": message, "percent": int(percent)},
+                ensure_ascii=False,
+            )
+            progress_path.write_text(payload, encoding="utf-8")
+        except Exception:
+            pass
+
+    old_bytes = Path(old_path_str).read_bytes()
+    new_bytes = Path(new_path_str).read_bytes()
+    result = compare_pdf_bytes(
+        old_bytes,
+        new_bytes,
+        task_id=task_id,
+        old_name=old_name,
+        new_name=new_name,
+        heatmap_dir=Path(heatmap_dir_str),
+        document_type=document_type,
+        include_core_checks=True,
+        llm_assist_config=llm_cfg,
+        llm_enabled=llm_enabled,
+        progress_callback=_write_progress,
+    )
+    Path(out_json_path_str).write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+
+
 def _compare_pdf_subprocess_entry(
     old_path_str: str,
     new_path_str: str,
@@ -68,37 +172,26 @@ def _compare_pdf_subprocess_entry(
     out_json_path_str: str,
     err_txt_path_str: str,
     progress_json_path_str: str,
+    ocr_engine_preference: str = "",
 ) -> None:
-    """Isolated OS child process for interactive single-document PDF comparison."""
-    progress_path = Path(progress_json_path_str)
-
-    def _write_progress(stage: str, message: str, percent: int) -> None:
-        try:
-            payload = json.dumps(
-                {"stage": stage, "message": message, "percent": int(percent)},
-                ensure_ascii=False,
-            )
-            progress_path.write_text(payload, encoding="utf-8")
-        except Exception:
-            pass
-
+    """One-shot isolated OS child process for interactive single-document PDF comparison."""
     try:
-        old_bytes = Path(old_path_str).read_bytes()
-        new_bytes = Path(new_path_str).read_bytes()
-        result = compare_pdf_bytes(
-            old_bytes,
-            new_bytes,
+        pref = str(ocr_engine_preference or "").strip()
+        if pref:
+            os.environ.setdefault("OCR_ENGINE_PREFERENCE", pref)
+        _execute_compare_job_files(
+            old_path_str=old_path_str,
+            new_path_str=new_path_str,
             task_id=task_id,
             old_name=old_name,
             new_name=new_name,
-            heatmap_dir=Path(heatmap_dir_str),
+            heatmap_dir_str=heatmap_dir_str,
             document_type=document_type,
-            include_core_checks=True,
-            llm_assist_config=llm_cfg,
+            llm_cfg=llm_cfg,
             llm_enabled=llm_enabled,
-            progress_callback=_write_progress,
+            out_json_path_str=out_json_path_str,
+            progress_json_path_str=progress_json_path_str,
         )
-        Path(out_json_path_str).write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
     except BaseException as exc:  # noqa: BLE001
         try:
             Path(err_txt_path_str).write_text(
@@ -110,6 +203,233 @@ def _compare_pdf_subprocess_entry(
         raise
 
 
+def _warm_compare_worker_loop(conn: Any) -> None:
+    """Persistent isolated spawn worker reusing PaddleOCR/RapidOCR models across tasks."""
+    try:
+        while True:
+            try:
+                msg = conn.recv()
+            except (EOFError, OSError):
+                break
+            if not isinstance(msg, dict):
+                break
+            cmd = str(msg.get("cmd") or "")
+            if cmd == "shutdown":
+                break
+            pref = str(msg.get("ocr_engine_preference") or "").strip()
+            if pref:
+                os.environ.setdefault("OCR_ENGINE_PREFERENCE", pref)
+            if cmd == "warmup":
+                try:
+                    from app.services.pdf_compare.ocr_qr import _ocr_engine
+
+                    _ocr_engine()
+                except Exception:
+                    pass
+                try:
+                    conn.send({"ok": True, "rss_mb": _current_rss_mb()})
+                except OSError:
+                    break
+                continue
+            if cmd != "run":
+                try:
+                    conn.send({"ok": False, "error": f"unknown_cmd:{cmd}"})
+                except OSError:
+                    break
+                continue
+
+            err_txt_path_str = str(msg.get("err_txt_path_str") or "")
+            try:
+                _execute_compare_job_files(
+                    old_path_str=str(msg["old_path_str"]),
+                    new_path_str=str(msg["new_path_str"]),
+                    task_id=str(msg["task_id"]),
+                    old_name=str(msg["old_name"]),
+                    new_name=str(msg["new_name"]),
+                    heatmap_dir_str=str(msg["heatmap_dir_str"]),
+                    document_type=msg.get("document_type"),
+                    llm_cfg=msg.get("llm_cfg"),
+                    llm_enabled=msg.get("llm_enabled"),
+                    out_json_path_str=str(msg["out_json_path_str"]),
+                    progress_json_path_str=str(msg["progress_json_path_str"]),
+                )
+                gc.collect()
+                conn.send({"ok": True, "rss_mb": _current_rss_mb()})
+            except BaseException as exc:  # noqa: BLE001
+                err_text = f"{type(exc).__name__}: {str(exc)[:400]}"
+                if err_txt_path_str:
+                    try:
+                        Path(err_txt_path_str).write_text(err_text, encoding="utf-8")
+                    except Exception:
+                        pass
+                try:
+                    conn.send({"ok": False, "error": err_text, "rss_mb": _current_rss_mb()})
+                except OSError:
+                    break
+                if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                    break
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+class _WarmCompareSlot:
+    """Single-worker isolated subprocess slot supporting warm reuse and hard-kill recovery."""
+
+    def __init__(self, slot_id: int) -> None:
+        self.slot_id = slot_id
+        self.proc: Any = None
+        self.conn: Any = None
+        self.tasks_completed: int = 0
+
+    def is_alive(self) -> bool:
+        return self.proc is not None and self.proc.is_alive() and self.conn is not None
+
+    def ensure_started(self) -> None:
+        if self.is_alive():
+            return
+        self.close(graceful=False)
+        mp_ctx = multiprocessing.get_context("spawn")
+        parent_conn, child_conn = mp_ctx.Pipe(duplex=True)
+        proc = mp_ctx.Process(
+            target=_warm_compare_worker_loop,
+            args=(child_conn,),
+            daemon=True,
+            name=f"pdf-compare-worker-{self.slot_id}",
+        )
+        proc.start()
+        child_conn.close()
+        self.proc = proc
+        self.conn = parent_conn
+        self.tasks_completed = 0
+
+    def kill_and_reset(self) -> None:
+        proc = self.proc
+        conn = self.conn
+        self.proc = None
+        self.conn = None
+        self.tasks_completed = 0
+        if proc is not None:
+            try:
+                if proc.is_alive():
+                    proc.kill()
+                proc.join(timeout=2.0)
+            except Exception:
+                pass
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    def close(self, *, graceful: bool = True) -> None:
+        proc = self.proc
+        conn = self.conn
+        self.proc = None
+        self.conn = None
+        self.tasks_completed = 0
+        if graceful and proc is not None and proc.is_alive() and conn is not None:
+            try:
+                conn.send({"cmd": "shutdown"})
+                proc.join(timeout=2.0)
+            except Exception:
+                pass
+        if proc is not None:
+            try:
+                if proc.is_alive():
+                    proc.kill()
+                proc.join(timeout=1.5)
+            except Exception:
+                pass
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+class _WarmComparePool:
+    """Bounded per-slot pool of persistent spawn worker processes."""
+
+    def __init__(self, max_slots: int = _MAX_WARM_SLOTS) -> None:
+        self._max_slots = max(1, int(max_slots))
+        self._lock = threading.Lock()
+        self._slots: list[_WarmCompareSlot] = []
+        self._avail: queue.Queue[_WarmCompareSlot] = queue.Queue()
+
+    def acquire(self, max_slots: int | None = None) -> _WarmCompareSlot:
+        effective_max = self._max_slots if max_slots is None else max(1, int(max_slots))
+        try:
+            return self._avail.get_nowait()
+        except queue.Empty:
+            pass
+        with self._lock:
+            if len(self._slots) < effective_max:
+                slot = _WarmCompareSlot(len(self._slots))
+                self._slots.append(slot)
+                return slot
+        return self._avail.get()
+
+    def release(self, slot: _WarmCompareSlot) -> None:
+        self._avail.put(slot)
+
+    def prewarm_one(self, *, ocr_engine_preference: str = "", max_slots: int | None = None) -> None:
+        slot: _WarmCompareSlot | None = None
+        try:
+            slot = self.acquire(max_slots=max_slots)
+            slot.ensure_started()
+            assert slot.conn is not None
+            slot.conn.send({"cmd": "warmup", "ocr_engine_preference": ocr_engine_preference})
+            if slot.conn.poll(60.0):
+                slot.conn.recv()
+            else:
+                slot.kill_and_reset()
+        except Exception:
+            if slot is not None:
+                slot.kill_and_reset()
+        finally:
+            if slot is not None:
+                self.release(slot)
+
+    def shutdown(self) -> None:
+        with self._lock:
+            slots = list(self._slots)
+        for slot in slots:
+            slot.close(graceful=True)
+
+
+_WARM_POOL = _WarmComparePool(max_slots=_MAX_WARM_SLOTS)
+
+
+def shutdown_compare_workers() -> None:
+    """Gracefully stop any warm interactive comparison worker subprocesses."""
+    _WARM_POOL.shutdown()
+
+
+def prewarm_compare_worker_async(settings: Settings) -> None:
+    """Start and warm one background compare worker slot so first OCR avoids cold model load."""
+    if not _can_use_compare_subprocess(settings):
+        return
+    if not bool(getattr(settings, "compare_worker_reuse", True)):
+        return
+    if not bool(getattr(settings, "compare_worker_prewarm", True)):
+        return
+    pref = str(getattr(settings, "ocr_engine_preference", "") or "").strip()
+    max_slots = _resolve_compare_max_slots(int(getattr(settings, "compare_max_concurrency", 0) or 0))
+    t = threading.Thread(
+        target=_WARM_POOL.prewarm_one,
+        kwargs={"ocr_engine_preference": pref, "max_slots": max_slots},
+        daemon=True,
+        name="pdf-compare-prewarm",
+    )
+    t.start()
+
+
+atexit.register(shutdown_compare_workers)
+
+
 def _can_use_compare_subprocess(settings: Settings) -> bool:
     if not bool(getattr(settings, "compare_use_subprocess", True)):
         return False
@@ -118,6 +438,140 @@ def _can_use_compare_subprocess(settings: Settings) -> bool:
     if "pytest" in sys.modules and not bool(getattr(settings, "_force_subprocess_in_test", False)):
         return False
     return True
+
+
+def _run_compare_in_warm_worker(
+    *,
+    settings: Settings,
+    task_id: str,
+    old_path: Path,
+    new_path: Path,
+    old_name: str,
+    new_name: str,
+    heatmap_dir: Path,
+    document_type: str | None,
+    llm_cfg: dict[str, Any] | None,
+    llm_enabled: bool | None,
+) -> dict[str, Any]:
+    timeout_sec = max(1, int(getattr(settings, "compare_task_timeout_seconds", 480) or 480))
+    max_tasks = max(1, int(getattr(settings, "compare_worker_max_tasks", 24) or 24))
+    raw_rss_limit = getattr(settings, "compare_worker_rss_recycle_mb", 2048)
+    rss_limit_mb = max(0, int(2048 if raw_rss_limit is None else raw_rss_limit))
+    max_slots = _resolve_compare_max_slots(int(getattr(settings, "compare_max_concurrency", 0) or 0))
+    ocr_engine_pref = str(getattr(settings, "ocr_engine_preference", "") or "").strip()
+    out_json_path = old_path.parent / "_compare_result.tmp.json"
+    err_txt_path = old_path.parent / "_compare_error.tmp.txt"
+    progress_json_path = old_path.parent / "_compare_progress.tmp.json"
+
+    slot = _WARM_POOL.acquire(max_slots=max_slots)
+    started = time.monotonic()
+    try:
+        if _is_cancelled(task_id):
+            raise InterruptedError("任务已取消")
+        if slot.tasks_completed >= max_tasks:
+            slot.close(graceful=True)
+        slot.ensure_started()
+        with _CANCEL_LOCK:
+            if task_id in _CANCELLED:
+                raise InterruptedError("任务已取消")
+            _ACTIVE_PROCS[task_id] = slot.proc
+        assert slot.conn is not None
+        try:
+            slot.conn.send(
+                {
+                    "cmd": "run",
+                    "old_path_str": str(old_path),
+                    "new_path_str": str(new_path),
+                    "task_id": task_id,
+                    "old_name": old_name,
+                    "new_name": new_name,
+                    "heatmap_dir_str": str(heatmap_dir),
+                    "document_type": document_type,
+                    "llm_cfg": llm_cfg,
+                    "llm_enabled": llm_enabled,
+                    "out_json_path_str": str(out_json_path),
+                    "err_txt_path_str": str(err_txt_path),
+                    "progress_json_path_str": str(progress_json_path),
+                    "ocr_engine_preference": ocr_engine_pref,
+                }
+            )
+        except OSError:
+            slot.kill_and_reset()
+            if _is_cancelled(task_id):
+                raise InterruptedError("任务已取消")
+            raise
+
+        reply: dict[str, Any] | None = None
+        while True:
+            if slot.conn.poll(0.25):
+                try:
+                    reply = slot.conn.recv()
+                except (EOFError, OSError):
+                    reply = None
+                break
+            if _is_cancelled(task_id):
+                slot.kill_and_reset()
+                raise InterruptedError("任务已取消")
+            if (time.monotonic() - started) > timeout_sec:
+                slot.kill_and_reset()
+                raise TimeoutError(f"单文档比对子进程超时（超过 {timeout_sec} 秒），已强制终止")
+            if slot.proc is None or not slot.proc.is_alive():
+                if slot.conn is not None and slot.conn.poll(0):
+                    try:
+                        reply = slot.conn.recv()
+                    except (EOFError, OSError):
+                        reply = None
+                break
+
+        if reply is None:
+            exitcode = slot.proc.exitcode if slot.proc is not None else -1
+            slot.kill_and_reset()
+            if _is_cancelled(task_id):
+                raise InterruptedError("任务已取消")
+            child_err = ""
+            if err_txt_path.is_file():
+                try:
+                    child_err = err_txt_path.read_text(encoding="utf-8").strip()
+                except Exception:
+                    child_err = ""
+            detail = f"：{child_err}" if child_err else ""
+            raise RuntimeError(f"比对隔离子进程异常退出（exitcode={exitcode}）{detail}")
+
+        slot.tasks_completed += 1
+        rss_mb = float(reply.get("rss_mb") or 0.0)
+        should_recycle = (
+            slot.tasks_completed >= max_tasks
+            or (rss_limit_mb > 0 and rss_mb >= rss_limit_mb)
+        )
+        if not reply.get("ok") or not out_json_path.is_file():
+            child_err = str(reply.get("error") or "").strip()
+            if not child_err and err_txt_path.is_file():
+                try:
+                    child_err = err_txt_path.read_text(encoding="utf-8").strip()
+                except Exception:
+                    child_err = ""
+            if should_recycle:
+                slot.close(graceful=True)
+            detail = f"：{child_err}" if child_err else ""
+            raise RuntimeError(f"比对隔离子进程执行失败{detail}")
+
+        parsed = json.loads(out_json_path.read_text(encoding="utf-8"))
+        if should_recycle:
+            slot.close(graceful=True)
+        return parsed
+    except BaseException:
+        if not slot.is_alive():
+            slot.kill_and_reset()
+        raise
+    finally:
+        with _CANCEL_LOCK:
+            _ACTIVE_PROCS.pop(task_id, None)
+        for tmp_file in (out_json_path, err_txt_path, progress_json_path):
+            try:
+                tmp_file.unlink(missing_ok=True)
+            except Exception:
+                pass
+        _WARM_POOL.release(slot)
 
 
 def _run_compare_isolated(
@@ -149,6 +603,20 @@ def _run_compare_isolated(
             llm_enabled=llm_enabled,
         )
 
+    if bool(getattr(settings, "compare_worker_reuse", True)):
+        return _run_compare_in_warm_worker(
+            settings=settings,
+            task_id=task_id,
+            old_path=old_path,
+            new_path=new_path,
+            old_name=old_name,
+            new_name=new_name,
+            heatmap_dir=heatmap_dir,
+            document_type=document_type,
+            llm_cfg=llm_cfg,
+            llm_enabled=llm_enabled,
+        )
+
     timeout_sec = max(1, int(getattr(settings, "compare_task_timeout_seconds", 480) or 480))
     out_json_path = old_path.parent / "_compare_result.tmp.json"
     err_txt_path = old_path.parent / "_compare_error.tmp.txt"
@@ -169,6 +637,7 @@ def _run_compare_isolated(
             str(out_json_path),
             str(err_txt_path),
             str(progress_json_path),
+            str(getattr(settings, "ocr_engine_preference", "") or "").strip(),
         ),
         daemon=True,
     )
@@ -301,7 +770,7 @@ def run_task(
     if len(old_bytes) > MAX_BYTES or len(new_bytes) > MAX_BYTES:
         raise ApiError(413, "payload_too_large", "单个 PDF 不能超过 40MB")
     if not old_bytes or not new_bytes:
-        raise ApiError(400, "validation_error", "打印服务商 PDF 和打印平台 PDF 都不能为空")
+        raise ApiError(400, "validation_error", "基准文档和目标文档都不能为空")
     _check_pdf_page_limit(old_bytes, new_bytes, settings)
 
     task_id = new_task_id()
@@ -611,7 +1080,7 @@ def enqueue_task(
     if len(old_bytes) > MAX_BYTES or len(new_bytes) > MAX_BYTES:
         raise ApiError(413, "payload_too_large", "单个 PDF 不能超过 40MB")
     if not old_bytes or not new_bytes:
-        raise ApiError(400, "validation_error", "打印服务商 PDF 和打印平台 PDF 都不能为空")
+        raise ApiError(400, "validation_error", "基准文档和目标文档都不能为空")
     _check_pdf_page_limit(old_bytes, new_bytes, settings)
 
     task_id = new_task_id()

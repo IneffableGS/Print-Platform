@@ -135,7 +135,7 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
         {!expanded && isDualReady && oldPdf && newPdf ? (
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 sm:px-5 py-3">
             <p className="min-w-0 flex-1 truncate wb-data text-ink-900" title={oldPdf.fileName}>
-              <span className="wb-meta mr-2">打印服务商</span>
+              <span className="wb-meta mr-2">基准文档</span>
               {oldPdf.fileName} · {oldPdf.pageCount} 页 · {formatFileSize(oldPdf.fileSize)}
             </p>
             {pageDelta !== 0 && (
@@ -144,7 +144,7 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
               </span>
             )}
             <p className="min-w-0 flex-1 truncate wb-data text-ink-900" title={newPdf.fileName}>
-              <span className="wb-meta mr-2">打印平台</span>
+              <span className="wb-meta mr-2">目标文档</span>
               {newPdf.fileName} · {newPdf.pageCount} 页 · {formatFileSize(newPdf.fileSize)}
             </p>
             <div className="flex items-center gap-2 flex-wrap shrink-0">
@@ -155,9 +155,9 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
                   onChange={onChangeDocumentType}
                   options={[
                     { value: 'auto', label: '自动识别' },
+                    { value: 'generic_doc', label: '通用文档' },
                     { value: 'policy_contract', label: '电子保单' },
                     { value: 'product_manual', label: '产品说明书' },
-                    { value: 'generic_doc', label: '通用文档' },
                   ]}
                 />
               )}
@@ -185,13 +185,13 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
         ) : (
         <div className="px-6 sm:px-8 py-5 flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0 space-y-1.5">
-            <h2 className="wb-subtitle">双版数据源</h2>
+            <h2 className="wb-subtitle">双版对比文件</h2>
             <p className="wb-meta text-ink-600">
               {isDualReady
                 ? '两版 PDF 已就绪。可收起为文件条，或在此更换文件。'
                 : hasAnyCustomPdf
-                  ? '目前只有一侧 PDF，已进入单边预核对态；上传另一侧 PDF 后可判定双版本是否一致。'
-                  : '请分别拖入或选择打印服务商 PDF 与打印平台 PDF。未上传前不载入样例。'}
+                  ? '目前只有一侧 PDF，已进入单边预览态；上传另一侧 PDF 后即可开始双版本比对。'
+                  : '请分别拖入或选择基准文档与目标文档（当前支持各类 PDF，后续扩展图片与多格式文档）。'}
             </p>
           </div>
 
@@ -203,9 +203,9 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
                 onChange={onChangeDocumentType}
                 options={[
                   { value: 'auto', label: '自动识别' },
+                  { value: 'generic_doc', label: '通用文档' },
                   { value: 'policy_contract', label: '电子保单' },
                   { value: 'product_manual', label: '产品说明书' },
-                  { value: 'generic_doc', label: '通用文档' },
                 ]}
               />
             )}
@@ -252,7 +252,7 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2.5">
                   <div className="min-w-0 wb-card-title text-ink-900 truncate">
-                    打印服务商 PDF（基准版）
+                    基准文档
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     {oldPdf ? (
@@ -262,8 +262,8 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
                           type="button"
                           onClick={onClearOldPdf}
                           className="p-1.5 text-ink-400 hover:text-danger rounded-[3px] hover:bg-danger-soft transition-colors"
-                          aria-label="移除打印服务商PDF"
-                          title="移除打印服务商PDF"
+                          aria-label="移除基准文档"
+                          title="移除基准文档"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -295,11 +295,11 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
                 className={`glass-button wb-drop ${dragTarget === 'old' ? 'is-hot' : ''}`}
               >
                 <Upload className="w-4 h-4 text-brand-600" />
-                <span>{oldPdf ? '替换打印服务商 PDF' : '上传打印服务商合同 PDF (.pdf)'}</span>
+                <span>{oldPdf ? '替换基准文档' : '上传基准文档 (.pdf)'}</span>
                 <input
                   type="file"
                   accept=".pdf,application/pdf"
-                  aria-label="上传打印服务商合同PDF"
+                  aria-label="上传基准文档"
                   onChange={(e) => {
                     const f = e.target.files?.[0];
                     if (f) onUploadOldPdf(f);
@@ -314,7 +314,7 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2.5">
                   <div className="min-w-0 wb-card-title text-ink-900 truncate">
-                    打印平台 PDF（待验版）
+                    目标文档
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     {newPdf ? (
@@ -324,8 +324,8 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
                           type="button"
                           onClick={onClearNewPdf}
                           className="p-1.5 text-ink-400 hover:text-danger rounded-[3px] hover:bg-danger-soft transition-colors"
-                          aria-label="移除打印平台PDF"
-                          title="移除打印平台PDF"
+                          aria-label="移除目标文档"
+                          title="移除目标文档"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -357,11 +357,11 @@ export const ThreeWayUploadPanel: React.FC<ThreeWayUploadPanelProps> = ({
                 className={`glass-button wb-drop ${dragTarget === 'new' ? 'is-hot' : ''}`}
               >
                 <Upload className="w-4 h-4 text-brand-600" />
-                <span>{newPdf ? '替换打印平台 PDF' : '上传打印平台合同 PDF (.pdf)'}</span>
+                <span>{newPdf ? '替换目标文档' : '上传目标文档 (.pdf)'}</span>
                 <input
                   type="file"
                   accept=".pdf,application/pdf"
-                  aria-label="上传打印平台合同PDF"
+                  aria-label="上传目标文档"
                   onChange={(e) => {
                     const f = e.target.files?.[0];
                     if (f) onUploadNewPdf(f);

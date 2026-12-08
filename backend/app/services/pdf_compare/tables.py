@@ -1723,7 +1723,9 @@ def _page_size(page: dict[str, Any]) -> tuple[float, float]:
 
 def _table_presence(old_page, new_page, left, right, kind: str) -> dict[str, Any]:
     table = left or right
-    text = " | ".join(cell for row in table["rows"][:8] for cell in row if cell)
+    text = " | ".join(cell for row in table["rows"][:8] for cell in row if cell).strip()
+    if not text:
+        text = f"空白表格（{len(table.get('rows') or [])} 行）"
     return _make(
         "table_data",
         "high",

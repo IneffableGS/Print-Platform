@@ -109,6 +109,7 @@ class DocumentSession:
         self.open_count = 0
         self.pdfium_open_count = 0
         self.render_count = 0
+        self.clip_render_count = 0
         self.dhash_render_count = 0
         self.cache_hits = 0
         self._render_cache: OrderedDict[tuple[int, int, str], np.ndarray] = OrderedDict()
@@ -165,6 +166,66 @@ class DocumentSession:
         try:
             rgb = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, 3)
             return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+        finally:
+            pix = None
+
+    def render_clip(
+        self,
+        page_number: int,
+        clip_bbox: list[float] | tuple[float, float, float, float],
+        dpi: int,
+    ) -> tuple[np.ndarray, tuple[float, float]]:
+        """Render only a local page ROI in BGR and return (image_bgr, (origin_x_pt, origin_y_pt))."""
+        pno = int(page_number)
+        target_dpi = max(1, int(dpi))
+        x0, y0, x1, y1 = (
+            float(clip_bbox[0]),
+            float(clip_bbox[1]),
+            float(clip_bbox[2]),
+            float(clip_bbox[3]),
+        )
+        if x1 <= x0 or y1 <= y0:
+            return np.empty((0, 0, 3), dtype=np.uint8), (0.0, 0.0)
+
+        # If a full-page render at >= target_dpi is already cached, crop without re-rasterizing.
+        best_key: tuple[int, int, str] | None = None
+        for k in self._render_cache:
+            if k[0] == pno and k[2] == self.render_backend and k[1] >= target_dpi:
+                if best_key is None or k[1] < best_key[1]:
+                    best_key = k
+        if best_key is not None:
+            src = self._render_cache[best_key]
+            src_dpi = float(best_key[1])
+            src_scale = src_dpi / 72.0
+            ih, iw = src.shape[:2]
+            px0 = max(0, int(x0 * src_scale))
+            py0 = max(0, int(y0 * src_scale))
+            px1 = min(iw, int(np.ceil(x1 * src_scale)))
+            py1 = min(ih, int(np.ceil(y1 * src_scale)))
+            if px1 <= px0 or py1 <= py0:
+                return np.empty((0, 0, 3), dtype=np.uint8), (0.0, 0.0)
+            crop = np.ascontiguousarray(src[py0:py1, px0:px1])
+            if best_key[1] > target_dpi:
+                ratio = float(target_dpi) / src_dpi
+                tw = max(1, int(round(crop.shape[1] * ratio)))
+                th = max(1, int(round(crop.shape[0] * ratio)))
+                crop = cv2.resize(crop, (tw, th), interpolation=cv2.INTER_AREA)
+            self.cache_hits += 1
+            return crop, (px0 / src_scale, py0 / src_scale)
+
+        page = self.doc[pno - 1]
+        clip_rect = pymupdf.Rect(x0, y0, x1, y1) & page.rect
+        if clip_rect.is_empty or clip_rect.width < 1.0 or clip_rect.height < 1.0:
+            return np.empty((0, 0, 3), dtype=np.uint8), (0.0, 0.0)
+        scale = float(target_dpi) / 72.0
+        pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), clip=clip_rect, alpha=False)
+        try:
+            rgb = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, 3)
+            bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+            ox = float(pix.x) / scale if hasattr(pix, "x") else float(clip_rect.x0)
+            oy = float(pix.y) / scale if hasattr(pix, "y") else float(clip_rect.y0)
+            self.clip_render_count += 1
+            return bgr, (ox, oy)
         finally:
             pix = None
 

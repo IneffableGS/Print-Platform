@@ -5,7 +5,8 @@
 >
 > > **进展同步（2026-12-07）**：
 > > 1. Phase 0-B 至 Phase 6 双 PDF 比对可靠性升级（`2026-12-02` 封板）及 5 项架构体检短板修复（`2026-12-06` 验收）均已闭环；
-> > 2. **Engine v3.0 五层轻量化高精度演进（`2026-12-07` Phase 0–4 & Phase 6 落地）**：完成 `LogicalDocument` IR、零模型页眉/页脚/边栏高频聚类剥离、章节锚点跨页逻辑流、`get_drawings()` 矢量拓扑/斑马纹建表、表头单位强检、对象级 ROI QR 解码、矢量印章 150 DPI 局部 ROI、`seqno` 矢量遮挡、`native_roi_fast` / `strict_full_raster` 双视觉模式、按需字符级 BBox、排版健康度体检（文字重叠/截断溢出/红字与加粗退化）、同句修订卡片（`diffCards[]`）+ 五级低噪分层（`noiseTier`）与受控内网 LLM 语义折叠缓存，并配备 10 项环境变量回滚开关（规划见 [2026-12-07-insurance-pdf-diff-engine-v3-plan.md](file:///d:/Print-Platform/docs/superpowers/plans/2026-12-07-insurance-pdf-diff-engine-v3-plan.md)）。80 页合成原生保单基准总耗时 `124.4s → 16.6s`（-86.7%）、全页光栅化 `480 → 0` 次、峰值 RSS `164.2 MB`；**Phase 5（真实业务样本双轨对拍、并发长稳与灰度回滚演练）** 留作下一阶段生产准入执行。
+> > 2. **Engine v3.0 五层轻量化高精度演进（`2026-12-07` Phase 0–4 & Phase 6 落地）**：完成 `LogicalDocument` IR、零模型页眉/页脚/边栏高频聚类剥离、章节锚点跨页逻辑流、`get_drawings()` 矢量拓扑/斑马纹建表、表头单位强检、对象级 ROI QR 解码、矢量印章 150 DPI 局部 ROI、`seqno` 矢量遮挡、`native_roi_fast` / `strict_full_raster` 双视觉模式、按需字符级 BBox、排版健康度体检（文字重叠/截断溢出/红字与加粗退化）、同句修订卡片（`diffCards[]`）+ 五级低噪分层（`noiseTier`）与受控内网 LLM 语义折叠缓存，并配备 10 项环境变量回滚开关（规划见 [2026-12-07-insurance-pdf-diff-engine-v3-plan.md](file:///d:/Print-Platform/docs/superpowers/plans/2026-12-07-insurance-pdf-diff-engine-v3-plan.md)）。80 页合成原生保单基准总耗时 `124.4s → 16.6s`（-86.7%）、全页光栅化 `480 → 0` 次、峰值 RSS `164.2 MB`；
+> > 3. **真实大文档降噪、超时根治与异步实时进度（`2026-12-07` 实测闭环）**：基于真实 66 页 vs 68 页保单对清零整页红框（`57 → 0`）与原始大图 SHA256 哈希误报（`43 → 0`），落地内容边界对齐与分块字符级视觉复核、共享 96 DPI 配准缓存 + 下采样 ECC（视觉阶段 `84.70s → 27.05s`）、修复 `import paddleocr` 注入 `OMP_NUM_THREADS=1` 节流、前端切换异步轮询 + 自动 `/cancel` + 阶段/OCR 实时进度，并将子进程超时与 Nginx 代理对齐为 `480s / 540s`（真实 `spawn` 子进程端到端 `224.49s` 成功完成，`coreChecks 16/16 MATCH`）。**Phase 5（目标生产环境并发长稳与灰度回滚演练）** 留作下一阶段生产准入执行。
 
 ---
 
@@ -71,7 +72,7 @@
 ### 2.7 `[已完成·持续演进]` 双轨核心字段单源化与异步护栏对齐
 
 - **解决的问题**：消除 `batch_verify.py`、`pdfReconciler.ts`、`pageElements.ts` 三套正则重复维护导致的规则漂移，缓解前端大合同同步 HTTP 超时风险，统一手工与批量归档的结论护栏。
-- **当前落地（2026-12-06）**：`policy_contract` 与 `product_manual` 均已收敛为优先复用后端权威 `engineTask.coreChecks`（含 16 项保单核心字段与多附险 `RiderSchedule`）；交互式单文档比对已默认启用独立 `spawn` 子进程隔离、300s 超时抢占强杀、300 页上限保护与 Nginx 100MB/360s 对齐；`final_verify.py` 确定性护栏已覆盖全量核心字段。后续仅按需继续简化前端离线回退抽取路径。
+- **当前落地（2026-12-07）**：`policy_contract` 与 `product_manual` 均已收敛为优先复用后端权威 `engineTask.coreChecks`（含 16 项保单核心字段与多附险 `RiderSchedule`）；交互式单文档比对已切换为前端 `POST /api/v1/pdf-compare/tasks?async=true` 异步轮询（实时展示阶段与 OCR 页数/已用时，切换或卸载自动调用 `/cancel` 终止旧子进程）+ 后端独立 `spawn` 子进程隔离、`480s` 超时抢占强杀与失败原因透传、`300` 页上限保护及 Nginx `100MB / 540s` 对齐；`final_verify.py` 确定性护栏已覆盖全量核心字段。后续仅按需继续简化前端离线回退抽取路径。
 
 ### 2.8 `[已完成·Phase 0–4 / 待执行·Phase 5]` Engine v3.0 五层轻量化高精度演进
 

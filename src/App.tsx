@@ -52,8 +52,10 @@ import {
 } from './workbenchRoutes';
 import { DocumentTypeOption, PdfCompareTask } from './types/pdfCompare';
 import {
+  filterSidebarEngineDiffs,
   mapEngineCoreChecksToThreeWay,
   resolveArchiveIdentityPayload,
+  resolveCompareVerdictDisplay,
 } from './utils/pdfCompareHelpers';
 import { RealPdfDualViewer } from './components/RealPdfDualViewer';
 import { AiPageAuditState } from './components/PageElementsInspector';
@@ -581,8 +583,8 @@ export default function App() {
           newPlatformValue: chk.newPdfValue,
           bbox: { x: 0, y: 0, w: 0, h: 0 },
           rootCause: chk.note || '核对字段存在差异',
-          fixRecommendation: '请人工复核新旧版产品文档差异',
-          impactAnalysis: '非电子保单策略字段差异',
+          fixRecommendation: '请人工复核双版文档字段差异',
+          impactAnalysis: '文档关键字段差异',
           vtsPatch: '',
           xslfoPatch: '',
           javaPatch: '',
@@ -591,10 +593,19 @@ export default function App() {
     return threeWayResult.diffs.filter((d) => !exemptedFieldKeys.has(d.fieldKey));
   }, [usingEngineCoreChecks, exemptApplied.checks, threeWayResult.diffs, exemptedFieldKeys]);
   const stats = useMemo(() => calculateDiffStats(diffs), [diffs]);
-  const headlineDiffCount =
-    enginePhase === 'succeeded' && effectiveEngineTask
-      ? effectiveEngineTask.summary.diffCount
-      : diffs.length;
+  const activeEngineDocType =
+    effectiveEngineTask?.documentType ||
+    effectiveEngineTask?.documentIdentity?.documentType ||
+    (selectedDocumentType !== 'auto' ? selectedDocumentType : undefined);
+  const headlineDiffCount = useMemo(() => {
+    if (enginePhase === 'succeeded' && effectiveEngineTask) {
+      return filterSidebarEngineDiffs(
+        effectiveEngineTask.diffs.filter((d) => !d.exempted),
+        activeEngineDocType,
+      ).length;
+    }
+    return diffs.length;
+  }, [enginePhase, effectiveEngineTask, activeEngineDocType, diffs.length]);
 
   useEffect(() => {
     if (!oldFile || !newFile) {
@@ -737,7 +748,7 @@ export default function App() {
     const setDoc = side === 'old' ? setOldPdf : setNewPdf;
     const setSlot = side === 'old' ? setOldUpload : setNewUpload;
     const fileRef = side === 'old' ? oldUploadFile : newUploadFile;
-    const failureLabel = side === 'old' ? '打印服务商 PDF 解析失败' : '打印平台 PDF 解析失败';
+    const failureLabel = side === 'old' ? '基准文档解析失败' : '目标文档解析失败';
     fileRef.current = file;
     setFile(file);
     setParseError(null);
@@ -858,7 +869,7 @@ export default function App() {
         if (recognizer === 'model_scene') {
           setOcrInProgress((st) => ({
             ...st,
-            label: `AI 基座识别${t.side === 'old' ? '旧' : '新'}合同第 ${pageNumber} 页（页图）`,
+            label: `AI 基座识别${t.side === 'old' ? '基准' : '对比'}文档第 ${pageNumber} 页（页图）`,
           }));
           ocrRes = await callBackendRecognizePage(t.doc, pageNumber, 'model_scene');
         } else if (pageHasReliableVectorText(pageEl)) {
@@ -958,9 +969,9 @@ export default function App() {
       current: 0,
       total: batchTotal,
       label: modelPlatformConfigured
-        ? '正在渲染全部合同页并提交 AI 基座识别'
+        ? '正在渲染全部文档页并提交 AI 基座识别'
         : visionConfigured
-          ? '正在渲染全部合同页并打包提交 AI 识别'
+          ? '正在渲染全部文档页并打包提交 AI 识别'
           : '正在启动内置本地 OCR 全页识别',
     });
 
@@ -1011,7 +1022,7 @@ export default function App() {
               active: true,
               current: completedCount,
               total: batchTotal,
-              label: `AI 基座识别${item.side === 'old' ? '旧' : '新'}合同第 ${item.pageNumber} 页（页图）`,
+              label: `AI 基座识别${item.side === 'old' ? '基准' : '对比'}文档第 ${item.pageNumber} 页（页图）`,
             });
             const ocrRes = await callBackendRecognizePage(
               item.doc,
@@ -1347,22 +1358,22 @@ export default function App() {
             verdict,
             summary:
               cmp.diffCount === 0
-                ? `本地规则预审完成：第 ${pageNumber} 页（${cmp.sectionName}）共比对 ${cmp.comparableCount} 个结构化要素，新旧版保持一致。`
-                : `本地规则预审发现第 ${pageNumber} 页（${cmp.sectionName}）存在 ${cmp.diffCount} 项要素级差异，请重点核查打印平台模板映射。`,
+                ? `本地规则预审完成：第 ${pageNumber} 页（${cmp.sectionName}）共比对 ${cmp.comparableCount} 个结构化要素，双版保持一致。`
+                : `本地规则预审发现第 ${pageNumber} 页（${cmp.sectionName}）存在 ${cmp.diffCount} 项要素级差异，请重点核查目标文档对应内容。`,
             keyFindings:
               cmp.diffs.length > 0
                 ? cmp.diffs
                     .slice(0, 8)
                     .map(
                       (d) =>
-                        `[${d.category}] ${d.elementLabel}：旧版「${d.oldValue}」vs 新版「${d.newValue}」`
+                        `[${d.category}] ${d.elementLabel}：基准「${d.oldValue}」vs 目标「${d.newValue}」`
                     )
                 : [
                     `已核对键值对 ${Math.max(oldEl.keyValues.length, newEl.keyValues.length)} 项、表格 ${Math.max(oldEl.tables.length, newEl.tables.length)} 张，未发现异常。`,
                   ],
             templateFixSuggestion:
               cmp.diffs.length > 0
-                ? `核对打印平台第 ${pageNumber} 页（${cmp.sectionName}）涉及差异字段的 XPath 取数、表格循环条件或字典转义配置。`
+                ? `核对目标文档第 ${pageNumber} 页（${cmp.sectionName}）涉及差异内容的排版、数据映射或导出配置。`
                 : '本页规则预审通过；如含电子印章/二维码，建议配置 AI 基座平台进一步做语义复核。',
             providerUsed: '本地规则预审引擎',
             modelUsed: 'Rule Audit (配置 AI 基座可升级深度语义分析)',
@@ -1654,7 +1665,7 @@ export default function App() {
       const { documentType, documentKey, policyNo } = archiveIdentity;
       if (!documentKey) {
         throw new Error(
-          '未能解析文档标识（保单号或产品说明书标识）。请确认上传的 PDF 内容或文件名完整。'
+          '未能解析文档标识。请确认上传的 PDF 内容或文件名完整。'
         );
       }
       const checksSnapshot = exemptApplied.checks.map((c) => ({
@@ -1924,7 +1935,7 @@ export default function App() {
     activeTab !== 'reconciliation'
       ? '仅在「验收台账」页可导出'
       : selectedExportIds.length === 0
-        ? '请先勾选保单合同号'
+        ? '请先勾选待导出的文档记录'
         : `导出已选 ${selectedExportIds.length} 份记录`;
 
   const handleLogout = () => {
@@ -1965,11 +1976,11 @@ export default function App() {
             >
               <img
                 src="/assets/rui-insurance-logo.jpg"
-                alt="瑞众保险 RUI INSURANCE"
+                alt="瑞智核芯"
                 className="wb-topbar-logo"
               />
               <span aria-hidden="true" className="wb-topbar-sep" />
-              <span className="wb-topbar-title">瑞智核芯•电子保单核验</span>
+              <span className="wb-topbar-title">瑞智核芯 • 通用文档比对</span>
             </button>
 
             <div className="col-span-2 row-start-2 w-full lg:col-span-1 lg:col-start-2 lg:row-start-1 lg:w-auto lg:justify-self-center">
@@ -2023,21 +2034,15 @@ export default function App() {
                     p.elements?.recognitionMode === 'HYBRID_PENDING'
                 ).length;
 
-          const verdictBadge = !hasUploadedPdf
-            ? { label: '待上传', cls: 'wb-badge', toneText: 'text-ink-600' }
-            : !isDualReady
-              ? { label: '单边预核对', cls: 'wb-badge wb-badge-warning', toneText: 'text-warning' }
-              : blockerTotal > 0 || headlineDiffCount > 0 || effectiveEngineTask?.verdict === '存在异常'
-                ? {
-                    label: blockerTotal > 0 ? '严禁上线 · 致命' : '存在差异',
-                    cls: 'wb-badge wb-badge-danger',
-                    toneText: 'text-danger',
-                  }
-                : effectiveEngineTask?.verdict === '需复核' || effectiveEngineTask?.verdict === '无法判定'
-                  ? { label: effectiveEngineTask.verdict, cls: 'wb-badge wb-badge-warning', toneText: 'text-warning' }
-                  : currentSnapshotPreview.hasLocalOcrPreview
-                    ? { label: '待复核', cls: 'wb-badge wb-badge-warning', toneText: 'text-warning' }
-                    : { label: '通过', cls: 'wb-badge wb-badge-success', toneText: 'text-success' };
+          const verdictBadge = resolveCompareVerdictDisplay({
+            hasUploadedPdf,
+            isDualReady,
+            enginePhase,
+            taskVerdict: effectiveEngineTask?.verdict,
+            blockerTotal,
+            headlineDiffCount,
+            hasLocalOcrPreview: currentSnapshotPreview.hasLocalOcrPreview,
+          });
 
           const coreMatchRate =
             currentSnapshotPreview.stats.totalChecks > 0
@@ -2069,14 +2074,14 @@ export default function App() {
           <div className="space-y-8 sm:space-y-9">
             {/* Module 1: Frameless Top Title & Real-Time Verdict Bar directly on optical canvas */}
             <section
-              aria-label="双版电子保单核验状态栏"
+              aria-label="双版文档对比状态栏"
               className="flex flex-wrap items-center gap-x-5 gap-y-3"
             >
               <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-                <h2 className="wb-title">双版电子保单核验</h2>
-                {currentSnapshotPreview.policyNo && (
+                <h2 className="wb-title">双版文档对比</h2>
+                {hasUploadedPdf && (currentSnapshotPreview.documentKey || currentSnapshotPreview.policyNo) && (
                   <span className="wb-mono text-ink-600">
-                    保单号 {currentSnapshotPreview.policyNo}
+                    文档标识 {currentSnapshotPreview.documentKey || currentSnapshotPreview.policyNo}
                   </span>
                 )}
               </div>
@@ -2126,11 +2131,11 @@ export default function App() {
                 <section aria-label="核验遥测摘要带" className="glass-panel">
                   <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-border-strong/75">
                     <div className="px-5 sm:px-6 py-5 space-y-1.5">
-                      <div className="wb-meta">最终裁定与风险等级</div>
+                      <div className="wb-meta">最终裁定</div>
                       <div className={`wb-kpi-value text-[22px] sm:text-[24px] ${verdictBadge.toneText}`}>
                         {verdictBadge.label}
                       </div>
-                      <div className="wb-meta text-[12.5px]">全页版式/内容裁定</div>
+                      <div className="wb-meta text-[12.5px]">双版 PDF 一致性裁定</div>
                     </div>
 
                     <button
@@ -2210,6 +2215,7 @@ export default function App() {
                   onSaveVerificationRecord={handleQuickSaveRecordClick}
                   onGoToRecords={() => openLedger('records')}
                   onQuickExempt={handleQuickExempt}
+                  selectedDocumentType={selectedDocumentType}
                   verifyDone={verifyDone}
                 />
               </ScrollReveal>
@@ -2222,9 +2228,9 @@ export default function App() {
                         <Layers className="w-5 h-5" strokeWidth={1.65} />
                       </GlassIconBadge>
                       <div className="space-y-2 max-w-2xl mx-auto">
-                        <p className="wb-subtitle">尚未上传合同 PDF</p>
+                        <p className="wb-subtitle">尚未上传比对文档</p>
                         <p className="wb-body text-ink-600">
-                          请先在上方载入打印服务商与打印平台 PDF。双版就绪后，工作台会收起上传区，并展开三栏语义对比、核心字段矩阵与终端审计条。
+                          请先在上方载入基准文档与目标文档。双版就绪后，工作台会收起上传区，并展开三栏语义对比、核心字段矩阵与终端审计条。
                         </p>
                       </div>
                       <div className="pt-2 flex justify-center">
@@ -2239,18 +2245,18 @@ export default function App() {
                       steps={[
                         {
                           index: '01',
-                          title: '上传双版合同 PDF',
-                          description: '分别拖入打印服务商基准 PDF 与打印平台待验收 PDF，保留原件坐标与文本图层。',
+                          title: '上传基准与目标文档',
+                          description: '分别拖入基准文档与目标文档，保留原件坐标、版式与文本图层（后续支持更多文档与图片格式）。',
                         },
                         {
                           index: '02',
-                          title: '逐页坐标与语义核验',
-                          description: '比对引擎自动校对文本键值、表格行列与视觉框线，图片页自动分流 OCR 识别。',
+                          title: '逐页坐标与语义比对',
+                          description: '比对引擎自动校对文本内容、表格行列与视觉图形，扫描图片页自动分流 OCR 识别。',
                         },
                         {
                           index: '03',
-                          title: '核心字段终验与归档',
-                          description: '围绕勾选的重点关注字段完成终验并归档至验收台账，随时导出问题清单定责修复。',
+                          title: '差异复核与台账归档',
+                          description: '围绕关键差异完成复核并归档至验收台账，随时导出图文证据报告追溯问题。',
                         },
                       ]}
                     />
@@ -2378,7 +2384,7 @@ export default function App() {
         )}
 
         <DirectoryFooter
-          templateCode={parsedData.control.template || '标准保单'}
+          templateCode={parsedData.control.template || '通用 PDF'}
           onOpenMethodology={() => setActiveTab('methodology')}
           onSelectTab={setActiveTab}
         />

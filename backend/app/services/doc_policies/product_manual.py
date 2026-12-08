@@ -352,15 +352,32 @@ class ProductManualPolicy(BaseDocumentPolicy):
     ) -> dict[str, Any] | None:
         del context
         dtype = str(diff.get("diffType") or "")
+        ev = copy.deepcopy(diff.get("evidence") or {})
+        ev_kind = str(ev.get("kind") or "")
+        method = str(diff.get("method") or "")
+        orig_risk = str(diff.get("risk") or "medium")
+
+        if (dtype == "pdf_object" and ev_kind == "metadata") or method == "pymupdf-object-metadata":
+            ev.setdefault("originalRisk", orig_risk)
+            ev["informational"] = True
+            ev["policyCategory"] = "manual_pdf_metadata"
+            ev["policyRiskReason"] = "产品说明书 PDF 元数据变更仅保留审计记录，不作为侧边差异项阻断"
+            return {"risk": "low", "needsReview": False, "evidence": ev}
+
+        if (dtype == "page_structure" and ev_kind == "page_geometry") or method == "pymupdf-object-geometry":
+            ev.setdefault("originalRisk", orig_risk)
+            ev["informational"] = True
+            ev["policyCategory"] = "manual_page_geometry"
+            ev["policyRiskReason"] = "产品说明书 PDF 页面结构（尺寸）变更仅保留审计记录，不作为侧边差异项阻断"
+            return {"risk": "low", "needsReview": False, "evidence": ev}
+
         if dtype not in {"text", "business_content", "numeric", "table_data"}:
             return None
 
-        ev = copy.deepcopy(diff.get("evidence") or {})
         old_text = str(diff.get("oldText") or "")
         new_text = str(diff.get("newText") or "")
         old_norm = normalize_text(old_text)
         new_norm = normalize_text(new_text)
-        orig_risk = str(diff.get("risk") or "medium")
         changed_spans = list(ev.get("changedSpans") or [])
         if not changed_spans and dtype in {"text", "business_content", "numeric"}:
             changed_spans = extract_changed_spans(old_text, new_text)

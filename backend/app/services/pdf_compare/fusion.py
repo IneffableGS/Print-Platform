@@ -517,16 +517,20 @@ def dedupe_and_cluster_structural_diffs(
         for idx, d in ordered_items:
             dx = float((d.get("evidence") or {}).get("dx") or 0.0)
             dy = float((d.get("evidence") or {}).get("dy") or 0.0)
-            if not runs:
-                runs.append([(idx, d)])
-                continue
-            cur = runs[-1]
-            cur_dxs = [float((x.get("evidence") or {}).get("dx") or 0.0) for _, x in cur]
-            cur_dys = [float((x.get("evidence") or {}).get("dy") or 0.0) for _, x in cur]
-            mean_dx = sum(cur_dxs) / len(cur_dxs)
-            mean_dy = sum(cur_dys) / len(cur_dys)
-            if abs(dx - mean_dx) <= 4.0 and abs(dy - mean_dy) <= 4.0:
-                cur.append((idx, d))
+            best_cluster: list[tuple[int, dict[str, Any]]] | None = None
+            best_dist = 1e9
+            for cluster in runs:
+                c_dxs = [float((x.get("evidence") or {}).get("dx") or 0.0) for _, x in cluster]
+                c_dys = [float((x.get("evidence") or {}).get("dy") or 0.0) for _, x in cluster]
+                mean_dx = sum(c_dxs) / len(c_dxs)
+                mean_dy = sum(c_dys) / len(c_dys)
+                ddx = abs(dx - mean_dx)
+                ddy = abs(dy - mean_dy)
+                if ddx <= 4.0 and ddy <= 4.0 and (ddx + ddy) < best_dist:
+                    best_dist = ddx + ddy
+                    best_cluster = cluster
+            if best_cluster is not None:
+                best_cluster.append((idx, d))
             else:
                 runs.append([(idx, d)])
 

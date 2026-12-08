@@ -49,6 +49,21 @@ def _page_score(left: str, right: str) -> float | None:
     return round(0.7 * ratio + 0.3 * token, 4)
 
 
+def _shorter_containment(left: str, right: str) -> float:
+    """Measure how much of the shorter page text appears verbatim inside the longer page text.
+
+    Used ONLY as corroborating evidence for partial-spillover boundary pages (e.g. a 370-char
+    page spilling onto a 150-char tail page) that are already uniquely separated from all rivals.
+    """
+    if not left or not right:
+        return 0.0
+    short, long = (left, right) if len(left) <= len(right) else (right, left)
+    if len(short) < 40 or (len(short) / float(len(long))) > 0.72:
+        return 0.0
+    return round(fuzz.partial_ratio(short, long) / 100.0, 4)
+
+
+
 def _asset_layout_iou(old_page: dict[str, Any], new_page: dict[str, Any]) -> float:
     """比较无字资产页主要图像框在页面中的版面位置重叠度，用于区分换图替换与页面插删。"""
     o_imgs = [im.get("bbox") for im in (old_page.get("images") or []) if im.get("bbox")]
@@ -145,6 +160,7 @@ def _pair(
     shared_unique_anchors: list[str] | None = None,
     reordered: bool = False,
     top_candidates: list[dict[str, Any]] | None = None,
+    reflow_spillover: bool = False,
 ) -> dict[str, Any]:
     out: dict[str, Any] = {
         "relation": relation,
@@ -165,6 +181,8 @@ def _pair(
         out["reordered"] = True
     if top_candidates is not None:
         out["topCandidates"] = top_candidates
+    if reflow_spillover:
+        out["reflowSpillover"] = True
     return out
 
 
@@ -587,14 +605,32 @@ def match_pages(old_pages: list[dict[str, Any]], new_pages: list[dict[str, Any]]
         sc = scores[i][j]
         best_rival, _ = _build_top_candidates(i, j)
         anchors_hit = len(info.get("sharedUniqueAnchors") or []) >= 1
+        tail_aligned = (n - 1 - i) == (m - 1 - j) and (n - 1 - i) <= 2
         if info["isBlankPair"]:
             prelim_confident.append((i, j))
         elif info["isNoTextAssetPair"]:
             vis_sc = info.get("visualScore")
-            if vis_sc is not None and (vis_sc - best_rival >= 0.06 or (i == j and vis_sc >= 0.96)):
+            if vis_sc is not None and (vis_sc - best_rival >= 0.06 or ((i == j or tail_aligned) and vis_sc >= 0.96)):
                 prelim_confident.append((i, j))
         elif sc >= CLEAR_MATCH_SCORE and (sc - best_rival >= RIVAL_GAP or anchors_hit):
             prelim_confident.append((i, j))
+
+    prelim_confident_set: set[tuple[int, int]] = set(prelim_confident)
+    boundary_anchor_set: set[tuple[int, int]] = set(prelim_confident_set)
+    for oi, nj0, nj1, _comb in dp_splits:
+        boundary_anchor_set.add((oi, nj0))
+        boundary_anchor_set.add((oi, nj1))
+    for oi0, oi1, nj, _comb in dp_merges:
+        boundary_anchor_set.add((oi0, nj))
+        boundary_anchor_set.add((oi1, nj))
+
+    def _is_monotone_compatible(i: int, j: int) -> bool:
+        for ai, aj in prelim_confident:
+            if ai < i and aj >= j:
+                return False
+            if ai > i and aj <= j:
+                return False
+        return True
 
     def _is_monotone_bracketed(i: int, j: int) -> bool:
         prev_pairs = [p for p in prelim_confident if p[0] < i]
@@ -616,14 +652,16 @@ def match_pages(old_pages: list[dict[str, Any]], new_pages: list[dict[str, Any]]
             span_new = q_j - p_j
             if 2 <= span_old <= 60 and span_old == span_new and (i - p_i) == (j - p_j):
                 return True
-            # Allow bounded cascading pagination drift where relative offset remains strictly monotonic
-            if 2 <= span_old <= 60 and abs(span_old - span_new) <= 2 and p_i < i < q_i and p_j < j < q_j:
+            # Allow bounded cascading pagination drift (e.g. 24p vs 27p clauses) where relative offset remains strictly monotonic
+            max_drift = min(6, max(2, int(round(0.22 * max(span_old, span_new)))))
+            if 2 <= span_old <= 60 and abs(span_old - span_new) <= max_drift and p_i < i < q_i and p_j < j < q_j:
                 expected_j = p_j + round((i - p_i) * (span_new / float(span_old)))
                 if abs(j - expected_j) <= 1:
                     return True
         return False
 
     kept_dp_matches: list[tuple[int, int]] = []
+    spillover_dp_set: set[tuple[int, int]] = set()
     suspended_dp: list[tuple[int, int]] = []
     for i, j in dp_matches:
         info = pair_info[i][j]
@@ -640,9 +678,12 @@ def match_pages(old_pages: list[dict[str, Any]], new_pages: list[dict[str, Any]]
                 pair_info[i][jj].get("visualScore") or 0.0 for jj in range(m) if jj != j
             ] + [pair_info[ii][j].get("visualScore") or 0.0 for ii in range(n) if ii != i]
             best_vis_rival = max(vis_rivals) if vis_rivals else 0.0
+            tail_aligned = (n - 1 - i) == (m - 1 - j) and (n - 1 - i) <= 2 and _is_monotone_compatible(i, j)
+            pos_aligned = (i == j) or tail_aligned
             structural_in_place = (
                 (n == 1 and m == 1)
                 or (_is_monotone_bracketed(i, j) and n == m and i == j)
+                or tail_aligned
             ) and (
                 (dhash_sc is not None and dhash_sc >= 0.85)
                 or _asset_layout_iou(old_pages[i], new_pages[j]) >= 0.70
@@ -650,7 +691,7 @@ def match_pages(old_pages: list[dict[str, Any]], new_pages: list[dict[str, Any]]
             if (
                 vis_sc is not None
                 and vis_sc >= 0.85
-                and (vis_sc - best_vis_rival >= 0.06 or (i == j and vis_sc >= 0.96))
+                and (vis_sc - best_vis_rival >= 0.06 or (pos_aligned and vis_sc >= 0.96))
             ) or structural_in_place:
                 kept_dp_matches.append((i, j))
             else:
@@ -670,6 +711,82 @@ def match_pages(old_pages: list[dict[str, Any]], new_pages: list[dict[str, Any]]
         stronger_cross = best_rival > sc + 0.05
         if not stronger_cross and sc >= CLEAR_MATCH_SCORE and (separated or bracketed_strong):
             kept_dp_matches.append((i, j))
+            continue
+
+        # 局部跨页溢出边界恢复（如 7页->5页 末尾页被上一页吃掉大半内容，或 11页->10页 紧邻拆合页的双侧重排页，
+        # 要求唯一领先全篇竞争页且满足单调边界锚定约束）
+        partial_spillover = False
+        if (
+            not stronger_cross
+            and 0.48 <= sc < CLEAR_MATCH_SCORE
+            and (sc - best_rival >= RIVAL_GAP)
+            and _is_monotone_compatible(i, j)
+            and ((i - 1, j - 1) in boundary_anchor_set or (i + 1, j + 1) in boundary_anchor_set)
+        ):
+            cont = _shorter_containment(old_norms[i], new_norms[j])
+            comb_ok = cont >= 0.72
+            if not comb_ok and (i - 1, j - 1) in prelim_confident_set:
+                comb_prev = _page_score(old_norms[i - 1] + old_norms[i], new_norms[j - 1] + new_norms[j]) or 0.0
+                comb_ok = comb_prev >= 0.84
+            if not comb_ok and (i + 1, j + 1) in prelim_confident_set:
+                comb_next = _page_score(old_norms[i] + old_norms[i + 1], new_norms[j] + new_norms[j + 1]) or 0.0
+                comb_ok = comb_next >= 0.84
+            if not comb_ok and sc >= 0.52 and float(info.get("textScore") or 0.0) >= 0.48 and (sc - best_rival >= 0.18):
+                comb_ok = True
+            if comb_ok:
+                partial_spillover = True
+
+        # 级联重排邻页溢出消歧（如 24页->27页 条款连续跨页漂移：仅紧邻页 j±1/i±1 接近，非邻页显著分离，
+        # 且严格排除同侧重复模板页，确保真正的重复页依然 Fail-Closed 停留在 uncertain）
+        adjacent_spillover = False
+        if (
+            not partial_spillover
+            and not stronger_cross
+            and sc >= 0.54
+            and _is_monotone_compatible(i, j)
+        ):
+            non_adj_rivals = [
+                scores[i][jj] for jj in range(m) if abs(jj - j) > 1
+            ] + [scores[ii][j] for ii in range(n) if abs(ii - i) > 1]
+            best_non_adj = max(non_adj_rivals) if non_adj_rivals else 0.0
+            close_adj_new = [
+                jj for jj in (j - 1, j + 1) if 0 <= jj < m and scores[i][jj] > sc - RIVAL_GAP
+            ]
+            close_adj_old = [
+                ii for ii in (i - 1, i + 1) if 0 <= ii < n and scores[ii][j] > sc - RIVAL_GAP
+            ]
+            if (sc - best_non_adj >= RIVAL_GAP) and (close_adj_new or close_adj_old):
+                # 同侧重复页 Fail-Closed 守卫：若紧邻竞争页与当前页本身高度同构，拒绝判定为跨页溢出
+                not_duplicate = all(
+                    (_page_score(new_norms[j], new_norms[jj]) or 0.0) < 0.72 for jj in close_adj_new
+                ) and all(
+                    (_page_score(old_norms[i], old_norms[ii]) or 0.0) < 0.72 for ii in close_adj_old
+                )
+                if not_duplicate:
+                    comb_gain = False
+                    for jj in close_adj_new:
+                        lo, hi = (j, jj) if j < jj else (jj, j)
+                        c_sc = _page_score(old_norms[i], new_norms[lo] + new_norms[hi]) or 0.0
+                        if c_sc >= sc + 0.04 or c_sc >= 0.70:
+                            comb_gain = True
+                            break
+                    if not comb_gain:
+                        for ii in close_adj_old:
+                            lo, hi = (i, ii) if i < ii else (ii, i)
+                            c_sc = _page_score(old_norms[lo] + old_norms[hi], new_norms[j]) or 0.0
+                            if c_sc >= sc + 0.04 or c_sc >= 0.70:
+                                comb_gain = True
+                                break
+                    if comb_gain or (
+                        sc >= CLEAR_MATCH_SCORE
+                        and (sc - best_non_adj >= 0.20)
+                        and _is_monotone_bracketed(i, j)
+                    ):
+                        adjacent_spillover = True
+
+        if partial_spillover or adjacent_spillover:
+            kept_dp_matches.append((i, j))
+            spillover_dp_set.add((i, j))
         else:
             suspended_dp.append((i, j))
             unmatched_old.add(i)
@@ -783,13 +900,18 @@ def match_pages(old_pages: list[dict[str, Any]], new_pages: list[dict[str, Any]]
             continue
 
         weak = sc < CONFIDENT_SCORE
+        is_spillover = (i, j) in spillover_dp_set
         reason = (
-            "全局最优匹配且唯一业务锚点印证"
-            if anchors_list
+            "全局对齐与跨页文本溢出印证匹配，已交由全局重排窗口核验"
+            if is_spillover
             else (
-                "全局对齐与邻页单调约束匹配，低分部分标记复核"
-                if weak
-                else "全局最优匹配且特征显著领先竞争页"
+                "全局最优匹配且唯一业务锚点印证"
+                if anchors_list
+                else (
+                    "全局对齐与邻页单调约束匹配，低分部分标记复核"
+                    if weak
+                    else "全局最优匹配且特征显著领先竞争页"
+                )
             )
         )
         pairs.append(
@@ -804,6 +926,7 @@ def match_pages(old_pages: list[dict[str, Any]], new_pages: list[dict[str, Any]]
                 feature_scores=feat_view,
                 shared_unique_anchors=anchors_list,
                 top_candidates=top_cands,
+                reflow_spillover=is_spillover,
             )
         )
 

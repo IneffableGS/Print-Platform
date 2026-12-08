@@ -18,6 +18,7 @@ from app.services.pdf_compare.extract import (
     failed_document,
     preflight_view,
 )
+from app.services.pdf_compare.feature_flags import resolve_feature_flags
 from app.services.pdf_compare.fusion import (
     collect_explained_boxes,
     dedupe_and_cluster_structural_diffs,
@@ -277,10 +278,17 @@ def _collect_uninspected_regions(
     pdf_objects_summary: dict[str, Any] | None = None,
     qr_uninspected: list[dict[str, Any]] | None = None,
     table_uninspected: list[dict[str, Any]] | None = None,
+    reflow_audits: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     regions: list[dict[str, Any]] = []
     if identical_bytes:
         return regions
+    verified_reflow_old: set[int] = set()
+    verified_reflow_new: set[int] = set()
+    for w_audit in reflow_audits or []:
+        if w_audit.get("reflowVerified"):
+            verified_reflow_old.update(int(p) for p in (w_audit.get("oldPages") or []))
+            verified_reflow_new.update(int(p) for p in (w_audit.get("newPages") or []))
     for side, doc in (("old", old_doc), ("new", new_doc)):
         for page in doc.get("pages") or []:
             pno = int(page["pageNumber"])
@@ -319,14 +327,23 @@ def _collect_uninspected_regions(
         rel = str(pair.get("relation") or "uncertain")
         conf = bool(pair.get("confident"))
         if rel in {"uncertain", "unreadable"} or (rel == "one_to_one" and not conf):
+            o_pg = pair.get("oldPage")
+            n_pg = pair.get("newPage")
+            covered_by_verified_reflow = (
+                rel == "uncertain"
+                and o_pg is not None
+                and n_pg is not None
+                and int(o_pg) in verified_reflow_old
+                and int(n_pg) in verified_reflow_new
+            )
             regions.append(
                 {
                     "side": "pair",
-                    "oldPage": pair.get("oldPage"),
-                    "newPage": pair.get("newPage"),
+                    "oldPage": o_pg,
+                    "newPage": n_pg,
                     "module": "alignment",
                     "reason": f"page_alignment_{rel}",
-                    "blocking": True,
+                    "blocking": not covered_by_verified_reflow,
                 }
             )
             regions.append(
@@ -680,6 +697,13 @@ def compare_pdf_bytes(
                 ]
                 diffs = []
             else:
+                pre_pairs: list[dict[str, Any]] | None = None
+                if (
+                    resolve_feature_flags().skip_unchanged_hybrid_ocr
+                    and any(p.get("needsHybridOcr") and p.get("textExtractable") for p in old_doc["pages"])
+                    and any(p.get("needsHybridOcr") and p.get("textExtractable") for p in new_doc["pages"])
+                ):
+                    pre_pairs = match_pages(old_doc["pages"], new_doc["pages"])
                 _, ocr_state, _ = apply_ocr_and_qr(
                     old_bytes,
                     new_bytes,
@@ -688,9 +712,15 @@ def compare_pdf_bytes(
                     old_session=old_session,
                     new_session=new_session,
                     progress_callback=progress_callback,
+                    pre_pairs=pre_pairs,
+                    policy_id=active_policy.policy_id,
                 )
                 _report_progress("align_diff", "正在执行页面对齐、表格与条款差异分析...", 75)
-                pairs = match_pages(old_doc["pages"], new_doc["pages"])
+                pairs = (
+                    pre_pairs
+                    if (pre_pairs is not None and ocr_state == "not_needed")
+                    else match_pages(old_doc["pages"], new_doc["pages"])
+                )
                 qr_diffs = diff_qr_pages(old_doc["pages"], new_doc["pages"], pairs)
                 qr_state, qr_uninspected = evaluate_qr_coverage(old_doc["pages"], new_doc["pages"], pairs)
                 table_diffs, table_audit = diff_tables_with_audit(old_doc["pages"], new_doc["pages"], pairs)
@@ -828,6 +858,7 @@ def compare_pdf_bytes(
             pdf_objects_summary=pdf_objects_summary,
             qr_uninspected=qr_uninspected,
             table_uninspected=table_uninspected,
+            reflow_audits=reflow_audits,
         )
         unresolved_conflicts = ledger.export_unresolved_conflicts()
         verdict, verdict_code, verdict_reasons = _evaluate_verdict(

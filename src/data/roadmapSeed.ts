@@ -6,6 +6,34 @@ import { RoadmapEntry } from '../types/roadmap';
  */
 export const ROADMAP_SEED_ENTRIES: RoadmapEntry[] = [
   {
+    id: 'RM-20261207-05',
+    entryDate: '2026-12-07',
+    title: '通用文档比对体系重塑（瑞智核芯 • 通用文档比对）与双屏比对 5 项核心交互修复',
+    summary:
+      '将系统从保险电子保单专用命名平滑升级为面向各类 PDF 及未来多文档格式的通用比对工作台（保留「瑞智核芯」品牌与电子保单/产品说明书策略插件），双版角色统一为「基准文档 / 目标文档」，并修复对比前侧边栏提前渲染、双空幽灵差异卡片、产品说明书冗余技术差异、最终裁定展示口径及画布缩放按钮体验问题。',
+    category: 'ui',
+    status: 'done',
+    module: '对比验证',
+    highlights: [
+      '全站命名通用化升级：品牌统一为「瑞智核芯 • 通用文档比对」，工作区更新为「双版文档对比」，双版角色全栈统一为「基准文档 / 目标文档」，文档类型顺序调整为「自动识别 | 通用文档 | 电子保单 | 产品说明书」',
+      '修复 5 项比对体验问题：比对完成前侧边差异栏保持空白；过滤无 PDF 定位的双空幽灵差异并补齐纯图/空白页描述；产品说明书隐藏 PDF 元数据与页面尺寸差异；最终裁定仅展示双版一致性结论而非放行风险等级',
+      '精简双屏画布缩放栏：移除「适应宽度」按钮，将原小尺寸缩放图标替换为清晰的「-」「+」按钮，并同步更新 DESIGN.md、PRODUCT.md、AGENTS.md、README.md 与 development-log.md',
+    ],
+    affectedPaths: [
+      'src/App.tsx',
+      'src/components/RealPdfDualViewer.tsx',
+      'src/components/ThreeWayUploadPanel.tsx',
+      'src/utils/pdfCompareHelpers.ts',
+      'backend/app/services/doc_policies/product_manual.py',
+      'backend/app/services/pdf_compare/text_diff.py',
+      'backend/app/services/pdf_compare/tables.py',
+      'DESIGN.md',
+      'PRODUCT.md',
+      'AGENTS.md',
+    ],
+    author: '研发团队',
+  },
+  {
     id: 'RM-20261207-04',
     entryDate: '2026-12-07',
     title: 'Engine v3.0 五层轻量化高精度引擎落地：80 页提速 7.5 倍、原生零光栅化防线与 P0 漏报清零',

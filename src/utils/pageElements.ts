@@ -1736,8 +1736,8 @@ export function comparePageElements(
         severity: sev,
         note:
           newVal === '(缺失)' || newVal === '(空白)'
-            ? `打印平台第${pageNumber}页字段「${label}」缺失或为空，打印服务商为 "${oldVal}"`
-            : `第${pageNumber}页字段「${label}」新旧不一致：旧="${oldVal}"，新="${newVal}"`,
+            ? `目标文档第${pageNumber}页字段「${label}」缺失或为空，基准文档为 "${oldVal}"`
+            : `第${pageNumber}页字段「${label}」双版不一致：基准="${oldVal}"，目标="${newVal}"`,
       });
     }
   }

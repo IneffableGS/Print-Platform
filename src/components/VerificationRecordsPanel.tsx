@@ -187,12 +187,12 @@ function getModeLabel(mode: VerificationMode): {
       };
     case 'OLD_PDF_ONLY':
       return {
-        label: '仅打印服务商 PDF',
+        label: '仅基准文档',
         className: 'bg-brand-50 text-brand-800 border-brand-100',
       };
     case 'NEW_PDF_ONLY':
       return {
-        label: '仅打印平台 PDF',
+        label: '仅目标文档',
         className: 'bg-brand-50 text-brand-800 border-brand-100',
       };
     default:
@@ -258,16 +258,16 @@ function renderStatusLabel(
       return { text: '双方一致', cls: 'bg-success-soft text-success' };
     case 'OLD_MATCH_XML_ONLY':
       return {
-        text: '旧PDF已提取 (待传新PDF)',
+        text: '基准文档已提取 (待传目标文档)',
         cls: 'bg-brand-50 text-brand-800 border border-brand-100',
       };
     case 'NEW_MATCH_XML_ONLY':
       return {
-        text: '新PDF已提取 (待传旧PDF)',
+        text: '目标文档已提取 (待传基准文档)',
         cls: 'bg-brand-50 text-brand-800 border border-brand-100',
       };
     case 'NEW_PLATFORM_ERR':
-      return { text: '打印平台差异/错误', cls: 'bg-danger-soft text-danger' };
+      return { text: '目标文档差异/异常', cls: 'bg-danger-soft text-danger' };
     case 'OLD_PLATFORM_DIFF':
       return { text: '格式/字典差异', cls: 'bg-warning-soft text-warning' };
     case 'BOTH_DIFF':
@@ -700,24 +700,23 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
         : rec.verifyEngine === 'local_ocr_preview'
           ? '本地 OCR 预览（仅本地 OCR 预览，不作为双版本一致结论）'
           : '规则降级终验';
-    const docLabel = DOCUMENT_TYPE_LABELS[rec.documentType || 'policy_contract'] || rec.documentType || '电子保单';
+    const docLabel = DOCUMENT_TYPE_LABELS[rec.documentType || 'generic_doc'] || rec.documentType || '通用文档';
     const displayKey = rec.documentKey || rec.policyNo || rec.id;
     const safeFileKey = displayKey.replace(/[\\/:*?"<>|]/g, '_');
     const lines = [
-      `# 文档双版核验归档记录 (${rec.id})`,
+      `# 文档双版比对归档记录 (${rec.id})`,
       '',
       `- **验证时间**: ${new Date(rec.createdAt).toLocaleString('zh-CN')}`,
-      `- **文档类型**: ${docLabel} | **文档标识**: ${displayKey} | **保单合同号**: ${rec.policyNo || '-'} | **印刷号**: ${rec.prtNo || '-'}`,
-      `- **险种/产品名称**: ${rec.productName || '-'} | **投保人**: ${rec.applicantName || '-'}`,
+      `- **文档类型**: ${docLabel} | **文档标识**: ${displayKey}${rec.policyNo ? ` | **保单号**: ${rec.policyNo}` : ''}`,
       `- **比对模式**: ${modeInfo.label}`,
       `- **最终结论**: ${rec.verdict} | **终验引擎**: ${engineText} | **审核人**: ${rec.reviewer}`,
-      `- **打印服务商 PDF**: ${rec.oldPdfFileName || '(未上传)'} (${rec.oldPdfPageCount} 页)`,
-      `- **打印平台 PDF**: ${rec.newPdfFileName || '(未上传)'} (${rec.newPdfPageCount} 页)`,
+      `- **基准文档**: ${rec.oldPdfFileName || '(未上传)'} (${rec.oldPdfPageCount} 页)`,
+      `- **目标文档**: ${rec.newPdfFileName || '(未上传)'} (${rec.newPdfPageCount} 页)`,
       `- **视觉大模型**: ${rec.visionModelsUsed.join(' / ') || '纯矢量解析 (未调用视觉OCR)'}`,
       `- **审核备注**: ${rec.notes || '无'}`,
       '',
       '## 核心字段快照',
-      '| 字段名 | 旧PDF值 | 新PDF值 | 比对结论 | 说明 |',
+      '| 字段名 | 基准文档值 | 目标文档值 | 比对结论 | 说明 |',
       '| --- | --- | --- | --- | --- |',
       ...rec.checksSnapshot.map(
         (c) =>
@@ -753,7 +752,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
           <div className="space-y-1.5 min-w-0">
             <h2 className="wb-title">验收台账</h2>
             <p className="wb-body text-ink-600">
-              双轨质量核算、核验明细与归档文件溯源，点击保单行可查看完整核对详情与固化截图证据。
+              双轨质量核算、核验明细与归档文件溯源，点击记录行可查看完整核对详情与固化截图证据。
             </p>
           </div>
 
@@ -798,7 +797,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
               ariaLabel="统计与列表去重口径切换"
               value={dedupByContract ? 'dedup' : 'all'}
               options={[
-                { value: 'dedup', label: '最新合同口径（去重）' },
+                { value: 'dedup', label: '最新文档口径（去重）' },
                 { value: 'all', label: '全部流水' },
               ]}
               onChange={(val) => setDedupByContract(val === 'dedup')}
@@ -831,7 +830,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
           className="wb-glass-panel p-6 space-y-5 text-[14px]"
         >
           <div className="flex items-center justify-between gap-2">
-            <div className="wb-subtitle text-ink-900">归档当前合同对比快照</div>
+            <div className="wb-subtitle text-ink-900">归档当前文档对比快照</div>
             <span
               className={`wb-badge ${
                 getModeLabel(currentSnapshotPreview.mode).className
@@ -974,7 +973,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
               rows={2}
               value={newNotes}
               onChange={(e) => setNewNotes(e.target.value)}
-              placeholder="例如：首轮回归验证，已核实打印服务商 46 页合同 13 个核心字段与 XML 一致，待打印平台修复 XPath 后上传新 PDF 复测..."
+              placeholder="例如：首轮比对归档，已核实正文与关键表格差异，待修正后上传新版本复测..."
               className="wb-input w-full"
             />
           </div>
@@ -1110,7 +1109,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="按保单合同号、文件名、审核人或备注检索..."
+                  placeholder="按文档标识、文件名、审核人或备注检索..."
                   aria-label="检索验收台账记录"
                   className="wb-input h-[38px] w-full box-border text-[13px]"
                 />
@@ -1287,8 +1286,8 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
               <thead>
                 <tr>
                   <th>文档标识</th>
-                  <th>打印服务商 PDF</th>
-                  <th>打印平台 PDF</th>
+                  <th>基准文档</th>
+                  <th>目标文档</th>
                   <th>结论</th>
                   <th>归档时间</th>
                 </tr>
@@ -1360,7 +1359,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                     if (el) el.indeterminate = someVisibleSelected;
                   }}
                   onChange={toggleSelectAllVisible}
-                  aria-label="全选当前列表保单"
+                  aria-label="全选当前列表记录"
                   className="h-4 w-4 shrink-0 accent-[var(--color-brand-600)]"
                 />
                 <span className="wb-num text-[13.5px] font-medium text-ink-900">
@@ -1389,7 +1388,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                     }`}
                     title={
                       selectedExportIds.length === 0
-                        ? '请先勾选保单合同号'
+                        ? '请先勾选待导出的文档记录'
                         : `导出含截图 ZIP 证据包 (${selectedExportIds.length} 份)`
                     }
                   >
@@ -1837,7 +1836,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                   <span className="text-ink-900">{selectedRecord.source === 'BATCH_S3' ? '批量青云对象存储' : '手工上传'}</span>
                 </div>
                 <div>
-                  <span className="text-ink-600">打印服务商 PDF: </span>
+                  <span className="text-ink-600">基准文档: </span>
                   <span className="wb-data text-ink-900 break-all">
                     {selectedRecord.oldPdfFileName
                       ? `${selectedRecord.oldPdfFileName} (${selectedRecord.oldPdfPageCount}P)`
@@ -1845,7 +1844,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                   </span>
                 </div>
                 <div>
-                  <span className="text-ink-600">打印平台 PDF: </span>
+                  <span className="text-ink-600">目标文档: </span>
                   <span className="wb-data text-ink-900 break-all">
                     {selectedRecord.newPdfFileName
                       ? `${selectedRecord.newPdfFileName} (${selectedRecord.newPdfPageCount}P)`
@@ -1885,7 +1884,7 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
                   <div className="wb-glass-well p-4 space-y-3" aria-label="多轮复测对比">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="wb-subtitle text-[14px]">
-                        同合同多轮复测串联（共 {roundDiff.historyRounds.length} 轮）
+                        同文档多轮复测串联（共 {roundDiff.historyRounds.length} 轮）
                       </span>
                       <div className="flex flex-wrap items-center gap-1.5">
                         {roundDiff.historyRounds.map((hr) => (

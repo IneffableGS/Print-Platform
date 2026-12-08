@@ -59,6 +59,15 @@ fi
 
 "$PYTHON_BIN" -c "import sys; assert sys.version_info >= (3, 11), sys.version" \
   || { echo "错误：需要 Python 3.11+，当前为 $("$PYTHON_BIN" --version 2>&1)"; exit 1; }
+"$PYTHON_BIN" -c "
+import platform, sys
+lib, ver = platform.libc_ver()
+if lib == 'glibc' and ver:
+    parts = tuple(int(x) for x in ver.split('.')[:2])
+    if parts < (2, 27):
+        sys.stderr.write(f'错误：当前系统 glibc 为 {ver}，低于离线包最低要求 2.27（scipy 依赖 manylinux_2_27）。请使用 Rocky/RHEL 8+、Kylin V10 SP2+、openEuler 20.03+、Ubuntu 18.04+ 或 Debian 10+。\n')
+        sys.exit(1)
+"
 echo "    使用 Python: $("$PYTHON_BIN" --version 2>&1) ($PYTHON_BIN)"
 
 echo "==> [3/5] 创建并初始化离线虚拟环境 backend/.venv"
@@ -90,11 +99,17 @@ bash "$ROOT/deploy/install-ocr-offline.sh" "$VENV_PY" "$WHEEL_DIR" "$ROOT" \
 echo "==> [5/5] 初始化环境配置并执行依赖自检"
 if [ ! -f "$ROOT/.env" ] && [ -f "$ROOT/.env.example" ]; then
   cp "$ROOT/.env.example" "$ROOT/.env"
-  echo "    已从 .env.example 生成默认 .env（请按实际数据库/对象存储/Oracle 配置修改）"
+  {
+    echo ""
+    echo "# 离线 Linux 部署默认选项（由 deploy/offline-install.sh 写入，避免启动时触发在线构建或联网安装）"
+    echo "OFFLINE_MODE=1"
+    echo "SKIP_BUILD=1"
+  } >> "$ROOT/.env"
+  echo "    已从 .env.example 生成默认 .env 并写入 OFFLINE_MODE=1 / SKIP_BUILD=1（请按实际数据库/对象存储/Oracle 配置修改）"
 fi
 
 "$VENV_PY" -c "
-import fastapi, uvicorn, sqlalchemy, pymysql, pydantic_settings, pymupdf, cv2, numpy, rapidfuzz, httpx, boto3, oracledb, apscheduler, pypdfium2, zxingcpp, pdfplumber, alembic, cryptography
+import fastapi, uvicorn, sqlalchemy, pymysql, pydantic_settings, pymupdf, cv2, numpy, scipy, rapidfuzz, httpx, boto3, oracledb, apscheduler, pypdfium2, zxingcpp, pdfplumber, alembic, cryptography
 print('ALL_REQUIRED_PYTHON_MODULES_OK')
 "
 "$PYTHON_BIN" "$ROOT/scripts/doctor.py" post --root "$ROOT" --python "$VENV_PY" --profile standalone

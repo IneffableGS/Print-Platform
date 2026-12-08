@@ -30,6 +30,7 @@ CORE_IMPORTS = (
     "pymupdf",
     "cv2",
     "numpy",
+    "scipy",
     "rapidfuzz",
 )
 OPTIONAL_IMPORTS = {

@@ -10,7 +10,7 @@ import {
   ParsedXmlDataset,
   DomesticVisionProviderInfo,
 } from '../types/contract';
-import { PdfBBoxPct, PdfCompareDiff, PdfCompareTask } from '../types/pdfCompare';
+import { DocumentTypeOption, PdfBBoxPct, PdfCompareDiff, PdfCompareTask } from '../types/pdfCompare';
 import { AnnotatedPdfCompareDiff } from '../utils/ignoreRules';
 import { GlassRadioGroup } from './GlassRadioGroup';
 import { apiUrl } from '../utils/api';
@@ -18,18 +18,17 @@ import {
   COVERAGE_STATUS_LABEL,
   DOCUMENT_TYPE_LABELS,
   LLM_ASSIST_STATUS_LABEL,
+  filterSidebarEngineDiffs,
   formatReadableDiffText,
   hasReflowOrMultiPageMatches,
   isInformationalDiff,
   isOversizedOrWholePageHighlight,
   resolveHeatmapPair,
-  shouldIncludeLocalComparisonDiffs,
+  shouldShowSidebarDiffPanel,
 } from '../utils/pdfCompareHelpers';
 import { AiPageAuditState } from './PageElementsInspector';
 import { comparePageElements } from '../utils/pageElements';
 import {
-  ZoomIn,
-  ZoomOut,
   ScanText,
   Loader2,
   AlertTriangle,
@@ -358,6 +357,8 @@ interface RealPdfDualViewerProps {
   focusFields?: string[];
   onToggleFocusField?: (fieldKey: string) => void;
   onActivePageChange?: (pageNumber: number) => void;
+  /** 当前选择的文档类型（产品说明书场景下侧边栏不显示 PDF 元数据与页面尺寸差异） */
+  selectedDocumentType?: DocumentTypeOption;
   /** 核对完成后「归档至验收台账」升为唯一纯蓝主按钮 */
   verifyDone?: boolean;
 }
@@ -415,12 +416,6 @@ function engineKind(diffType: string): ChangeKind {
   return 'text';
 }
 
-function elementKind(category: PageElementDiffItem['category']): ChangeKind {
-  if (category === 'TABLE_CELL_DIFF') return 'table';
-  if (category === 'VISUAL_ELEMENT_DIFF' || category === 'CHECKBOX_STATE_DIFF') return 'seal';
-  return 'text';
-}
-
 const ENGINE_TYPE_LABEL: Record<string, string> = {
   business_content: '业务内容',
   text: '文本',
@@ -433,14 +428,6 @@ const ENGINE_TYPE_LABEL: Record<string, string> = {
   technical: '技术细节',
   pdf_object: 'PDF 对象',
   undetermined: '待确认',
-};
-
-const ELEMENT_TYPE_LABEL: Record<string, string> = {
-  KEY_VALUE_DIFF: '键值',
-  TABLE_CELL_DIFF: '表格',
-  CHECKBOX_STATE_DIFF: '勾选',
-  VISUAL_ELEMENT_DIFF: '印章/视觉',
-  TEXT_CLAUSE_DIFF: '文本',
 };
 
 function severityOfRisk(risk: string, exempted: boolean): { label: string; cls: string } {
@@ -479,11 +466,6 @@ function draftFromEngine(diff: PdfCompareDiff, pageFallback: number): QuickExemp
   };
 }
 
-function normKey(page: number, oldText: string, newText: string): string {
-  const squeeze = (value: string) => value.replace(/\s+/g, '').slice(0, 80);
-  return `${page}|${squeeze(oldText)}|${squeeze(newText)}`;
-}
-
 export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
   parsedXml,
   oldPdf,
@@ -514,6 +496,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
   focusFields,
   onToggleFocusField,
   onActivePageChange,
+  selectedDocumentType = 'auto',
   verifyDone = false,
 }) => {
   const [matrixFilter, setMatrixFilter] = useState<'ALL' | 'DIFF' | 'EXEMPTED'>('ALL');
@@ -586,25 +569,6 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
     else setRightZoom(clamped);
   };
 
-  const fitPane = (side: 'old' | 'new') => {
-    const root = side === 'old' ? leftScrollRef.current : rightScrollRef.current;
-    const doc = side === 'old' ? oldPdf : newPdf;
-    const pageNo = side === 'old' ? currentPage : shownRightPage;
-    const pageMeta = doc?.pages.find((p) => p.pageNumber === pageNo);
-    const pageW = Math.max(1, pageMeta?.pageWidth || 595);
-    const pageH = Math.max(1, pageMeta?.pageHeight || 842);
-    if (!root || root.clientWidth <= 0) {
-      setPaneZoom(side, 100);
-      return;
-    }
-    const availW = Math.max(120, root.clientWidth - 20);
-    const availH = Math.max(120, root.clientHeight - 20);
-    const contain = Math.min(availW / pageW, availH / pageH);
-    const widthOnly = availW / pageW;
-    // 「适应宽度」= 相对整页适配基线的宽度铺满百分比
-    setPaneZoom(side, contain > 0 ? (widthOnly / contain) * 100 : 100);
-  };
-
   const syncScroll = (source: 'left' | 'right') => {
     // 用 ref 读取开关，避免滚动事件闭包仍拿着旧的 true
     if (!syncScrollOnRef.current || scrollLock.current) return;
@@ -633,9 +597,23 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
     return () => document.removeEventListener('mousedown', onDocClick);
   }, []);
 
+  const comparisonCompleted = shouldShowSidebarDiffPanel(enginePhase, engineTask);
+  const activeDocumentType =
+    engineTask?.documentType ||
+    engineTask?.documentIdentity?.documentType ||
+    (selectedDocumentType !== 'auto' ? selectedDocumentType : undefined);
+
+  const sidebarEligibleEngineDiffs = useMemo(() => {
+    if (!comparisonCompleted || !engineTask?.diffs) return [] as AnnotatedPdfCompareDiff[];
+    return filterSidebarEngineDiffs(
+      engineTask.diffs as AnnotatedPdfCompareDiff[],
+      activeDocumentType,
+    );
+  }, [comparisonCompleted, engineTask, activeDocumentType]);
+
   const highlightsFor = (side: 'old' | 'new', pageNumber: number): PdfHighlight[] => {
-    if (!engineTask) return [];
-    return (engineTask.diffs as AnnotatedPdfCompareDiff[]).flatMap((diff) => {
+    if (!comparisonCompleted || !engineTask) return [];
+    return sidebarEligibleEngineDiffs.flatMap((diff) => {
       if (diff.exempted) return [];
       const page = side === 'old' ? diff.oldPage : diff.newPage;
       const box = side === 'old' ? diff.oldBBox : diff.newBBox;
@@ -709,8 +687,8 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
 
   const engineDiffsByPage = useMemo(() => {
     const map = new Map<number, AnnotatedPdfCompareDiff[]>();
-    if (!engineTask?.diffs) return map;
-    for (const d of engineTask.diffs as AnnotatedPdfCompareDiff[]) {
+    if (!comparisonCompleted) return map;
+    for (const d of sidebarEligibleEngineDiffs) {
       const pages = new Set<number>();
       if (d.oldPage != null && d.oldPage > 0) pages.add(d.oldPage);
       if (d.newPage != null && d.newPage > 0) pages.add(d.newPage);
@@ -721,11 +699,10 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
       }
     }
     return map;
-  }, [engineTask]);
+  }, [comparisonCompleted, sidebarEligibleEngineDiffs]);
 
   const allPageComparisons: PageComparisonSummary[] = useMemo(() => {
     const list: PageComparisonSummary[] = [];
-    const useAuthoritativeBackend = enginePhase === 'succeeded' && Boolean(engineTask);
     for (let p = 1; p <= maxPages; p++) {
       const oldEl = oldPdf?.pages.find((pg) => pg.pageNumber === p)?.elements;
       const newEl = newPdf?.pages.find((pg) => pg.pageNumber === p)?.elements;
@@ -733,24 +710,22 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
       const engDiffs = (engineDiffsByPage.get(p) || []).filter((d) => !d.exempted);
       list.push({
         ...baseCmp,
-        diffCount: useAuthoritativeBackend ? engDiffs.length : baseCmp.diffCount + engDiffs.length,
-        blockerCount: useAuthoritativeBackend
+        diffCount: comparisonCompleted ? engDiffs.length : 0,
+        blockerCount: comparisonCompleted
           ? engDiffs.filter((d) => d.risk === 'high' || d.risk === 'medium').length
-          : baseCmp.blockerCount + engDiffs.filter((d) => d.risk === 'high' || d.risk === 'medium').length,
+          : 0,
       });
     }
     return list;
-  }, [maxPages, oldPdf, newPdf, parsedXml, engineDiffsByPage, enginePhase, engineTask]);
+  }, [maxPages, oldPdf, newPdf, parsedXml, engineDiffsByPage, comparisonCompleted]);
 
   const changeCards = useMemo(() => {
+    if (!comparisonCompleted) return [];
     const cards: ChangeCard[] = [];
-    const seen = new Set<string>();
-    const engineDiffs = (engineTask?.diffs || []) as AnnotatedPdfCompareDiff[];
-    for (const diff of engineDiffs) {
+    for (const diff of sidebarEligibleEngineDiffs) {
       const page = diff.oldPage || diff.newPage || 1;
       const oldText = formatReadableDiffText(diff, 'old');
       const newText = formatReadableDiffText(diff, 'new');
-      seen.add(normKey(page, oldText, newText));
       const severity = severityOfRisk(diff.risk, Boolean(diff.exempted));
       cards.push({
         id: diff.id,
@@ -769,37 +744,6 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
         boxSide: diff.oldBBox ? 'old' : 'new',
         draft: draftFromEngine(diff, page),
       });
-    }
-    if (shouldIncludeLocalComparisonDiffs(enginePhase, engineTask)) {
-      for (const cmp of allPageComparisons) {
-        for (const item of cmp.diffs) {
-          const key = normKey(item.pageNumber, item.oldValue || '', item.newValue || '');
-          if (seen.has(key)) continue;
-          seen.add(key);
-          const severity = severityOfRisk(item.severity, false);
-          cards.push({
-            id: `element:${item.id}`,
-            engineId: null,
-            page: item.pageNumber,
-            rightPage: item.pageNumber,
-            kind: elementKind(item.category),
-            typeLabel: ELEMENT_TYPE_LABEL[item.category] || item.elementLabel || '文本',
-            severityLabel: severity.label,
-            severityClass: severity.cls,
-            oldText: item.oldValue || '',
-            newText: item.newValue || '',
-            exempted: false,
-            exemptNote: '',
-            boxSide: 'old',
-            draft: {
-              name: `字段豁免 · ${item.elementLabel}`,
-              ruleType: 'field',
-              fieldKey: item.elementLabel,
-              reason: item.note || `忽略 ${item.elementLabel} 差异`,
-            },
-          });
-        }
-      }
     }
     const hintedPages = new Set<number>();
     for (const card of cards) {
@@ -821,7 +765,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
       hintedPages.add(card.page);
     }
     return cards;
-  }, [engineTask, allPageComparisons, aiAuditMap]);
+  }, [comparisonCompleted, sidebarEligibleEngineDiffs, aiAuditMap]);
 
   const visibleCards = useMemo(() => {
     const q = diffQuery.trim().toLowerCase();
@@ -934,7 +878,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
   const renderPaneTools = (side: 'old' | 'new') => {
     const doc = side === 'old' ? oldPdf : newPdf;
     const zoom = side === 'old' ? leftZoom : rightZoom;
-    const title = side === 'old' ? '打印服务商 · 基准 PDF' : '打印平台 · 候选 PDF';
+    const title = side === 'old' ? '基准文档' : '目标文档';
     return (
       <div className="wb-pane-tools">
         <div className="min-w-0">
@@ -947,25 +891,24 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
           <div className="wb-seg h-8 items-center gap-0.5 px-0.5">
             <button
               type="button"
-              className="wb-chip h-7 w-7 p-0"
-              aria-label={side === 'old' ? '缩小基准 PDF' : '缩小候选 PDF'}
+              className="wb-chip h-7 w-7 p-0 text-[16px] font-semibold leading-none"
+              aria-label={side === 'old' ? '缩小基准文档' : '缩小目标文档'}
+              title="缩小"
               onClick={() => setPaneZoom(side, zoom - 15)}
             >
-              <ZoomOut className="w-3.5 h-3.5" />
+              -
             </button>
             <span className="w-12 text-center wb-num text-[13px] font-medium text-ink-800">{zoom}%</span>
             <button
               type="button"
-              className="wb-chip h-7 w-7 p-0"
-              aria-label={side === 'old' ? '放大基准 PDF' : '放大候选 PDF'}
+              className="wb-chip h-7 w-7 p-0 text-[16px] font-semibold leading-none"
+              aria-label={side === 'old' ? '放大基准文档' : '放大目标文档'}
+              title="放大"
               onClick={() => setPaneZoom(side, zoom + 15)}
             >
-              <ZoomIn className="w-3.5 h-3.5" />
+              +
             </button>
           </div>
-          <button type="button" className="wb-btn-secondary h-8 px-2.5 text-[13px]" onClick={() => fitPane(side)}>
-            适应宽度
-          </button>
         </div>
       </div>
     );
@@ -977,7 +920,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
     const zoom = side === 'old' ? leftZoom : rightZoom;
     return (
       <section
-        aria-label={side === 'old' ? '打印服务商基准 PDF' : '打印平台候选 PDF'}
+        aria-label={side === 'old' ? '基准文档' : '目标文档'}
         className={`wb-bench-pane ${focusSide === side ? 'is-focus' : ''}`}
         onMouseDown={() => setFocusSide(side)}
       >
@@ -988,7 +931,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
             doc={doc}
             pageNumber={page}
             zoom={zoom}
-            label={side === 'old' ? '打印服务商PDF' : '打印平台PDF'}
+            label={side === 'old' ? '基准文档' : '目标文档'}
             highlights={highlightsFor(side, page)}
             highlightsVisible={highlightOn && viewMode === 'side'}
             pulseKey={pulseNonce}
@@ -1005,7 +948,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
           />
         ) : (
           <div className="flex flex-1 items-center justify-center px-4 text-center wb-meta">
-            {side === 'old' ? '未上传打印服务商 PDF' : '未上传打印平台 PDF，当前为单边预核对'}
+            {side === 'old' ? '未上传基准文档' : '未上传目标文档，当前为单边预核对'}
           </div>
         )}
       </section>
@@ -1024,7 +967,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
         <div className="wb-pane-tools">
           <div className="min-w-0">
             <div className="wb-card-title text-[14px] text-ink-900 truncate">
-              {side === 'old' ? '打印服务商 · 配准前' : '打印平台 · 配准后'}
+              {side === 'old' ? '基准文档 · 配准前' : '目标文档 · 配准后'}
             </div>
             <div className="wb-meta truncate">{caption}</div>
           </div>
@@ -1033,7 +976,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
           {!visual ? (
             <div className="rounded-[3px] border border-border-strong/75 bg-surface-0/40 p-4 space-y-1.5">
               <p className="wb-data text-[13.5px] font-medium text-ink-800">
-                当前页（旧 P.{currentPage} / 新 P.{shownRightPage}）无可配准热力图
+                当前页（基准 P.{currentPage} / 目标 P.{shownRightPage}）无可配准热力图
               </p>
               <p className="wb-meta">
                 跨页重排、分页不一致或非 1:1 匹配页面未生成像素热力图，请切回「双栏页对照」或「跨页重排流」核对。
@@ -1058,11 +1001,11 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
       side === 'old' ? m.oldPages.includes(activePage) || m.oldPage === activePage : m.newPages.includes(activePage) || m.newPage === activePage
     );
     return (
-      <section className="wb-bench-pane" aria-label={side === 'old' ? '基准重排流视图' : '新版重排流视图'}>
+      <section className="wb-bench-pane" aria-label={side === 'old' ? '基准重排流视图' : '目标重排流视图'}>
         <div className="wb-pane-tools">
           <div className="min-w-0">
             <div className="wb-card-title text-[14px] text-ink-900 truncate">
-              {side === 'old' ? '基准逻辑流 · 打印服务商' : '新版逻辑流 · 打印平台'} · P.{activePage}
+              {side === 'old' ? '基准逻辑流 · 基准文档' : '目标逻辑流 · 目标文档'} · P.{activePage}
             </div>
             <div className="wb-meta truncate">
               {matches.length > 0
@@ -1100,7 +1043,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
             <div className="wb-glass-well p-3 space-y-1">
               <div className="wb-meta font-medium text-ink-800">跨页逻辑表核验</div>
               <div className="wb-meta wb-num">
-                已匹配逻辑表 {engineTask.summary.logicalTables.matchedLogicalCount ?? 0} 张（基准 {engineTask.summary.logicalTables.oldLogicalCount ?? 0} / 新版 {engineTask.summary.logicalTables.newLogicalCount ?? 0}）·
+                已匹配逻辑表 {engineTask.summary.logicalTables.matchedLogicalCount ?? 0} 张（基准 {engineTask.summary.logicalTables.oldLogicalCount ?? 0} / 目标 {engineTask.summary.logicalTables.newLogicalCount ?? 0}）·
                 状态 {COVERAGE_STATUS_LABEL[engineTask.summary.coverage?.tables || ''] || engineTask.summary.coverage?.tables || '未知'}
               </div>
             </div>
@@ -1210,7 +1153,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                 disabled={ocrInProgress.active}
                 onClick={() => void onOneClickVerify()}
                 className={`h-10 ${verifyDone ? 'wb-btn-secondary' : 'wb-btn-primary'}`}
-                title="对整份合同逐页识别并核对"
+                title="对整份文档逐页识别并核对"
               >
                 {ocrInProgress.active ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1225,8 +1168,8 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                 className={`h-10 ${verifyDone ? 'wb-btn-primary' : 'wb-btn-secondary'}`}
                 title={
                   oldPdf && newPdf
-                    ? '归档当前双版核对结果至验收台账'
-                    : '上传合同 PDF 后可归档至验收台账'
+                    ? '归档当前双版比对结果至验收台账'
+                    : '上传文档 PDF 后可归档至验收台账'
                 }
               >
                 <BookmarkCheck className="w-3.5 h-3.5" />
@@ -1415,121 +1358,125 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
             ||
           </div>
           <aside className="wb-bench-list" aria-label="差异清单">
-            <div className="wb-bench-list-head">
-              <input
-                type="search"
-                value={diffQuery}
-                onChange={(e) => setDiffQuery(e.target.value)}
-                placeholder="搜索差异"
-                aria-label="搜索差异"
-                className="wb-input h-9 w-full px-3 text-[13.5px]"
-              />
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <GlassRadioGroup
-                  ariaLabel="差异分类"
-                  value={diffKind}
-                  onChange={(val) => setDiffKind(val)}
-                  options={[
-                    { value: 'all', label: '全部' },
-                    { value: 'text', label: '文本' },
-                    { value: 'table', label: '表格' },
-                    { value: 'seal', label: '印章' },
-                  ]}
-                />
-                <GlassSwitch
-                  label="高亮差异"
-                  checked={highlightOn}
-                  title="在左右 PDF 画布上显示/隐藏语义差异定位框"
-                  onChange={setHighlightOn}
-                />
-              </div>
-            </div>
-            <div ref={listRef} className="wb-bench-list-body">
-              {visibleCards.length === 0 ? (
-                <p className="px-3 py-8 text-center wb-meta">
-                  {changeCards.length === 0
-                    ? '当前没有可列出的语义差异。核对完成后，文本、表格与印章差异会显示在这里。'
-                    : '没有符合当前搜索或分类的差异。'}
-                </p>
-              ) : (
-                visibleCards.map((card) => {
-                  const selected =
-                    card.id === pulseId || (card.engineId != null && card.engineId === selectedDiffId);
-                  const collapsed = card.exempted && !openExempted[card.id];
-                  if (collapsed) {
-                    return (
-                      <button
-                        key={card.id}
-                        type="button"
-                        data-diff-id={card.engineId || card.id}
-                        className="wb-diff-card is-exempted"
-                        onClick={() => {
-                          setOpenExempted((prev) => ({ ...prev, [card.id]: true }));
-                          focusCard(card);
-                        }}
-                      >
-                        <span className="wb-badge">已豁免</span>
-                        <span className="wb-meta">
-                          {card.typeLabel} · P.{card.page}
-                          {card.exemptNote ? ` · ${card.exemptNote}` : ''}
-                        </span>
-                      </button>
-                    );
-                  }
-                  return (
-                    <div
-                      key={card.id}
-                      role="button"
-                      tabIndex={0}
-                      data-diff-id={card.engineId || card.id}
-                      className={`wb-diff-card ${selected ? 'is-selected' : ''} ${card.exempted ? 'is-exempted' : ''}`}
-                      onClick={() => focusCard(card)}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter' || event.key === ' ') {
-                          event.preventDefault();
-                          focusCard(card);
-                        }
-                      }}
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className={card.severityClass}>{card.severityLabel}</span>
-                          {card.informational && <span className="wb-badge">提示项</span>}
-                          <span className="wb-badge">{card.typeLabel}</span>
-                          <span className="wb-num text-[12.5px] text-ink-600">P.{card.page}</span>
-                        </div>
-                        {card.exempted && (
+            {comparisonCompleted ? (
+              <>
+                <div className="wb-bench-list-head">
+                  <input
+                    type="search"
+                    value={diffQuery}
+                    onChange={(e) => setDiffQuery(e.target.value)}
+                    placeholder="搜索差异"
+                    aria-label="搜索差异"
+                    className="wb-input h-9 w-full px-3 text-[13.5px]"
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <GlassRadioGroup
+                      ariaLabel="差异分类"
+                      value={diffKind}
+                      onChange={(val) => setDiffKind(val)}
+                      options={[
+                        { value: 'all', label: '全部' },
+                        { value: 'text', label: '文本' },
+                        { value: 'table', label: '表格' },
+                        { value: 'seal', label: '印章' },
+                      ]}
+                    />
+                    <GlassSwitch
+                      label="高亮差异"
+                      checked={highlightOn}
+                      title="在左右 PDF 画布上显示/隐藏语义差异定位框"
+                      onChange={setHighlightOn}
+                    />
+                  </div>
+                </div>
+                <div ref={listRef} className="wb-bench-list-body">
+                  {visibleCards.length === 0 ? (
+                    <p className="px-3 py-8 text-center wb-meta">
+                      {changeCards.length === 0
+                        ? '当前没有可列出的语义差异。'
+                        : '没有符合当前搜索或分类的差异。'}
+                    </p>
+                  ) : (
+                    visibleCards.map((card) => {
+                      const selected =
+                        card.id === pulseId || (card.engineId != null && card.engineId === selectedDiffId);
+                      const collapsed = card.exempted && !openExempted[card.id];
+                      if (collapsed) {
+                        return (
                           <button
+                            key={card.id}
                             type="button"
-                            className="wb-btn-ghost h-7 px-2 text-[12.5px]"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              setOpenExempted((prev) => ({ ...prev, [card.id]: false }));
+                            data-diff-id={card.engineId || card.id}
+                            className="wb-diff-card is-exempted"
+                            onClick={() => {
+                              setOpenExempted((prev) => ({ ...prev, [card.id]: true }));
+                              focusCard(card);
                             }}
                           >
-                            收起
+                            <span className="wb-badge">已豁免</span>
+                            <span className="wb-meta">
+                              {card.typeLabel} · P.{card.page}
+                              {card.exemptNote ? ` · ${card.exemptNote}` : ''}
+                            </span>
                           </button>
-                        )}
-                      </div>
-                      <div className="space-y-1.5">
-                        <div className="wb-diff-block">
-                          <span className="wb-meta block">基准</span>
-                          <p className="wb-data text-ink-900 break-all">{card.oldText || '（无对应内容）'}</p>
+                        );
+                      }
+                      return (
+                        <div
+                          key={card.id}
+                          role="button"
+                          tabIndex={0}
+                          data-diff-id={card.engineId || card.id}
+                          className={`wb-diff-card ${selected ? 'is-selected' : ''} ${card.exempted ? 'is-exempted' : ''}`}
+                          onClick={() => focusCard(card)}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault();
+                              focusCard(card);
+                            }
+                          }}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className={card.severityClass}>{card.severityLabel}</span>
+                              {card.informational && <span className="wb-badge">提示项</span>}
+                              <span className="wb-badge">{card.typeLabel}</span>
+                              <span className="wb-num text-[12.5px] text-ink-600">P.{card.page}</span>
+                            </div>
+                            {card.exempted && (
+                              <button
+                                type="button"
+                                className="wb-btn-ghost h-7 px-2 text-[12.5px]"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  setOpenExempted((prev) => ({ ...prev, [card.id]: false }));
+                                }}
+                              >
+                                收起
+                              </button>
+                            )}
+                          </div>
+                          <div className="space-y-1.5">
+                            <div className="wb-diff-block">
+                              <span className="wb-meta block">基准</span>
+                              <p className="wb-data text-ink-900 break-all">{card.oldText || '（无对应内容）'}</p>
+                            </div>
+                            <div className="wb-diff-block">
+                              <span className="wb-meta block">目标</span>
+                              <p className="wb-data text-ink-900 break-all">{card.newText || '（无对应内容）'}</p>
+                            </div>
+                          </div>
+                          {card.aiHint && <p className="wb-meta text-ink-700">AI 核验建议：{card.aiHint}</p>}
+                          {card.exempted ? (
+                            <p className="wb-meta">已标记 exempted{card.exemptNote ? ` · ${card.exemptNote}` : ''}</p>
+                          ) : null}
                         </div>
-                        <div className="wb-diff-block">
-                          <span className="wb-meta block">候选</span>
-                          <p className="wb-data text-ink-900 break-all">{card.newText || '（无对应内容）'}</p>
-                        </div>
-                      </div>
-                      {card.aiHint && <p className="wb-meta text-ink-700">AI 核验建议：{card.aiHint}</p>}
-                      {card.exempted ? (
-                        <p className="wb-meta">已标记 exempted{card.exemptNote ? ` · ${card.exemptNote}` : ''}</p>
-                      ) : null}
-                    </div>
-                  );
-                })
-              )}
-            </div>
+                      );
+                    })
+                  )}
+                </div>
+              </>
+            ) : null}
           </aside>
         </div>
       </section>
@@ -1575,8 +1522,8 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
             <thead>
               <tr>
                 <th>核对字段（勾选纳入终验）</th>
-                <th className="wb-matrix-col-old">打印服务商 PDF 抽取值</th>
-                <th className="wb-matrix-col-new">打印平台 PDF 抽取值</th>
+                <th className="wb-matrix-col-old">基准文档抽取值</th>
+                <th className="wb-matrix-col-new">目标文档抽取值</th>
                 <th>比对结论</th>
               </tr>
             </thead>

@@ -225,7 +225,7 @@ def _render_html_report(
             f"<span>致命：{int(stats.get('blockerCount') or 0)}</span>"
             f"<span>白名单豁免：{int(stats.get('exemptedCount') or 0)}</span>"
             f"</div>"
-            f"<table><thead><tr><th>核心字段</th><th>打印服务商 PDF</th><th>打印平台 PDF</th><th>结论</th><th>局部现场截图</th></tr></thead>"
+            f"<table><thead><tr><th>核心字段</th><th>基准文档</th><th>目标文档</th><th>结论</th><th>局部现场截图</th></tr></thead>"
             f"<tbody>{''.join(check_rows)}</tbody></table>"
             + (
                 f"<h3>引擎差异与结构化证据 ({len(diff_cards)})</h3><div class='diff-grid'>{''.join(diff_cards)}</div>"
@@ -237,7 +237,7 @@ def _render_html_report(
 
     return (
         "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'/>"
-        "<title>电子保单双版比对验收报告</title>"
+        "<title>通用文档双版比对验收报告</title>"
         "<style>"
         "body{font-family:'Noto Sans SC','Source Han Sans SC','PingFang SC','Microsoft YaHei','WenQuanYi Micro Hei',system-ui,sans-serif;background:#f1f6fe;color:#0b1220;margin:0;padding:24px;line-height:1.55}"
         ".wrap{max-width:1160px;margin:0 auto}"
@@ -267,8 +267,8 @@ def _render_html_report(
         ".diff-text{font-size:12px;color:#334155;word-break:break-all}"
         ".doc-evidence{margin-top:8px;padding:8px 10px;border-radius:6px;background:#f1f5fb;border:1px dashed #cbd5e1;font-size:11.5px;color:#334155}"
         "</style></head><body><div class='wrap'>"
-        f"<header><h1>保险电子保单双版比对 · 证据固化导出报告</h1>"
-        f"<div class='sub'>导出时间：{_escape(now_str)} ｜ 合同记录数：{len(records)} 份</div></header>"
+        f"<header><h1>瑞智核芯 · 双版文档比对证据导出报告</h1>"
+        f"<div class='sub'>导出时间：{_escape(now_str)} ｜ 文档记录数：{len(records)} 份</div></header>"
         f"{''.join(sections)}</div></body></html>"
     )
 
@@ -283,12 +283,12 @@ def build_export_markdown(records: list[dict[str, Any]]) -> bytes:
         lines = [
             f"# 对比验证归档记录 ({_safe_md_cell(rec.get('id'))})",
             "",
-            f"- **文档类型**: {_safe_md_cell(doc_type)} | **文档标识**: {_safe_md_cell(doc_key)} | **保单合同号**: {_safe_md_cell(rec.get('policyNo'))} | **复测轮次**: 第 {int(rec.get('roundNo') or 1)} 轮",
+            f"- **文档类型**: {_safe_md_cell(doc_type)} | **文档标识**: {_safe_md_cell(doc_key)} | **复测轮次**: 第 {int(rec.get('roundNo') or 1)} 轮",
             f"- **验证时间**: {_safe_md_cell(rec.get('createdAt'))} | **终验引擎**: {_safe_md_cell(engine)}",
             f"- **最终结论**: {_safe_md_cell(_VERDICT_TEXT.get(verdict, verdict))} | **审核人**: {_safe_md_cell(rec.get('reviewer'))}",
             f"- **审核备注**: {_safe_md_cell(rec.get('notes') or '无')}",
             "",
-            "| 字段名 | 旧PDF值 | 新PDF值 | 比对结论 | 截图索引 |",
+            "| 字段名 | 基准文档值 | 目标文档值 | 比对结论 | 截图索引 |",
             "| --- | --- | --- | --- | --- |",
         ]
         for chk in rec.get("checksSnapshot") or []:

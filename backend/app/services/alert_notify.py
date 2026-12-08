@@ -115,7 +115,7 @@ def build_alert_message(
 
     lines = [
         f"【级别】{level_key} {level_label} | 【类别】{category}",
-        "【系统】瑞智核芯·电子保单核验（Print-Platform）",
+        "【系统】瑞智核芯·通用文档比对平台（Print-Platform）",
         "",
         f"摘要：{summary}",
         "",

@@ -719,14 +719,14 @@ export function BatchJobsPanel({
             {health.pipelineMode === 'QINGCLOUD_ORACLE' ? (
               <>
                 <span className="inline-flex items-center gap-1.5">
-                  旧平台 PDF（青云）：
+                  基准文档（青云）：
                   <span className={`wb-badge ${health.s3Configured ? 'wb-badge-success' : 'wb-badge-warning'}`}>
                     {health.s3Configured ? '已配置' : '未配置'}
                   </span>
                   <span className="wb-mono text-ink-800">{health.s3OldPdfRoot || 'pdf/old/'}</span>
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  新平台 PDF（Oracle）：
+                  目标文档（Oracle）：
                   <span
                     className={`wb-badge ${
                       health.oracleConfigured && health.oracleDriverAvailable
@@ -769,12 +769,12 @@ export function BatchJobsPanel({
               : health?.pipelineMode === 'QINGCLOUD_ORACLE' && !health?.oracleConfigured
                 ? `Oracle 数据库未配置完整（缺失：${(health.oracleMissingFields || []).join('、') || 'ORACLE_USER / ORACLE_PASSWORD'}），立即执行跑批保持禁用。`
                 : health?.oldContractDirReady === false
-                  ? `本地旧合同目录不可用（${health.oldContractDir || '未配置'}），请检查目录或改用青云旧件模式。`
+                  ? `本地基准目录不可用（${health.oldContractDir || '未配置'}），请检查目录或改用青云基准源模式。`
                   : '批量任务尚未就绪，立即执行跑批保持禁用。'}
         </p>
       )}
 
-      {/* Module 4: Filter Bar & Batch / Contract Queue Panel */}
+      {/* Module 4: Filter Bar & Batch / Document Queue Panel */}
       <section aria-label="批量任务筛选与队列" className="glass-panel wb-sheet-pad space-y-6">
         <div className="space-y-4">
           <GlassRadioGroup
@@ -795,7 +795,7 @@ export function BatchJobsPanel({
               <input
                 className="wb-input w-full"
                 value={query}
-                placeholder="搜索任务ID、保单号"
+                placeholder="搜索任务ID、文档标识"
                 onChange={(event) => {
                   setQuery(event.target.value);
                   setPage(0);
@@ -1124,15 +1124,15 @@ export function BatchJobsPanel({
             )}
           </section>
 
-          {/* 2. 合同处理明细 */}
-          <section className="space-y-3 border-t border-border-strong pt-5" aria-label="合同处理明细">
+          {/* 2. 文档处理明细 */}
+          <section className="space-y-3 border-t border-border-strong pt-5" aria-label="文档处理明细">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="space-y-0.5">
                 <h3 className="wb-subtitle">
-                  合同处理明细 (<span className="wb-num">{itemsTotal}</span>)
+                  文档处理明细 (<span className="wb-num">{itemsTotal}</span>)
                 </h3>
                 <p className="wb-meta text-[12px]">
-                  快速定位本批次中存在差异、执行失败或缺单跳过的合同；已归档合同可一键直达「验收台账」查看截图与终验矩阵
+                  快速定位本批次中存在差异、执行失败或缺件跳过的文档；已归档记录可一键直达「验收台账」查看截图与终验矩阵
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1140,7 +1140,7 @@ export function BatchJobsPanel({
                   type="button"
                   className={itemIssuesOnly ? 'wb-chip wb-chip-active' : 'wb-chip'}
                   onClick={() => setItemIssuesOnly((v) => !v)}
-                  title="仅展示存在差异、失败、中断或缺单跳过的合同"
+                  title="仅展示存在差异、失败、中断或缺件跳过的文档"
                 >
                   仅看异常/差异
                 </button>
@@ -1148,8 +1148,8 @@ export function BatchJobsPanel({
                   <input
                     className="wb-input"
                     value={itemQuery}
-                    placeholder="搜索保单号 / 合同名 / 文件名"
-                    aria-label="搜索合同"
+                    placeholder="搜索文档标识 / 名称 / 文件名"
+                    aria-label="搜索文档"
                     onChange={(event) => {
                       setItemQuery(event.target.value);
                       setItemPage(0);
@@ -1158,7 +1158,7 @@ export function BatchJobsPanel({
                 </div>
                 <select
                   className="wb-input"
-                  aria-label="筛选合同状态"
+                  aria-label="筛选文档状态"
                   value={itemStatusFilter}
                   onChange={(e) => {
                     setItemStatusFilter(e.target.value);
@@ -1173,7 +1173,7 @@ export function BatchJobsPanel({
                 </select>
                 <select
                   className="wb-input"
-                  aria-label="筛选合同严重程度"
+                  aria-label="筛选差异严重程度"
                   value={itemSeverityFilter}
                   onChange={(e) => {
                     setItemSeverityFilter(e.target.value);
@@ -1188,11 +1188,11 @@ export function BatchJobsPanel({
                 </select>
                 <select
                   className="wb-input"
-                  aria-label="合同排序"
+                  aria-label="文档排序"
                   value={itemSortBy}
                   onChange={(e) => setItemSortBy(e.target.value as typeof itemSortBy)}
                 >
-                  <option value="policyNo">按保单号</option>
+                  <option value="policyNo">按文档标识</option>
                   <option value="diffCount">按差异数</option>
                   <option value="issueCount">按问题数</option>
                   <option value="durationMs">按耗时</option>
@@ -1214,8 +1214,8 @@ export function BatchJobsPanel({
                 return (
                   <p className="wb-meta">
                     {itemIssuesOnly
-                      ? '当前筛选下没有异常或差异合同（可关闭「仅看异常/差异」查看全部合同）。'
-                      : '本次扫描或筛选条件下没有合同明细。'}
+                      ? '当前筛选下没有异常或差异文档（可关闭「仅看异常/差异」查看全部文档）。'
+                      : '本次扫描或筛选条件下没有文档明细。'}
                   </p>
                 );
               }
@@ -1395,7 +1395,7 @@ export function BatchJobsPanel({
                       {statusBadge(itemDetail.item.status)}
                       {outcomeBadge(itemDetail.item.outcome)}
                       {severityBadge(itemDetail.item.severity)}
-                      <span className="wb-badge">合同名：{itemDetail.item.contractName || itemDetail.item.policyNo}</span>
+                      <span className="wb-badge">文档名：{itemDetail.item.contractName || itemDetail.item.policyNo}</span>
                       {itemDetail.item.contractVersion && (
                         <span className="wb-badge">版本：{itemDetail.item.contractVersion}</span>
                       )}
@@ -1416,14 +1416,14 @@ export function BatchJobsPanel({
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                       <div className="wb-glass-well p-3.5 space-y-1">
-                        <div className="wb-meta text-ink-900 font-medium">打印服务商合同文件</div>
+                        <div className="wb-meta text-ink-900 font-medium">基准文档</div>
                         <div className="wb-data">{itemDetail.item.oldPdfName || '—'}</div>
                         <div className="wb-meta">页数：<span className="wb-num">{itemDetail.item.oldPageCount ?? 0}</span> · 路径：<span className="wb-mono text-ink-700 break-all">{itemDetail.item.oldPdfKey || '—'}</span></div>
                         <div className="wb-meta break-all">SHA256：<span className="wb-mono text-ink-800">{itemDetail.item.oldSha256 || '—'}</span></div>
                       </div>
                       <div className="wb-glass-well p-3.5 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="wb-meta text-ink-900 font-medium">打印平台合同文件</span>
+                          <span className="wb-meta text-ink-900 font-medium">目标文档</span>
                           {itemDetail.item.newSourceKind === 'ORACLE_URL' && (
                             <span className="wb-badge wb-badge-brand">Oracle EDOR_URL</span>
                           )}
@@ -1461,13 +1461,13 @@ export function BatchJobsPanel({
                       </div>
                     )}
 
-                    {/* 本合同检出问题速览 */}
+                    {/* 本文档检出问题速览 */}
                     <div className="space-y-2">
                       <h4 className="wb-meta text-ink-900">
-                        本合同检出差异与问题速览 ({itemDetail.findings.length})
+                        本文档检出差异与问题速览 ({itemDetail.findings.length})
                       </h4>
                       {itemDetail.findings.length === 0 ? (
-                        <p className="wb-meta">该合同未检出字段或内容差异。</p>
+                        <p className="wb-meta">该文档未检出字段或内容差异。</p>
                       ) : (
                         <div className="space-y-1.5 max-h-[340px] overflow-y-auto">
                           {itemDetail.findings.map((f) => {
@@ -1481,19 +1481,19 @@ export function BatchJobsPanel({
                                   <span className={`wb-data ${focused ? 'text-brand-700' : 'text-ink-900'}`}>
                                     {f.fieldLabel}
                                   </span>
-                                  <span className="wb-badge">{f.section || '合同正文'}</span>
+                                  <span className="wb-badge">{f.section || '文档正文'}</span>
                                   <span className="wb-badge">{DIFF_TYPE_LABEL[f.diffType] || f.diffType}</span>
                                   {severityBadge(f.severity)}
                                   {f.isRuleException && <span className="wb-badge wb-badge-danger">规则异常</span>}
                                   {f.needsReview && <span className="wb-badge wb-badge-warning">待人工复核</span>}
                                   {(f.oldPage || f.newPage) && (
                                     <span className="wb-meta">
-                                      页码：旧P.{f.oldPage ?? '—'} / 新P.{f.newPage ?? '—'}
+                                      页码：基准P.{f.oldPage ?? '—'} / 对比P.{f.newPage ?? '—'}
                                     </span>
                                   )}
                                 </div>
                                 <p className="wb-meta text-ink-800 break-all">
-                                  打印服务商：{f.oldValue || '（空）'} → 打印平台：{f.newValue || '（空）'}
+                                  基准文档：{f.oldValue || '（空）'} → 目标文档：{f.newValue || '（空）'}
                                 </p>
                                 <p className="wb-meta">判断依据：{f.basis || '—'}</p>
                               </div>

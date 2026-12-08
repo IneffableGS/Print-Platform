@@ -168,10 +168,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               >
                 <div className="flex items-center gap-2 text-[14.5px] font-semibold text-ink-900">
                   <HelpCircle className="w-4 h-4 text-brand-600 shrink-0" />
-                  <span>保单质检工作台技术支持</span>
+                  <span>文档比对工作台技术支持</span>
                 </div>
                 <p className="wb-meta text-[13.5px] text-ink-600 leading-[1.68]">
-                  单机默认账号由服务端环境变量 <code className="wb-kbd">BOOTSTRAP_ADMIN_USERNAME</code> 初始化；如需重置口令或配置值班告警，请联系打印平台质检工程组。
+                  单机默认账号由服务端环境变量 <code className="wb-kbd">BOOTSTRAP_ADMIN_USERNAME</code> 初始化；如需重置口令或配置值班告警，请联系平台运维工程组。
                 </p>
               </div>
             )}
@@ -187,7 +187,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         >
           <header className="text-center">
             <h1 className="wb-display text-[28px] sm:text-[31px] leading-[1.24] text-ink-900">
-              瑞智核芯•电子保单核验
+              瑞智核芯 • 通用文档比对
             </h1>
           </header>
 

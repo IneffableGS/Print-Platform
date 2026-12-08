@@ -5,32 +5,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
 
-HOST_ADDRESS="${HOST_ADDRESS:-127.0.0.1}"
-PORT="${PORT:-8001}"
-SKIP_BUILD="${SKIP_BUILD:-0}"
-OFFLINE_MODE="${OFFLINE_MODE:-0}"
-CHECK_ONLY=0
-if [ "${1:-}" = "--check" ]; then
-  CHECK_ONLY=1
-fi
-
-PYTHON_BIN=""
-if [ "${USE_SYSTEM_PYTHON:-0}" != "1" ] && [ -x "$ROOT/vendor/python/bin/python3" ]; then
-  PYTHON_BIN="$ROOT/vendor/python/bin/python3"
-elif command -v python3 >/dev/null 2>&1; then
-  PYTHON_BIN="$(command -v python3)"
-else
-  echo "未找到 python3，且未发现内置 $ROOT/vendor/python/bin/python3。请安装 Python 3.11+ 或执行 ./deploy/offline-install.sh。"
-  exit 1
-fi
-
-export PYTHONIOENCODING=utf-8
-export PYTHONUTF8=1
-
-doctor() {
-  "$PYTHON_BIN" "$ROOT/scripts/doctor.py" "$@"
-}
-
 load_env_file() {
   local file="$1"
   [ -f "$file" ] || return 0
@@ -62,6 +36,36 @@ load_env_file() {
         ;;
     esac
   done < "$file"
+}
+
+# 先读取 .env（不覆盖命令行显式传入的环境变量），确保 OFFLINE_MODE / SKIP_BUILD / HOST_ADDRESS / PORT 生效。
+load_env_file "$ROOT/.env"
+load_env_file "$ROOT/backend/.env"
+
+HOST_ADDRESS="${HOST_ADDRESS:-127.0.0.1}"
+PORT="${PORT:-8001}"
+SKIP_BUILD="${SKIP_BUILD:-0}"
+OFFLINE_MODE="${OFFLINE_MODE:-0}"
+CHECK_ONLY=0
+if [ "${1:-}" = "--check" ]; then
+  CHECK_ONLY=1
+fi
+
+PYTHON_BIN=""
+if [ "${USE_SYSTEM_PYTHON:-0}" != "1" ] && [ -x "$ROOT/vendor/python/bin/python3" ]; then
+  PYTHON_BIN="$ROOT/vendor/python/bin/python3"
+elif command -v python3 >/dev/null 2>&1; then
+  PYTHON_BIN="$(command -v python3)"
+else
+  echo "未找到 python3，且未发现内置 $ROOT/vendor/python/bin/python3。请安装 Python 3.11+ 或执行 ./deploy/offline-install.sh。"
+  exit 1
+fi
+
+export PYTHONIOENCODING=utf-8
+export PYTHONUTF8=1
+
+doctor() {
+  "$PYTHON_BIN" "$ROOT/scripts/doctor.py" "$@"
 }
 
 run_and_record() {
@@ -146,9 +150,6 @@ set -a
 . "$ROOT/.data/diagnostics/actions.env"
 set +a
 
-load_env_file "$ROOT/.env"
-load_env_file "$ROOT/backend/.env"
-
 VENV_PY="$ROOT/backend/.venv/bin/python"
 if [ "${REBUILD_VENV:-0}" = "1" ] && [ -d "$ROOT/backend/.venv" ]; then
   echo "虚拟环境不可用，正在重建 backend/.venv"
@@ -170,7 +171,7 @@ EXTRAS="mysql,s3,oracle,batch,pdf"
 # OCR 栈（paddlepaddle/paddleocr）由 deploy/install-ocr-offline.sh 按固定清单安装，
 # 不走 `ocr` extra（它会强制拉 opencv-python/contrib，离线包不带）。
 
-if "$VENV_PY" -c "import fastapi, uvicorn, sqlalchemy, pymysql, pydantic_settings, pymupdf, cv2, numpy, rapidfuzz, httpx, boto3, oracledb, apscheduler, pypdfium2, zxingcpp, pdfplumber" >/dev/null 2>&1; then
+if "$VENV_PY" -c "import fastapi, uvicorn, sqlalchemy, pymysql, pydantic_settings, pymupdf, cv2, numpy, scipy, rapidfuzz, httpx, boto3, oracledb, apscheduler, pypdfium2, zxingcpp, pdfplumber" >/dev/null 2>&1; then
   echo "后端依赖已在虚拟环境里，跳过安装。"
 elif [ -n "$WHEEL_DIR" ]; then
   echo "从本地离线包目录安装后端依赖（${WHEEL_DIR}）..."
@@ -203,9 +204,16 @@ else
   fi
 fi
 
-# 离线包自带 OCR 栈：未安装时补装（已装则跳过）。失败不阻断启动，但 OCR 将降级为 RapidOCR。
+# 离线包自带 OCR 栈：未安装时补装（已装则跳过）。探测前与 ocr_qr.py 保持一致先加载 libgomp.so.1，避免最小化 Linux 每次误判重装。
 if [ -n "$WHEEL_DIR" ] && [ -f "$ROOT/deploy/install-ocr-offline.sh" ] \
-   && ! "$VENV_PY" -c "import paddle, paddleocr" >/dev/null 2>&1; then
+   && ! "$VENV_PY" -c "import ctypes, os, platform, sys
+try:
+    ctypes.CDLL('libgomp.so.1', mode=ctypes.RTLD_GLOBAL)
+except OSError:
+    p = os.path.join(sys.argv[1], 'backend', 'vendor', 'syslibs', platform.machine() or 'x86_64', 'libgomp.so.1')
+    if os.path.isfile(p):
+        ctypes.CDLL(p, mode=ctypes.RTLD_GLOBAL)
+import paddle, paddleocr" "$ROOT" >/dev/null 2>&1; then
   echo "安装 PaddleOCR 离线栈 ..."
   bash "$ROOT/deploy/install-ocr-offline.sh" "$VENV_PY" "$WHEEL_DIR" "$ROOT" \
     || echo "警告：PaddleOCR 离线栈不可用，扫描件/混合页 OCR 将降级（结论不会为 verified）。详见上方输出。"

@@ -4,6 +4,7 @@
 > **2026-12-02 ~ 2026-12-07 增量落地摘要（最新引擎 `engine-v3.0`）**：
 > - **v2.0 底座封板（2026-12-02）与五大短板补漏（2026-12-06）**：① 全局 DP 对齐、双通道安全配准、不可变 `DifferenceEvidence`、三维可信度与严格 Fail-Closed 四态裁定；② `objects.py` 零渲染 PDF 对象检查及零第三方依赖国密 SM2/SM3 密码学验签、多 `SignerInfo` 与防阴影攻击校验；③ `/SMask` 透明合成、OCR 表格重建、矢量二维码/勾选框/红蓝印章；④ 单文档 `spawn` 子进程隔离、批量按槽位单 Worker 进程池、`coreChecks` 后端单源化、`scipy>=1.11` 显式声明及 `gt-v1.0.0` 三层评测体系。
 > - **Engine v3.0 五层轻量化高精度演进（Phase 0–4 已落地，Phase 5 真实生产压测待执行）**：收敛为自底向上单向依赖的五层能力架构（**L5 资源与运行时基础层 → L4 原生 PDF 确定性检测层 → L3 逻辑文档理解层 → L2 确定性风险裁决层 → L1 差异解释与审计层**），新增 `feature_flags.py`、`chrome_stripper.py`、`logical_doc.py`、`logical_flow.py`、`vector_table.py`、`char_bbox.py`、`layout_health.py`、`diff_cards.py`；实现零模型多页高频聚类剥离页眉/页脚/边栏、章节锚点跨页逻辑流、`get_drawings()` 矢量拓扑/斑马纹建表与表头单位强检、矢量印章 150 DPI 局部 ROI、`seqno` 矢量遮挡、双视觉模式（`native_roi_fast` 默认 / `strict_full_raster` 回滚）、按需 `rawdict` 字符级精确框、排版健康度体检（重叠/截断/样式退化）、同句修订卡片（`diffCards[]`）+ 五级低噪分层（`noiseTier`）与受控内网 LLM 语义折叠缓存；80 页合成原生保单基准耗时由 `124.4s` 降至 `16.6s`（-86.7%），全页光栅化由 `480` 次降至 `0` 次，峰值 RSS `164.2 MB`。规划详文见 [2026-12-07-insurance-pdf-diff-engine-v3-plan.md](file:///d:/Print-Platform/docs/superpowers/plans/2026-12-07-insurance-pdf-diff-engine-v3-plan.md)。
+> - **真实大文档精准降噪、超时根治与异步实时进度（2026-12-07 增量加固）**：① `graphics.py` 对 ≥45% 面积大图与扁平光栅 vs 密集矢量轮廓页延迟至渲染像素空间局部定位并去重堆叠重复 `XRef`，局部图像差异转为可读中文描述；`RealPdfDualViewer.tsx` / `pdfCompareHelpers.ts` 对 >50% 面积或整页技术类差异默认不铺半透明红底（仅选中时细虚线外框）；② `visual.py` 落地全局仿射 + 非白边内容边界对齐、分块模糊 NCC + 字符级子窗口防漏报护栏、灰度 SSIM、下采样 `findTransformECC`（`max_side<=640`），并与 `compare_visual` 共享 96 DPI `registration_cache` 消除重复配准（真实 66p vs 68p 视觉阶段由 `84.70s` 降至 `27.05s`）；③ `ocr_qr.py` 修复 `import paddleocr` 注入 `OMP_NUM_THREADS=1` 节流缺陷并将 200 DPI OCR 页二维码扫描降采样至 150 DPI；④ `pdf_compare_store.py` / `App.tsx` 切换为异步入队（`?async=true`）+ 1.2s 轮询实时进度/OCR 页数 + 切换/卸载自动 `/cancel` 强杀旧子进程，单文档超时与 Nginx 对齐为 `480s / 540s` 并透传真实失败原因（保持 Fail-Closed 语义）。
 > **阅读约定**：严格区分 **已实现**、**部分实现**、**仅有接口/默认未启用**、**尚未实现** 与 **遗留兼容未启用**，不将规划设计写成既成事实。演进规划见 [ROADMAP.md](file:///d:/Print-Platform/ROADMAP.md)，前端视觉规范见 [DESIGN.md](file:///d:/Print-Platform/DESIGN.md)。
 
 ---
@@ -159,7 +160,7 @@ flowchart TD
 ### 5.1 手工双版本比对与归档链路
 
 1. **浏览器预解析**：用户在对比验证页上传两侧 PDF 后，`pdfBrowser.ts` 解析页面文本与图像放置位置，`pdfReconciler.ts` 提取 15 项核心保单字段生成初核快照；纯图/乱码页按 `newContractRecognizer.ts` 的 `'auto'` 策略走按需 AI 识别或浏览器 Tesseract OCR。
-2. **后端全量比对**：`App.tsx` 自动提交双文件至 `POST /api/v1/pdf-compare/tasks`（同步模式）；`engine.py:compare_pdf_bytes` 产出四态结论、`pageMatches`、`diffs`、`visualPages` 与 `coverage`。
+2. **后端全量比对**：`App.tsx` 自动通过 `POST /api/v1/pdf-compare/tasks?async=true` 异步提交双文件，并轮询 `GET /api/v1/pdf-compare/tasks/{task_id}` 获取实时阶段进度（`extract → ocr → align_diff → visual_verify → visual_compare → finalize`），切换文件或卸载时自动调用 `/cancel` 终止旧子进程；`engine.py:compare_pdf_bytes` 在独立 `spawn` 子进程内产出四态结论、`pageMatches`、`diffs`、`coreChecks`、`visualPages` 与 `coverage`。
 3. **白名单与台账归档**：前端实时叠加 `ignore_rules` 豁免标记；复核人点击归档时先调用 `POST /api/v1/pdf/final-verifications` 完成终验，再写入 `verification_records` 并触发 `evidence_crop.py` 裁剪缺陷上下文截图。
 
 ### 5.2 批量对象存储无人值守跑批链路
@@ -212,6 +213,6 @@ flowchart TD
 ### 7.3 外围应用架构技术债
 
 - **字段提取逻辑三处复制**：15 个核心保单字段的正则与归一化逻辑分别在 [batch_verify.py](file:///d:/Print-Platform/backend/app/services/batch_verify.py#L20-L586)、[pdfReconciler.ts](file:///d:/Print-Platform/src/utils/pdfReconciler.ts) 与 [pageElements.ts](file:///d:/Print-Platform/src/utils/pageElements.ts) 中独立维护，存在规则漂移风险。
-- **手工比对同步阻塞与归档护栏不对称**：[App.tsx](file:///d:/Print-Platform/src/App.tsx#L558-L561) 默认调用同步 `POST /api/v1/pdf-compare/tasks`（百页大文档易阻塞超时，尽管后端已支持 `?async=true`）；手工保存验收记录时未强制绑定后端四态引擎结论作为阻塞护栏。
+- **手工比对同步阻塞（已于 2026-12-07 闭环）与归档护栏对齐**：[App.tsx](file:///d:/Print-Platform/src/App.tsx) 已切换为 `POST /api/v1/pdf-compare/tasks?async=true` 异步轮询与自动 `/cancel`，配合后端 `480s` 隔离子进程超时、实时进度上报与 Nginx `540s` 对齐彻底消除同步阻塞与僵尸子进程；手工归档已复用后端权威 `coreChecks` 与终验护栏。
 - **台账快照白名单剥离扩展字段**：[records.py](file:///d:/Print-Platform/backend/app/services/records.py#L130-L176) `_compare_diffs()` 仅保留固定白名单顶层字段并截断前 500 条，未放行的扩展顶层字段（如 `semanticOverlay`）在持久化台账时会被丢弃。
 - **遗留代码与协议跟踪**：`batch_xml.py`、`diffEngine.ts` 历史 XML 模块尚未彻底清理；`PyMuPDF` 采用 AGPL-3.0 许可，若未来转向对外商业分发需评估底层协议隔离方案。

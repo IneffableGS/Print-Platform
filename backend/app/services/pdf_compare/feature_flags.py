@@ -39,6 +39,7 @@ class PdfCompareFeatureFlags:
     # Phase 1: 快速性能与 P0 精度开关（默认启用，可通过环境变量一键回滚）
     skip_native_dhash: bool = True
     qr_roi_only: bool = True
+    skip_unchanged_hybrid_ocr: bool = True
     grayscale_ssim: bool = True
     # Phase 2: 核心架构升级开关（默认启用，可通过环境变量一键回滚）
     logical_flow: bool = True
@@ -65,6 +66,7 @@ def resolve_feature_flags(
     values: dict[str, object] = {
         "skip_native_dhash": _env_bool("PDF_COMPARE_SKIP_NATIVE_DHASH", True, env=env),
         "qr_roi_only": _env_bool("PDF_COMPARE_QR_ROI_ONLY", True, env=env),
+        "skip_unchanged_hybrid_ocr": _env_bool("PDF_COMPARE_SKIP_UNCHANGED_HYBRID_OCR", True, env=env),
         "grayscale_ssim": _env_bool("PDF_COMPARE_GRAYSCALE_SSIM", True, env=env),
         "logical_flow": _env_bool("PDF_COMPARE_LOGICAL_FLOW", True, env=env),
         "vector_tsr": _env_bool("PDF_COMPARE_VECTOR_TSR", True, env=env),
