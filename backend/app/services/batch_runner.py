@@ -814,10 +814,22 @@ def _execute_ready_bundles(
             "finish",
             f"任务结束：{job.status}，成功 {job.success_items}，失败 {job.failed_items}，跳过 {job.skipped_items}",
         )
+        batch_report: dict[str, Any] | None = None
+        try:
+            from app.services.batch_report import build_batch_report
+
+            batch_report = build_batch_report(session, job, items=refreshed, settings=settings)
+            if bool(getattr(settings, "s3_upload_result_json", True)) and storage.configured():
+                report_prefix = _normalize_prefix(settings.s3_prefix) or "pdf-verify/"
+                report_key = f"{report_prefix}jobs/{job.id}/batch-report.json"
+                report_bytes = json.dumps(batch_report, ensure_ascii=False, indent=2).encode("utf-8")
+                storage.upload_bytes(report_key, report_bytes, "application/json")
+        except Exception:  # noqa: BLE001
+            logger.warning("batch report json upload skipped job=%s", job.id, exc_info=True)
         try:
             from app.services.alert_notify import notify_batch_job_finished
 
-            notify_batch_job_finished(session, settings, job, refreshed)
+            notify_batch_job_finished(session, settings, job, refreshed, batch_report=batch_report)
         except Exception:  # noqa: BLE001
             logger.warning("batch alert notify skipped", exc_info=True)
         _commit_with_retry(session)

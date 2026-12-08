@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, BigInteger, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.records import Base
@@ -88,6 +88,37 @@ class BatchJobItemRow(Base):
     pairing_state: Mapped[str] = mapped_column(String(32), nullable=False, default="PAIRED", index=True)
     repaired_by_job_id: Mapped[str | None] = mapped_column(String(32), nullable=True, default=None)
     source_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    qingcloud_object_identity: Mapped[str] = mapped_column(String(64), nullable=False, default="", index=True)
+    qingcloud_local_path: Mapped[str] = mapped_column(String(1024), nullable=False, default="")
+    qingcloud_reused: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class QingcloudPdfDownloadRow(Base):
+    """青云对象存储电子保单下载去重与本地缓存台账（按对象标识 bucket|key|etag|size 严格去重）。"""
+
+    __tablename__ = "qingcloud_pdf_downloads"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    object_identity: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    bucket: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    object_key: Mapped[str] = mapped_column(String(1024), nullable=False)
+    object_key_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    etag: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    file_size: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    last_modified: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    file_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    policy_no: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
+    scan_date: Mapped[str] = mapped_column(String(10), nullable=False, default="", index=True)
+    local_path: Mapped[str] = mapped_column(String(1024), nullable=False, default="")
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    page_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="DOWNLOADED", index=True)
+    first_job_id: Mapped[str | None] = mapped_column(String(32), nullable=True, default=None)
+    last_job_id: Mapped[str | None] = mapped_column(String(32), nullable=True, default=None)
+    error_message: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    downloaded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
 
 
 class BatchJobEventRow(Base):

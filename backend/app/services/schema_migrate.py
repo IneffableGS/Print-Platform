@@ -77,6 +77,10 @@ _SQLITE_COLUMNS: list[tuple[str, str, str]] = [
     ("batch_job_items", "oracle_match_count", "INTEGER NOT NULL DEFAULT 0"),
     ("batch_job_items", "download_attempts", "INTEGER NOT NULL DEFAULT 0"),
     ("batch_job_items", "download_http_status", "INTEGER"),
+    ("workbench_settings", "schedule_interval_minutes", "INTEGER NOT NULL DEFAULT 60"),
+    ("batch_job_items", "qingcloud_object_identity", "VARCHAR(64) NOT NULL DEFAULT ''"),
+    ("batch_job_items", "qingcloud_local_path", "VARCHAR(1024) NOT NULL DEFAULT ''"),
+    ("batch_job_items", "qingcloud_reused", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 _MYSQL_COLUMNS: list[tuple[str, str, str]] = [
@@ -146,6 +150,10 @@ _MYSQL_COLUMNS: list[tuple[str, str, str]] = [
     ("batch_job_items", "oracle_match_count", "INT NOT NULL DEFAULT 0"),
     ("batch_job_items", "download_attempts", "INT NOT NULL DEFAULT 0"),
     ("batch_job_items", "download_http_status", "INT NULL"),
+    ("workbench_settings", "schedule_interval_minutes", "INT NOT NULL DEFAULT 60"),
+    ("batch_job_items", "qingcloud_object_identity", "VARCHAR(64) NOT NULL DEFAULT ''"),
+    ("batch_job_items", "qingcloud_local_path", "VARCHAR(1024) NOT NULL DEFAULT ''"),
+    ("batch_job_items", "qingcloud_reused", "INT NOT NULL DEFAULT 0"),
 ]
 
 
@@ -204,7 +212,11 @@ def _backfill_round_chains(conn) -> None:  # noqa: ANN001
 def ensure_schema(engine: Engine) -> None:
     # 导入后表才注册到 Base.metadata。
     from app.models.audit import AuditLogRow  # noqa: F401
-    from app.models.batch import BatchJobEventRow, BatchJobFindingRow  # noqa: F401
+    from app.models.batch import (  # noqa: F401
+        BatchJobEventRow,
+        BatchJobFindingRow,
+        QingcloudPdfDownloadRow,
+    )
     from app.models.governance import IgnoreRuleRow  # noqa: F401
     from app.models.pdf_compare import PdfCompareTaskRow  # noqa: F401
     from app.models.roadmap import RoadmapEntryRow  # noqa: F401
@@ -278,6 +290,43 @@ def ensure_schema(engine: Engine) -> None:
                         "ON batch_job_items (pairing_state)"
                     )
                 )
+                conn.execute(
+                    text(
+                        "CREATE INDEX IF NOT EXISTS ix_batch_job_items_qc_identity "
+                        "ON batch_job_items (qingcloud_object_identity)"
+                    )
+                )
+            if "qingcloud_pdf_downloads" in tables:
+                conn.execute(
+                    text(
+                        "CREATE UNIQUE INDEX IF NOT EXISTS ux_qingcloud_pdf_downloads_identity "
+                        "ON qingcloud_pdf_downloads (object_identity)"
+                    )
+                )
+                conn.execute(
+                    text(
+                        "CREATE INDEX IF NOT EXISTS ix_qingcloud_pdf_downloads_key_hash "
+                        "ON qingcloud_pdf_downloads (object_key_hash)"
+                    )
+                )
+                conn.execute(
+                    text(
+                        "CREATE INDEX IF NOT EXISTS ix_qingcloud_pdf_downloads_policy_no "
+                        "ON qingcloud_pdf_downloads (policy_no)"
+                    )
+                )
+                conn.execute(
+                    text(
+                        "CREATE INDEX IF NOT EXISTS ix_qingcloud_pdf_downloads_scan_date "
+                        "ON qingcloud_pdf_downloads (scan_date)"
+                    )
+                )
+                conn.execute(
+                    text(
+                        "CREATE INDEX IF NOT EXISTS ix_qingcloud_pdf_downloads_status "
+                        "ON qingcloud_pdf_downloads (status)"
+                    )
+                )
             if "ignore_rules" in tables:
                 conn.execute(
                     text(
@@ -325,6 +374,15 @@ def ensure_schema(engine: Engine) -> None:
                     conn.execute(
                         text("CREATE INDEX ix_batch_jobs_created_at ON batch_jobs (created_at)")
                     )
+            if "qingcloud_pdf_downloads" in tables:
+                idx_names = {idx["name"] for idx in insp.get_indexes("qingcloud_pdf_downloads")}
+                if "ux_qingcloud_pdf_downloads_identity" not in idx_names:
+                    conn.execute(
+                        text(
+                            "CREATE UNIQUE INDEX ux_qingcloud_pdf_downloads_identity "
+                            "ON qingcloud_pdf_downloads (object_identity)"
+                        )
+                    )
             for table_name, index_name, col_name in (
                 ("verification_records", "ix_verification_records_deleted_at", "deleted_at"),
                 (
@@ -335,6 +393,11 @@ def ensure_schema(engine: Engine) -> None:
                 ("verification_records", "ix_verification_records_document_type", "document_type"),
                 ("verification_records", "ix_verification_records_document_key", "document_key"),
                 ("batch_job_items", "ix_batch_job_items_pairing_state", "pairing_state"),
+                ("batch_job_items", "ix_batch_job_items_qc_identity", "qingcloud_object_identity"),
+                ("qingcloud_pdf_downloads", "ix_qingcloud_pdf_downloads_key_hash", "object_key_hash"),
+                ("qingcloud_pdf_downloads", "ix_qingcloud_pdf_downloads_policy_no", "policy_no"),
+                ("qingcloud_pdf_downloads", "ix_qingcloud_pdf_downloads_scan_date", "scan_date"),
+                ("qingcloud_pdf_downloads", "ix_qingcloud_pdf_downloads_status", "status"),
                 ("ignore_rules", "ix_ignore_rules_rule_type", "rule_type"),
                 ("ignore_rules", "ix_ignore_rules_enabled", "enabled"),
                 ("audit_logs", "ix_audit_logs_created_at", "created_at"),

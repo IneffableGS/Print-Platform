@@ -38,7 +38,7 @@ OPTIONAL_IMPORTS = {
     "pdfplumber": "部分表格要靠 pdfplumber 补识别",
     "zxingcpp": "二维码解码不可用",
     "boto3": "未安装 S3 客户端，批量扫描不可用",
-    "oracledb": "未安装 Oracle 驱动，无法查询新平台 EDOR_URL",
+    "oracledb": "未安装 Oracle 驱动（默认使用 MySQL pub_email_send 模式，仅旧 Oracle 模式需要）",
     "apscheduler": "未安装定时调度，批量只能手工触发",
     "pypdfium2": "批量任务无法渲染 PDF 页",
 }

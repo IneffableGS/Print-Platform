@@ -8,6 +8,12 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.models.workbench_settings import WorkbenchSettingsRow
+from app.services.batch_scheduler import (
+    MAX_INTERVAL_MINUTES,
+    MIN_INTERVAL_MINUTES,
+    format_schedule_summary,
+    normalize_interval_minutes,
+)
 from app.services.final_verify import DEFAULT_CORE_FIELDS, LEGACY_DEFAULT_CORE_FIELDS
 from app.services.pdf_compare.llm_triage import (
     DEFAULT_LLM_ASSIST_CONFIG,
@@ -224,11 +230,24 @@ def public_llm_assist(row: WorkbenchSettingsRow) -> dict[str, Any]:
     return normalize_llm_assist_config(raw)
 
 
+def _default_interval_minutes(settings: Settings) -> int:
+    raw = getattr(settings, "batch_schedule_interval_minutes", 60)
+    return normalize_interval_minutes(raw, default=60)
+
+
+def _interval_minutes(row: WorkbenchSettingsRow) -> int:
+    raw = getattr(row, "schedule_interval_minutes", None)
+    return normalize_interval_minutes(raw, default=60)
+
+
 def _public(row: WorkbenchSettingsRow) -> dict:
+    interval = _interval_minutes(row)
     return {
         "focusFields": list(row.focus_fields or []),
         "scheduleEnabled": bool(row.schedule_enabled),
         "scheduleTime": row.schedule_time,
+        "scheduleIntervalMinutes": interval,
+        "scheduleSummary": format_schedule_summary(row.schedule_time, interval),
         "scheduleCron": time_to_cron(row.schedule_time),
         "scanPrefix": row.scan_prefix or "",
         "oldSourceMode": _old_source_mode(row),
@@ -257,6 +276,9 @@ def ensure_settings(session: Session, settings: Settings) -> WorkbenchSettingsRo
         if getattr(row, "file_retention_days", None) is None:
             row.file_retention_days = _default_retention_days(settings)
             dirty = True
+        if getattr(row, "schedule_interval_minutes", None) is None:
+            row.schedule_interval_minutes = _default_interval_minutes(settings)
+            dirty = True
         if not getattr(row, "old_source_mode", None):
             row.old_source_mode = "LOCAL_DIR"
             dirty = True
@@ -276,6 +298,7 @@ def ensure_settings(session: Session, settings: Settings) -> WorkbenchSettingsRo
         focus_fields=_seed_focus(settings),
         schedule_enabled=bool(settings.batch_schedule_enabled),
         schedule_time=cron_to_time(settings.batch_cron),
+        schedule_interval_minutes=_default_interval_minutes(settings),
         scan_prefix="",
         old_source_mode=default_old_mode,
         old_scan_prefix=default_old_prefix,
@@ -319,6 +342,29 @@ def update_settings(session: Session, settings: Settings, payload: dict) -> Work
         value = str(payload.get("scheduleTime") or "")
         time_to_cron(value)
         row.schedule_time = value
+    if "scheduleIntervalMinutes" in payload:
+        raw_interval = payload.get("scheduleIntervalMinutes")
+        if isinstance(raw_interval, bool):
+            raise ApiError(
+                400,
+                "validation_error",
+                f"执行间隔须为 {MIN_INTERVAL_MINUTES}–{MAX_INTERVAL_MINUTES} 的整数（分钟）",
+            )
+        try:
+            interval = int(raw_interval)
+        except (TypeError, ValueError) as exc:
+            raise ApiError(
+                400,
+                "validation_error",
+                f"执行间隔须为 {MIN_INTERVAL_MINUTES}–{MAX_INTERVAL_MINUTES} 的整数（分钟）",
+            ) from exc
+        if interval < MIN_INTERVAL_MINUTES or interval > MAX_INTERVAL_MINUTES:
+            raise ApiError(
+                400,
+                "validation_error",
+                f"执行间隔须在 {MIN_INTERVAL_MINUTES}–{MAX_INTERVAL_MINUTES} 分钟之间（1440 表示每天仅执行一次）",
+            )
+        row.schedule_interval_minutes = interval
     if "scanPrefix" in payload:
         prefix = str(payload.get("scanPrefix") or "").strip()
         if len(prefix) > 300 or ".." in prefix:

@@ -229,7 +229,7 @@
   - 模块 1（无外框，直接呼吸于光学画布）：左侧源云明体主标「批量任务」与中文说明，右侧「刷新」与纯蓝主按钮「立即执行跑批」（青云未配置时禁用不创建任务）。
   - 模块 2：单层直角 `.glass-panel` 4 枚运行 KPI 摘要带（带 `StudioSparkline`，`1px` 发丝切分）+ 下方 `1.75fr / 1fr` `.glass-panel` `StudioDualTrendChart` 与 `StudioDistributionBars`（`≤ 820px` 自动折叠单列；批次层仅展示 `执行中`，文档队列展示 `排队中`）。
   - 模块 3：独立直角 `.glass-panel` 定时调度与执行底座信息井（定时状态、下次自动触发徽章、独立子进程池隔离、`QINGCLOUD_ORACLE` 模式下展示青云基准文档与 Oracle `PUBDATA.PUB_EMAIL_SEND` 目标文档数据源状态与落盘目录），右侧配置 `CtaArrowButton`（「配置调度策略」）。
-  - 模块 4：独立直角 `.glass-panel` 任务筛选条与批次/文档队列列表，保留方案 03 状态筛选、「断点续跑 / 重试失败项」、「仅看异常/差异」、配对状态标识与 `CtaArrowButton`（「下钻验收台账」）。
+  - 模块 4：独立直角 `.glass-panel` 任务筛选条与批次/文档队列列表，保留方案 03 状态筛选、「断点续跑 / 重试失败项」、「仅看异常/差异」、配对状态标识与 `CtaArrowButton`（「下钻验收台账」）；任务概览头栏提供次级玻璃按钮 `.wb-btn-secondary`「批量报告 JSON」（展开态 `.is-active`）与「导出报告 JSON」，按需展开直角 `.wb-glass-panel`「批量处理报告（JSON）」面板（含「仅关注核心字段 · 核心一致即保单一致」徽章、4 格 `.wb-hairline-grid` 核心一致率摘要、方案 03 `GlassRadioGroup` 保单筛选、复制/下载 JSON 按钮与 Geist Mono `.wb-code` 预览区），单份合同速览同步标注核心字段口径一致状态徽章。
 - **操作审计弹窗（`AuditLogsModal.tsx`）**：`z-50` `4px` 微倒角 `.wb-glass-modal`，筛选区接入方案 03 无外框准星 `GlassRadioGroup`。
 - **系统设置（`/settings`，`WorkbenchSettingsPanel.tsx`）**：
   - **顶部与全局交互**：极简无外框中文主标题（无副标题长段与编号英文眉标），右侧 `CtaArrowButton`（「查看操作审计日志」）；不设分区快捷导航栏；底部常驻直角切割玻璃脏状态保存条 `.wb-settings-savebar`（静息态低干扰显示「当前配置已同步」，有变更时高亮显示 `有 N 项未保存更改`、提供「放弃更改」一键还原与纯蓝「保存设置」按钮，支持 `Ctrl+S / ⌘+S` 快捷键）。
@@ -280,6 +280,12 @@
 - 详情弹窗的 `z-50` 层次（高于 `z-30` scrim 与 `z-40` 导航）与放大灯箱的 `z-[60]` 层次
 
 ## Change Log
+
+### 2026-12-08 (Core-Fields-Only Batch Report & Frontend JSON Viewer)
+
+- **批量处理报告核心字段口径与前端 JSON 视图（`src/components/BatchJobsPanel.tsx`、`src/utils/batchReport.ts`、`src/types/batch.ts`）**：
+  - 在「批量任务 → 任务概览」头栏新增次级玻璃按钮 `.wb-btn-secondary`「批量报告 JSON」（展开态应用 `.is-active`）与「导出报告 JSON」，支持直接预览、按保单状态（`全部保单 / 仅核心不一致 / 仅核心一致`）筛选、一键复制及导出标准 `batch-report-{jobId}.json`。
+  - 展开面板沿用 `0px` 直角 `.wb-glass-panel`、`.wb-hairline-grid` 4 格核心一致性 KPI（已比对保单 / 核心一致保单 / 核心差异保单 / 核心一致率）、方案 03 `GlassRadioGroup` 与 Geist Mono `.wb-code` 等宽代码区；明确标示「仅关注核心字段 · 核心一致即保单一致」口径，并在单份合同速览同步展示批量报告核心字段一致性徽章。
 
 ### 2026-12-01 (Compare Upload UX, PDF Worker Path & Cherry-Red Semantics)
 

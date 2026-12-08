@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass
 from datetime import datetime
@@ -39,6 +40,9 @@ class HourlyArtifact:
     key: str
     filename: str
     fingerprint: str = ""
+    etag: str = ""
+    file_size: int = 0
+    last_modified: str = ""
 
     @property
     def date_parts(self) -> tuple[str, str, str]:
@@ -65,6 +69,12 @@ class PolicyBundle:
     new_pdf_url: str = ""
     oracle_match_count: int = 0
     old_fingerprint: str = ""
+    qingcloud_object_identity: str = ""
+    qingcloud_etag: str = ""
+    qingcloud_file_size: int = 0
+    qingcloud_last_modified: str = ""
+    qingcloud_bucket: str = ""
+    qingcloud_local_path: str = ""
 
     @property
     def date_parts(self) -> tuple[str, str, str]:
@@ -293,6 +303,101 @@ def parse_flexible_pdf_key(
         key=raw,
         filename=filename,
         fingerprint=fingerprint,
+    )
+
+
+def compute_qingcloud_object_identity(
+    *,
+    bucket: str,
+    object_key: str,
+    etag: str = "",
+    file_size: int = 0,
+) -> str:
+    """Compute a reliable SHA-256 identity for a QingCloud S3 object (never filename alone)."""
+    clean_bucket = (bucket or "").strip()
+    clean_key = (object_key or "").lstrip("/")
+    clean_etag = (etag or "").strip().strip('"')
+    size_val = max(0, int(file_size or 0))
+    raw = f"{clean_bucket}|{clean_key}|{clean_etag}|{size_val}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def parse_qingcloud_dated_pdf_key(
+    key: str,
+    *,
+    root: str,
+    default_yyyy: str,
+    default_mm: str,
+    default_dd: str,
+    channel: str = "old-pdf",
+    etag: str = "",
+    file_size: int = 0,
+    last_modified: str = "",
+    fingerprint: str = "",
+) -> HourlyArtifact | None:
+    """Parse PDF keys under {root}{mm}/{dd}/<any subfolders>/<file>.pdf (or {root}{yyyy}/{mm}/{dd}/...)."""
+    raw = (key or "").lstrip("/")
+    if not raw or raw.endswith("/") or not raw.lower().endswith(".pdf"):
+        return None
+    root_n = _normalize_prefix(root)
+    if root_n and not raw.startswith(root_n):
+        return None
+    rel = raw[len(root_n) :] if root_n else raw
+    rel_parts = [p for p in rel.split("/") if p]
+    if not rel_parts:
+        return None
+    if any(
+        part.lower() in {"done", "failed", "work", "tmp", "pdf-verify", "print-verify"}
+        for part in rel_parts[:-1]
+    ):
+        return None
+    filename = rel_parts[-1]
+    policy_no = extract_policy_no_from_filename(filename)
+    if not policy_no:
+        return None
+
+    yyyy, mm, dd, hh = default_yyyy, default_mm, default_dd, "00"
+    dir_parts = rel_parts[:-1]
+    if (
+        len(dir_parts) >= 3
+        and len(dir_parts[0]) == 4
+        and dir_parts[0].isdigit()
+        and len(dir_parts[1]) == 2
+        and dir_parts[1].isdigit()
+        and len(dir_parts[2]) == 2
+        and dir_parts[2].isdigit()
+    ):
+        yyyy, mm, dd = dir_parts[0], dir_parts[1], dir_parts[2]
+        if len(dir_parts) >= 4 and len(dir_parts[3]) == 2 and dir_parts[3].isdigit():
+            hh = dir_parts[3]
+    elif (
+        len(dir_parts) >= 2
+        and len(dir_parts[0]) == 2
+        and dir_parts[0].isdigit()
+        and len(dir_parts[1]) == 2
+        and dir_parts[1].isdigit()
+        and 1 <= int(dir_parts[0]) <= 12
+        and 1 <= int(dir_parts[1]) <= 31
+    ):
+        mm, dd = dir_parts[0], dir_parts[1]
+        if len(dir_parts) >= 3 and len(dir_parts[2]) == 2 and dir_parts[2].isdigit():
+            hh = dir_parts[2]
+
+    clean_etag = (etag or "").strip().strip('"')
+    fp = fingerprint or (f"{clean_etag}:{int(file_size or 0)}" if clean_etag or file_size else "")
+    return HourlyArtifact(
+        channel=channel,
+        yyyy=yyyy,
+        mm=mm,
+        dd=dd,
+        hh=hh,
+        policy_no=policy_no,
+        key=raw,
+        filename=filename,
+        fingerprint=fp,
+        etag=clean_etag,
+        file_size=max(0, int(file_size or 0)),
+        last_modified=(last_modified or "").strip(),
     )
 
 

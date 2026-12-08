@@ -31,6 +31,7 @@ from app.models.batch import (  # noqa: E402
     BatchJobFindingRow,
     BatchJobItemRow,
     BatchJobRow,
+    QingcloudPdfDownloadRow,
 )
 from app.models.governance import IgnoreRuleRow  # noqa: E402
 from app.models.identity import SessionRow, UserRow  # noqa: E402
@@ -52,6 +53,7 @@ MIGRATION_MODELS: list[tuple[str, type[Any]]] = [
     ("batch_job_items", BatchJobItemRow),
     ("batch_job_events", BatchJobEventRow),
     ("batch_job_findings", BatchJobFindingRow),
+    ("qingcloud_pdf_downloads", QingcloudPdfDownloadRow),
     ("audit_logs", AuditLogRow),
 ]
 

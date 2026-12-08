@@ -42,9 +42,48 @@ if ! "$VENV_PY" -m pip install --no-index --no-deps --find-links "$WHEEL_DIR" -r
   exit 13
 fi
 
-echo "[ocr] 运行 OCR 冒烟测试（屏蔽用户缓存与网络）"
-if ! "$VENV_PY" "$SMOKE" --root "$ROOT"; then
-  echo "[ocr] 冒烟测试失败：PaddleOCR 在本机不可用"
-  exit 14
+RAPID_REQ="$ROOT/deploy/rapidocr-requirements-linux.txt"
+HAS_RAPID_WHEELS=0
+if [ -f "$RAPID_REQ" ] && compgen -G "$WHEEL_DIR/rapidocr_onnxruntime*.whl" > /dev/null && compgen -G "$WHEEL_DIR/onnxruntime*.whl" > /dev/null; then
+  echo "[ocr] 离线安装 RapidOCR (ONNXRuntime) 兜底引擎（--no-index --no-deps）"
+  if "$VENV_PY" -m pip install --no-index --no-deps --find-links "$WHEEL_DIR" -r "$RAPID_REQ"; then
+    HAS_RAPID_WHEELS=1
+  else
+    echo "[ocr] 警告：RapidOCR 离线 wheel 安装失败，继续检测 PaddleOCR"
+  fi
 fi
-echo "[ocr] PaddleOCR 离线栈就绪"
+
+mkdir -p "$ROOT/.data"
+OCR_HINT_FILE="$ROOT/.data/ocr_runtime.env"
+rm -f "$OCR_HINT_FILE"
+
+echo "[ocr] 运行 OCR 冒烟测试（屏蔽用户缓存与网络）"
+if "$VENV_PY" "$SMOKE" --root "$ROOT"; then
+  echo "[ocr] PaddleOCR 离线栈就绪"
+  exit 0
+fi
+
+echo "[ocr] PaddleOCR 默认模式冒烟失败（可能为虚拟机缺少 AVX2/MKL-DNN 指令集），尝试关闭 MKL-DNN 与 IR 图优化..."
+if PADDLE_OCR_DISABLE_MKLDNN=1 FLAGS_use_mkldnn=0 FLAGS_enable_ir_optim=0 "$VENV_PY" "$SMOKE" --root "$ROOT"; then
+  cat > "$OCR_HINT_FILE" <<'EOF'
+PADDLE_OCR_DISABLE_MKLDNN=1
+FLAGS_use_mkldnn=0
+FLAGS_enable_ir_optim=0
+EOF
+  echo "[ocr] PaddleOCR 在禁用 MKL-DNN/IR 优化后通过冒烟，已记录运行时参数至 $OCR_HINT_FILE"
+  exit 0
+fi
+
+if [ "$HAS_RAPID_WHEELS" = "1" ]; then
+  echo "[ocr] PaddleOCR 在当前 CPU 上不可用（触发 SIGILL/缺少 AVX），切换验证 RapidOCR (ONNXRuntime)..."
+  if OCR_ENGINE_PREFERENCE=rapidocr "$VENV_PY" "$SMOKE" --root "$ROOT" --allow-rapidocr; then
+    cat > "$OCR_HINT_FILE" <<'EOF'
+OCR_ENGINE_PREFERENCE=rapidocr
+EOF
+    echo "[ocr] RapidOCR (ONNXRuntime) 离线冒烟通过！已记录 OCR_ENGINE_PREFERENCE=rapidocr 至 $OCR_HINT_FILE"
+    exit 0
+  fi
+fi
+
+echo "[ocr] 冒烟测试失败：PaddleOCR 与 RapidOCR 在本机均不可用"
+exit 14

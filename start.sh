@@ -204,9 +204,17 @@ else
   fi
 fi
 
-# 离线包自带 OCR 栈：未安装时补装（已装则跳过）。探测前与 ocr_qr.py 保持一致先加载 libgomp.so.1，避免最小化 Linux 每次误判重装。
-if [ -n "$WHEEL_DIR" ] && [ -f "$ROOT/deploy/install-ocr-offline.sh" ] \
-   && ! "$VENV_PY" -c "import ctypes, os, platform, sys
+# 离线包自带 OCR 栈：未安装时补装（已装则跳过）。探测前与 ocr_qr.py 保持一致先加载 libgomp.so.1，避免最小化 Linux 每次误判重装；
+# 若已配置 OCR_ENGINE_PREFERENCE=rapidocr/onnx/onnxruntime，则直接校验 rapidocr_onnxruntime 与 onnxruntime。
+OCR_READY=0
+case "$(printf '%s' "${OCR_ENGINE_PREFERENCE:-paddleocr}" | tr '[:upper:]' '[:lower:]')" in
+  rapidocr|onnx|onnxruntime)
+    if "$VENV_PY" -c "import rapidocr_onnxruntime, onnxruntime" >/dev/null 2>&1; then
+      OCR_READY=1
+    fi
+    ;;
+  *)
+    if "$VENV_PY" -c "import ctypes, os, platform, sys
 try:
     ctypes.CDLL('libgomp.so.1', mode=ctypes.RTLD_GLOBAL)
 except OSError:
@@ -214,9 +222,15 @@ except OSError:
     if os.path.isfile(p):
         ctypes.CDLL(p, mode=ctypes.RTLD_GLOBAL)
 import paddle, paddleocr" "$ROOT" >/dev/null 2>&1; then
-  echo "安装 PaddleOCR 离线栈 ..."
+      OCR_READY=1
+    fi
+    ;;
+esac
+
+if [ "$OCR_READY" = "0" ] && [ -n "$WHEEL_DIR" ] && [ -f "$ROOT/deploy/install-ocr-offline.sh" ]; then
+  echo "安装 OCR 离线栈 ..."
   bash "$ROOT/deploy/install-ocr-offline.sh" "$VENV_PY" "$WHEEL_DIR" "$ROOT" \
-    || echo "警告：PaddleOCR 离线栈不可用，扫描件/混合页 OCR 将降级（结论不会为 verified）。详见上方输出。"
+    || echo "警告：OCR 离线栈不可用，扫描件/混合页 OCR 将降级（结论不会为 verified）。详见上方输出。"
 fi
 
 if [ "${NEED_NODE:-1}" = "1" ] && [ "$OFFLINE_MODE" != "1" ]; then

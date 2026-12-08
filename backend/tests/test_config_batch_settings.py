@@ -31,20 +31,28 @@ def test_mysql_is_default_database_and_process_pool_is_default_executor(monkeypa
 def test_batch_and_s3_settings_defaults(monkeypatch):
     for key in (
         "S3_PREFIX",
+        "S3_QINGCLOUD_SCAN_ROOT",
         "S3_NEW_PDF_ROOT",
         "S3_OLD_PDF_ROOT",
         "OLD_CONTRACT_DIR",
+        "BATCH_PIPELINE_MODE",
         "BATCH_CRON",
+        "BATCH_SCHEDULE_INTERVAL_MINUTES",
         "BATCH_TIMEZONE",
         "BATCH_CONCURRENCY",
         "BATCH_SCHEDULE_ENABLED",
         "BATCH_ITEM_STALE_MINUTES",
         "S3_FORCE_PATH_STYLE",
+        "PUB_EMAIL_TABLE",
+        "PUB_EMAIL_POLICY_NO_COLUMN",
+        "PUB_EMAIL_EDOR_URL_COLUMN",
     ):
         monkeypatch.delenv(key, raising=False)
     s = Settings(database_url="sqlite+pysqlite:///:memory:")
     assert s.s3_prefix == "pdf-verify/"
+    assert s.s3_qingcloud_scan_root == "ppf/new/"
     assert s.batch_cron == "0 8 * * *"
+    assert s.batch_schedule_interval_minutes == 60
     assert s.batch_timezone == "Asia/Shanghai"
     assert s.batch_concurrency == 2
     assert s.batch_schedule_enabled is False
@@ -53,7 +61,11 @@ def test_batch_and_s3_settings_defaults(monkeypatch):
     assert s.s3_new_pdf_root == "pdf/"
     assert s.s3_old_pdf_root == "pdf/old/"
     assert s.old_contract_dir.replace("\\", "/") == "/tmp/pdf"
-    assert s.batch_pipeline_mode == "qingcloud_oracle"
+    assert s.batch_pipeline_mode == "qingcloud_mysql"
+    assert s.pub_email_use_app_db is True
+    assert s.pub_email_table == "pub_email_send"
+    assert s.pub_email_policy_no_column == "BUSINESS_NO"
+    assert s.pub_email_edor_url_column == "EDOR_URL"
     assert s.oracle_host == "10.0.15.115"
     assert s.oracle_port == 1521
     assert s.oracle_service_name == "dev4"

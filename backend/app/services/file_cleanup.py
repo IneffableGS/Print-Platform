@@ -238,7 +238,7 @@ def cleanup_expired_local_files(
             }
         )
 
-    # 4. 从 Oracle EDOR_URL 下载落盘的新平台 PDF 目录 (.data/new-pdfs/)
+    # 4. 从 MySQL pub_email_send / Oracle EDOR_URL 下载落盘的打印商回传 PDF 目录 (.data/new-pdfs/)
     raw_new_dir = getattr(settings, "downloaded_new_pdf_dir", "") or ""
     new_pdf_dir = (
         Path(raw_new_dir)
@@ -259,6 +259,30 @@ def cleanup_expired_local_files(
                 "deletedFiles": n_files,
                 "deletedDirs": n_dirs,
                 "freedBytes": n_bytes,
+            }
+        )
+
+    # 5. 从青云对象存储下载缓存的本地 PDF 目录 (.data/qingcloud-pdfs/)；仅清理过期本地文件，严禁删除数据库去重记录
+    raw_qc_dir = getattr(settings, "downloaded_qingcloud_pdf_dir", "") or ""
+    qc_pdf_dir = (
+        Path(raw_qc_dir)
+        if raw_qc_dir
+        else Path(settings.pdf_compare_dir).parent / "qingcloud-pdfs"
+    )
+    if qc_pdf_dir.is_dir():
+        q_files, q_dirs, q_bytes = _clean_directory_files_by_mtime(
+            qc_pdf_dir, cutoff_ts=cutoff_ts, dry_run=dry_run, prune_dirs=True
+        )
+        total_files += q_files
+        total_dirs += q_dirs
+        total_bytes += q_bytes
+        areas.append(
+            {
+                "name": "downloadedQingcloudPdfDir",
+                "path": str(qc_pdf_dir),
+                "deletedFiles": q_files,
+                "deletedDirs": q_dirs,
+                "freedBytes": q_bytes,
             }
         )
 

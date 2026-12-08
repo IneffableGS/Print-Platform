@@ -108,6 +108,17 @@ if [ ! -f "$ROOT/.env" ] && [ -f "$ROOT/.env.example" ]; then
   echo "    已从 .env.example 生成默认 .env 并写入 OFFLINE_MODE=1 / SKIP_BUILD=1（请按实际数据库/对象存储/Oracle 配置修改）"
 fi
 
+if [ -f "$ROOT/.data/ocr_runtime.env" ] && [ -f "$ROOT/.env" ]; then
+  while IFS= read -r line; do
+    [ -z "$line" ] && continue
+    key="${line%%=*}"
+    if ! grep -qE "^[[:space:]]*(export[[:space:]]+)?${key}=" "$ROOT/.env"; then
+      echo "$line" >> "$ROOT/.env"
+      echo "    已自动写入 OCR 适配参数至 .env: $line"
+    fi
+  done < "$ROOT/.data/ocr_runtime.env"
+fi
+
 "$VENV_PY" -c "
 import fastapi, uvicorn, sqlalchemy, pymysql, pydantic_settings, pymupdf, cv2, numpy, scipy, rapidfuzz, httpx, boto3, oracledb, apscheduler, pypdfium2, zxingcpp, pdfplumber, alembic, cryptography
 print('ALL_REQUIRED_PYTHON_MODULES_OK')

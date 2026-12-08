@@ -2,8 +2,9 @@
 -- 适用 MySQL 8.0+。库内只存任务、台账和比对结果，不存 PDF 原件。
 --
 -- 存放约定：
---   旧平台 PDF：青云对象存储 {OLD_S3_PREFIX}/{保单号}.pdf（文件名即保单号，只读不移动）
---   新平台 PDF：通过保单号查询 Oracle PUBDATA.PUB_EMAIL_SEND.EDOR_URL 下载至服务器本地落盘目录
+--   青云电子保单 PDF：青云对象存储 {S3_QINGCLOUD_SCAN_ROOT}{mm}/{dd}/ 下所有子文件夹（默认 ppf/new/mm/dd/，只读不移动），
+--                     下载缓存落盘至服务器本地，并通过 qingcloud_pdf_downloads 表按对象唯一标识（bucket|key|etag|size）去重。
+--   打印商回传 PDF：根据青云 PDF 保单号查询 MySQL pub_email_send.EDOR_URL，下载至服务器本地并以 {保单号}.pdf 命名。
 --   批量核对不读取 XML。xml_* 列留给手工台账，批量写入空字符串。
 --
 -- 应用连接串示例：
@@ -157,15 +158,18 @@ CREATE TABLE IF NOT EXISTS batch_job_items (
   skip_reason             VARCHAR(64)    NOT NULL DEFAULT '',
   outcome                 VARCHAR(32)    NOT NULL DEFAULT '',
   old_source_kind         VARCHAR(16)    NOT NULL DEFAULT 'LOCAL' COMMENT 'LOCAL 或 S3',
-  new_source_kind         VARCHAR(16)    NOT NULL DEFAULT 'S3' COMMENT 'S3 或 ORACLE_URL',
-  new_pdf_url             VARCHAR(2048)  NOT NULL DEFAULT '' COMMENT 'Oracle PUB_EMAIL_SEND.EDOR_URL 下载地址',
-  new_pdf_local_path      VARCHAR(1024)  NOT NULL DEFAULT '' COMMENT '服务器本地保存的新平台 PDF 路径',
-  oracle_match_count      INT            NOT NULL DEFAULT 0 COMMENT 'Oracle 命中的记录条数',
-  download_attempts       INT            NOT NULL DEFAULT 0 COMMENT '新平台 PDF 下载尝试次数',
-  download_http_status    INT            NULL COMMENT '新平台 PDF 下载最终 HTTP 状态码',
+  new_source_kind         VARCHAR(16)    NOT NULL DEFAULT 'S3' COMMENT 'S3 / MYSQL_URL / ORACLE_URL',
+  new_pdf_url             VARCHAR(2048)  NOT NULL DEFAULT '' COMMENT 'MySQL pub_email_send.EDOR_URL（或 Oracle）下载地址',
+  new_pdf_local_path      VARCHAR(1024)  NOT NULL DEFAULT '' COMMENT '服务器本地保存的打印商回传 PDF 路径（按保单号命名）',
+  oracle_match_count      INT            NOT NULL DEFAULT 0 COMMENT 'pub_email_send 命中的记录条数',
+  download_attempts       INT            NOT NULL DEFAULT 0 COMMENT '打印商回传 PDF 下载尝试次数',
+  download_http_status    INT            NULL COMMENT '打印商回传 PDF 下载最终 HTTP 状态码',
   pairing_state           VARCHAR(32)    NOT NULL DEFAULT 'PAIRED' COMMENT 'PAIRED / WAITING_PAIR / REPAIRED',
   repaired_by_job_id      VARCHAR(32)    NULL COMMENT '后续跨批补齐配对的任务 ID',
   source_fingerprint      VARCHAR(64)    NOT NULL DEFAULT '' COMMENT '双端源文件指纹（用于未变更合同跳过重复比对）',
+  qingcloud_object_identity VARCHAR(64)  NOT NULL DEFAULT '' COMMENT '青云对象可靠标识 SHA256(bucket|key|etag|size)',
+  qingcloud_local_path    VARCHAR(1024)  NOT NULL DEFAULT '' COMMENT '青云电子保单本地缓存落盘路径',
+  qingcloud_reused        INT            NOT NULL DEFAULT 0 COMMENT '是否复用已下载的青云本地缓存（1=复用跳过下载，0=新下载）',
   PRIMARY KEY (id),
   KEY ix_batch_job_items_job_id (job_id),
   KEY ix_batch_job_items_policy_no (policy_no),
@@ -173,9 +177,42 @@ CREATE TABLE IF NOT EXISTS batch_job_items (
   KEY ix_batch_job_items_record_id (verification_record_id),
   KEY ix_batch_job_items_compare_task_id (compare_task_id),
   KEY ix_batch_job_items_pairing_state (pairing_state),
+  KEY ix_batch_job_items_qc_identity (qingcloud_object_identity),
   CONSTRAINT fk_batch_job_items_job_id FOREIGN KEY (job_id) REFERENCES batch_jobs (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   COMMENT='批量任务合同执行明细';
+
+-- 青云对象存储电子保单下载去重与本地缓存台账（通过 bucket|key|etag|size 可靠标识避免重复下载）。
+CREATE TABLE IF NOT EXISTS qingcloud_pdf_downloads (
+  id                VARCHAR(32)    NOT NULL,
+  object_identity   VARCHAR(64)    NOT NULL COMMENT 'SHA256(bucket|object_key|etag|file_size) 对象可靠唯一标识',
+  bucket            VARCHAR(128)   NOT NULL DEFAULT '',
+  object_key        VARCHAR(1024)  NOT NULL COMMENT '青云对象完整路径（如 ppf/new/12/08/09/8808xxx.pdf）',
+  object_key_hash   VARCHAR(64)    NOT NULL COMMENT 'SHA256(object_key) 用于索引定位',
+  etag              VARCHAR(128)   NOT NULL DEFAULT '' COMMENT '青云对象 ETag',
+  file_size         BIGINT         NOT NULL DEFAULT 0 COMMENT '对象字节大小',
+  last_modified     VARCHAR(64)    NOT NULL DEFAULT '' COMMENT '对象最后修改时间 ISO8601',
+  file_name         VARCHAR(255)   NOT NULL DEFAULT '' COMMENT '提取的 PDF 文件名',
+  policy_no         VARCHAR(200)   NOT NULL COMMENT '提取的保单号/保单标识',
+  scan_date         VARCHAR(10)    NOT NULL DEFAULT '' COMMENT '所属业务扫描日期 YYYY-MM-DD',
+  local_path        VARCHAR(1024)  NOT NULL DEFAULT '' COMMENT '本地落盘缓存路径',
+  sha256            VARCHAR(64)    NOT NULL DEFAULT '' COMMENT '下载后校验的文件内容 SHA256',
+  page_count        INT            NOT NULL DEFAULT 0 COMMENT 'PDF 页数',
+  status            VARCHAR(32)    NOT NULL DEFAULT 'DOWNLOADED' COMMENT 'DOWNLOADED / FAILED',
+  first_job_id      VARCHAR(32)    NULL COMMENT '首次下载所属批量任务 ID',
+  last_job_id       VARCHAR(32)    NULL COMMENT '最近一次引用/核对所属批量任务 ID',
+  error_message     TEXT           NOT NULL,
+  created_at        DATETIME(6)    NOT NULL,
+  updated_at        DATETIME(6)    NOT NULL,
+  downloaded_at     DATETIME(6)    NULL COMMENT '最近一次成功下载完成时间',
+  PRIMARY KEY (id),
+  UNIQUE KEY ux_qingcloud_pdf_downloads_identity (object_identity),
+  KEY ix_qingcloud_pdf_downloads_key_hash (object_key_hash),
+  KEY ix_qingcloud_pdf_downloads_policy_no (policy_no),
+  KEY ix_qingcloud_pdf_downloads_scan_date (scan_date),
+  KEY ix_qingcloud_pdf_downloads_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='青云电子保单下载去重与本地缓存台账';
 
 -- 批量任务执行事件与日志表。
 CREATE TABLE IF NOT EXISTS batch_job_events (
@@ -250,15 +287,16 @@ CREATE TABLE IF NOT EXISTS pdf_compare_tasks (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   COMMENT='打印服务商与打印平台 PDF 比对任务';
 
--- 工作台设置：关注字段、是否定时、每天时刻、扫描前缀、旧合同源模式、告警与本地原件保留天数。全表一行。
+-- 工作台设置：关注字段、是否定时、首次执行时间、执行间隔（分钟）、扫描前缀、旧合同源模式、告警与本地原件保留天数。全表一行。
 -- 前端设置页不再暴露 TTL；file_retention_days 仍由后端清理任务读取。
 CREATE TABLE IF NOT EXISTS workbench_settings (
-  id                  VARCHAR(32)   NOT NULL,
-  updated_at          DATETIME(6)   NOT NULL,
-  focus_fields        JSON          NOT NULL,
-  schedule_enabled    TINYINT(1)    NOT NULL DEFAULT 0,
-  schedule_time       VARCHAR(5)    NOT NULL DEFAULT '08:00',
-  scan_prefix         VARCHAR(300)  NOT NULL DEFAULT '' COMMENT '空则按当天扫描青云新合同',
+  id                        VARCHAR(32)   NOT NULL,
+  updated_at                DATETIME(6)   NOT NULL,
+  focus_fields              JSON          NOT NULL,
+  schedule_enabled          TINYINT(1)    NOT NULL DEFAULT 0,
+  schedule_time             VARCHAR(5)    NOT NULL DEFAULT '08:00' COMMENT '每日首次执行时间 HH:MM',
+  schedule_interval_minutes INT           NOT NULL DEFAULT 60 COMMENT '执行间隔（分钟，1-1440；1440 表示每天仅执行一次）',
+  scan_prefix               VARCHAR(300)  NOT NULL DEFAULT '' COMMENT '空则按当天扫描青云 ppf/new/mm/dd/',
   old_source_mode     VARCHAR(32)   NOT NULL DEFAULT 'LOCAL_DIR' COMMENT 'LOCAL_DIR 或 S3_PREFIX',
   old_scan_prefix     VARCHAR(300)  NOT NULL DEFAULT '' COMMENT '双端对象存储时旧合同扫描前缀，留空读取环境变量 OLD_S3_PREFIX',
   alerts_json         JSON          NOT NULL,

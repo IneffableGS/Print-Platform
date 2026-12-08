@@ -74,7 +74,13 @@ def test_mysql_schema_and_migration_cover_all_orm_columns():
     from pathlib import Path
 
     from app.models.audit import AuditLogRow  # noqa: F401
-    from app.models.batch import BatchJobEventRow, BatchJobFindingRow, BatchJobItemRow, BatchJobRow  # noqa: F401
+    from app.models.batch import (  # noqa: F401
+        BatchJobEventRow,
+        BatchJobFindingRow,
+        BatchJobItemRow,
+        BatchJobRow,
+        QingcloudPdfDownloadRow,
+    )
     from app.models.governance import IgnoreRuleRow  # noqa: F401
     from app.models.identity import SessionRow, UserRow  # noqa: F401
     from app.models.pdf_compare import PdfCompareTaskRow  # noqa: F401

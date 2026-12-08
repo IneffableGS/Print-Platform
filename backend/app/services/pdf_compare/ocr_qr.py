@@ -162,6 +162,13 @@ def _resolve_ocr_cpu_threads() -> int:
 
 def _resolve_ocr_engine_preference() -> str:
     raw = os.environ.get("OCR_ENGINE_PREFERENCE", "").strip().lower()
+    if not raw:
+        try:
+            from app.core.config import get_settings
+
+            raw = str(getattr(get_settings(), "ocr_engine_preference", "") or "").strip().lower()
+        except Exception:
+            raw = ""
     if raw in {"rapidocr", "onnx", "onnxruntime"}:
         return "rapidocr"
     return "paddleocr"

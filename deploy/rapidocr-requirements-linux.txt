@@ -1,0 +1,14 @@
+# 离线 Linux（x86_64 / CPython 3.11）RapidOCR (ONNXRuntime) 兜底引擎固定版本清单。
+# 当虚拟机 CPU 不支持 AVX/AVX2 导致 PaddlePaddle 触发 SIGILL 时，由 deploy/install-ocr-offline.sh
+# 以 `pip install --no-index --no-deps` 安装并自动切换 OCR_ENGINE_PREFERENCE=rapidocr。
+#
+# 已在核心依赖或 PaddleOCR 清单中提供的依赖（不再重复列出）：
+#   numpy, opencv-python-headless, pillow, pyyaml, shapely, pyclipper, six, tqdm, packaging, protobuf
+
+rapidocr-onnxruntime==1.4.4
+onnxruntime==1.20.1
+flatbuffers==25.12.19
+coloredlogs==15.0.1
+humanfriendly==10.1
+sympy==1.14.0
+mpmath==1.3.0

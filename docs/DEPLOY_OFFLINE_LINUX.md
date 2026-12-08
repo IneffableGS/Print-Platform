@@ -6,8 +6,8 @@
 >
 > | 阶段 | 执行位置 | 网络要求 | 说明 |
 > |---|---|---|---|
-> | 阶段 A：准备与打离线包 | 开发机 / 联网打包机 | **【需联网准备】**（若离线依赖已就绪则可离线重打包） | 构建前端 `dist/`、校验 92 个 Linux wheel / Python 3.11.18 运行时 / PaddleOCR 模型 / `libgomp.so.1`，生成 `.tar.gz` 与 `.sha256` |
-> | 阶段 B：文件传输与校验 | 跳板机 / 离线介质 → 目标机 | **【仅内网/离线介质传输】** | 无需互联网，通过 `scp` / `rsync` / 移动介质传入目标服务器并做 SHA256 校验 |
+> | 阶段 A：准备与构建 | 开发机 / 联网打包机 | **【需联网准备】**（若离线依赖已就绪则可离线构建） | 构建前端 `dist/`、校验 92 个 Linux wheel / Python 3.11.18 运行时 / PaddleOCR 模型 / `libgomp.so.1`（或执行 `build_offline_bundle.py`） |
+> | 阶段 B：项目 tar 打包、FileZilla 上传与解压 | 开发机 → 目标 Linux 服务器 | **【仅内网/离线介质传输】** | 将整个项目 `ContractIntelligenceVerificationSystem` 压缩为 `ContractIntelligenceVerificationSystem.tar`，通过 FileZilla（SFTP 二进制模式）上传至 `/home/ruiapp/`，并直接解压至根目录 `/civs`（无额外嵌套目录） |
 > | 阶段 C：安装、配置、建库、启动、验收、运维 | 目标 Linux 服务器 | **【完全离线】** | 全程不访问 PyPI、npm、GitHub、CDN 或任何外网地址 |
 
 ---
@@ -36,8 +36,7 @@
 
 ### 3. 执行用户与权限约定
 
-- **系统级操作**（创建 `/opt/print-platform`、安装 `systemd` 单元文件、配置系统 Nginx）：需要 `root` 或具备 `sudo` 权限的用户。
-- **应用安装与日常运行**（解压后安装虚拟环境、编辑 `.env`、运行 `start.sh`、查看诊断日志）：建议使用专用非 root 运维账号（示例：`printapp`），或统一由 `root` 运行（若使用非 root 账号，需提前将 `/opt/print-platform` 归属权 `chown` 给该账号，并调整 `print-platform.service` 中的 `User=`）。
+- 本手册全程使用 **`root`** 用户执行安装、解压、环境配置、服务启停及 `systemd` / Nginx 配置（无需额外创建运维账号）。
 
 ---
 
@@ -139,46 +138,101 @@ docker load -i print-platform-images.tar
 
 ---
 
-## 四、阶段 B：传输部署包与解压（内网传输 / 离线介质）
+## 四、阶段 B：将项目压缩为 `ContractIntelligenceVerificationSystem.tar`、FileZilla 上传并解压至 `/civs`
 
-### 1. 【跳板机/准备机】上传离线包与 SHA256 文件
+本阶段从**将整个项目 `ContractIntelligenceVerificationSystem` 压缩为 `ContractIntelligenceVerificationSystem.tar` 并通过 FileZilla 上传至无网 Linux 服务器 `/home/ruiapp/` 目录**开始，最终直接解压到服务器根目录 `/civs`（保证 `/civs/` 下直接是 `start.sh`、`backend/`、`dist/` 等文件，**不再多套一层目录**）。
 
-```bash
-# 示例：通过 scp 传到目标离线服务器的 /tmp 目录（也可通过 U 盘 / 内网中转机拷贝）
-scp dist-offline/print-platform-linux-x86_64-offline.tar.gz \
-    dist-offline/print-platform-linux-x86_64-offline.tar.gz.sha256 \
-    ops@<目标服务器IP>:/tmp/
+### 1. 【开发机】将项目压缩为 `ContractIntelligenceVerificationSystem.tar`
+
+压缩前请确认项目根目录已包含最新构建产物 `dist/` 以及离线依赖（`offline_wheels/python-3.11.18-linux-x86_64.tar.gz`、`backend/vendor/wheels/*.whl`、`backend/vendor/paddleocr/`、`backend/vendor/syslibs/x86_64/libgomp.so.1`）。
+
+为减小传输体积并避免把 Windows 本机开发产物带入 Linux，**建议打包时排除** `node_modules`、`backend/.venv`、`.data`、`dist-offline`、`.git`、`__pycache__` 与本机 `.env`：
+
+```powershell
+# 1) 进入项目上级目录（示例项目位于 D:\ContractIntelligenceVerificationSystem，则先进入 D:\）
+cd D:\
+
+# 2) 将整个项目打包为 D:\ContractIntelligenceVerificationSystem.tar（排除 Windows 本机缓存与虚拟环境）
+#    -c 创建归档，-f 指定输出文件名；此命令会在压缩包内保留一层 ContractIntelligenceVerificationSystem/ 顶层目录
+tar --exclude="ContractIntelligenceVerificationSystem/node_modules" `
+    --exclude="ContractIntelligenceVerificationSystem/backend/.venv" `
+    --exclude="ContractIntelligenceVerificationSystem/.data" `
+    --exclude="ContractIntelligenceVerificationSystem/dist-offline" `
+    --exclude="ContractIntelligenceVerificationSystem/.git" `
+    --exclude="ContractIntelligenceVerificationSystem/__pycache__" `
+    --exclude="ContractIntelligenceVerificationSystem/.env" `
+    -cf ContractIntelligenceVerificationSystem.tar ContractIntelligenceVerificationSystem
+
+# 3) （可选）计算本地 SHA256 哈希，便于上传后在 Linux 端核对文件未损坏
+Get-FileHash D:\ContractIntelligenceVerificationSystem.tar -Algorithm SHA256
 ```
 
-### 2. 【完全离线·目标服务器】硬件环境预检与 SHA256 校验
+> **提示**：如果你是在项目目录内部（`D:\ContractIntelligenceVerificationSystem\`）全选文件打包，压缩包内可能没有外层目录。下文第 3 步会先用 `tar -tf` 查看包内路径，再决定解压时是否加 `--strip-components=1`，确保无论哪种打法都不会在 `/civs` 下多出一层目录。
 
-> **执行用户**：普通用户或 `root`
+### 2. 【开发机】通过 FileZilla 上传至服务器 `/home/ruiapp/` 目录
 
-```bash
-# 1) 确认架构、AVX 与 glibc 版本（必须 x86_64、AVX>0、glibc>=2.27）
-uname -m
-grep -c -w avx /proc/cpuinfo || true
-ldd --version | head -n 1
+1. 打开 FileZilla，新建站点或快速连接目标无网 Linux 服务器：
+   - **协议**：选择 **SFTP - SSH File Transfer Protocol**（端口通常为 `22`）；
+   - **登录信息**：填写内网服务器 IP、用户名与密码/密钥。
+2. 在 FileZilla 菜单栏确认 **传输 → 传输类型 → 二进制（Binary）**，防止压缩包或 `.sh` 脚本因文本模式转换损坏。
+3. 将本地的 `ContractIntelligenceVerificationSystem.tar` 拖拽上传至服务器 **`/home/ruiapp/`** 目录（即最终路径为 `/home/ruiapp/ContractIntelligenceVerificationSystem.tar`）。
 
-# 2) 校验离线包完整性（输出 OK 即通过）
-cd /tmp
-sha256sum -c print-platform-linux-x86_64-offline.tar.gz.sha256
-```
+### 3. 【完全离线·目标服务器】切换 `root`、环境预检与 tar 包结构确认
 
-### 3. 【完全离线·目标服务器】创建部署目录、授权并解压
-
-> **执行用户**：`root` 或 `sudo` 用户
+> **执行用户**：`root`
 
 ```bash
-# 方式一（推荐）：使用专用非 root 账号 printapp 运行服务
-sudo id printapp >/dev/null 2>&1 || sudo useradd -r -m -s /bin/bash printapp
-sudo mkdir -p /opt/print-platform
-sudo tar -xzf /tmp/print-platform-linux-x86_64-offline.tar.gz -C /opt/print-platform --strip-components=1
-sudo chown -R printapp:printapp /opt/print-platform
-sudo chmod +x /opt/print-platform/start.sh /opt/print-platform/deploy/*.sh
+# 1) 切换到 root 用户
+su - root
+
+# 2) 检查服务器硬件与系统基线（必须为 x86_64、AVX > 0、glibc >= 2.27）
+uname -m                               # 应输出 x86_64
+grep -c -w avx /proc/cpuinfo || true   # 应大于 0（PaddleOCR 强依赖 AVX）
+ldd --version | head -n 1              # 应 >= 2.27（CentOS 7 为 2.17，不满足）
+
+# 3) 确认压缩包已完整上传至 /home/ruiapp/，并可与开发机 Get-FileHash 输出的 SHA256 核对
+ls -lh /home/ruiapp/ContractIntelligenceVerificationSystem.tar
+sha256sum /home/ruiapp/ContractIntelligenceVerificationSystem.tar
+
+# 4) 查看压缩包前 10 条路径，判断是否多包了一层项目目录（非常关键）
+tar -tf /home/ruiapp/ContractIntelligenceVerificationSystem.tar | head -n 10
 ```
 
-> 若直接使用 `root` 部署，省略 `useradd` 与 `chown` 即可，其余命令完全一致。
+根据第 4 步 `tar -tf` 的输出，对照下表选择下一步的解压命令：
+- **情况 A（常见）**：输出路径前缀带有一层目录，例如 `ContractIntelligenceVerificationSystem/start.sh`、`ContractIntelligenceVerificationSystem/backend/...` → 解压时**必须**加 `--strip-components=1`，把外层目录剥掉，直接铺进 `/civs/`。
+- **情况 B**：输出路径直接是 `start.sh`、`backend/...`（或 `./start.sh`、`./backend/...`），没有项目外层目录 → 解压时**不要**加 `--strip-components=1`，直接解压到 `/civs/` 即可。
+
+### 4. 【完全离线·目标服务器】创建 `/civs`、解压（不嵌套）并修正脚本格式与权限
+
+> **执行用户**：`root`
+
+```bash
+# 1) 在根目录 / 下创建目标项目目录 /civs
+mkdir -p /civs
+
+# 2) 解压到 /civs（二选一，按第 3 步 tar -tf 的判断结果执行）
+#    【情况 A】包内带有一层外层目录（如 ContractIntelligenceVerificationSystem/start.sh）—— 剥掉第 1 层目录直接落入 /civs：
+tar -xf /home/ruiapp/ContractIntelligenceVerificationSystem.tar -C /civs --strip-components=1
+#    【情况 B】包内本身无外层目录（直接就是 start.sh / backend/）—— 请注释上面一行，改用下面这行：
+# tar -xf /home/ruiapp/ContractIntelligenceVerificationSystem.tar -C /civs
+
+# 3) 验证目录结构：确认 /civs 下直接就是核心文件，没有多嵌套一层目录
+ls -la /civs/start.sh /civs/deploy/offline-install.sh /civs/dist/index.html
+
+# 4) 清理可能从 Windows 带入的虚拟环境与本机 .env（避免干扰 Linux 离线安装）
+rm -rf /civs/backend/.venv /civs/.env
+
+# 5) 关键：Windows 打包的 .sh 脚本可能是 CRLF 换行或无执行权限，统一转为 Unix LF 并赋予执行权
+sed -i 's/\r$//' /civs/start.sh /civs/deploy/*.sh
+chmod +x /civs/start.sh /civs/deploy/*.sh
+```
+
+> **命令参数与输出说明**：
+> - `-x` 表示解包，`-f` 指定 tar 文件路径，`-C /civs` 指定解压目标根目录为 `/civs`。
+> - `--strip-components=1` 表示剥离归档路径中的第 1 层目录，从而保证不会出现 `/civs/ContractIntelligenceVerificationSystem/...` 的二次嵌套；第 3 步 `ls -la` 若能直接看到三个文件即说明平铺成功。
+> - 若在 Windows 用自带 `bsdtar` 打包，Linux `GNU tar` 解压时可能打印 `tar: Ignoring unknown extended header keyword 'SCHILY.fflags'`，这是 Windows/BSD 文件标志扩展头提示，**完全无害**（可忽略，或在 Linux 端加 `--warning=no-unknown-keyword` 屏蔽，或在 Windows 打包时加 `--format=ustar`）。
+> - `deploy/offline-install.sh` 会自动兼容 `/civs/offline_wheels/`（含 `python-3.11.18-linux-x86_64.tar.gz`）和 `/civs/backend/vendor/wheels/`，无需手动调整目录。
+> - 解压验证无误后，如需清理安装包可按需执行 `rm -f /home/ruiapp/ContractIntelligenceVerificationSystem.tar`。
 
 ---
 
@@ -186,17 +240,17 @@ sudo chmod +x /opt/print-platform/start.sh /opt/print-platform/deploy/*.sh
 
 ### 1. 【完全离线】一键安装 Python 运行时、后端依赖与 PaddleOCR 栈
 
-> **执行用户**：应用运行账号（如 `sudo -u printapp -H bash` 切换后执行，或直接使用 `root`）；**前置条件**：当前目录为 `/opt/print-platform`。
+> **执行用户**：`root`；**前置条件**：当前目录为 `/civs`。
 
 ```bash
-cd /opt/print-platform
+cd /civs
 ./deploy/offline-install.sh
 ```
 
 脚本全程使用 `--no-index --no-build-isolation` / `--no-index --no-deps`，**零网络请求**，依次自动完成 5 步：
 1. 校验 `dist/`（前端、7 套字体、PDF.js、Tesseract）与 SQL 脚本完整性；
-2. 解压内置 `Python 3.11.18` 至 `/opt/print-platform/vendor/python/`，并校验 `glibc >= 2.27`；
-3. 创建隔离虚拟环境 `/opt/print-platform/backend/.venv`；
+2. 解压内置 `Python 3.11.18` 至 `/civs/vendor/python/`，并校验 `glibc >= 2.27`；
+3. 创建隔离虚拟环境 `/civs/backend/.venv`；
 4. 离线安装全部核心/批量/MySQL/S3/Oracle/PDF 依赖，随后调用 `deploy/install-ocr-offline.sh` 按 `deploy/ocr-requirements-linux.txt` 安装 PaddleOCR 离线栈并执行 `scripts/ocr_smoke_test.py`（屏蔽用户缓存与网络，验证仅靠包内 `backend/vendor/paddleocr` 模型识别成功）；
 5. 若尚无 `.env`，自动从 `.env.example` 生成并写入 `OFFLINE_MODE=1`、`SKIP_BUILD=1`，最后校验全部核心模块导入并运行 `scripts/doctor.py post`。
 
@@ -204,12 +258,12 @@ cd /opt/print-platform
 > - 默认使用包内 `vendor/python/bin/python3`（CPython 3.11.18），与所有 `cp311` wheel 严格匹配。**不要**设置 `USE_SYSTEM_PYTHON=1`，除非确认系统自带的是 Python 3.11。
 > - 如需重新创建虚拟环境（例如升级版本后清理旧包），执行：`REBUILD_VENV=1 ./deploy/offline-install.sh`。
 
-### 2. 【完全离线】配置环境变量 `/opt/print-platform/.env`
+### 2. 【完全离线】配置环境变量 `/civs/.env`
 
-> **执行用户**：应用运行账号（或 `root`）；修改后建议设置 `chmod 600 /opt/print-platform/.env` 保护密钥。
+> **执行用户**：`root`；修改后建议设置 `chmod 600 /civs/.env` 保护密钥。
 
 ```bash
-cd /opt/print-platform
+cd /civs
 vi .env
 chmod 600 .env
 ```
@@ -223,21 +277,23 @@ SKIP_BUILD=1
 HOST_ADDRESS=0.0.0.0
 PORT=8001
 
-# === 2. 主数据库配置（二选一） ===
-# 方案 A（生产推荐）：内网 MySQL 8.0+（utf8mb4）
-DATABASE_URL="mysql+pymysql://print_user:CHANGE_ME@127.0.0.1:3306/print_platform?charset=utf8mb4"
-# 方案 B（无 MySQL 单机验证）：本地 SQLite（注意 Linux 绝对路径为四斜杠 sqlite+pysqlite:////...）
-# DATABASE_URL="sqlite+pysqlite:////opt/print-platform/.data/print_platform.db"
+# === 2. 应用主数据库配置（二选一：决定系统把比对任务、差异记录、验收台账存在哪里） ===
+# 方案 A（生产推荐）：内网 MySQL 8.0+（10.10.40.207:3306，库名 ppf，表 pub_email_send 等）
+# 注意：密码中若包含 % 需 URL 编码为 %25（例如 %%% 写成 %25%25%25）
+DATABASE_URL="mysql+pymysql://verify:<MYSQL_PASSWORD_URL_ENCODED>@10.10.40.207:3306/ppf?charset=utf8mb4"
+# 方案 B（无 MySQL 单机验证时使用）：内置本地 SQLite（注意 Linux 绝对路径为四斜杠 sqlite+pysqlite:////...）
+# DATABASE_URL="sqlite+pysqlite:////civs/.data/print_platform.db"
 
-# === 3. 初始管理员账号（首次启动自动创建，请修改默认密码） ===
-BOOTSTRAP_ADMIN_USERNAME="reviewer"
-BOOTSTRAP_ADMIN_PASSWORD="CHANGE_STRONG_PASSWORD"
+# === 3. 初始管理员账号（首次启动自动创建，请按需修改） ===
+BOOTSTRAP_ADMIN_USERNAME="17018690"
+BOOTSTRAP_ADMIN_PASSWORD="<CHANGE_ADMIN_PASSWORD>"
 
 # === 4. 本地文件存储与性能参数（均按需自动建目录） ===
-STATIC_DIR="/opt/print-platform/dist"
-PDF_COMPARE_DIR="/opt/print-platform/.data/pdf-compare"
-EVIDENCE_DIR="/opt/print-platform/.data/evidence"
-DOWNLOADED_NEW_PDF_DIR="/opt/print-platform/.data/new-pdfs"
+STATIC_DIR="/civs/dist"
+PDF_COMPARE_DIR="/civs/.data/pdf-compare"
+EVIDENCE_DIR="/civs/.data/evidence"
+DOWNLOADED_QINGCLOUD_PDF_DIR="/civs/.data/qingcloud-pdfs"
+DOWNLOADED_NEW_PDF_DIR="/civs/.data/new-pdfs"
 OLD_CONTRACT_DIR="/tmp/pdf"
 COMPARE_USE_SUBPROCESS="true"
 COMPARE_TASK_TIMEOUT_SECONDS="480"
@@ -245,10 +301,41 @@ COMPARE_MAX_PAGES="300"
 # 根据服务器 CPU 核数与并发度显式设置（避免被 OMP_NUM_THREADS=1 限速）
 PADDLE_OCR_CPU_THREADS="4"
 
-# === 5. 可选内网集成（留空不影响手工上传比对与离线 OCR） ===
-# 青云对象存储（内网 S3）：S3_ENDPOINT_URL / S3_REGION / S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY / S3_BUCKET
-# Oracle 新平台查询（内网 Thin 模式）：ORACLE_HOST / ORACLE_PORT / ORACLE_SERVICE_NAME / ORACLE_USER / ORACLE_PASSWORD
-# 私有化 AI 基座（内网 GLM-5.3-Flash）：MODEL_BASE_URL / MODEL_TOKEN_URL / MODEL_DOMAIN / MODEL_APP_ID / MODEL_CLIENT_KEY / MODEL_CLIENT_SEC
+# === 5. 青云对象存储（S3 兼容，批量扫描基准/目标 PDF 依赖以下配置） ===
+S3_ENDPOINT_URL="https://s3zjqstest.ruiinsurance.com"
+S3_REGION="bjt"
+S3_ACCESS_KEY_ID="<见本地 .env 或运维台账>"
+S3_SECRET_ACCESS_KEY="<见本地 .env 或运维台账>"
+S3_BUCKET="ppfverify"
+S3_PREFIX="pdf-verify/"
+S3_NEW_PDF_ROOT="pdf/"
+S3_OLD_PDF_ROOT="pdf/old/"
+S3_FORCE_PATH_STYLE="true"
+S3_UPLOAD_RESULT_JSON="true"
+
+# === 6. 批量任务数据源（MySQL pub_email_send 或 Oracle 10.0.15.115 PUBDATA.PUB_EMAIL_SEND） ===
+# 默认 qingcloud_mysql：复用上方 DATABASE_URL（ppf.pub_email_send 表，字段 BUSINESS_NO / EDOR_URL）
+BATCH_PIPELINE_MODE="qingcloud_mysql"
+# 如批量任务需直接查询内网 Oracle 10.0.15.115:1521/dev4（库表 PUBDATA.PUB_EMAIL_SEND），请改为：
+# BATCH_PIPELINE_MODE="qingcloud_oracle"
+# ORACLE_HOST="10.0.15.115"
+# ORACLE_PORT="1521"
+# ORACLE_SERVICE_NAME="dev4"
+# ORACLE_USER="<ORACLE_USER>"
+# ORACLE_PASSWORD="<ORACLE_PASSWORD>"
+# ORACLE_SCHEMA="PUBDATA"
+# ORACLE_TABLE="PUB_EMAIL_SEND"
+# ORACLE_POLICY_NO_COLUMN="BUSINESS_NO"
+# ORACLE_EDOR_URL_COLUMN="EDOR_URL"
+
+# === 7. 可选私有化 AI 基座（内网 GLM-5.3-Flash，留空不影响 PDF 比对与 OCR） ===
+# MODEL_BASE_URL="http://10.0.131.90/api/domain/call/"
+# MODEL_TOKEN_URL="http://10.0.131.90/api/getToken"
+# MODEL_DOMAIN="dypthtyz161794814353626"
+# MODEL_VERSION="1.0"
+# MODEL_APP_ID="aikb"
+# MODEL_CLIENT_KEY="<见本地 .env>"
+# MODEL_CLIENT_SEC="<见本地 .env>"
 ```
 
 > **说明**：`start.sh` 在脚本开头即自动加载 `.env`（且命令行显式传入的环境变量优先级更高），并会自动创建 `.data/diagnostics` 等本地目录；`PDF_COMPARE_DIR`、`EVIDENCE_DIR`、`DOWNLOADED_NEW_PDF_DIR` 均由应用在写入时自动创建。
@@ -262,7 +349,7 @@ PADDLE_OCR_CPU_THREADS="4"
 ### 场景 A：全新空 MySQL 8.0+ 数据库（生产首装）
 
 ```bash
-cd /opt/print-platform
+cd /civs
 mysql -h 127.0.0.1 -P 3306 -u root -p < docs/mysql-schema.sql
 ```
 
@@ -281,13 +368,13 @@ FLUSH PRIVILEGES;
 1. **先做逻辑备份（强烈推荐）**：
 
 ```bash
-mysqldump --single-transaction --routines --triggers -h 127.0.0.1 -P 3306 -u root -p print_platform > /opt/print-platform/backup_before_v2_$(date +%Y%m%d_%H%M%S).sql
+mysqldump --single-transaction --routines --triggers -h 127.0.0.1 -P 3306 -u root -p print_platform > /civs/backup_before_v2_$(date +%Y%m%d_%H%M%S).sql
 ```
 
 2. **执行幂等增量迁移 SQL**（可安全重复执行，不删表、不删数据）：
 
 ```bash
-cd /opt/print-platform
+cd /civs
 mysql -h 127.0.0.1 -P 3306 -u root -p print_platform < docs/mysql-migration-v2.sql
 ```
 
@@ -302,13 +389,13 @@ mysql -h 127.0.0.1 -P 3306 -u root -p print_platform < docs/mysql-migration-v2-r
 无需手工建库。在 `.env` 中配置：
 
 ```dotenv
-DATABASE_URL="sqlite+pysqlite:////opt/print-platform/.data/print_platform.db"
+DATABASE_URL="sqlite+pysqlite:////civs/.data/print_platform.db"
 ```
 
 应用启动时 `ensure_schema()` 会自动建表并开启 WAL 模式。后续若切换回 MySQL，可用自带工具幂等迁移历史数据：
 
 ```bash
-cd /opt/print-platform
+cd /civs
 backend/.venv/bin/python scripts/migrate_sqlite_to_mysql.py \
   --sqlite .data/print_platform.db \
   --mysql "mysql+pymysql://print_user:CHANGE_STRONG_PASSWORD@127.0.0.1:3306/print_platform?charset=utf8mb4"
@@ -320,10 +407,10 @@ backend/.venv/bin/python scripts/migrate_sqlite_to_mysql.py \
 
 ### 1. 启动前只检不启（推荐）
 
-> **执行用户**：应用运行账号（如 `printapp` 或 `root`）
+> **执行用户**：`root`
 
 ```bash
-cd /opt/print-platform
+cd /civs
 ./start.sh --check
 ```
 
@@ -332,7 +419,7 @@ cd /opt/print-platform
 ### 2. 前台试启动验证
 
 ```bash
-cd /opt/print-platform
+cd /civs
 ./start.sh
 ```
 
@@ -349,10 +436,10 @@ OFFLINE_MODE=1 SKIP_BUILD=1 HOST_ADDRESS=0.0.0.0 PORT=8001 ./start.sh
 > **执行用户**：`root` 或 `sudo` 用户
 
 ```bash
-sudo cp /opt/print-platform/deploy/print-platform.service /etc/systemd/system/print-platform.service
+sudo cp /civs/deploy/print-platform.service /etc/systemd/system/print-platform.service
 ```
 
-若使用非 root 专用账号 `printapp` 运行，编辑 `/etc/systemd/system/print-platform.service`，在 `[Service]` 段加入 `User=printapp` 与 `Group=printapp`（若安装目录不是 `/opt/print-platform`，同步修改 `WorkingDirectory`、`EnvironmentFile` 与 `ExecStart`）：
+编辑 `/etc/systemd/system/print-platform.service`，确认 `[Service]` 段中的 `User`、`Group`、`WorkingDirectory`、`EnvironmentFile` 与 `ExecStart` 均指向 `root` 与 `/civs`：
 
 ```ini
 [Unit]
@@ -361,11 +448,11 @@ After=network.target
 
 [Service]
 Type=simple
-User=printapp
-Group=printapp
-WorkingDirectory=/opt/print-platform
-EnvironmentFile=-/opt/print-platform/.env
-ExecStart=/opt/print-platform/start.sh
+User=root
+Group=root
+WorkingDirectory=/civs
+EnvironmentFile=-/civs/.env
+ExecStart=/civs/start.sh
 Restart=on-failure
 RestartSec=5
 
@@ -403,7 +490,7 @@ server {
 
   # 自托管 7 套 WebFont（woff2）与 CSS
   location /fonts/ {
-    root /opt/print-platform/dist;
+    root /civs/dist;
     types {
       text/css css;
       font/woff2 woff2;
@@ -416,7 +503,7 @@ server {
 
   # 离线 Tesseract OCR worker / wasm.js / gzip 语言包
   location /tesseract/ {
-    root /opt/print-platform/dist;
+    root /civs/dist;
     types {
       application/javascript js mjs;
       application/wasm wasm;
@@ -427,7 +514,7 @@ server {
 
   # pdf.js ES module worker（必须返回 application/javascript）
   location ~* \.mjs$ {
-    root /opt/print-platform/dist;
+    root /civs/dist;
     types {
       application/javascript mjs;
     }
@@ -435,7 +522,7 @@ server {
   }
 
   location / {
-    root /opt/print-platform/dist;
+    root /civs/dist;
     try_files $uri $uri/ /index.html;
   }
 }
@@ -458,7 +545,7 @@ sudo nginx -t && sudo systemctl reload nginx
 ### 1. 一键离线接口、零外链与静态资源自检
 
 ```bash
-cd /opt/print-platform
+cd /civs
 ./deploy/offline-verify.sh http://127.0.0.1:8001
 # 若经前置 Nginx 访问，同时再测一次 Nginx 入口：
 # ./deploy/offline-verify.sh http://127.0.0.1:80
@@ -480,8 +567,8 @@ curl -fsS http://127.0.0.1:8001/api/v1/health; echo
 curl -fsS http://127.0.0.1:8001/api/v1/batch/health; echo
 
 # 3) 独立复验 PaddleOCR 离线推理（屏蔽 HOME 与网络代理）
-cd /opt/print-platform
-backend/.venv/bin/python scripts/ocr_smoke_test.py --root /opt/print-platform
+cd /civs
+backend/.venv/bin/python scripts/ocr_smoke_test.py --root /civs
 ```
 
 ### 3. 浏览器端抽检（内网终端浏览器）
@@ -526,12 +613,12 @@ pkill -f "uvicorn app.main:app" || true
 
 ### 3. 应用诊断与运行日志位置
 
-- 启动前/后脱敏诊断报告：`/opt/print-platform/.data/diagnostics/latest.txt`（及同目录 `startup-YYYYMMDD-HHMMSS.txt`）
-- 进程运行输出日志：`/opt/print-platform/.data/diagnostics/server.log`
+- 启动前/后脱敏诊断报告：`/civs/.data/diagnostics/latest.txt`（及同目录 `startup-YYYYMMDD-HHMMSS.txt`）
+- 进程运行输出日志：`/civs/.data/diagnostics/server.log`
 
 ```bash
-tail -n 100 /opt/print-platform/.data/diagnostics/latest.txt
-tail -f /opt/print-platform/.data/diagnostics/server.log
+tail -n 100 /civs/.data/diagnostics/latest.txt
+tail -f /civs/.data/diagnostics/server.log
 ```
 
 ### 4. 离线平滑升级与回滚
@@ -541,18 +628,18 @@ tail -f /opt/print-platform/.data/diagnostics/server.log
 ```bash
 # 1) 停止服务并备份当前版本目录（保留 .env 与 .data）
 sudo systemctl stop print-platform
-sudo cp -a /opt/print-platform /opt/print-platform.bak.$(date +%Y%m%d_%H%M%S)
+sudo cp -a /civs /civs.bak.$(date +%Y%m%d_%H%M%S)
 
 # 2) 若涉及数据库变更，先按第六节备份 MySQL 并执行 docs/mysql-migration-v2.sql
 
-# 3) 覆盖解压新离线包（不会覆盖 .env 与 .data/）
-sudo tar -xzf /tmp/print-platform-linux-x86_64-offline.tar.gz -C /opt/print-platform --strip-components=1
-sudo chown -R printapp:printapp /opt/print-platform
-sudo chmod +x /opt/print-platform/start.sh /opt/print-platform/deploy/*.sh
+# 3) 覆盖解压新版 tar 包至 /civs（按需加 --strip-components=1 剥掉外层目录；若包内未带 .env/.data 则不会覆盖现有配置与数据）
+tar -xf /home/ruiapp/ContractIntelligenceVerificationSystem.tar -C /civs --strip-components=1
+sed -i 's/\r$//' /civs/start.sh /civs/deploy/*.sh
+chmod +x /civs/start.sh /civs/deploy/*.sh
 
 # 4) 重新执行离线安装（更新增量依赖并复验 OCR 冒烟；如大版本升级建议加 REBUILD_VENV=1）
-cd /opt/print-platform
-sudo -u printapp -H ./deploy/offline-install.sh
+cd /civs
+./deploy/offline-install.sh
 
 # 5) 启动并验证
 sudo systemctl start print-platform
@@ -565,14 +652,16 @@ sudo systemctl start print-platform
 
 | 现象 / 报错 | 原因 | 离线排查与处理 |
 |---|---|---|
+| `tar` 解压提示 `ignoring unknown extended header keyword 'SCHILY.fflags'` | Windows `bsdtar` 打包带入了 BSD 文件标志扩展头，Linux `GNU tar` 不识别并自动跳过 | **无任何影响**，可安全忽略；若想消除提示，可在 Linux 解压时加 `--warning=no-unknown-keyword` |
+| `offline-install.sh` 报 `PaddleOCR 离线栈安装或冒烟测试失败` | 常见原因：CPU 无 AVX、缺少/损坏 `backend/vendor/paddleocr` 模型、wheel 版本不匹配、或系统缺 `libgomp.so.1` 且未触发预加载 | 执行 `/civs/backend/.venv/bin/python /civs/scripts/ocr_smoke_test.py --root /civs` 查看具体 `[ocr-smoke] FAIL ...` 报错；若为 CPU 核数少/无 AVX 场景，可在 `.env` 配置 `OCR_ENGINE_PREFERENCE=rapidocr` 回退至 RapidOCR |
 | `offline-install.sh` 报 `当前系统 glibc 为 2.17，低于离线包最低要求 2.27` | 服务器为 CentOS 7 等旧发行版，`scipy-1.17.1` 需要 `manylinux_2_27` | 更换至 `glibc >= 2.27` 的 Linux（Rocky/RHEL 8+、Kylin V10 SP2+、openEuler 20.03+、Ubuntu 18.04+、Debian 10+） |
 | OCR 冒烟失败或提示 `Your machine doesn't support AVX` | PaddlePaddle 2.6.2 要求 CPU 支持 AVX | 运行 `grep -c -w avx /proc/cpuinfo`；虚拟机需在宿主机开启 AVX 直通。若确无 AVX，后端会自动降级，扫描页无法产出 `verified` 结论 |
-| 报错 `libgomp.so.1: cannot open shared object file` | 最小化系统未装 `libgomp` 且包内文件丢失或权限不可读 | 确认 `/opt/print-platform/backend/vendor/syslibs/x86_64/libgomp.so.1` 存在且可读；检查 `latest.txt` 中 `doctor.py` 对 `libgomp` 的输出 |
+| 报错 `libgomp.so.1: cannot open shared object file` | 最小化系统未装 `libgomp` 且包内文件丢失或权限不可读 | 确认 `/civs/backend/vendor/syslibs/x86_64/libgomp.so.1` 存在且可读；检查 `latest.txt` 中 `doctor.py` 对 `libgomp` 的输出 |
 | 报错 `libGL.so.1` 或 `libglib-2.0.so.0` 缺失 | 个别极简镜像缺少基础 glib | 本包使用 `opencv-python-headless`，一般不需 OpenGL/X11；如提示缺 `glib2`，通过内网 yum/apt 源安装 `glib2` / `libglib2.0-0` |
 | `/api/v1/health` 返回 `503 database_unavailable` | MySQL 未启动、网络不通、账号密码或库名错误 | 检查 `.env` 中 `DATABASE_URL`，执行 `mysql -h <host> -P 3306 -u <user> -p -e "SELECT 1"` 验证连通性；临时单机排障可切 SQLite |
 | 启动提示端口 `8001` 被其他进程占用 | 非本项目进程占用端口 | `ss -ltnp \| grep 8001` 定位占用进程并停止，或在 `.env` 中修改 `PORT=8002`（同步更新 Nginx `proxy_pass`） |
 | 页面字体未生效或 PDF 预览报错 `Failed to fetch dynamically imported module` | 前置 Nginx 未配置 `.woff2`/`.mjs` MIME 类型或 `root` 路径错误 | 核对第七节 Nginx 配置中的 `/fonts/`、`\.mjs$`、`/tesseract/` 块，并在浏览器 Network 面板确认 `Content-Type` |
 | 大体积 PDF 上传报 `413` 或长合同比对报 `504 Gateway Time-out` | Nginx 上传上限或代理超时小于后端设置 | 确认 Nginx 中 `client_max_body_size 100m;`、`proxy_read_timeout 540s;`、`proxy_send_timeout 540s;` 与后端 `COMPARE_TASK_TIMEOUT_SECONDS=480` 对齐 |
 | 打开 `/docs`（Swagger UI）白屏 | FastAPI 默认 Swagger UI 引用公网 CDN（`cdn.jsdelivr.net`） | 属于开发接口文档页，**完全不影响**业务前端与 `/api/v1/*` 接口离线运行；离线环境无需访问 `/docs` |
-| 离线环境执行 `./start.sh` 时仍试图运行 `npm ci` | `.env` 未设置 `OFFLINE_MODE=1` 且机器恰巧装了 Node 22 | 在 `/opt/print-platform/.env` 显式写入 `OFFLINE_MODE=1` 和 `SKIP_BUILD=1` 后重启 |
-| 需要把故障现场带回定位 | — | 导出 `/opt/print-platform/.data/diagnostics/latest.txt` 与 `/opt/print-platform/.data/diagnostics/server.log`（密钥已自动脱敏） |
+| 离线环境执行 `./start.sh` 时仍试图运行 `npm ci` | `.env` 未设置 `OFFLINE_MODE=1` 且机器恰巧装了 Node 22 | 在 `/civs/.env` 显式写入 `OFFLINE_MODE=1` 和 `SKIP_BUILD=1` 后重启 |
+| 需要把故障现场带回定位 | — | 导出 `/civs/.data/diagnostics/latest.txt` 与 `/civs/.data/diagnostics/server.log`（密钥已自动脱敏） |

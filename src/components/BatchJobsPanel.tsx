@@ -2,10 +2,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowDownUp,
+  Check,
   ChevronDown,
   ChevronUp,
+  Copy,
   Download,
   ExternalLink,
+  FileJson,
   FileText,
   Loader2,
   Play,
@@ -14,6 +17,13 @@ import {
   X,
 } from 'lucide-react';
 import { apiJson, apiUrl } from '../utils/api';
+import {
+  BatchReportFilterMode,
+  buildFallbackBatchReport,
+  evaluateCoreFieldsConsistency,
+  filterBatchReportPolicies,
+  formatBatchReportJson,
+} from '../utils/batchReport';
 import { LiveStatusChip } from './DirectoryPrimitives';
 import { GlassRadioGroup } from './GlassRadioGroup';
 import { CtaArrowButton } from './CtaArrowButton';
@@ -29,6 +39,7 @@ import {
   BatchItemDetail,
   BatchJob,
   BatchJobItem,
+  BatchJobReport,
   BatchJobStatus,
 } from '../types/batch';
 
@@ -264,6 +275,15 @@ export function BatchJobsPanel({
   const [highlightedFindingId, setHighlightedFindingId] = useState<string | null>(null);
   const itemDetailRef = useRef<HTMLDivElement | null>(null);
 
+  // Batch processing JSON report panel (core-fields-only)
+  const [jobReport, setJobReport] = useState<BatchJobReport | null>(null);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportLoading, setReportLoading] = useState(false);
+  const [reportError, setReportError] = useState<string | null>(null);
+  const [reportFilter, setReportFilter] = useState<BatchReportFilterMode>('all');
+  const [reportCopied, setReportCopied] = useState(false);
+  const reportCopyTimerRef = useRef<number | null>(null);
+
   const [loading, setLoading] = useState(false);
   const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
   const loadSeqRef = useRef(0);
@@ -395,6 +415,40 @@ export function BatchJobsPanel({
     }
   }, []);
 
+  const loadJobReport = useCallback(
+    async (jobId: string): Promise<BatchJobReport | null> => {
+      setReportLoading(true);
+      setReportError(null);
+      try {
+        const { response, data } = await apiJson<{
+          data?: { report?: BatchJobReport };
+          error?: { message?: string };
+        }>(`/api/v1/batch/jobs/${jobId}/report`);
+        if (response.ok && data?.data?.report) {
+          setJobReport(data.data.report);
+          return data.data.report;
+        }
+        if (detail && detail.id === jobId) {
+          const fallback = buildFallbackBatchReport(detail, items, findings);
+          setJobReport(fallback);
+          return fallback;
+        }
+        throw new Error(data?.error?.message || '读取批量处理 JSON 报告失败');
+      } catch (err) {
+        if (detail && detail.id === jobId) {
+          const fallback = buildFallbackBatchReport(detail, items, findings);
+          setJobReport(fallback);
+          return fallback;
+        }
+        setReportError(err instanceof Error ? err.message : '读取批量处理 JSON 报告失败');
+        return null;
+      } finally {
+        setReportLoading(false);
+      }
+    },
+    [detail, findings, items]
+  );
+
   useEffect(() => {
     setLoading(true);
     void load().finally(() => setLoading(false));
@@ -405,15 +459,34 @@ export function BatchJobsPanel({
     void loadDetail(selectedId);
   }, [loadDetail, selectedId]);
 
+  useEffect(() => {
+    setJobReport(null);
+    setReportOpen(false);
+    setReportError(null);
+    setReportFilter('all');
+    setReportCopied(false);
+  }, [selectedId]);
+
+  useEffect(() => {
+    return () => {
+      if (reportCopyTimerRef.current !== null) {
+        window.clearTimeout(reportCopyTimerRef.current);
+      }
+    };
+  }, []);
+
   const live = jobs.some((job) => isOpen(job.status)) || isOpen(detail?.status);
   useEffect(() => {
     if (!live) return;
     const timer = window.setInterval(() => {
       void load();
-      if (selectedId) void loadDetail(selectedId);
+      if (selectedId) {
+        void loadDetail(selectedId);
+        if (reportOpen) void loadJobReport(selectedId);
+      }
     }, 3000);
     return () => window.clearInterval(timer);
-  }, [live, load, loadDetail, selectedId]);
+  }, [live, load, loadDetail, loadJobReport, reportOpen, selectedId]);
 
   const runBatch = async () => {
     setRunning(true);
@@ -501,6 +574,70 @@ export function BatchJobsPanel({
     link.click();
     URL.revokeObjectURL(url);
   };
+
+  const toggleBatchReportPanel = async (jobId: string) => {
+    if (reportOpen) {
+      setReportOpen(false);
+      return;
+    }
+    setReportOpen(true);
+    if (!jobReport || jobReport.job.id !== jobId) {
+      await loadJobReport(jobId);
+    }
+  };
+
+  const downloadBatchReportJson = async (jobId: string) => {
+    const report = jobReport && jobReport.job.id === jobId ? jobReport : await loadJobReport(jobId);
+    if (!report) return;
+    const target = filterBatchReportPolicies(report, reportFilter);
+    const safeId = jobId.replace(/[^A-Za-z0-9_.-]+/g, '_');
+    const suffix = reportFilter === 'all' ? '' : `-${reportFilter}`;
+    const blob = new Blob([formatBatchReportJson(target)], {
+      type: 'application/json;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `batch-report-${safeId}${suffix}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const copyBatchReportJson = async () => {
+    if (!jobReport) return;
+    const formatted = formatBatchReportJson(filterBatchReportPolicies(jobReport, reportFilter));
+    try {
+      await navigator.clipboard.writeText(formatted);
+      setReportCopied(true);
+      if (reportCopyTimerRef.current !== null) {
+        window.clearTimeout(reportCopyTimerRef.current);
+      }
+      reportCopyTimerRef.current = window.setTimeout(() => {
+        setReportCopied(false);
+      }, 1800);
+    } catch {
+      setReportError('复制失败，请使用「下载 JSON」保存报告文件');
+    }
+  };
+
+  const filteredBatchReport = useMemo(
+    () => (jobReport ? filterBatchReportPolicies(jobReport, reportFilter) : null),
+    [jobReport, reportFilter]
+  );
+
+  const formattedBatchReportJson = useMemo(
+    () => (filteredBatchReport ? formatBatchReportJson(filteredBatchReport) : ''),
+    [filteredBatchReport]
+  );
+
+  const itemCoreEvaluation = useMemo(
+    () =>
+      itemDetail?.verificationRecord?.checksSnapshot &&
+      itemDetail.verificationRecord.checksSnapshot.length > 0
+        ? evaluateCoreFieldsConsistency(itemDetail.verificationRecord.checksSnapshot)
+        : null,
+    [itemDetail]
+  );
 
   const batchReady = health ? (health.batchReady ?? health.s3Configured) : true;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
@@ -1041,6 +1178,30 @@ export function BatchJobsPanel({
                 <span className="wb-badge">发起人：{detail.actor || '—'}</span>
               </div>
               <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  className={`wb-btn-secondary ${reportOpen ? 'is-active' : ''}`}
+                  disabled={reportLoading}
+                  onClick={() => void toggleBatchReportPanel(detail.id)}
+                  title="查看仅关注核心字段的批量处理 JSON 报告（核心字段全部一致即判定保单一致）"
+                >
+                  {reportLoading && !reportOpen ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <FileJson className="w-3.5 h-3.5" />
+                  )}
+                  {reportOpen ? '收起报告 JSON' : '批量报告 JSON'}
+                </button>
+                <button
+                  type="button"
+                  className="wb-btn-secondary"
+                  disabled={reportLoading}
+                  onClick={() => void downloadBatchReportJson(detail.id)}
+                  title="导出本批次核心字段一致性报告（JSON 格式）"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  导出报告 JSON
+                </button>
                 {(detail.status === 'INTERRUPTED' ||
                   detail.status === 'FAILED' ||
                   detail.status === 'COMPLETED_WITH_ERRORS') && (
@@ -1123,6 +1284,160 @@ export function BatchJobsPanel({
               </div>
             )}
           </section>
+
+          {/* 1.5 批量处理报告（JSON，仅关注核心字段口径） */}
+          {reportOpen && (
+            <section
+              className="wb-glass-panel p-4 sm:p-5 space-y-4"
+              aria-label="批量处理报告（JSON）"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <h3 className="wb-subtitle">批量处理报告（JSON）</h3>
+                  <span className="wb-badge wb-badge-brand">
+                    仅关注核心字段 · 核心一致即保单一致
+                  </span>
+                  {jobReport && (
+                    <span className="wb-badge wb-num">v{jobReport.reportVersion}</span>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    className="wb-btn-ghost"
+                    disabled={reportLoading}
+                    onClick={() => void loadJobReport(detail.id)}
+                  >
+                    {reportLoading ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="w-3.5 h-3.5" />
+                    )}
+                    刷新
+                  </button>
+                  <button
+                    type="button"
+                    className="wb-btn-secondary"
+                    disabled={!jobReport || reportLoading}
+                    onClick={() => void copyBatchReportJson()}
+                  >
+                    {reportCopied ? (
+                      <Check className="w-3.5 h-3.5 text-success" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    {reportCopied ? '已复制 JSON' : '复制 JSON'}
+                  </button>
+                  <button
+                    type="button"
+                    className="wb-btn-secondary"
+                    disabled={!jobReport || reportLoading}
+                    onClick={() => void downloadBatchReportJson(detail.id)}
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    下载 JSON
+                  </button>
+                  <button
+                    type="button"
+                    className="wb-btn-ghost"
+                    onClick={() => setReportOpen(false)}
+                  >
+                    <X className="w-4 h-4" />
+                    收起
+                  </button>
+                </div>
+              </div>
+
+              {reportError && (
+                <div
+                  role="alert"
+                  className="rounded-[3px] bg-danger-soft border border-danger-line px-3 py-2 text-[13px] font-medium text-danger"
+                >
+                  {reportError}
+                </div>
+              )}
+
+              {reportLoading && !jobReport ? (
+                <p className="inline-flex items-center gap-2 wb-meta text-brand-700">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  正在生成批量处理 JSON 报告...
+                </p>
+              ) : (
+                jobReport && (
+                  <div className="space-y-4">
+                    <dl className="wb-hairline-grid grid-cols-2 sm:grid-cols-4">
+                      <div className="wb-hairline-cell px-4 py-3">
+                        <dt className="wb-meta">已比对保单</dt>
+                        <dd className="wb-data text-[16px] font-semibold text-ink-900 mt-1">
+                          {jobReport.summary.comparedPolicies}
+                          <span className="wb-meta font-normal"> / {jobReport.summary.totalPolicies}</span>
+                        </dd>
+                      </div>
+                      <div className="wb-hairline-cell px-4 py-3">
+                        <dt className="wb-meta">核心一致保单</dt>
+                        <dd className="wb-data text-[16px] font-semibold text-success mt-1">
+                          {jobReport.summary.consistentPolicies}
+                        </dd>
+                      </div>
+                      <div className="wb-hairline-cell px-4 py-3">
+                        <dt className="wb-meta">核心差异保单</dt>
+                        <dd
+                          className={`wb-data text-[16px] font-semibold mt-1 ${
+                            jobReport.summary.inconsistentPolicies > 0
+                              ? 'text-danger'
+                              : 'text-ink-900'
+                          }`}
+                        >
+                          {jobReport.summary.inconsistentPolicies}
+                        </dd>
+                      </div>
+                      <div className="wb-hairline-cell px-4 py-3">
+                        <dt className="wb-meta">核心一致率</dt>
+                        <dd className="wb-data text-[16px] font-semibold text-brand-700 mt-1">
+                          {jobReport.summary.consistencyRate}%
+                        </dd>
+                      </div>
+                    </dl>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <GlassRadioGroup
+                        ariaLabel="批量处理 JSON 报告保单筛选"
+                        value={reportFilter}
+                        onChange={(value) => setReportFilter(value as BatchReportFilterMode)}
+                        options={[
+                          {
+                            value: 'all',
+                            label: `全部保单 (${jobReport.policies.length})`,
+                          },
+                          {
+                            value: 'inconsistent',
+                            label: `仅核心不一致 (${jobReport.summary.inconsistentPolicies})`,
+                          },
+                          {
+                            value: 'consistent',
+                            label: `仅核心一致 (${jobReport.summary.consistentPolicies})`,
+                          },
+                        ]}
+                      />
+                      <span className="wb-meta">
+                        核心关注字段 <span className="wb-num text-ink-800">{jobReport.focusFields.length}</span> 项 ·
+                        已校验字段 <span className="wb-num text-ink-800">{jobReport.summary.totalCoreFieldsChecked}</span> 项（差异{' '}
+                        <span className="wb-num text-ink-800">{jobReport.summary.diffCoreFields}</span> / 豁免{' '}
+                        <span className="wb-num text-ink-800">{jobReport.summary.exemptedCoreFields}</span>）·
+                        生成于 <span className="wb-num">{formatTime(jobReport.generatedAt)}</span>
+                      </span>
+                    </div>
+
+                    <div className="wb-code">
+                      <pre className="p-4 text-[13px] leading-[1.6] max-h-[460px] overflow-auto whitespace-pre">
+                        {formattedBatchReportJson}
+                      </pre>
+                    </div>
+                  </div>
+                )
+              )}
+            </section>
+          )}
 
           {/* 2. 文档处理明细 */}
           <section className="space-y-3 border-t border-border-strong pt-5" aria-label="文档处理明细">
@@ -1393,6 +1708,19 @@ export function BatchJobsPanel({
                   <div className="space-y-4">
                     <div className="flex flex-wrap items-center gap-2">
                       {statusBadge(itemDetail.item.status)}
+                      {itemCoreEvaluation && (
+                        <span
+                          className={`wb-badge ${
+                            itemCoreEvaluation.consistent
+                              ? 'wb-badge-success'
+                              : 'wb-badge-danger'
+                          }`}
+                        >
+                          {itemCoreEvaluation.consistent
+                            ? '批量报告口径：核心一致'
+                            : `批量报告口径：核心不一致 (${itemCoreEvaluation.coreFieldSummary.diff} 项)`}
+                        </span>
+                      )}
                       {outcomeBadge(itemDetail.item.outcome)}
                       {severityBadge(itemDetail.item.severity)}
                       <span className="wb-badge">文档名：{itemDetail.item.contractName || itemDetail.item.policyNo}</span>

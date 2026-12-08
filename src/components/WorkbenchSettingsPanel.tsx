@@ -62,6 +62,8 @@ export interface WorkbenchSettings {
   focusFields: string[];
   scheduleEnabled: boolean;
   scheduleTime: string;
+  scheduleIntervalMinutes?: number;
+  scheduleSummary?: string;
   scheduleCron: string;
   scanPrefix: string;
   oldSourceMode?: 'LOCAL_DIR' | 'S3_PREFIX';
@@ -82,6 +84,7 @@ interface SettingsSnapshot {
   focusFields: string[];
   scheduleEnabled: boolean;
   scheduleTime: string;
+  scheduleIntervalMinutes: number;
   scanPrefix: string;
   oldSourceMode: 'LOCAL_DIR' | 'S3_PREFIX';
   oldScanPrefix: string;
@@ -172,16 +175,54 @@ const FIELD_GROUPS: Array<{ id: string; title: string; keys: string[] }> = [
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-function computeNextScheduleBadge(timeStr: string): string {
+const SCHEDULE_INTERVAL_PRESETS: Array<{ value: number; label: string }> = [
+  { value: 15, label: '每隔 15 分钟' },
+  { value: 30, label: '每隔 30 分钟' },
+  { value: 60, label: '每隔 1 小时' },
+  { value: 120, label: '每隔 2 小时' },
+  { value: 180, label: '每隔 3 小时' },
+  { value: 240, label: '每隔 4 小时' },
+  { value: 360, label: '每隔 6 小时' },
+  { value: 720, label: '每隔 12 小时' },
+  { value: 1440, label: '每天执行一次（24 小时）' },
+];
+
+function computeNextScheduleBadge(timeStr: string, intervalMinutes = 60): string {
   const match = /^(\d{1,2}):(\d{2})$/.exec((timeStr || '').trim());
   if (!match) return `今日 ${timeStr || '08:00'}`;
   const hh = Number(match[1]);
   const mm = Number(match[2]);
+  const mins = Math.max(1, Math.min(1440, Math.round(intervalMinutes || 60)));
   const now = new Date();
-  const target = new Date(now);
-  target.setHours(hh, mm, 0, 0);
-  const dayLabel = target.getTime() > now.getTime() ? '今日' : '明日';
-  return `${dayLabel} ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+  const dayStart = new Date(now);
+  dayStart.setHours(hh, mm, 0, 0);
+
+  let target: Date;
+  if (mins >= 1440) {
+    target = dayStart.getTime() > now.getTime() ? dayStart : new Date(dayStart.getTime() + 86400_000);
+  } else if (now.getTime() < dayStart.getTime()) {
+    target = dayStart;
+  } else {
+    const stepMs = mins * 60_000;
+    const steps = Math.floor((now.getTime() - dayStart.getTime()) / stepMs) + 1;
+    const candidate = new Date(dayStart.getTime() + steps * stepMs);
+    if (
+      candidate.getFullYear() === now.getFullYear() &&
+      candidate.getMonth() === now.getMonth() &&
+      candidate.getDate() === now.getDate()
+    ) {
+      target = candidate;
+    } else {
+      target = new Date(dayStart);
+      target.setDate(target.getDate() + 1);
+    }
+  }
+  const sameDay =
+    target.getFullYear() === now.getFullYear() &&
+    target.getMonth() === now.getMonth() &&
+    target.getDate() === now.getDate();
+  const dayLabel = sameDay ? '今日' : '明日';
+  return `${dayLabel} ${String(target.getHours()).padStart(2, '0')}:${String(target.getMinutes()).padStart(2, '0')}`;
 }
 
 function sameSortedStrings(a: string[], b: string[]): boolean {
@@ -196,6 +237,7 @@ function makeDefaultSnapshot(): SettingsSnapshot {
     focusFields: defaultCoreFieldKeys(),
     scheduleEnabled: false,
     scheduleTime: '08:00',
+    scheduleIntervalMinutes: 60,
     scanPrefix: '',
     oldSourceMode: 'LOCAL_DIR',
     oldScanPrefix: '',
@@ -225,6 +267,7 @@ export function WorkbenchSettingsPanel({
 
   const [scheduleEnabled, setScheduleEnabled] = useState(false);
   const [scheduleTime, setScheduleTime] = useState('08:00');
+  const [scheduleIntervalMinutes, setScheduleIntervalMinutes] = useState(60);
   const [scanPrefix, setScanPrefix] = useState('');
   const [oldSourceMode, setOldSourceMode] = useState<'LOCAL_DIR' | 'S3_PREFIX'>('LOCAL_DIR');
   const [oldScanPrefix, setOldScanPrefix] = useState('');
@@ -294,9 +337,14 @@ export function WorkbenchSettingsPanel({
           ...DEFAULT_LLM_ASSIST,
           ...settings.llmAssist,
         };
+        const resolvedInterval = Math.max(
+          1,
+          Math.min(1440, Number(settings.scheduleIntervalMinutes ?? 60) || 60)
+        );
         setFocusFields(settings.focusFields);
         setScheduleEnabled(settings.scheduleEnabled);
         setScheduleTime(settings.scheduleTime || '08:00');
+        setScheduleIntervalMinutes(resolvedInterval);
         setScanPrefix(settings.scanPrefix || '');
         setOldSourceMode(resolvedMode);
         setOldScanPrefix(settings.oldScanPrefix || '');
@@ -306,6 +354,7 @@ export function WorkbenchSettingsPanel({
           focusFields: [...settings.focusFields],
           scheduleEnabled: settings.scheduleEnabled,
           scheduleTime: settings.scheduleTime || '08:00',
+          scheduleIntervalMinutes: resolvedInterval,
           scanPrefix: settings.scanPrefix || '',
           oldSourceMode: resolvedMode,
           oldScanPrefix: settings.oldScanPrefix || '',
@@ -345,6 +394,7 @@ export function WorkbenchSettingsPanel({
     if (!sameSortedStrings(focusFields, savedSnapshot.focusFields)) n += 1;
     if (scheduleEnabled !== savedSnapshot.scheduleEnabled) n += 1;
     if (scheduleTime !== savedSnapshot.scheduleTime) n += 1;
+    if (scheduleIntervalMinutes !== savedSnapshot.scheduleIntervalMinutes) n += 1;
     if (scanPrefix !== savedSnapshot.scanPrefix) n += 1;
     if (oldSourceMode !== savedSnapshot.oldSourceMode) n += 1;
     if (oldScanPrefix !== savedSnapshot.oldScanPrefix) n += 1;
@@ -365,6 +415,7 @@ export function WorkbenchSettingsPanel({
     focusFields,
     scheduleEnabled,
     scheduleTime,
+    scheduleIntervalMinutes,
     scanPrefix,
     oldSourceMode,
     oldScanPrefix,
@@ -378,6 +429,7 @@ export function WorkbenchSettingsPanel({
     setFocusFields([...savedSnapshot.focusFields]);
     setScheduleEnabled(savedSnapshot.scheduleEnabled);
     setScheduleTime(savedSnapshot.scheduleTime);
+    setScheduleIntervalMinutes(savedSnapshot.scheduleIntervalMinutes);
     setScanPrefix(savedSnapshot.scanPrefix);
     setOldSourceMode(savedSnapshot.oldSourceMode);
     setOldScanPrefix(savedSnapshot.oldScanPrefix);
@@ -487,6 +539,7 @@ export function WorkbenchSettingsPanel({
           focusFields,
           scheduleEnabled,
           scheduleTime,
+          scheduleIntervalMinutes,
           scanPrefix,
           oldSourceMode,
           oldScanPrefix,
@@ -513,10 +566,16 @@ export function WorkbenchSettingsPanel({
       setAlerts(mergedAlerts);
       setLlmAssist(mergedLlm);
       setSmtpPassword('');
+      const resolvedInterval = Math.max(
+        1,
+        Math.min(1440, Number(settings.scheduleIntervalMinutes ?? scheduleIntervalMinutes) || 60)
+      );
+      setScheduleIntervalMinutes(resolvedInterval);
       setSavedSnapshot({
         focusFields: [...settings.focusFields],
         scheduleEnabled: settings.scheduleEnabled,
         scheduleTime: settings.scheduleTime || '08:00',
+        scheduleIntervalMinutes: resolvedInterval,
         scanPrefix: settings.scanPrefix || '',
         oldSourceMode: resolvedMode,
         oldScanPrefix: settings.oldScanPrefix || '',
@@ -547,6 +606,7 @@ export function WorkbenchSettingsPanel({
     smtpPassword,
     scheduleEnabled,
     scheduleTime,
+    scheduleIntervalMinutes,
     scanPrefix,
     oldSourceMode,
     oldScanPrefix,
@@ -867,7 +927,7 @@ export function WorkbenchSettingsPanel({
             <div className="space-y-1">
               <h3 className="wb-subtitle">批量任务</h3>
               <p className="wb-meta">
-                配置每日自动定时跑批时刻；源 PDF 严格保持原位只读，比对结果仅写入青云 <span className="wb-mono">pdf-verify/</span>。
+                配置每日首次执行时间与执行间隔（按当天扫描青云 <span className="wb-mono">ppf/new/mm/dd/</span> 并按对象标识去重缓存）；源 PDF 保持原位只读，比对结果写入 <span className="wb-mono">pdf-verify/</span>。
               </p>
             </div>
             <span className={`wb-badge ${scheduleEnabled ? 'wb-badge-brand' : ''}`}>
@@ -892,7 +952,7 @@ export function WorkbenchSettingsPanel({
               }`}
             >
               <Clock className="w-3.5 h-3.5 text-ink-500" />
-              <span>每天执行时刻</span>
+              <span>首次执行时间</span>
               <input
                 type="time"
                 disabled={!scheduleEnabled}
@@ -902,9 +962,59 @@ export function WorkbenchSettingsPanel({
               />
             </label>
 
+            <label
+              className={`wb-meta flex items-center gap-2.5 transition-opacity ${
+                scheduleEnabled ? 'opacity-100' : 'opacity-55'
+              }`}
+            >
+              <span>执行间隔</span>
+              <select
+                aria-label="批量任务执行间隔"
+                disabled={!scheduleEnabled}
+                value={
+                  SCHEDULE_INTERVAL_PRESETS.some((p) => p.value === scheduleIntervalMinutes)
+                    ? String(scheduleIntervalMinutes)
+                    : 'custom'
+                }
+                onChange={(event) => {
+                  const raw = event.target.value;
+                  if (raw !== 'custom') {
+                    setScheduleIntervalMinutes(Number(raw));
+                  }
+                }}
+                className="wb-input h-9 px-3 pr-8"
+              >
+                {SCHEDULE_INTERVAL_PRESETS.map((preset) => (
+                  <option key={preset.value} value={String(preset.value)}>
+                    {preset.label}
+                  </option>
+                ))}
+                {!SCHEDULE_INTERVAL_PRESETS.some((p) => p.value === scheduleIntervalMinutes) && (
+                  <option value="custom">自定义 ({scheduleIntervalMinutes} 分钟)</option>
+                )}
+              </select>
+              <input
+                type="number"
+                aria-label="自定义执行间隔分钟"
+                min={1}
+                max={1440}
+                disabled={!scheduleEnabled}
+                value={scheduleIntervalMinutes}
+                onChange={(event) => {
+                  const val = Number(event.target.value);
+                  if (!Number.isNaN(val)) {
+                    setScheduleIntervalMinutes(Math.max(1, Math.min(1440, Math.round(val))));
+                  }
+                }}
+                className="wb-input wb-num h-9 w-[88px] px-2.5"
+                title="执行间隔（分钟，1–1440；1440 表示每天仅执行一次）"
+              />
+              <span className="text-[12.5px] text-ink-500">分钟</span>
+            </label>
+
             {scheduleEnabled ? (
               <span className="wb-badge wb-badge-brand wb-num">
-                下次自动触发 · {computeNextScheduleBadge(scheduleTime)}
+                下次自动触发 · {computeNextScheduleBadge(scheduleTime, scheduleIntervalMinutes)}
               </span>
             ) : (
               <span className="wb-badge">已暂停自动触发</span>

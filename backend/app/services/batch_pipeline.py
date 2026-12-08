@@ -26,6 +26,7 @@ from app.services.batch_audit import (
     transition_item_status,
     write_findings,
 )
+from app.services.batch_report import build_single_policy_result_payload
 from app.services.batch_verify import build_verification_payload_from_files
 from app.services.evidence_crop import crop_record_evidence
 from app.services.ignore_rules import get_active_ignore_rules
@@ -495,7 +496,11 @@ def process_policy_bundle(
 
         # 仅将对比结果 JSON 写入青云对象存储 /pdf-verify/{yyyy}/{mm}/{dd}/{policyNo}/result.json，不复制或移动任何源 PDF
         if bool(getattr(settings, "s3_upload_result_json", True)):
-            result_bytes = json.dumps(record, ensure_ascii=False, indent=2).encode("utf-8")
+            result_payload = build_single_policy_result_payload(
+                record,
+                focus_fields=focus_fields,
+            )
+            result_bytes = json.dumps(result_payload, ensure_ascii=False, indent=2).encode("utf-8")
             try:
                 storage.upload_bytes(f"{result_prefix}result.json", result_bytes, "application/json")
             except Exception as upload_exc:  # noqa: BLE001

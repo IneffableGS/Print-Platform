@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from datetime import datetime, time, timezone
+import json
 from pathlib import Path
 import time as time_mod
 
-from fastapi import APIRouter, Body, Depends, Header, Query, Request
+from fastapi import APIRouter, Body, Depends, Header, Query, Request, Response
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -22,6 +23,7 @@ from app.services.batch_audit import (
     transition_item_status,
     transition_job_status,
 )
+from app.services.batch_report import build_batch_report
 from app.services.batch_runner import resume_batch_job, run_batch
 from app.services.oracle_client import (
     OraclePolicyProvider,
@@ -483,6 +485,30 @@ def batch_job_detail(job_id: str, session: Session = Depends(get_session)) -> di
         ).all()
     )
     return {"data": {"job": _job_to_api(job, items)}}
+
+
+@router.get("/jobs/{job_id}/report")
+def batch_job_report(
+    job_id: str,
+    download: bool = Query(default=False),
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+):
+    job = session.get(BatchJobRow, job_id)
+    if job is None:
+        raise ApiError(404, "not_found", "未找到批量任务")
+    report = build_batch_report(session, job, settings=settings)
+    if download:
+        safe_id = "".join(ch for ch in job.id if ch.isalnum() or ch in {"-", "_"}) or "batch"
+        content = json.dumps(report, ensure_ascii=False, indent=2).encode("utf-8")
+        return Response(
+            content=content,
+            media_type="application/json; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="batch-report-{safe_id}.json"'
+            },
+        )
+    return {"data": {"report": report}}
 
 
 @router.get("/jobs/{job_id}/items")

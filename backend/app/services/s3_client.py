@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+from datetime import datetime, timezone
 import hashlib
 from pathlib import Path
+import re
 import threading
 from typing import Protocol
 from urllib.parse import urlparse
@@ -14,7 +17,20 @@ from app.services.s3_layout import (
     parse_flexible_pdf_key,
     parse_hourly_artifact,
     parse_policy_dir_key,
+    parse_qingcloud_dated_pdf_key,
 )
+
+
+@dataclass(frozen=True)
+class S3ObjectMeta:
+    key: str
+    etag: str
+    size: int
+    last_modified: str = ""
+
+    @property
+    def fingerprint(self) -> str:
+        return f"{self.etag}:{self.size}"
 
 
 def normalize_s3_endpoint_url(raw: str) -> str:
@@ -59,6 +75,8 @@ class S3Storage(Protocol):
     def list_prefix_keys(self, prefix: str) -> list[str]: ...
 
     def list_prefix_meta(self, prefix: str) -> dict[str, str]: ...
+
+    def list_prefix_objects(self, prefix: str) -> list[S3ObjectMeta]: ...
 
     def object_fingerprint(self, key: str) -> str: ...
 
@@ -116,14 +134,24 @@ class FakeS3Storage:
         return sorted(key for key in keys if not base or key.startswith(base))
 
     def list_prefix_meta(self, prefix: str) -> dict[str, str]:
+        return {obj.key: obj.fingerprint for obj in self.list_prefix_objects(prefix)}
+
+    def list_prefix_objects(self, prefix: str) -> list[S3ObjectMeta]:
         base = _normalize_prefix(prefix)
-        meta: dict[str, str] = {}
+        out: list[S3ObjectMeta] = []
         with self._lock:
             items = list(self.objects.items())
         for key, data in sorted(items):
             if not base or key.startswith(base):
-                meta[key] = f"{hashlib.md5(data).hexdigest()}:{len(data)}"
-        return meta
+                out.append(
+                    S3ObjectMeta(
+                        key=key,
+                        etag=hashlib.md5(data).hexdigest(),
+                        size=len(data),
+                        last_modified="",
+                    )
+                )
+        return out
 
     def object_fingerprint(self, key: str) -> str:
         with self._lock:
@@ -271,12 +299,29 @@ class DiskS3Storage:
         return f"{hashlib.md5(data).hexdigest()}:{len(data)}"
 
     def list_prefix_meta(self, prefix: str) -> dict[str, str]:
+        return {obj.key: obj.fingerprint for obj in self.list_prefix_objects(prefix)}
+
+    def list_prefix_objects(self, prefix: str) -> list[S3ObjectMeta]:
         base = _normalize_prefix(prefix)
-        meta: dict[str, str] = {}
+        out: list[S3ObjectMeta] = []
         for key in self._all_keys():
             if not base or key.startswith(base):
-                meta[key] = self.object_fingerprint(key)
-        return meta
+                fpath = self._file_for_key(key)
+                if not fpath.is_file():
+                    continue
+                data = fpath.read_bytes()
+                mtime_iso = datetime.fromtimestamp(
+                    fpath.stat().st_mtime, tz=timezone.utc
+                ).isoformat().replace("+00:00", "Z")
+                out.append(
+                    S3ObjectMeta(
+                        key=key,
+                        etag=hashlib.md5(data).hexdigest(),
+                        size=len(data),
+                        last_modified=mtime_iso,
+                    )
+                )
+        return out
 
     def list_hourly_artifacts(
         self,
@@ -422,9 +467,12 @@ class BotoS3Storage:
         return sorted(self.list_prefix_meta(prefix).keys())
 
     def list_prefix_meta(self, prefix: str) -> dict[str, str]:
+        return {obj.key: obj.fingerprint for obj in self.list_prefix_objects(prefix)}
+
+    def list_prefix_objects(self, prefix: str) -> list[S3ObjectMeta]:
         client = self._get_client()
         base = _normalize_prefix(prefix)
-        meta: dict[str, str] = {}
+        out: list[S3ObjectMeta] = []
         token = None
         while True:
             kwargs = {"Bucket": self.settings.s3_bucket, "Prefix": base}
@@ -434,11 +482,25 @@ class BotoS3Storage:
             for item in resp.get("Contents") or []:
                 etag = str(item.get("ETag") or "").strip('"')
                 size = int(item.get("Size") or 0)
-                meta[item["Key"]] = f"{etag}:{size}"
+                lm = item.get("LastModified")
+                lm_str = (
+                    lm.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+                    if isinstance(lm, datetime)
+                    else str(lm or "")
+                )
+                out.append(
+                    S3ObjectMeta(
+                        key=str(item["Key"]),
+                        etag=etag,
+                        size=size,
+                        last_modified=lm_str,
+                    )
+                )
             if not resp.get("IsTruncated"):
                 break
             token = resp.get("NextContinuationToken")
-        return meta
+        out.sort(key=lambda obj: obj.key)
+        return out
 
     def object_fingerprint(self, key: str) -> str:
         client = self._get_client()
@@ -702,3 +764,143 @@ def collect_old_platform_pdfs(
             duplicates_by_policy[policy_no] = candidates
 
     return latest, unreadable_keys, duplicates_by_policy
+
+
+def _prefix_objects(storage: S3Storage, prefix: str) -> list[S3ObjectMeta]:
+    if hasattr(storage, "list_prefix_objects"):
+        return list(storage.list_prefix_objects(prefix))
+    meta = _prefix_meta_map(storage, prefix)
+    out: list[S3ObjectMeta] = []
+    for key, fp in sorted(meta.items()):
+        etag = ""
+        size = 0
+        if ":" in fp:
+            etag, size_raw = fp.rsplit(":", 1)
+            size = int(size_raw) if size_raw.isdigit() else 0
+        out.append(S3ObjectMeta(key=key, etag=etag, size=size, last_modified=""))
+    return out
+
+
+def resolve_qingcloud_date_scan_prefix(
+    root: str,
+    *,
+    target_yyyy: str,
+    target_mm: str,
+    target_dd: str,
+    explicit_prefix: str | None = None,
+) -> tuple[str, str, str, str]:
+    """Resolve effective S3 prefix for scanning QingCloud ppf/new/{mm}/{dd}/ (all subfolders).
+
+    Supports:
+    - None / empty -> ``{root}{target_mm}/{target_dd}/``
+    - ``mm/dd`` -> ``{root}{mm}/{dd}/``
+    - ``yyyy/mm/dd`` or ``yyyy-mm-dd`` -> ``{root}{mm}/{dd}/`` (preserving yyyy)
+    - Explicit S3 prefix such as ``ppf/new/12/08/`` or ``ppf/new/12/08/09/`` -> used directly
+    """
+    root_n = _normalize_prefix(root) or "ppf/new/"
+    raw = (explicit_prefix or "").strip()
+    if not raw:
+        return f"{root_n}{target_mm}/{target_dd}/", target_yyyy, target_mm, target_dd
+
+    stripped = raw.strip("/")
+    m_ymd = re.fullmatch(r"(\d{4})[-/](\d{2})[-/](\d{2})", stripped)
+    if m_ymd:
+        yyyy, mm, dd = m_ymd.group(1), m_ymd.group(2), m_ymd.group(3)
+        return f"{root_n}{mm}/{dd}/", yyyy, mm, dd
+
+    m_md = re.fullmatch(r"(\d{2})[-/](\d{2})", stripped)
+    if m_md:
+        mm, dd = m_md.group(1), m_md.group(2)
+        return f"{root_n}{mm}/{dd}/", target_yyyy, mm, dd
+
+    eff = _normalize_prefix(raw)
+    yyyy, mm, dd = target_yyyy, target_mm, target_dd
+    m_in_ymd = re.search(r"(?:^|/)(\d{4})/(\d{2})/(\d{2})(?:/|$)", eff)
+    if m_in_ymd:
+        yyyy, mm, dd = m_in_ymd.group(1), m_in_ymd.group(2), m_in_ymd.group(3)
+    else:
+        m_in_md = re.search(r"(?:^|/)(\d{2})/(\d{2})(?:/|$)", eff)
+        if m_in_md and 1 <= int(m_in_md.group(1)) <= 12 and 1 <= int(m_in_md.group(2)) <= 31:
+            mm, dd = m_in_md.group(1), m_in_md.group(2)
+    return eff, yyyy, mm, dd
+
+
+def collect_qingcloud_date_pdfs(
+    storage: S3Storage,
+    root: str,
+    *,
+    target_yyyy: str,
+    target_mm: str,
+    target_dd: str,
+    explicit_prefix: str | None = None,
+    exclude_prefixes: list[str] | None = None,
+) -> tuple[list[HourlyArtifact], list[str], dict[str, list[HourlyArtifact]], str]:
+    """Recursively scan QingCloud ppf/new/{mm}/{dd}/ and ALL its subfolders for PDFs.
+
+    Returns ``(latest_artifacts, unreadable_keys, duplicates_by_policy, effective_scan_prefix)``.
+    """
+    root_n = _normalize_prefix(root) or "ppf/new/"
+    scan_prefix, eff_yyyy, eff_mm, eff_dd = resolve_qingcloud_date_scan_prefix(
+        root_n,
+        target_yyyy=target_yyyy,
+        target_mm=target_mm,
+        target_dd=target_dd,
+        explicit_prefix=explicit_prefix,
+    )
+    parse_root = root_n if scan_prefix.startswith(root_n) else scan_prefix
+
+    blocked: list[str] = []
+    for raw_ex in exclude_prefixes or []:
+        ex_n = _normalize_prefix(raw_ex)
+        if ex_n and ex_n != scan_prefix and ex_n.startswith(scan_prefix):
+            if ex_n not in blocked:
+                blocked.append(ex_n)
+
+    def _is_excluded(k: str) -> bool:
+        norm_k = k.lstrip("/")
+        return any(norm_k.startswith(b) for b in blocked)
+
+    objects = _prefix_objects(storage, scan_prefix)
+    unreadable_keys: list[str] = []
+    grouped: dict[str, list[HourlyArtifact]] = {}
+
+    for obj in objects:
+        if _is_excluded(obj.key):
+            continue
+        if obj.key.endswith("/") or not obj.key.lower().endswith(".pdf"):
+            continue
+        parsed = parse_qingcloud_dated_pdf_key(
+            obj.key,
+            root=parse_root,
+            default_yyyy=eff_yyyy,
+            default_mm=eff_mm,
+            default_dd=eff_dd,
+            channel="old-pdf",
+            etag=obj.etag,
+            file_size=obj.size,
+            last_modified=obj.last_modified,
+            fingerprint=obj.fingerprint,
+        )
+        if parsed is None:
+            rel = obj.key[len(scan_prefix) :] if obj.key.startswith(scan_prefix) else obj.key
+            rel_parts = [p for p in rel.split("/") if p]
+            if rel_parts and not any(
+                part.lower() in {"done", "failed", "work", "tmp", "pdf-verify", "print-verify"}
+                for part in rel_parts[:-1]
+            ):
+                unreadable_keys.append(obj.key)
+            continue
+        grouped.setdefault(parsed.policy_no, []).append(parsed)
+
+    latest: list[HourlyArtifact] = []
+    duplicates_by_policy: dict[str, list[HourlyArtifact]] = {}
+    for policy_no in sorted(grouped):
+        candidates = sorted(
+            grouped[policy_no],
+            key=lambda art: (art.last_modified, art.yyyy, art.mm, art.dd, art.hh, art.key),
+        )
+        latest.append(candidates[-1])
+        if len(candidates) > 1:
+            duplicates_by_policy[policy_no] = candidates
+
+    return latest, unreadable_keys, duplicates_by_policy, scan_prefix

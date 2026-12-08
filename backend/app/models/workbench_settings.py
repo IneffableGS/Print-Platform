@@ -14,6 +14,7 @@ class WorkbenchSettingsRow(Base):
     focus_fields: Mapped[list] = mapped_column(JSON, nullable=False)
     schedule_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     schedule_time: Mapped[str] = mapped_column(String(5), nullable=False, default="08:00")
+    schedule_interval_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=60)
     scan_prefix: Mapped[str] = mapped_column(String(300), nullable=False, default="")
     old_source_mode: Mapped[str] = mapped_column(String(32), nullable=False, default="LOCAL_DIR")
     old_scan_prefix: Mapped[str] = mapped_column(String(300), nullable=False, default="")

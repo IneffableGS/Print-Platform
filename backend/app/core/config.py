@@ -46,6 +46,8 @@ class Settings(BaseSettings):
     s3_force_path_style: bool = True
     # 新合同在青云对象存储根前缀（支持 pdf/ 扁平、按日或按小时子目录，只读不移动）。
     s3_new_pdf_root: str = "pdf/"
+    # 青云电子保单按日扫描根前缀（每次任务按当前日期扫描 {root}{mm}/{dd}/ 下所有子文件夹，只读不移动）。
+    s3_qingcloud_scan_root: str = "ppf/new/"
     # 旧合同青云前缀（双端对象存储模式；可通过环境变量 OLD_S3_PREFIX 覆盖，只读不移动）。
     s3_old_pdf_root: str = "pdf/old/"
     old_s3_prefix: str = Field(
@@ -85,10 +87,15 @@ class Settings(BaseSettings):
     batch_worker_rss_recycle_mb: int = 0
 
     # Batch verification
-    batch_pipeline_mode: str = "qingcloud_oracle"
+    # 批量管道模式：
+    # - qingcloud_mysql（默认）：扫描青云 ppf/new/mm/dd/ + 持久化去重缓存 + 查询 MySQL pub_email_send.EDOR_URL 下载打印商回传 PDF 比对
+    # - qingcloud_oracle（兼容旧模式）：青云旧件 + Oracle PUBDATA.PUB_EMAIL_SEND.EDOR_URL
+    # - legacy_s3_local（兼容旧模式）：青云新件 + 本地/青云旧件
+    batch_pipeline_mode: str = "qingcloud_mysql"
     s3_upload_result_json: bool = True
     batch_schedule_enabled: bool = False
     batch_cron: str = "0 8 * * *"
+    batch_schedule_interval_minutes: int = 60
     batch_timezone: str = "Asia/Shanghai"
     batch_concurrency: int = 2
     batch_executor_mode: str = "process"
@@ -99,7 +106,25 @@ class Settings(BaseSettings):
     # 批量终验默认关注字段（逗号分隔 fieldKey）；空则用内置核心清单
     batch_core_fields: str = ""
 
-    # Oracle 数据库配置（新平台 PDF EDOR_URL 查询源；账号密码必须从环境变量注入）
+    # MySQL pub_email_send 数据源配置（打印商回传电子保单 EDOR_URL 查询）
+    # 优先级：PUB_EMAIL_MYSQL_URL > PUB_EMAIL_MYSQL_HOST/USER/PASSWORD/DATABASE > 复用应用主库 DATABASE_URL（当 pub_email_use_app_db=true）
+    pub_email_mysql_url: str = ""
+    pub_email_mysql_host: str = ""
+    pub_email_mysql_port: int = 3306
+    pub_email_mysql_user: str = ""
+    pub_email_mysql_password: str = ""
+    pub_email_mysql_database: str = ""
+    pub_email_use_app_db: bool = True
+    pub_email_schema: str = ""
+    pub_email_table: str = "pub_email_send"
+    pub_email_policy_no_column: str = "BUSINESS_NO"
+    pub_email_edor_url_column: str = "EDOR_URL"
+    pub_email_order_by_column: str = ""
+    pub_email_duplicate_strategy: str = "latest"
+    pub_email_connect_timeout_seconds: int = 10
+    pub_email_query_batch_size: int = 500
+
+    # Oracle 数据库配置（兼容旧 qingcloud_oracle 模式；账号密码必须从环境变量注入）
     oracle_dsn: str = ""
     oracle_host: str = "10.0.15.115"
     oracle_port: int = 1521
@@ -116,7 +141,8 @@ class Settings(BaseSettings):
     oracle_connect_timeout_seconds: int = 10
     oracle_query_batch_size: int = 500
 
-    # 新平台 PDF 下载与校验配置
+    # 电子保单本地落盘目录（青云下载缓存与打印商回传 PDF 下载目录）
+    downloaded_qingcloud_pdf_dir: str = str(_REPO_ROOT / ".data" / "qingcloud-pdfs")
     downloaded_new_pdf_dir: str = str(_REPO_ROOT / ".data" / "new-pdfs")
     pdf_download_timeout_seconds: float = 30.0
     pdf_download_max_retries: int = 3

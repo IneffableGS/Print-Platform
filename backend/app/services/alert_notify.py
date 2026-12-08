@@ -151,24 +151,29 @@ def build_job_alert_message(
     include_errors: bool,
     include_blockers: bool,
     waiting_pair: int = 0,
+    consistent_policies: int | None = None,
+    inconsistent_policies: int | None = None,
 ) -> tuple[str, str]:
     tags: list[str] = []
     if include_errors:
         tags.append("失败/中断")
     if include_blockers:
-        tags.append("致命差异")
+        tags.append("核心字段不一致")
     category = "、".join(tags) if tags else "批量任务告警"
     summary_parts: list[str] = []
     if include_errors:
         summary_parts.append("任务结束存在失败或中断合同")
     if include_blockers:
-        summary_parts.append(f"检出致命（严禁上线）合同 {len(blocker_policies)} 份")
-    summary = "；".join(summary_parts) + "。"
+        summary_parts.append(f"检出核心字段不一致（致命差异）电子保单 {len(blocker_policies)} 份")
+    summary = "；".join(summary_parts) + "（批量报告仅关注核心字段，核心字段全部一致即判定保单一致）。"
     facts: dict[str, str] = {
         "任务 ID": job_id,
         "状态": status,
+        "判定口径": "仅关注核心字段（核心字段全一致即判定保单一致）",
         "成功 / 失败 / 中断 / 跳过": f"{success} / {failed} / {interrupted} / {skipped}",
     }
+    if consistent_policies is not None or inconsistent_policies is not None:
+        facts["核心字段一致 / 不一致"] = f"{consistent_policies or 0} / {inconsistent_policies or 0}"
     if waiting_pair:
         facts["待配对（WAITING_PAIR）"] = str(waiting_pair)
     if include_blockers and blocker_policies:
@@ -176,13 +181,13 @@ def build_job_alert_message(
         listed = "、".join(preview)
         if len(blocker_policies) > 20:
             listed += f"（另有 {len(blocker_policies) - 20} 份）"
-        facts["致命合同号"] = listed
+        facts["核心字段不一致保单号"] = listed
     actions = [
-        "打开工作台「批量任务」核对明细与执行事件",
+        "打开工作台「批量任务」查看批量处理报告 JSON 与执行明细",
         "必要时对失败/中断项执行「断点续跑 / 重试失败项」",
     ]
     if include_blockers:
-        actions.append("在「验收台账」复核致命合同差异，确认是否豁免或退回上游")
+        actions.append("核对核心字段不一致保单明细，确认是否豁免或退回上游修复")
     return build_alert_message(
         level="P1",
         category=f"批量告警（{category}）",
@@ -653,24 +658,35 @@ def notify_batch_job_finished(
     settings: Settings,
     job: BatchJobRow,
     items: list[BatchJobItemRow],
+    *,
+    batch_report: dict[str, Any] | None = None,
 ) -> None:
     row = ensure_settings(session, settings)
     cfg = _smtp_from_row(row)
     if not cfg["enabled"]:
         return
 
+    from app.services.batch_report import build_batch_report
+
+    report = batch_report or build_batch_report(session, job, items=items, settings=settings)
+    report_summary = report.get("summary") if isinstance(report.get("summary"), dict) else {}
+    report_policies = report.get("policies") if isinstance(report.get("policies"), list) else []
+
     interrupted = int(getattr(job, "interrupted_items", 0) or 0)
     skipped = int(getattr(job, "skipped_items", 0) or 0)
     failed = int(job.failed_items or 0)
     success = int(job.success_items or 0)
     has_errors = bool(failed or interrupted)
+    # 批量处理报告仅关注核心字段：仅核心字段存在未豁免差异的保单计入不一致告警清单
     blocker_policies = sorted(
         {
-            str(item.policy_no)
-            for item in items
-            if (getattr(item, "severity", None) or "") == "blocker" and item.policy_no
+            str(p.get("policyNo") or "")
+            for p in report_policies
+            if isinstance(p, dict) and p.get("verdict") == "INCONSISTENT" and p.get("policyNo")
         }
     )
+    consistent_count = int(report_summary.get("consistentPolicies") or 0)
+    inconsistent_count = int(report_summary.get("inconsistentPolicies") or 0)
     waiting_pair = sum(
         1
         for item in items
@@ -693,6 +709,8 @@ def notify_batch_job_finished(
             include_errors=include_errors,
             include_blockers=include_blockers,
             waiting_pair=waiting_pair,
+            consistent_policies=consistent_count,
+            inconsistent_policies=inconsistent_count,
         )
         try:
             send_smtp_mail(
@@ -765,18 +783,20 @@ def notify_batch_job_finished(
             except Exception:  # noqa: BLE001
                 pass
     elif job_key in state and not has_errors and not blocker_policies:
-        # P3：先前对该任务开通过告警，本轮收尾已无失败/中断/致命
+        # P3：先前对该任务开通过告警，本轮收尾已无失败/中断/核心字段不一致
         sent = _dispatch_alert(
             session,
             row,
             cfg,
             level="P3",
             category="批量任务已恢复",
-            summary="该任务先前告警条件已解除：当前无失败、中断与致命合同。",
+            summary="该任务先前告警条件已解除：当前无失败、中断与核心字段不一致保单。",
             facts={
                 "任务 ID": job.id,
                 "状态": str(job.status),
+                "判定口径": "仅关注核心字段（核心字段全一致即判定保单一致）",
                 "成功 / 失败 / 中断 / 跳过": f"{success} / {failed} / {interrupted} / {skipped}",
+                "核心字段一致 / 不一致": f"{consistent_count} / {inconsistent_count}",
             },
             actions=["可在「批量任务」与「验收台账」复核本轮结果"],
             event="batch_job_resolved",

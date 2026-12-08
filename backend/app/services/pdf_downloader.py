@@ -214,6 +214,28 @@ def build_new_pdf_storage_path(
     return candidate
 
 
+def build_qingcloud_pdf_storage_path(
+    base_dir: Path,
+    *,
+    yyyy: str,
+    mm: str,
+    dd: str,
+    object_identity: str,
+    policy_no: str,
+) -> Path:
+    """Build deterministic local cache path for a downloaded QingCloud PDF, named {policy_no}.pdf."""
+    root = Path(base_dir).resolve()
+    safe_yyyy = _safe_segment(yyyy, fallback="0000")
+    safe_mm = _safe_segment(mm, fallback="00")
+    safe_dd = _safe_segment(dd, fallback="00")
+    safe_id = _safe_segment((object_identity or "")[:12], fallback="obj")
+    safe_policy = _safe_segment(policy_no, fallback="policy")
+    candidate = (root / safe_yyyy / safe_mm / safe_dd / safe_id / f"{safe_policy}.pdf").resolve()
+    if not candidate.is_relative_to(root):
+        raise ValueError(f"非法的青云本地缓存路径：{candidate}")
+    return candidate
+
+
 def _is_non_pdf_content_type(content_type: str) -> bool:
     ctype = (content_type or "").split(";", 1)[0].strip().lower()
     return any(ctype.startswith(prefix) for prefix in _NON_PDF_CONTENT_PREFIXES)

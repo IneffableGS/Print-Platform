@@ -67,10 +67,15 @@ CALL pp_drop_index_if_exists('verification_records', 'ix_verification_records_do
 CALL pp_drop_column_if_exists('verification_records', 'document_key');
 CALL pp_drop_column_if_exists('verification_records', 'document_type');
 
--- 2. 回滚 workbench_settings 新增列（Track B2/B3）
+-- 2. 回滚 workbench_settings 新增列（Track B2/B3 + 间隔调度）
+CALL pp_drop_column_if_exists('workbench_settings', 'schedule_interval_minutes');
 CALL pp_drop_column_if_exists('workbench_settings', 'llm_assist_json');
 
--- 3. 回滚 batch_job_items 新增列（0f1d647 + QingCloud/Oracle 管道）
+-- 3. 回滚 batch_job_items 新增列与索引（0f1d647 + QingCloud/MySQL/Oracle 管道）
+CALL pp_drop_index_if_exists('batch_job_items', 'ix_batch_job_items_qc_identity');
+CALL pp_drop_column_if_exists('batch_job_items', 'qingcloud_reused');
+CALL pp_drop_column_if_exists('batch_job_items', 'qingcloud_local_path');
+CALL pp_drop_column_if_exists('batch_job_items', 'qingcloud_object_identity');
 CALL pp_drop_column_if_exists('batch_job_items', 'download_http_status');
 CALL pp_drop_column_if_exists('batch_job_items', 'download_attempts');
 CALL pp_drop_column_if_exists('batch_job_items', 'oracle_match_count');

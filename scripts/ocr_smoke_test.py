@@ -32,6 +32,11 @@ REQUIRED = (
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", default=str(Path(__file__).resolve().parents[1]))
+    parser.add_argument(
+        "--allow-rapidocr",
+        action="store_true",
+        help="允许在无 AVX 虚拟机上验证 RapidOCR (ONNXRuntime) 离线引擎",
+    )
     args = parser.parse_args()
     root = Path(args.root).resolve()
     vendor = root / "backend" / "vendor" / "paddleocr"
@@ -76,14 +81,15 @@ def main() -> int:
     text = " ".join(str(u.get("text", "")) for u in units)
     compact = text.replace(" ", "")
     print(f"[ocr-smoke] engine={engine} text={text!r}")
-    if engine != "PaddleOCR":
+    allowed_engines = {"PaddleOCR", "_RapidOCRAdapter"} if args.allow_rapidocr else {"PaddleOCR"}
+    if engine not in allowed_engines:
         print(f"[ocr-smoke] FAIL 引擎不是 PaddleOCR（实际 {engine}，错误: {getattr(ocr_qr, '_OCR_ERROR', '')!r}）")
         return 6
     if "100000.00" not in compact and "10000000" not in compact:
         print("[ocr-smoke] FAIL 未识别出预期数字 100000.00")
         return 7
 
-    print("[ocr-smoke] OK  PaddleOCR 离线可用（模型来自 backend/vendor/paddleocr，未使用用户缓存、未联网）")
+    print(f"[ocr-smoke] OK  {engine} 离线可用（未使用用户缓存、未联网）")
     return 0
 
 

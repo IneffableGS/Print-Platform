@@ -171,3 +171,90 @@ export interface BatchHealth {
   lastScheduledAt: string | null;
   lastJobId: string | null;
 }
+
+export interface BatchReportCoreField {
+  fieldKey: string;
+  fieldLabel: string;
+  oldValue: string;
+  newValue: string;
+  consistent: boolean;
+  status: string;
+  rawStatus: string;
+  exempted: boolean;
+  oldPage?: number | null;
+  newPage?: number | null;
+  note: string;
+}
+
+export interface BatchReportCoreFieldSummary {
+  total: number;
+  matched: number;
+  exempted: number;
+  diff: number;
+}
+
+export interface BatchReportPolicyItem {
+  policyNo: string;
+  itemId: string;
+  verificationRecordId: string | null;
+  contractName: string;
+  executionStatus: string;
+  consistent: boolean | null;
+  verdict: 'CONSISTENT' | 'INCONSISTENT' | 'FAILED' | 'INTERRUPTED' | 'SKIPPED' | 'PENDING' | 'RUNNING' | string;
+  verdictLabel: string;
+  coreFieldSummary: BatchReportCoreFieldSummary;
+  coreFields: BatchReportCoreField[];
+  diffCoreFields: BatchReportCoreField[];
+  oldPdfName: string;
+  newPdfName: string;
+  oldPageCount: number;
+  newPageCount: number;
+  durationMs: number;
+  pairingState: string;
+  skipReason: string;
+  errorMessage: string;
+}
+
+export interface BatchReportJobMeta {
+  id: string;
+  name: string;
+  status: string;
+  trigger: string;
+  source: string;
+  actor: string;
+  createdAt: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  durationMs: number;
+  rulesVersion: string;
+  execVersion: string;
+  s3Prefix: string;
+}
+
+export interface BatchReportSummary {
+  totalPolicies: number;
+  comparedPolicies: number;
+  consistentPolicies: number;
+  inconsistentPolicies: number;
+  failedPolicies: number;
+  interruptedPolicies: number;
+  skippedPolicies: number;
+  pendingPolicies: number;
+  consistencyRate: number;
+  totalCoreFieldsChecked: number;
+  matchedCoreFields: number;
+  exemptedCoreFields: number;
+  diffCoreFields: number;
+}
+
+export interface BatchJobReport {
+  reportVersion: string;
+  reportScope: 'core_fields_only' | string;
+  scopeRule: string;
+  generatedAt: string;
+  job: BatchReportJobMeta;
+  focusFields: string[];
+  summary: BatchReportSummary;
+  policies: BatchReportPolicyItem[];
+}
+

@@ -19,7 +19,11 @@ from app.core.config import Settings
 from app.models.audit import AuditLogRow  # noqa: F401 - register tables
 from app.models.governance import IgnoreRuleRow  # noqa: F401 - register tables
 from app.models.identity import SessionRow, UserRow  # noqa: F401 - register tables
-from app.models.batch import BatchJobItemRow, BatchJobRow  # noqa: F401 - register tables
+from app.models.batch import (  # noqa: F401 - register tables
+    BatchJobItemRow,
+    BatchJobRow,
+    QingcloudPdfDownloadRow,
+)
 from app.models.pdf_compare import PdfCompareTaskRow  # noqa: F401 - register tables
 from app.models.records import Base, VerificationRecordRow  # noqa: F401 - register tables
 from app.models.roadmap import RoadmapEntryRow  # noqa: F401 - register tables
@@ -189,11 +193,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
             from app.services.batch_runner import run_batch
             from app.services.oracle_client import build_oracle_provider
+            from app.services.pub_email_client import build_pub_email_provider
             from app.services.s3_client import build_s3_storage
             from app.services.workbench_settings import ensure_settings
 
             storage = getattr(_app.state, "s3_storage", None) or build_s3_storage(resolved)
             oracle_provider = getattr(_app.state, "oracle_provider", None) or build_oracle_provider(resolved)
+            pub_email_provider = getattr(_app.state, "pub_email_provider", None) or build_pub_email_provider(
+                resolved, engine=engine
+            )
             factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
             if not storage.configured():
                 logger.warning("scheduled batch skipped: S3 not configured")
@@ -208,10 +216,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     logger.warning("schedule failure alert skipped", exc_info=True)
                 return
             pipeline_mode = (
-                str(getattr(resolved, "batch_pipeline_mode", "qingcloud_oracle") or "qingcloud_oracle")
+                str(getattr(resolved, "batch_pipeline_mode", "qingcloud_mysql") or "qingcloud_mysql")
                 .strip()
                 .lower()
             )
+            if pipeline_mode == "qingcloud_mysql" and (
+                not pub_email_provider.configured() or not pub_email_provider.driver_available()
+            ):
+                logger.warning("scheduled batch skipped: MySQL pub_email_send not configured or driver missing")
+                try:
+                    from app.services.alert_notify import notify_schedule_trigger_failed
+
+                    with factory() as session:
+                        notify_schedule_trigger_failed(
+                            session,
+                            resolved,
+                            "MySQL pub_email_send 数据源未配置完整或缺少 pymysql 驱动，定时批量未能启动",
+                        )
+                except Exception:
+                    logger.warning("schedule failure alert skipped", exc_info=True)
+                return
             if pipeline_mode == "qingcloud_oracle" and (
                 not oracle_provider.configured() or not oracle_provider.driver_available()
             ):
@@ -239,8 +263,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         session_factory=factory,
                         actor="scheduler",
                         oracle_provider=oracle_provider,
+                        pub_email_provider=pub_email_provider,
                     )
                     _app.state.last_job_id = job.id
+                except ApiError as api_exc:
+                    if api_exc.code == "batch_already_running":
+                        logger.info("scheduled batch skipped: %s", api_exc.message)
+                        try:
+                            session.rollback()
+                        except Exception:
+                            pass
+                        return
+                    logger.warning("scheduled batch failed: %s", api_exc.message)
+                    try:
+                        session.rollback()
+                    except Exception:
+                        pass
+                    try:
+                        from app.services.alert_notify import notify_schedule_trigger_failed
+
+                        notify_schedule_trigger_failed(
+                            session, resolved, f"定时批量执行异常：{api_exc.message}"[:500]
+                        )
+                    except Exception:
+                        logger.warning("schedule failure alert skipped", exc_info=True)
                 except Exception as exc:
                     logger.warning("scheduled batch failed: %s", exc, exc_info=True)
                     try:
@@ -256,10 +302,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     except Exception:
                         logger.warning("schedule failure alert skipped", exc_info=True)
 
-        def _apply_schedule(enabled: bool, cron: str) -> None:
+        def _apply_schedule(
+            enabled: bool,
+            cron: str,
+            interval_minutes: int | None = None,
+            schedule_time: str | None = None,
+        ) -> None:
             from app.services.batch_scheduler import apply_schedule
 
-            apply_schedule(_app, enabled, cron, resolved.batch_timezone, _scheduled_run)
+            apply_schedule(
+                _app,
+                enabled,
+                cron,
+                resolved.batch_timezone,
+                _scheduled_run,
+                schedule_time=schedule_time,
+                interval_minutes=interval_minutes,
+            )
 
         _app.state.apply_workbench_schedule = _apply_schedule
 
@@ -313,9 +372,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 stored = ensure_settings(session, resolved)
                 session.commit()
                 enabled = bool(stored.schedule_enabled)
-                cron = time_to_cron(stored.schedule_time)
+                sched_time = stored.schedule_time
+                cron = time_to_cron(sched_time)
+                interval_minutes = int(getattr(stored, "schedule_interval_minutes", 60) or 60)
                 retention_days = int(getattr(stored, "file_retention_days", 7) or 0)
-            _apply_schedule(enabled, cron)
+            _apply_schedule(enabled, cron, interval_minutes, sched_time)
             _apply_cleanup_schedule(retention_days)
         except Exception:
             logger.warning("batch scheduler not started", exc_info=True)
