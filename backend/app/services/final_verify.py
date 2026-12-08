@@ -184,24 +184,96 @@ def final_verify_with_ai(
         policy_no=effective_key or "未编号",
         payload=json.dumps(payload, ensure_ascii=False),
     )
+    from datetime import datetime, timezone
+    import time as time_mod
+    from app.services import model_scene
+
+    called_at = datetime.now(timezone.utc).isoformat()
+    t0 = time_mod.monotonic()
+    raw = ""
+    captured_trace: dict[str, Any] | None = None
+    trace_bucket: list[dict[str, Any]] = []
     try:
-        raw = complete(
-            "",
-            [{"type": "text", "text": rendered.body}],
-            task="audit",
-            title=rendered.title,
-        )
+        with model_scene.capture_ai_traces() as traces:
+            trace_bucket = traces
+            raw = complete(
+                "",
+                [{"type": "text", "text": rendered.body}],
+                task="audit",
+                title=rendered.title,
+            )
+            if traces:
+                captured_trace = dict(traces[-1])
+                captured_trace["purpose"] = "final_verify"
         from app.services.vision import _parse_json, _unwrap_scene_fields
 
         parsed = _unwrap_scene_fields(_parse_json(raw))
     except (ModelSceneError, VisionServiceError, ValueError, json.JSONDecodeError, Exception) as exc:
         logger.warning("AI final verify unavailable, falling back to rules: %s", exc)
+        elapsed_ms = round((time_mod.monotonic() - t0) * 1000.0, 2)
+        if captured_trace is None and trace_bucket:
+            captured_trace = dict(trace_bucket[-1])
+        if captured_trace is None:
+            captured_trace = getattr(exc, "ai_trace", None)
+        if not isinstance(captured_trace, dict):
+            scene = model_scene.scene_config("audit")
+            captured_trace = {
+                "callId": f"ai_fv_{int(time_mod.time() * 1000) % 1000000:06d}",
+                "purpose": "final_verify",
+                "task": "audit",
+                "sceneDomain": scene.get("domain") or "",
+                "sceneVersion": scene.get("version") or "1.0",
+                "model": model_scene.model_name(),
+                "title": rendered.title[:80],
+                "calledAt": called_at,
+                "elapsedMs": elapsed_ms,
+                "ok": False,
+                "error": model_scene.redact_text(str(exc), max_chars=500),
+                "promptChars": len(rendered.body),
+                "requestPreview": model_scene.redact_text(rendered.body),
+                "responseChars": len(raw),
+                "rawResponse": model_scene.redact_text(raw),
+            }
+        else:
+            captured_trace = {
+                **captured_trace,
+                "purpose": "final_verify",
+                "ok": False,
+                "error": model_scene.redact_text(str(exc), max_chars=500),
+            }
         fallback = _rule_final(checks, focus)
         fallback["summary"] = f"AI 终验不可用，已降级规则终验：{exc}"
         fallback["engine"] = "rules-fallback"
         fallback["verifyEngine"] = "rule_fallback"
         fallback["aiError"] = str(exc)[:500]
+        fallback["model"] = str(captured_trace.get("model") or model_scene.model_name())
+        fallback["calledAt"] = str(captured_trace.get("calledAt") or called_at)
+        fallback["elapsedMs"] = float(captured_trace.get("elapsedMs") or elapsed_ms)
+        fallback["rawRequest"] = str(captured_trace.get("requestPreview") or model_scene.redact_text(rendered.body))
+        fallback["rawResponse"] = str(captured_trace.get("rawResponse") or model_scene.redact_text(raw))
+        fallback["aiTrace"] = captured_trace
         return fallback
+
+    elapsed_ms = round((time_mod.monotonic() - t0) * 1000.0, 2)
+    if captured_trace is None:
+        scene = model_scene.scene_config("audit")
+        captured_trace = {
+            "callId": f"ai_fv_{int(time_mod.time() * 1000) % 1000000:06d}",
+            "purpose": "final_verify",
+            "task": "audit",
+            "sceneDomain": scene.get("domain") or "",
+            "sceneVersion": scene.get("version") or "1.0",
+            "model": model_scene.model_name(),
+            "title": rendered.title[:80],
+            "calledAt": called_at,
+            "elapsedMs": elapsed_ms,
+            "ok": True,
+            "error": "",
+            "promptChars": len(rendered.body),
+            "requestPreview": model_scene.redact_text(rendered.body),
+            "responseChars": len(raw),
+            "rawResponse": model_scene.redact_text(raw),
+        }
 
     data = parsed if isinstance(parsed, dict) else {}
     verdict = _map_final_verdict(str(data.get("verdict") or ""))
@@ -211,6 +283,14 @@ def final_verify_with_ai(
         fallback["engine"] = "rules-fallback"
         fallback["verifyEngine"] = "rule_fallback"
         fallback["aiUsed"] = False
+        fallback["aiError"] = "AI 返回 JSON 缺少有效 verdict 字段"
+        fallback["model"] = str(captured_trace.get("model") or model_scene.model_name())
+        fallback["calledAt"] = str(captured_trace.get("calledAt") or called_at)
+        fallback["elapsedMs"] = float(captured_trace.get("elapsedMs") or elapsed_ms)
+        fallback["rawRequest"] = str(captured_trace.get("requestPreview") or model_scene.redact_text(rendered.body))
+        fallback["rawResponse"] = str(captured_trace.get("rawResponse") or model_scene.redact_text(raw))
+        fallback["parsedPayload"] = data
+        fallback["aiTrace"] = {**captured_trace, "ok": False, "error": fallback["aiError"]}
         return fallback
     summary = str(data.get("summary") or "AI 终验完成")
     if verdict in {"PASS", "PENDING_RETEST"} and any(
@@ -238,6 +318,13 @@ def final_verify_with_ai(
         "engine": "ai-audit",
         "verifyEngine": "ai_final",
         "aiUsed": True,
+        "model": str(captured_trace.get("model") or model_scene.model_name()),
+        "calledAt": str(captured_trace.get("calledAt") or called_at),
+        "elapsedMs": float(captured_trace.get("elapsedMs") or elapsed_ms),
+        "rawRequest": str(captured_trace.get("requestPreview") or model_scene.redact_text(rendered.body)),
+        "rawResponse": str(captured_trace.get("rawResponse") or model_scene.redact_text(raw)),
+        "parsedPayload": data,
+        "aiTrace": captured_trace,
         "fieldFindings": data.get("fieldFindings")
         if isinstance(data.get("fieldFindings"), list)
         else [],

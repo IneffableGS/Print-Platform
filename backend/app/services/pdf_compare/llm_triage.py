@@ -86,6 +86,8 @@ class ModelSceneBatchLlmClient:
 
         self.model_name = model_scene.model_name()
         self.model_version = "1.0"
+        self.last_trace: dict[str, Any] | None = None
+        self.traces: list[dict[str, Any]] = []
 
     def is_available(self) -> bool:
         from app.services import model_scene
@@ -103,25 +105,65 @@ class ModelSceneBatchLlmClient:
         from app.services import model_scene
         from app.services.vision import _parse_json
 
-        def _invoke() -> str:
-            return model_scene.complete(
+        called_at = datetime.now(timezone.utc).isoformat()
+        t0 = time.monotonic()
+
+        def _invoke() -> tuple[str, dict[str, Any]]:
+            return model_scene.complete_with_trace(
                 "",
                 [{"type": "text", "text": prompt_body}],
                 task="audit",
                 title=title,
+                purpose="llm_triage",
             )
 
         pool = ThreadPoolExecutor(max_workers=1)
         fut = pool.submit(_invoke)
         try:
-            raw = fut.result(timeout=max(0.5, float(timeout_seconds)))
+            raw, trace = fut.result(timeout=max(0.5, float(timeout_seconds)))
         except FutureTimeout as exc:
             fut.cancel()
+            scene = model_scene.scene_config("audit")
+            timeout_trace = {
+                "callId": f"ai_to_{int(time.time() * 1000) % 1000000:06d}",
+                "purpose": "llm_triage",
+                "task": "audit",
+                "sceneDomain": scene.get("domain") or "",
+                "sceneVersion": scene.get("version") or "1.0",
+                "model": self.model_name,
+                "title": title[:80],
+                "calledAt": called_at,
+                "elapsedMs": round((time.monotonic() - t0) * 1000.0, 2),
+                "ok": False,
+                "error": f"LLM assist timeout after {timeout_seconds}s",
+                "promptChars": len(prompt_body),
+                "requestPreview": model_scene.redact_text(prompt_body),
+                "responseChars": 0,
+                "rawResponse": "",
+            }
+            self.last_trace = timeout_trace
+            self.traces.append(timeout_trace)
             raise TimeoutError(f"LLM assist timeout after {timeout_seconds}s") from exc
+        except Exception as exc:
+            err_trace = getattr(exc, "ai_trace", None)
+            if isinstance(err_trace, dict):
+                self.last_trace = err_trace
+                self.traces.append(err_trace)
+            raise
         finally:
             pool.shutdown(wait=False, cancel_futures=True)
-        parsed = _parse_json(raw)
+
+        self.last_trace = trace
+        self.traces.append(trace)
+        try:
+            parsed = _parse_json(raw)
+        except Exception as exc:
+            trace["ok"] = False
+            trace["error"] = f"JSON 解析失败：{exc}"[:500]
+            raise
         if not isinstance(parsed, dict):
+            trace["ok"] = False
+            trace["error"] = "LLM assist response is not a JSON object"
             raise ValueError("LLM assist response is not a JSON object")
         return parsed
 
@@ -314,6 +356,56 @@ def run_batch_llm_assist(
     status = "completed"
     parsed: dict[str, Any] = {}
     sem = _get_concurrency_guard(int(cfg["maxConcurrency"]))
+    ai_calls: list[dict[str, Any]] = []
+    primary_raw_request = ""
+    primary_raw_response = ""
+
+    def _safe_redact(text: str) -> str:
+        from app.services import model_scene
+
+        return model_scene.redact_text(text)
+
+    def _capture_call_trace(
+        *,
+        purpose: str,
+        title: str,
+        prompt_body: str,
+        prev_trace_count: int,
+        elapsed_ms: float,
+        ok: bool,
+        parsed_obj: Any = None,
+        error_msg: str = "",
+    ) -> dict[str, Any]:
+        client_traces = getattr(active_client, "traces", None)
+        if isinstance(client_traces, list) and len(client_traces) > prev_trace_count:
+            tr = dict(client_traces[-1])
+            tr["purpose"] = purpose
+            ai_calls.append(tr)
+            return tr
+        raw_resp = (
+            json.dumps(parsed_obj, ensure_ascii=False, indent=2)
+            if ok and parsed_obj is not None
+            else ""
+        )
+        tr = {
+            "callId": f"ai_{purpose}_{len(ai_calls) + 1}",
+            "purpose": purpose,
+            "task": "audit",
+            "sceneDomain": "",
+            "sceneVersion": model_ver,
+            "model": model_id,
+            "title": title[:80],
+            "calledAt": datetime.now(timezone.utc).isoformat(),
+            "elapsedMs": round(elapsed_ms, 2),
+            "ok": ok,
+            "error": _safe_redact(error_msg)[:500] if error_msg else "",
+            "promptChars": len(prompt_body),
+            "requestPreview": _safe_redact(prompt_body),
+            "responseChars": len(raw_resp),
+            "rawResponse": _safe_redact(raw_resp),
+        }
+        ai_calls.append(tr)
+        return tr
 
     try:
         if scoped_items:
@@ -330,9 +422,12 @@ def run_batch_llm_assist(
                     payload=json.dumps({"policyId": policy_id, "diffs": scoped_items}, ensure_ascii=False),
                 )
                 prompt_hash = ""
+            primary_raw_request = _safe_redact(prompt_obj.body)
             attempts = 1 + int(cfg["maxRetries"])
             last_exc: Exception | None = None
             for _ in range(attempts):
+                call_t0 = time.monotonic()
+                prev_cnt = len(getattr(active_client, "traces", []) or [])
                 try:
                     with sem:
                         candidate = active_client.run_json_task(
@@ -342,13 +437,46 @@ def run_batch_llm_assist(
                         )
                     if not isinstance(candidate, dict):
                         raise ValueError("LLM assist response is not a JSON object")
+                    tr = _capture_call_trace(
+                        purpose="llm_triage",
+                        title=prompt_obj.title,
+                        prompt_body=prompt_obj.body,
+                        prev_trace_count=prev_cnt,
+                        elapsed_ms=(time.monotonic() - call_t0) * 1000.0,
+                        ok=True,
+                        parsed_obj=candidate,
+                    )
+                    primary_raw_request = str(tr.get("requestPreview") or primary_raw_request)
+                    primary_raw_response = str(tr.get("rawResponse") or "")
                     parsed = candidate
                     last_exc = None
                     break
                 except TimeoutError as exc:
+                    tr = _capture_call_trace(
+                        purpose="llm_triage",
+                        title=prompt_obj.title,
+                        prompt_body=prompt_obj.body,
+                        prev_trace_count=prev_cnt,
+                        elapsed_ms=(time.monotonic() - call_t0) * 1000.0,
+                        ok=False,
+                        error_msg=str(exc),
+                    )
+                    primary_raw_request = str(tr.get("requestPreview") or primary_raw_request)
+                    primary_raw_response = str(tr.get("rawResponse") or primary_raw_response)
                     last_exc = exc
                     status = "degraded_timeout"
                 except Exception as exc:  # noqa: BLE001
+                    tr = _capture_call_trace(
+                        purpose="llm_triage",
+                        title=prompt_obj.title,
+                        prompt_body=prompt_obj.body,
+                        prev_trace_count=prev_cnt,
+                        elapsed_ms=(time.monotonic() - call_t0) * 1000.0,
+                        ok=False,
+                        error_msg=str(exc),
+                    )
+                    primary_raw_request = str(tr.get("requestPreview") or primary_raw_request)
+                    primary_raw_response = str(tr.get("rawResponse") or primary_raw_response)
                     last_exc = exc
                     status = "degraded_error"
             if last_exc is not None:
@@ -374,6 +502,10 @@ def run_batch_llm_assist(
                     "extractedCheckCandidates": [],
                     "conflicts": [],
                     "fallbackReason": fallback_reason,
+                    "rawRequest": primary_raw_request,
+                    "rawResponse": primary_raw_response,
+                    "parsedPayload": None,
+                    "aiCalls": ai_calls,
                 }
 
         old_full_norm = _doc_full_norm(old_doc)
@@ -484,12 +616,35 @@ def run_batch_llm_assist(
                 except FileNotFoundError:
                     ext_prompt = None
                 if ext_prompt is not None:
-                    with sem:
-                        ext_parsed = active_client.run_json_task(
+                    ext_t0 = time.monotonic()
+                    ext_prev_cnt = len(getattr(active_client, "traces", []) or [])
+                    try:
+                        with sem:
+                            ext_parsed = active_client.run_json_task(
+                                title=ext_prompt.title,
+                                prompt_body=ext_prompt.body,
+                                timeout_seconds=float(cfg["timeoutSeconds"]),
+                            )
+                        _capture_call_trace(
+                            purpose="extract_fallback",
                             title=ext_prompt.title,
                             prompt_body=ext_prompt.body,
-                            timeout_seconds=float(cfg["timeoutSeconds"]),
+                            prev_trace_count=ext_prev_cnt,
+                            elapsed_ms=(time.monotonic() - ext_t0) * 1000.0,
+                            ok=True,
+                            parsed_obj=ext_parsed,
                         )
+                    except Exception as ext_exc:
+                        _capture_call_trace(
+                            purpose="extract_fallback",
+                            title=ext_prompt.title,
+                            prompt_body=ext_prompt.body,
+                            prev_trace_count=ext_prev_cnt,
+                            elapsed_ms=(time.monotonic() - ext_t0) * 1000.0,
+                            ok=False,
+                            error_msg=str(ext_exc),
+                        )
+                        raise
                     raw_findings = ext_parsed.get("findings") if isinstance(ext_parsed, dict) else []
                     if isinstance(raw_findings, list):
                         for item in raw_findings[:20]:
@@ -540,6 +695,10 @@ def run_batch_llm_assist(
             "extractedCheckCandidates": extracted_candidates,
             "conflicts": conflicts,
             "fallbackReason": fallback_reason,
+            "rawRequest": primary_raw_request,
+            "rawResponse": primary_raw_response,
+            "parsedPayload": parsed if parsed else None,
+            "aiCalls": ai_calls,
         }
     except Exception as exc:  # noqa: BLE001
         logger.warning("LLM batch assist failed safely: %s", exc, exc_info=True)
@@ -564,6 +723,10 @@ def run_batch_llm_assist(
             "extractedCheckCandidates": [],
             "conflicts": [],
             "fallbackReason": f"LLM 辅助分析异常降级（{type(exc).__name__}），已完整保留确定性比对结果",
+            "rawRequest": primary_raw_request,
+            "rawResponse": primary_raw_response,
+            "parsedPayload": None,
+            "aiCalls": ai_calls,
         }
 
 

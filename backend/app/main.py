@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.orm import Session as OrmSession
+from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -160,7 +161,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 from app.services.batch_audit import recover_interrupted_jobs
                 from app.services.pdf_compare_store import recover_interrupted_compare_tasks
 
-                recover_interrupted_jobs(session)
+                recover_interrupted_jobs(session, settings=resolved)
                 recover_interrupted_compare_tasks(session)
             except Exception:
                 session.rollback()
@@ -189,8 +190,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 logger.warning("roadmap seed skipped", exc_info=True)
 
         def _scheduled_run() -> None:
-            from sqlalchemy.orm import sessionmaker
-
             from app.services.batch_runner import run_batch
             from app.services.oracle_client import build_oracle_provider
             from app.services.pub_email_client import build_pub_email_provider
@@ -202,7 +201,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             pub_email_provider = getattr(_app.state, "pub_email_provider", None) or build_pub_email_provider(
                 resolved, engine=engine
             )
-            factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+            factory = _app.state.session_factory
             if not storage.configured():
                 logger.warning("scheduled batch skipped: S3 not configured")
                 try:
@@ -414,6 +413,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = resolved
     app.state.engine = engine
+    app.state.session_factory = sessionmaker(
+        bind=engine,
+        autoflush=False,
+        autocommit=False,
+        expire_on_commit=False,
+    )
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[

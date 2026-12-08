@@ -373,6 +373,11 @@ def _shared_kv_prefix(left_text: str, right_text: str) -> bool:
     return normalize_text(ml.group(0)) == normalize_text(mr.group(0))
 
 
+def _extract_kv_label(text: str) -> str:
+    m = BUSINESS_KV_LABEL_RE.match(text or "")
+    return normalize_text(m.group(0)) if m else ""
+
+
 def _align(
     old_units: list[Any],
     new_units: list[Any],
@@ -388,69 +393,122 @@ def _align(
     new_meta = [_extract_unit_fields(unit) for unit in new_units]
     old_norms = [item[1] for item in old_meta]
     new_norms = [item[1] for item in new_meta]
-    old_footers = [is_page_footer(item[0]) for item in old_meta]
-    new_footers = [is_page_footer(item[0]) for item in new_meta]
+    n_old = len(old_norms)
+    n_new = len(new_norms)
 
-    # 短文本用编辑距离矩阵，避免整页拼接后丢掉位置。
-    rows = len(old_norms) + 1
-    cols = len(new_norms) + 1
-    score = [[0.0] * cols for _ in range(rows)]
-    back = [[""] * cols for _ in range(rows)]
-    for i in range(1, rows):
-        score[i][0] = score[i - 1][0] - 0.6
-        back[i][0] = "delete"
-    for j in range(1, cols):
-        score[0][j] = score[0][j - 1] - 0.6
-        back[0][j] = "insert"
-    for i in range(1, rows):
-        ltxt, lnorm, lbox, _lf = old_meta[i - 1]
-        l_footer = old_footers[i - 1]
+    # Exact-equality O(U) fast-path: match_gain=+1.0 strictly dominates delete/insert (-0.6) and replace (<=0.60)
+    if old_norms == new_norms:
+        return [("match", idx, idx) for idx in range(n_old)]
+
+    # Trim mathematically exact common prefix and suffix before running O(U1*U2) DP on differing core slice
+    prefix = 0
+    min_len = min(n_old, n_new)
+    while prefix < min_len and old_norms[prefix] == new_norms[prefix]:
+        prefix += 1
+    suffix = 0
+    rem_max = min_len - prefix
+    while suffix < rem_max and old_norms[n_old - 1 - suffix] == new_norms[n_new - 1 - suffix]:
+        suffix += 1
+
+    o_end = n_old - suffix
+    n_end = n_new - suffix
+    ops: list[tuple[str, int, int]] = [("match", k, k) for k in range(prefix)]
+
+    sub_old = old_meta[prefix:o_end]
+    sub_new = new_meta[prefix:n_end]
+    if not sub_old:
+        ops.extend(("insert", -1, prefix + j) for j in range(len(sub_new)))
+    elif not sub_new:
+        ops.extend(("delete", prefix + i, -1) for i in range(len(sub_old)))
+    else:
+        old_footers = [is_page_footer(item[0]) for item in sub_old]
+        new_footers = [is_page_footer(item[0]) for item in sub_new]
+        # Hoist KV label regex outside the O(U1*U2) DP inner loop
+        old_kv_labels = [_extract_kv_label(item[0]) for item in sub_old]
+        new_kv_labels = [_extract_kv_label(item[0]) for item in sub_new]
+
+        # 短文本用编辑距离矩阵，避免整页拼接后丢掉位置。
+        rows = len(sub_old) + 1
+        cols = len(sub_new) + 1
+        score = [[0.0] * cols for _ in range(rows)]
+        back = [[""] * cols for _ in range(rows)]
+        for i in range(1, rows):
+            score[i][0] = score[i - 1][0] - 0.6
+            back[i][0] = "delete"
         for j in range(1, cols):
-            rtxt, rnorm, rbox, _rf = new_meta[j - 1]
-            if lnorm == rnorm:
-                match_gain = 1.0
-            elif l_footer != new_footers[j - 1]:
-                # 严禁把页脚页码与正文/表格数值强配为 replace（< -1.20 迫使拆为 delete + insert）
-                match_gain = -1.35
-            else:
-                dist = Levenshtein.normalized_distance(lnorm, rnorm)
-                sim = 1.0 - dist
-                short_len = min(len(lnorm), len(rnorm))
-                long_len = max(len(lnorm), len(rnorm), 1)
-                len_ratio = long_len / float(max(1, short_len))
-                colocated = is_one_to_one and _is_spatially_colocated(lbox, rbox, old_size, new_size)
-                same_kv = _shared_kv_prefix(ltxt, rtxt)
-                if (colocated and len_ratio <= 4.0) or same_kv:
-                    match_gain = max(-0.40, 0.15 + 0.45 * sim)
+            score[0][j] = score[0][j - 1] - 0.6
+            back[0][j] = "insert"
+        for i in range(1, rows):
+            _ltxt, lnorm, lbox, _lf = sub_old[i - 1]
+            l_footer = old_footers[i - 1]
+            l_kv = old_kv_labels[i - 1]
+            l_len = len(lnorm)
+            prev_row = score[i - 1]
+            cur_row = score[i]
+            cur_back = back[i]
+            for j in range(1, cols):
+                _rtxt, rnorm, rbox, _rf = sub_new[j - 1]
+                if lnorm == rnorm:
+                    match_gain = 1.0
+                    diag_op = "match"
+                elif l_footer != new_footers[j - 1]:
+                    # 严禁把页脚页码与正文/表格数值强配为 replace（< -1.20 迫使拆为 delete + insert）
+                    match_gain = -1.35
+                    diag_op = "replace"
                 else:
-                    min_sim = 0.45 if short_len < 6 else 0.35
-                    if sim < min_sim:
-                        match_gain = -1.35
+                    dist = Levenshtein.normalized_distance(lnorm, rnorm)
+                    sim = 1.0 - dist
+                    r_len = len(rnorm)
+                    short_len = l_len if l_len < r_len else r_len
+                    long_len = l_len if l_len > r_len else r_len
+                    if long_len < 1:
+                        long_len = 1
+                    len_ratio = long_len / float(short_len if short_len > 1 else 1)
+                    colocated = is_one_to_one and _is_spatially_colocated(lbox, rbox, old_size, new_size)
+                    same_kv = bool(l_kv) and l_kv == new_kv_labels[j - 1]
+                    if (colocated and len_ratio <= 4.0) or same_kv:
+                        match_gain = max(-0.40, 0.15 + 0.45 * sim)
                     else:
-                        match_gain = 0.55 - dist
-            choices = [
-                (score[i - 1][j - 1] + match_gain, "match" if lnorm == rnorm else "replace"),
-                (score[i - 1][j] - 0.6, "delete"),
-                (score[i][j - 1] - 0.6, "insert"),
-            ]
-            best_score, best_op = max(choices, key=lambda item: item[0])
-            score[i][j] = best_score
-            back[i][j] = best_op
-    ops: list[tuple[str, int, int]] = []
-    i, j = len(old_norms), len(new_norms)
-    while i > 0 or j > 0:
-        op = back[i][j] or ("delete" if i else "insert")
-        if op in {"match", "replace"}:
-            ops.append((op, i - 1, j - 1))
-            i -= 1
-            j -= 1
-        elif op == "delete":
-            ops.append(("delete", i - 1, -1))
-            i -= 1
-        else:
-            ops.append(("insert", -1, j - 1))
-            j -= 1
-    ops.reverse()
+                        min_sim = 0.45 if short_len < 6 else 0.35
+                        if sim < min_sim:
+                            match_gain = -1.35
+                        else:
+                            match_gain = 0.55 - dist
+                    diag_op = "replace"
+                diag_score = prev_row[j - 1] + match_gain
+                del_score = prev_row[j] - 0.6
+                ins_score = cur_row[j - 1] - 0.6
+                # Preserve exact max([diag, del, ins], key=score) tie-breaking order
+                best_score = diag_score
+                best_op = diag_op
+                if del_score > best_score:
+                    best_score = del_score
+                    best_op = "delete"
+                if ins_score > best_score:
+                    best_score = ins_score
+                    best_op = "insert"
+                cur_row[j] = best_score
+                cur_back[j] = best_op
+
+        mid_ops: list[tuple[str, int, int]] = []
+        i, j = len(sub_old), len(sub_new)
+        while i > 0 or j > 0:
+            op = back[i][j] or ("delete" if i else "insert")
+            if op in {"match", "replace"}:
+                mid_ops.append((op, prefix + i - 1, prefix + j - 1))
+                i -= 1
+                j -= 1
+            elif op == "delete":
+                mid_ops.append(("delete", prefix + i - 1, -1))
+                i -= 1
+            else:
+                mid_ops.append(("insert", -1, prefix + j - 1))
+                j -= 1
+        mid_ops.reverse()
+        ops.extend(mid_ops)
+
+    for s in range(suffix):
+        ops.append(("match", o_end + s, n_end + s))
     return ops
 
 

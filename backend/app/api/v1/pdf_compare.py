@@ -127,12 +127,42 @@ def read_compare_report(task_id: str, session: Session = Depends(get_session)) -
                 "diffs": task.get("diffs") or [],
                 "coreChecks": task.get("coreChecks") or [],
                 "llmAssist": task.get("llmAssist"),
+                "finalVerify": task.get("finalVerify"),
+                "aiTrace": task.get("aiTrace") or [],
                 "visualPages": task.get("visualPages") or [],
                 "summary": summary,
                 "coverage": summary.get("coverage") or {},
                 "reviews": task.get("reviews") or {},
                 "limitations": task.get("limitations") or [],
             }
+        }
+    }
+
+
+@router.get("/tasks/{task_id}/ai-trace")
+def read_compare_ai_trace(task_id: str, session: Session = Depends(get_session)) -> dict:
+    task = get_task(session, task_id)
+    if task is None:
+        raise ApiError(404, "not_found", "未找到比对任务")
+    llm_assist = task.get("llmAssist") if isinstance(task.get("llmAssist"), dict) else None
+    final_verify = task.get("finalVerify") if isinstance(task.get("finalVerify"), dict) else None
+    ai_trace = task.get("aiTrace") if isinstance(task.get("aiTrace"), list) else []
+    if not ai_trace:
+        derived: list[dict] = []
+        if llm_assist and isinstance(llm_assist.get("aiCalls"), list):
+            derived.extend(c for c in llm_assist["aiCalls"] if isinstance(c, dict))
+        if final_verify and isinstance(final_verify.get("aiTrace"), dict):
+            derived.append(final_verify["aiTrace"])
+        ai_trace = derived
+    return {
+        "data": {
+            "taskId": task.get("id") or task_id,
+            "documentType": task.get("documentType") or "generic_doc",
+            "verdict": task.get("verdict") or "",
+            "verifyEngine": (final_verify or {}).get("verifyEngine") or "",
+            "llmAssist": llm_assist,
+            "finalVerify": final_verify,
+            "aiTrace": ai_trace,
         }
     }
 

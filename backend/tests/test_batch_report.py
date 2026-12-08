@@ -47,6 +47,7 @@ def _seed_job_with_core_checks(app):
             name="核心字段口径测试批次",
         )
         session.add(job)
+        session.flush()
 
         # Policy 1: full-page verdict is FAIL (e.g. non-core visual/layout diff),
         # but ALL core fields match -> batch report MUST judge CONSISTENT.
@@ -283,7 +284,9 @@ def test_notify_batch_job_finished_uses_core_fields_only(tmp_path):
                 updated_at=now,
                 finished_at=now,
             )
-            session.add_all([job, rec, item])
+            session.add(job)
+            session.flush()
+            session.add_all([rec, item])
             session.commit()
 
             report = build_batch_report(session, job, items=[item])
@@ -291,5 +294,11 @@ def test_notify_batch_job_finished_uses_core_fields_only(tmp_path):
             assert report["summary"]["inconsistentPolicies"] == 0
 
             with patch("app.services.alert_notify.send_smtp_mail") as mocked_mail:
-                notify_batch_job_finished(session, job, [item], batch_report=report)
+                notify_batch_job_finished(
+                    session,
+                    app.state.settings,
+                    job,
+                    [item],
+                    batch_report=report,
+                )
                 mocked_mail.assert_not_called()

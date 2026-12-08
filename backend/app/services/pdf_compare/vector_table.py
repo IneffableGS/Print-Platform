@@ -11,6 +11,7 @@ Extracts tables directly from PyMuPDF `page.get_drawings()` primitives + text sp
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from typing import Any
 
 from app.services.pdf_compare.normalize import normalize_text
@@ -72,15 +73,20 @@ def _merge_collinear(
 def _extract_raw_segments_and_bands(
     page: Any,
     rot_mat: Any = None,
+    *,
+    raw_drawings: list[dict[str, Any]] | None = None,
 ) -> tuple[list[tuple[float, float, float]], list[tuple[float, float, float]], list[dict[str, Any]]]:
     """Extract horizontal segments (y, x0, x1), vertical segments (x, y0, y1), and shaded fill bands."""
     h_segs: list[tuple[float, float, float]] = []
     v_segs: list[tuple[float, float, float]] = []
     fill_bands: list[dict[str, Any]] = []
 
-    try:
-        raw_drawings = page.get_drawings() or []
-    except Exception:
+    if raw_drawings is None:
+        try:
+            raw_drawings = page.get_drawings() or []
+        except Exception:
+            return h_segs, v_segs, fill_bands
+    elif not raw_drawings:
         return h_segs, v_segs, fill_bands
 
     for d in raw_drawings:
@@ -149,6 +155,46 @@ def _has_v_edge(v_segs: list[tuple[float, float, float]], x: float, y0: float, y
     return covered / span >= 0.65
 
 
+def _bucket_segments_by_axis(
+    segs: list[tuple[float, float, float]],
+    coords: list[float],
+    tol: float = _AXIS_TOL + 1.0,
+) -> list[list[tuple[float, float, float]]]:
+    """Assign each axis-aligned segment to all clustered grid lines within tol for O(1) edge queries."""
+    buckets: list[list[tuple[float, float, float]]] = [[] for _ in coords]
+    if not coords or not segs:
+        return buckets
+    n_coords = len(coords)
+    for seg in segs:
+        axis = seg[0]
+        idx = bisect_right(coords, axis)
+        # Check neighboring grid lines around insertion point
+        lo = idx - 1
+        while lo >= 0 and axis - coords[lo] <= tol:
+            buckets[lo].append(seg)
+            lo -= 1
+        hi = idx
+        while hi < n_coords and coords[hi] - axis <= tol:
+            buckets[hi].append(seg)
+            hi += 1
+    return buckets
+
+
+def _find_band_index(coords: list[float], val: float, tol: float = 1.5) -> int:
+    """Find first interval r in [0, len(coords)-2] such that coords[r] - tol <= val <= coords[r+1] + tol."""
+    n_bands = len(coords) - 1
+    if n_bands <= 0:
+        return -1
+    idx = bisect_right(coords, val + tol) - 1
+    # Check candidate and its immediate left neighbor in case of tolerance overlap (preserves first-match order)
+    start = max(0, idx - 1)
+    end = min(n_bands - 1, idx + 1)
+    for r in range(start, end + 1):
+        if coords[r] - tol <= val <= coords[r + 1] + tol:
+            return r
+    return -1
+
+
 def _spans_from_blocks(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for blk in blocks:
@@ -210,11 +256,17 @@ def extract_vector_topology_tables(
     page: Any,
     blocks: list[dict[str, Any]],
     rot_mat: Any = None,
+    *,
+    raw_drawings: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Build exact-topology tables from native PDF drawings with Union-Find rowspan/colspan & text conservation."""
     from app.services.pdf_compare.tables import _as_table
 
-    h_segs, v_segs, fill_bands = _extract_raw_segments_and_bands(page, rot_mat=rot_mat)
+    h_segs, v_segs, fill_bands = _extract_raw_segments_and_bands(
+        page,
+        rot_mat=rot_mat,
+        raw_drawings=raw_drawings,
+    )
     all_spans = _spans_from_blocks(blocks)
     if not all_spans:
         return []
@@ -232,6 +284,10 @@ def extract_vector_topology_tables(
         if n_rows < 2 or n_cols < 2 or n_rows > 120 or n_cols > 24:
             continue
 
+        # Pre-bucket segments by clustered grid lines so edge checks are O(1) instead of O(len(segs))
+        h_buckets = _bucket_segments_by_axis(hs, ys)
+        v_buckets = _bucket_segments_by_axis(vs, xs)
+
         # Union-Find on atomic grid cells (r, c) for missing interior borders -> exact rowspan/colspan
         parent = list(range(n_rows * n_cols))
 
@@ -247,11 +303,13 @@ def extract_vector_topology_tables(
                 parent[max(ra, rb)] = min(ra, rb)
 
         for r in range(n_rows):
+            y_top, y_bot = ys[r], ys[r + 1]
+            h_next_bucket = h_buckets[r + 1] if r + 1 < n_rows else None
             for c in range(n_cols):
                 idx = r * n_cols + c
-                if c + 1 < n_cols and not _has_v_edge(vs, xs[c + 1], ys[r], ys[r + 1]):
+                if c + 1 < n_cols and not _has_v_edge(v_buckets[c + 1], xs[c + 1], y_top, y_bot):
                     _uf_union(idx, r * n_cols + (c + 1))
-                if r + 1 < n_rows and not _has_h_edge(hs, ys[r + 1], xs[c], xs[c + 1]):
+                if h_next_bucket is not None and not _has_h_edge(h_next_bucket, y_bot, xs[c], xs[c + 1]):
                     _uf_union(idx, (r + 1) * n_cols + c)
 
         # Compute bounding box for each merged logical cell
@@ -284,8 +342,8 @@ def extract_vector_topology_tables(
         for sp in inside_spans:
             cx = (float(sp["bbox"][0]) + float(sp["bbox"][2])) * 0.5
             cy = (float(sp["bbox"][1]) + float(sp["bbox"][3])) * 0.5
-            r_hit = next((r for r in range(n_rows) if ys[r] - 1.5 <= cy <= ys[r + 1] + 1.5), -1)
-            c_hit = next((c for c in range(n_cols) if xs[c] - 1.5 <= cx <= xs[c + 1] + 1.5), -1)
+            r_hit = _find_band_index(ys, cy, 1.5)
+            c_hit = _find_band_index(xs, cx, 1.5)
             if r_hit >= 0 and c_hit >= 0:
                 root = _uf_find(r_hit * n_cols + c_hit)
                 cell_spans.setdefault(root, []).append(sp)

@@ -377,6 +377,27 @@ def build_verification_payload_from_files(
     notes = f"{notes}\n[终验/{engine}] {final.get('summary') or ''}".strip()
     models = ["AI 基座终验"] if final.get("aiUsed") else []
 
+    merged_ai_trace: list[dict[str, Any]] = []
+    seen_trace_ids: set[str] = set()
+    for entry in (compare_result or {}).get("aiTrace") or []:
+        if isinstance(entry, dict):
+            cid = str(entry.get("callId") or "")
+            if not cid or cid not in seen_trace_ids:
+                if cid:
+                    seen_trace_ids.add(cid)
+                merged_ai_trace.append(entry)
+    final_trace = final.get("aiTrace")
+    if isinstance(final_trace, dict):
+        cid = str(final_trace.get("callId") or "")
+        if not cid or cid not in seen_trace_ids:
+            if cid:
+                seen_trace_ids.add(cid)
+            merged_ai_trace.append(final_trace)
+    if isinstance(compare_result, dict):
+        compare_result = dict(compare_result)
+        compare_result["finalVerify"] = final
+        compare_result["aiTrace"] = merged_ai_trace
+
     matched_checks = sum(1 for c in checks if c.get("status") == "MATCH")
     counted = summarize_unexempted_diff_counts(checks, compare_diffs)
 
@@ -430,4 +451,6 @@ def build_verification_payload_from_files(
         "documentType": doc_type,
         "documentKey": doc_key,
         "llmAssist": (compare_result or {}).get("llmAssist"),
+        "finalVerify": final,
+        "aiTrace": merged_ai_trace,
     }

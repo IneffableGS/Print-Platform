@@ -61,6 +61,95 @@ def s3_config_gaps(settings: Settings) -> list[str]:
     return gaps
 
 
+def classify_s3_error(
+    exc: BaseException,
+    *,
+    endpoint: str = "",
+    bucket: str = "",
+) -> tuple[str, str, bool]:
+    """Classify S3/botocore exceptions into (error_code, diagnostic_message, is_connectivity_error).
+
+    Preserves the original exception message (including endpoint URL) while appending
+    actionable root-cause diagnostics so operators can distinguish firewall/proxy/DNS/TLS/auth faults.
+    """
+    raw_msg = str(exc or "").strip()
+    exc_name = type(exc).__name__
+    lower = f"{exc_name} {raw_msg}".lower()
+    ep_hint = f"（endpoint={normalize_s3_endpoint_url(endpoint) or '未配置'}"
+    if bucket:
+        ep_hint += f", bucket={bucket}"
+    ep_hint += "）"
+
+    if "connecttimeout" in lower or "connect timeout" in lower:
+        return (
+            "S3_CONNECT_TIMEOUT",
+            f"青云对象存储连接超时{ep_hint}：请检查网络路由、防火墙/安全组放行或代理配置（必要时开启 S3_BYPASS_PROXY=true）。原始错误：{raw_msg}",
+            True,
+        )
+    if "readtimeout" in lower or "read timeout" in lower or "timed out" in lower:
+        return (
+            "S3_READ_TIMEOUT",
+            f"青云对象存储读取超时{ep_hint}：对象存储响应缓慢或链路抖动，可检查网络质量或调大 S3_READ_TIMEOUT_SECONDS。原始错误：{raw_msg}",
+            True,
+        )
+    if "proxy" in lower:
+        return (
+            "S3_PROXY_ERROR",
+            f"青云对象存储代理连接异常{ep_hint}：请检查系统 HTTP(S)_PROXY/NO_PROXY 或设置 S3_BYPASS_PROXY=true 直连内网对象存储。原始错误：{raw_msg}",
+            True,
+        )
+    if "ssl" in lower or "certificate" in lower or "tls" in lower:
+        return (
+            "S3_SSL_ERROR",
+            f"青云对象存储 TLS/SSL 证书校验失败{ep_hint}：请配置私有 CA 证书路径 S3_CA_BUNDLE 或按需确认 S3_VERIFY_SSL。原始错误：{raw_msg}",
+            True,
+        )
+    if (
+        "endpointconnectionerror" in lower
+        or "could not connect to the endpoint" in lower
+        or "connection refused" in lower
+        or "nameresolutionerror" in lower
+        or "failed to resolve" in lower
+        or "getaddrinfo failed" in lower
+        or "network is unreachable" in lower
+        or "no route to host" in lower
+    ):
+        return (
+            "S3_ENDPOINT_UNREACHABLE",
+            f"青云对象存储地址不可达{ep_hint}：请核对 S3_ENDPOINT_URL、内网 DNS 解析及目标端口连通性。原始错误：{raw_msg}",
+            True,
+        )
+    if (
+        "accessdenied" in lower
+        or "invalidaccesskeyid" in lower
+        or "signaturedoesnotmatch" in lower
+        or "forbidden" in lower
+        or "(403)" in lower
+    ):
+        return (
+            "S3_AUTH_ERROR",
+            f"青云对象存储鉴权失败{ep_hint}：请核对 S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY 及 Bucket 读写权限。原始错误：{raw_msg}",
+            False,
+        )
+    if "nosuchbucket" in lower or "(404)" in lower:
+        return (
+            "S3_BUCKET_NOT_FOUND",
+            f"青云对象存储 Bucket 不存在或路径配置错误{ep_hint}：请核对 S3_BUCKET 与 S3_FORCE_PATH_STYLE。原始错误：{raw_msg}",
+            False,
+        )
+    return (
+        "S3_ERROR",
+        f"青云对象存储访问异常{ep_hint}：{exc_name}: {raw_msg}" if raw_msg else f"青云对象存储访问异常{ep_hint}：{exc_name}",
+        False,
+    )
+
+
+def is_s3_connectivity_error(exc: BaseException) -> bool:
+    """Return True if exc indicates S3 network/timeout/DNS/TLS/proxy unreachability."""
+    _, _, is_conn = classify_s3_error(exc)
+    return is_conn
+
+
 class S3Storage(Protocol):
     def configured(self) -> bool: ...
 
@@ -422,18 +511,106 @@ class BotoS3Storage:
             from botocore.config import Config
 
             endpoint = normalize_s3_endpoint_url(self.settings.s3_endpoint_url)
+            connect_timeout = max(
+                1.0, float(getattr(self.settings, "s3_connect_timeout_seconds", 10.0) or 10.0)
+            )
+            read_timeout = max(
+                1.0, float(getattr(self.settings, "s3_read_timeout_seconds", 30.0) or 30.0)
+            )
+            max_attempts = max(
+                1, int(getattr(self.settings, "s3_max_attempts", 3) or 3)
+            )
+            max_pool = max(
+                4, int(getattr(self.settings, "s3_max_pool_connections", 16) or 16)
+            )
+            cfg_kwargs: dict = {
+                "connect_timeout": connect_timeout,
+                "read_timeout": read_timeout,
+                "retries": {"max_attempts": max_attempts, "mode": "standard"},
+                "max_pool_connections": max_pool,
+            }
+            if self.settings.s3_force_path_style:
+                cfg_kwargs["s3"] = {"addressing_style": "path"}
+            if bool(getattr(self.settings, "s3_bypass_proxy", False)):
+                cfg_kwargs["proxies"] = {"http": None, "https": None}
+
+            ca_bundle = (getattr(self.settings, "s3_ca_bundle", "") or "").strip()
+            verify: bool | str = (
+                ca_bundle
+                if ca_bundle
+                else bool(getattr(self.settings, "s3_verify_ssl", True))
+            )
+
             kwargs: dict = {
                 "service_name": "s3",
                 "region_name": self.settings.s3_region or None,
                 "aws_access_key_id": self.settings.s3_access_key_id,
                 "aws_secret_access_key": self.settings.s3_secret_access_key,
+                "config": Config(**cfg_kwargs),
+                "verify": verify,
             }
             if endpoint:
                 kwargs["endpoint_url"] = endpoint
-            if self.settings.s3_force_path_style:
-                kwargs["config"] = Config(s3={"addressing_style": "path"})
             self._client = boto3.client(**kwargs)
             return self._client
+
+    def test_connection(self, prefix: str = "") -> dict:
+        import time as _time
+
+        endpoint = normalize_s3_endpoint_url(self.settings.s3_endpoint_url)
+        probe_prefix = _normalize_prefix(prefix) if prefix else ""
+        if not self.configured():
+            gaps = s3_config_gaps(self.settings)
+            return {
+                "ok": False,
+                "root": probe_prefix,
+                "endpoint": endpoint,
+                "bucket": self.settings.s3_bucket,
+                "latencyMs": 0,
+                "errorCode": "S3_NOT_CONFIGURED",
+                "error": f"青云对象存储配置缺失：{', '.join(gaps)}",
+                "connectTimeoutSeconds": float(
+                    getattr(self.settings, "s3_connect_timeout_seconds", 10.0) or 10.0
+                ),
+                "maxAttempts": int(getattr(self.settings, "s3_max_attempts", 3) or 3),
+            }
+        started = _time.monotonic()
+        try:
+            self._get_client().list_objects_v2(
+                Bucket=self.settings.s3_bucket,
+                Prefix=probe_prefix,
+                MaxKeys=1,
+            )
+            return {
+                "ok": True,
+                "root": probe_prefix,
+                "endpoint": endpoint,
+                "bucket": self.settings.s3_bucket,
+                "latencyMs": max(0, int((_time.monotonic() - started) * 1000)),
+                "errorCode": "",
+                "error": "",
+                "connectTimeoutSeconds": float(
+                    getattr(self.settings, "s3_connect_timeout_seconds", 10.0) or 10.0
+                ),
+                "maxAttempts": int(getattr(self.settings, "s3_max_attempts", 3) or 3),
+            }
+        except Exception as exc:  # noqa: BLE001
+            err_code, diag_msg, _ = classify_s3_error(
+                exc, endpoint=endpoint, bucket=self.settings.s3_bucket
+            )
+            return {
+                "ok": False,
+                "root": probe_prefix,
+                "endpoint": endpoint,
+                "bucket": self.settings.s3_bucket,
+                "latencyMs": max(0, int((_time.monotonic() - started) * 1000)),
+                "errorCode": err_code,
+                "error": diag_msg[:500],
+                "connectTimeoutSeconds": float(
+                    getattr(self.settings, "s3_connect_timeout_seconds", 10.0) or 10.0
+                ),
+                "maxAttempts": int(getattr(self.settings, "s3_max_attempts", 3) or 3),
+            }
 
     def exists(self, key: str) -> bool:
         client = self._get_client()

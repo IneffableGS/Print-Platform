@@ -388,17 +388,24 @@ def _page_visual_hash(
     session: DocumentSession | None,
     *,
     text_extractable: bool = False,
+    needs_hybrid_ocr: bool = False,
+    char_count: int = 0,
+    repeated_bg_xrefs: set[int] | None = None,
 ) -> str:
     page_area = max(1.0, page_width * page_height)
-    if not text_extractable:
+    bg_xrefs = repeated_bg_xrefs or set()
+    if not text_extractable or (needs_hybrid_ocr and char_count < 60):
+        min_cov = 0.35 if not text_extractable else 0.65
         dominant: list[tuple[float, str]] = []
         for img in images:
+            if bg_xrefs and int(img.get("xref") or 0) in bg_xrefs:
+                continue
             bbox = img.get("bbox")
             dhash = img.get("dhash") or ""
             if not bbox or len(bbox) < 4 or not dhash:
                 continue
             area = max(0.0, float(bbox[2]) - float(bbox[0])) * max(0.0, float(bbox[3]) - float(bbox[1]))
-            if area / page_area >= 0.35:
+            if area / page_area >= min_cov:
                 dominant.append((area, str(dhash)))
         if dominant:
             dominant.sort(reverse=True)
@@ -554,14 +561,37 @@ def _estimate_page_line_gap(raw_blocks: list[dict[str, Any]], rot_mat: Any) -> f
         if int(raw.get("type") or 0) != 0:
             continue
         for line in raw.get("lines") or []:
-            lspans = [_span_payload(s, rot_mat=rot_mat) for s in (line.get("spans") or [])]
-            lspans = [s for s in lspans if s["text"].strip()]
-            if not lspans:
+            x0 = float("inf")
+            y0 = float("inf")
+            x1 = float("-inf")
+            y1 = float("-inf")
+            max_sz = 0.0
+            has_non_ws = False
+            for s in line.get("spans") or []:
+                raw_txt = str(s.get("text") or "")
+                if not raw_txt or not raw_txt.strip():
+                    continue
+                if not strip_invisible_nonchars(raw_txt).strip():
+                    continue
+                has_non_ws = True
+                bb = s.get("bbox") or (0.0, 0.0, 0.0, 0.0)
+                tbb = transform_bbox(bb, rot_mat) if rot_mat is not None else bb
+                bx0, by0, bx1, by1 = float(tbb[0]), float(tbb[1]), float(tbb[2]), float(tbb[3])
+                if bx0 < x0:
+                    x0 = bx0
+                if by0 < y0:
+                    y0 = by0
+                if bx1 > x1:
+                    x1 = bx1
+                if by1 > y1:
+                    y1 = by1
+                sz_val = float(s.get("size") or 0.0)
+                if sz_val > max_sz:
+                    max_sz = sz_val
+            if not has_non_ws:
                 continue
-            lbox = _union_bbox([tuple(s["bbox"]) for s in lspans])
-            if not lbox:
-                continue
-            sz = max((float(s["size"]) for s in lspans if s["size"]), default=10.5)
+            lbox = [round(x0, 2), round(y0, 2), round(x1, 2), round(y1, 2)]
+            sz = round(max_sz, 2) if max_sz > 0.0 else 10.5
             lines_meta.append((lbox, sz))
             sizes.append(sz)
     if len(lines_meta) < 2:
@@ -869,12 +899,15 @@ def extract_page(
         text_dict = {"blocks": []}
         error = f"第 {page_number} 页文字提取失败：{type(exc).__name__}"
 
+    raw_drawings: list[dict[str, Any]] | None = None
     drawings: list[dict[str, Any]] = []
     images: list[dict[str, Any]] = []
     try:
-        drawings = extract_drawings(page, rot_mat=rot_mat)
+        raw_drawings = page.get_drawings() or []
+        drawings = extract_drawings(page, rot_mat=rot_mat, raw_drawings=raw_drawings)
         drawing_count = len(drawings)
     except Exception:
+        raw_drawings = None
         drawing_count = 0
         error = error or f"第 {page_number} 页矢量枚举失败"
     try:
@@ -961,6 +994,8 @@ def extract_page(
             blocks,
             rot_mat=rot_mat,
             page_height=page_height,
+            drawing_count=drawing_count,
+            raw_drawings=raw_drawings,
         )
         blocks = _merge_wrapped_prose_blocks(
             blocks,
@@ -1023,6 +1058,9 @@ def extract_page(
             float(rect.height),
             session,
             text_extractable=text_extractable,
+            needs_hybrid_ocr=needs_hybrid_ocr,
+            char_count=char_count,
+            repeated_bg_xrefs=repeated_bg_xrefs,
         )
 
     page_data = {

@@ -35,7 +35,7 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     port: int = 8001
 
-    # S3（兼容 AWS / MinIO）
+    # S3（兼容 AWS / MinIO / 青云对象存储）
     s3_endpoint_url: str = ""
     s3_region: str = "cn-north-1"
     s3_access_key_id: str = ""
@@ -44,6 +44,14 @@ class Settings(BaseSettings):
     # 比对结果在青云对象存储的输出目录前缀（仅写入 result.json / error.json，不移动源 PDF）
     s3_prefix: str = "pdf-verify/"
     s3_force_path_style: bool = True
+    # S3 网络与连接容错配置（避免 botocore 默认 60s×3 导致单次建连挂死 180 秒）
+    s3_connect_timeout_seconds: float = 10.0
+    s3_read_timeout_seconds: float = 30.0
+    s3_max_attempts: int = 3
+    s3_max_pool_connections: int = 16
+    s3_verify_ssl: bool = True
+    s3_ca_bundle: str = ""
+    s3_bypass_proxy: bool = False
     # 新合同在青云对象存储根前缀（支持 pdf/ 扁平、按日或按小时子目录，只读不移动）。
     s3_new_pdf_root: str = "pdf/"
     # 青云电子保单按日扫描根前缀（每次任务按当前日期扫描 {root}{mm}/{dd}/ 下所有子文件夹，只读不移动）。

@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+import gc
+import os
 from pathlib import Path
+import threading
 from typing import Any
 
 import cv2
@@ -8,6 +12,7 @@ import numpy as np
 import pymupdf
 
 from app.services.pdf_compare.feature_flags import resolve_feature_flags
+from app.services.pdf_compare.graphics import _filter_non_table_drawings
 from app.services.pdf_compare.normalize import NEGATION_TOKEN_RE, tokens_differ
 from app.services.pdf_compare.text_diff import _make
 
@@ -42,9 +47,25 @@ _MIN_INLIERS = 10
 _MIN_INLIER_RATIO = 0.18
 _MIN_QUADRANT_COVERAGE = 0.50
 _FEATURE_MAX_SIDE_PX = 960
+_SIFT_MAX_SIDE_PX = 720
 _BORDER_IGNORE_PX = 4
 _MAX_ASPECT_RATIO_MISMATCH = 1.15
 _MAX_DIM_SCALE_MISMATCH = 1.25
+_FEATURE_TLS = threading.local()
+
+
+def _get_feature_detectors() -> list[tuple[str, Any, Any, int]]:
+    """按线程缓存 ORB/SIFT 与 BFMatcher 实例，避免 66 页视觉配准重复构造底层对象。"""
+    cached = getattr(_FEATURE_TLS, "detectors", None)
+    if cached is not None:
+        return cached
+    detectors: list[tuple[str, Any, Any, int]] = []
+    if hasattr(cv2, "ORB_create") and hasattr(cv2, "BFMatcher"):
+        detectors.append(("orb", cv2.ORB_create(nfeatures=800), cv2.BFMatcher(cv2.NORM_HAMMING), _FEATURE_MAX_SIDE_PX))
+    if hasattr(cv2, "SIFT_create") and hasattr(cv2, "BFMatcher"):
+        detectors.append(("sift", cv2.SIFT_create(nfeatures=600), cv2.BFMatcher(cv2.NORM_L2), _SIFT_MAX_SIDE_PX))
+    _FEATURE_TLS.detectors = detectors
+    return detectors
 
 
 def _check_geometry_compatibility(
@@ -187,33 +208,32 @@ def _coarse_feature_register(
     """降采样粗配准 + RANSAC 内点率及四象限空间覆盖度审计。"""
     h, w = gray_left.shape[:2]
     max_side = max(h, w)
-    ds_scale = min(1.0, _FEATURE_MAX_SIDE_PX / float(max(1, max_side)))
-    if ds_scale < 0.99:
-        sw, sh = max(32, int(round(w * ds_scale))), max(32, int(round(h * ds_scale)))
-        g1 = cv2.resize(gray_left, (sw, sh), interpolation=cv2.INTER_AREA)
-        g2 = cv2.resize(gray_right, (sw, sh), interpolation=cv2.INTER_AREA)
-    else:
-        g1, g2 = gray_left, gray_right
-        sw, sh = w, h
-
-    detectors: list[tuple[Any, int]] = []
-    if hasattr(cv2, "ORB_create"):
-        detectors.append((cv2.ORB_create(nfeatures=800), cv2.NORM_HAMMING))
-    if hasattr(cv2, "SIFT_create"):
-        detectors.append((cv2.SIFT_create(nfeatures=600), cv2.NORM_L2))
+    detectors = _get_feature_detectors()
 
     last_diag: dict[str, Any] = {
         "inlierRatio": None,
         "quadrantCoverage": None,
         "rejectReason": "insufficient_keypoints",
     }
-    for detector, norm_type in detectors:
+    scaled_cache: dict[int, tuple[np.ndarray, np.ndarray, int, int, float]] = {}
+    for _name, detector, matcher, side_cap in detectors:
+        if side_cap not in scaled_cache:
+            ds_scale = min(1.0, side_cap / float(max(1, max_side)))
+            if ds_scale < 0.99:
+                sw, sh = max(32, int(round(w * ds_scale))), max(32, int(round(h * ds_scale)))
+                g1 = cv2.resize(gray_left, (sw, sh), interpolation=cv2.INTER_AREA)
+                g2 = cv2.resize(gray_right, (sw, sh), interpolation=cv2.INTER_AREA)
+            else:
+                g1, g2 = gray_left, gray_right
+                sw, sh = w, h
+            scaled_cache[side_cap] = (g1, g2, sw, sh, ds_scale)
+        g1, g2, sw, sh, ds_scale = scaled_cache[side_cap]
         try:
             kp1, des1 = detector.detectAndCompute(g1, None)
             kp2, des2 = detector.detectAndCompute(g2, None)
             if des1 is None or des2 is None or len(kp1) < 12 or len(kp2) < 12:
                 continue
-            matches = cv2.BFMatcher(norm_type).knnMatch(des2, des1, k=2)
+            matches = matcher.knnMatch(des2, des1, k=2)
             good = [
                 m
                 for pair in matches
@@ -1444,6 +1464,202 @@ def _filter_localized_visual_residuals(
     return kept
 
 
+def _verify_ocr_pair_rendered(
+    old_no: int,
+    new_no: int,
+    old_p: dict[str, Any],
+    new_p: dict[str, Any],
+    left: np.ndarray,
+    right: np.ndarray,
+    idxs: list[int],
+    diffs: list[dict[str, Any]],
+    *,
+    dpi: int,
+    want_cache: bool,
+    want_suppressed_out: bool,
+) -> tuple[set[int], list[dict[str, Any]], dict[str, Any] | None, list[tuple[int, dict[str, Any], bool]]]:
+    """Pure OpenCV/NumPy verification for a single pre-rendered page pair (thread-safe)."""
+    old_sz = (float(old_p["width"]), float(old_p["height"]))
+    new_sz = (float(new_p["width"]), float(new_p["height"]))
+    hl, wl = left.shape[:2]
+    right_rs = (
+        cv2.resize(right, (wl, hl), interpolation=cv2.INTER_AREA)
+        if right.shape[:2] != (hl, wl)
+        else right
+    )
+    pair_policy = _select_registration_policy(old_p, new_p, "auto")
+    if pair_policy == "strict":
+        pair_policy = "conservative"
+    pair_cache_entry: dict[str, Any] = {}
+    aligned_right, mat_r2l, reg_accepted = _align_page_pair_for_ocr(
+        left,
+        right_rs,
+        old_sz,
+        new_sz,
+        policy=pair_policy,
+        cache_out=pair_cache_entry if want_cache else None,
+        dpi=dpi,
+    )
+    top_band_h = min(hl, max(32, int(round(0.18 * hl))))
+    max_shift = max(12, min(28, int(round(0.025 * min(wl, hl)))))
+    pad = 4
+    page_area = float(max(1, wl * hl))
+
+    local_suppressed: set[int] = set()
+    local_suppressed_out: list[dict[str, Any]] = []
+    ev_updates: list[tuple[int, dict[str, Any], bool]] = []
+
+    for idx in idxs:
+        diff = diffs[idx]
+        ev = diff.get("evidence") or {}
+        old_px = _pdf_box_to_px(diff.get("oldBBoxPdf"), old_sz, wl, hl)
+        raw_new_px = _pdf_box_to_px(diff.get("newBBoxPdf"), new_sz, wl, hl)
+        mapped_new_px = (
+            _map_px_box_affine(raw_new_px, mat_r2l, wl, hl)
+            if (raw_new_px is not None and reg_accepted)
+            else raw_new_px
+        )
+
+        # OCR-involved layout shift diffs (`position` / `global_margin_shift` / `anchor_band_shift`)
+        # on pages with accepted global margin/scale registration: if blocks align after registration,
+        # suppress redundant white-margin shift noise (visual_shift already captures global page shift).
+        if diff.get("diffType") == "layout" and ev.get("kind") in {"position", "global_margin_shift", "anchor_band_shift"}:
+            tol_px = max(14.0, 0.016 * max(wl, hl))
+            if reg_accepted and ev.get("kind") == "position" and old_px is not None and mapped_new_px is not None:
+                post_dx = abs(old_px[0] - mapped_new_px[0])
+                post_dy = abs(old_px[1] - mapped_new_px[1])
+                if post_dx <= tol_px and post_dy <= tol_px:
+                    local_suppressed.add(idx)
+                    if want_suppressed_out:
+                        local_suppressed_out.append(
+                            {
+                                "oldPage": old_no,
+                                "newPage": new_no,
+                                "oldText": diff.get("oldText") or "",
+                                "newText": diff.get("newText") or "",
+                                "reason": "ocr_position_explained_by_page_registration",
+                                "metrics": {"postDx": round(post_dx, 2), "postDy": round(post_dy, 2)},
+                            }
+                        )
+            elif reg_accepted and ev.get("kind") in {"global_margin_shift", "anchor_band_shift"}:
+                mboxes = ev.get("memberBoxes") or []
+                if mboxes and all(
+                    (
+                        (ob_p := _pdf_box_to_px(mb.get("oldBBoxPdf"), old_sz, wl, hl)) is not None
+                        and (nb_r := _pdf_box_to_px(mb.get("newBBoxPdf"), new_sz, wl, hl)) is not None
+                        and (nb_m := _map_px_box_affine(nb_r, mat_r2l, wl, hl)) is not None
+                        and abs(ob_p[0] - nb_m[0]) <= tol_px
+                        and abs(ob_p[1] - nb_m[1]) <= tol_px
+                    )
+                    for mb in mboxes
+                    if isinstance(mb, dict)
+                ):
+                    local_suppressed.add(idx)
+            continue
+
+        if old_px is None and mapped_new_px is None:
+            continue
+
+        if old_px is not None and mapped_new_px is not None:
+            ocx = (old_px[0] + old_px[2]) / 2.0
+            ocy = (old_px[1] + old_px[3]) / 2.0
+            ncx = (mapped_new_px[0] + mapped_new_px[2]) / 2.0
+            ncy = (mapped_new_px[1] + mapped_new_px[3]) / 2.0
+            if abs(ocx - ncx) <= 0.12 * wl and abs(ocy - ncy) <= 0.06 * hl:
+                ref_px = (
+                    min(old_px[0], mapped_new_px[0]),
+                    min(old_px[1], mapped_new_px[1]),
+                    max(old_px[2], mapped_new_px[2]),
+                    max(old_px[3], mapped_new_px[3]),
+                )
+                src_img, tgt_img = left, aligned_right
+            else:
+                ref_px = old_px
+                src_img, tgt_img = left, aligned_right
+        elif old_px is not None:
+            ref_px = old_px
+            src_img, tgt_img = left, aligned_right
+        else:
+            ref_px = mapped_new_px  # type: ignore[assignment]
+            src_img, tgt_img = aligned_right, left
+
+        box_area = float((ref_px[2] - ref_px[0]) * (ref_px[3] - ref_px[1]))
+        if box_area > 0.45 * page_area:
+            continue
+
+        old_text_s = str(diff.get("oldText") or "")
+        new_text_s = str(diff.get("newText") or "")
+        strict_tokens = tokens_differ(old_text_s, new_text_s) or _negation_tokens_differ(old_text_s, new_text_s)
+
+        is_same, metrics = _compare_visual_region_tiled(
+            src_img,
+            tgt_img,
+            ref_px,
+            max_shift=max_shift,
+            pad=pad,
+            strict_critical_tokens=strict_tokens,
+        )
+
+        # Top marginal letterhead check (top 16% corner, no differing numeric/negation tokens):
+        # handles BOTH duplex odd/even corner flips (left <-> right) AND independently-anchored
+        # letterhead templates (e.g., body scaled inside white margins while header stays full-bleed).
+        if (
+            not is_same
+            and not strict_tokens
+            and _is_duplex_top_corner_box(ref_px, wl, hl)
+            and (ref_px[3] - ref_px[1] + 2 * pad) < top_band_h
+        ):
+            tx0 = max(0, ref_px[0] - pad)
+            ty0 = max(0, ref_px[1] - pad)
+            tx1 = min(wl, ref_px[2] + pad)
+            ty1 = min(hl, ref_px[3] + pad)
+            if src_img is left:
+                cand_targets = (aligned_right, right_rs)
+            else:
+                cand_targets = (left,)
+            for cand_t in cand_targets:
+                if cand_t is None or cand_t.shape[:2] != (hl, wl):
+                    continue
+                hdr_ok, hdr_metrics = _match_top_header_multiscale(
+                    src_img[ty0:ty1, tx0:tx1],
+                    cand_t[0:top_band_h, 0:wl],
+                )
+                if hdr_ok:
+                    is_same = True
+                    metrics = {**hdr_metrics, "topHeaderBandMatched": 1.0}
+                    break
+            if not is_same and raw_new_px is not None and src_img is aligned_right:
+                rtx0 = max(0, raw_new_px[0] - pad)
+                rty0 = max(0, raw_new_px[1] - pad)
+                rtx1 = min(wl, raw_new_px[2] + pad)
+                rty1 = min(hl, raw_new_px[3] + pad)
+                if (rty1 - rty0) < top_band_h and (rtx1 - rtx0) >= 4:
+                    hdr_ok, hdr_metrics = _match_top_header_multiscale(
+                        right_rs[rty0:rty1, rtx0:rtx1],
+                        left[0:top_band_h, 0:wl],
+                    )
+                    if hdr_ok:
+                        is_same = True
+                        metrics = {**hdr_metrics, "topHeaderBandMatched": 1.0}
+
+        ev_updates.append((idx, metrics, not is_same))
+        if is_same:
+            local_suppressed.add(idx)
+            if want_suppressed_out:
+                local_suppressed_out.append(
+                    {
+                        "oldPage": old_no,
+                        "newPage": new_no,
+                        "oldText": diff.get("oldText") or "",
+                        "newText": diff.get("newText") or "",
+                        "reason": "ocr_visual_patch_identical",
+                        "metrics": metrics,
+                    }
+                )
+
+    return local_suppressed, local_suppressed_out, (pair_cache_entry if want_cache and pair_cache_entry else None), ev_updates
+
+
 def verify_ocr_diffs_visually(
     diffs: list[dict[str, Any]],
     old_pages: list[dict[str, Any]],
@@ -1527,201 +1743,608 @@ def verify_ocr_diffs_visually(
     if not candidates_by_pair:
         return diffs
 
+    pair_items = list(candidates_by_pair.items())
     suppressed_indices: set[int] = set()
-    for (old_no, new_no), idxs in candidates_by_pair.items():
-        old_p, new_p = confident_pairs[(old_no, new_no)]
-        old_sz = (float(old_p["width"]), float(old_p["height"]))
-        new_sz = (float(new_p["width"]), float(new_p["height"]))
+    want_cache = registration_cache is not None
+    want_suppressed_out = suppressed_out is not None
+    max_workers = min(2, max(1, os.cpu_count() or 2))
+    use_parallel = len(pair_items) >= 3 and max_workers >= 2
+    chunk_size = 4 if use_parallel else 1
+
+    prev_cv_threads: int | None = None
+    if use_parallel and hasattr(cv2, "getNumThreads") and hasattr(cv2, "setNumThreads"):
         try:
-            left = old_session.render_page(old_no, dpi, cache=False, copy=False)
-            right = new_session.render_page(new_no, dpi, cache=False, copy=False)
+            prev_cv_threads = int(cv2.getNumThreads())
+            cv2.setNumThreads(1)
         except Exception:
-            continue
-        if left is None or right is None or left.size == 0 or right.size == 0:
-            continue
-        hl, wl = left.shape[:2]
-        right_rs = (
-            cv2.resize(right, (wl, hl), interpolation=cv2.INTER_AREA)
-            if right.shape[:2] != (hl, wl)
-            else right
-        )
-        pair_policy = _select_registration_policy(old_p, new_p, "auto")
-        if pair_policy == "strict":
-            pair_policy = "conservative"
-        pair_cache_entry: dict[str, Any] = {}
-        aligned_right, mat_r2l, reg_accepted = _align_page_pair_for_ocr(
-            left,
-            right_rs,
-            old_sz,
-            new_sz,
-            policy=pair_policy,
-            cache_out=pair_cache_entry if registration_cache is not None else None,
-            dpi=dpi,
-        )
-        if registration_cache is not None and pair_cache_entry:
-            registration_cache[(old_no, new_no)] = pair_cache_entry
-        top_band_h = min(hl, max(32, int(round(0.18 * hl))))
+            prev_cv_threads = None
 
-        max_shift = max(12, min(28, int(round(0.025 * min(wl, hl)))))
-        pad = 4
-        page_area = float(max(1, wl * hl))
+    pool = ThreadPoolExecutor(max_workers=max_workers) if use_parallel else None
+    try:
+        for chunk_start in range(0, len(pair_items), chunk_size):
+            chunk = pair_items[chunk_start : chunk_start + chunk_size]
+            rendered_chunk: list[tuple[tuple[int, int], tuple[Any, ...]]] = []
+            # Keep PyMuPDF / DocumentSession rendering strictly sequential on main thread.
+            for (old_no, new_no), idxs in chunk:
+                old_p, new_p = confident_pairs[(old_no, new_no)]
+                try:
+                    left = old_session.render_page(old_no, dpi, cache=False, copy=False)
+                    right = new_session.render_page(new_no, dpi, cache=False, copy=False)
+                except Exception:
+                    continue
+                if left is None or right is None or left.size == 0 or right.size == 0:
+                    continue
+                rendered_chunk.append(((old_no, new_no), (old_no, new_no, old_p, new_p, left, right, idxs)))
 
-        for idx in idxs:
-            diff = diffs[idx]
-            ev = diff.setdefault("evidence", {})
-            old_px = _pdf_box_to_px(diff.get("oldBBoxPdf"), old_sz, wl, hl)
-            raw_new_px = _pdf_box_to_px(diff.get("newBBoxPdf"), new_sz, wl, hl)
-            mapped_new_px = (
-                _map_px_box_affine(raw_new_px, mat_r2l, wl, hl)
-                if (raw_new_px is not None and reg_accepted)
-                else raw_new_px
-            )
-
-            # OCR-involved layout shift diffs (`position` / `global_margin_shift` / `anchor_band_shift`)
-            # on pages with accepted global margin/scale registration: if blocks align after registration,
-            # suppress redundant white-margin shift noise (visual_shift already captures global page shift).
-            if diff.get("diffType") == "layout" and ev.get("kind") in {"position", "global_margin_shift", "anchor_band_shift"}:
-                tol_px = max(14.0, 0.016 * max(wl, hl))
-                if reg_accepted and ev.get("kind") == "position" and old_px is not None and mapped_new_px is not None:
-                    post_dx = abs(old_px[0] - mapped_new_px[0])
-                    post_dy = abs(old_px[1] - mapped_new_px[1])
-                    if post_dx <= tol_px and post_dy <= tol_px:
-                        suppressed_indices.add(idx)
-                        if suppressed_out is not None:
-                            suppressed_out.append(
-                                {
-                                    "oldPage": old_no,
-                                    "newPage": new_no,
-                                    "oldText": diff.get("oldText") or "",
-                                    "newText": diff.get("newText") or "",
-                                    "reason": "ocr_position_explained_by_page_registration",
-                                    "metrics": {"postDx": round(post_dx, 2), "postDy": round(post_dy, 2)},
-                                }
-                            )
-                elif reg_accepted and ev.get("kind") in {"global_margin_shift", "anchor_band_shift"}:
-                    mboxes = ev.get("memberBoxes") or []
-                    if mboxes and all(
-                        (
-                            (ob_p := _pdf_box_to_px(mb.get("oldBBoxPdf"), old_sz, wl, hl)) is not None
-                            and (nb_r := _pdf_box_to_px(mb.get("newBBoxPdf"), new_sz, wl, hl)) is not None
-                            and (nb_m := _map_px_box_affine(nb_r, mat_r2l, wl, hl)) is not None
-                            and abs(ob_p[0] - nb_m[0]) <= tol_px
-                            and abs(ob_p[1] - nb_m[1]) <= tol_px
-                        )
-                        for mb in mboxes
-                        if isinstance(mb, dict)
-                    ):
-                        suppressed_indices.add(idx)
-                continue
-
-            if old_px is None and mapped_new_px is None:
-                continue
-
-            if old_px is not None and mapped_new_px is not None:
-                ocx = (old_px[0] + old_px[2]) / 2.0
-                ocy = (old_px[1] + old_px[3]) / 2.0
-                ncx = (mapped_new_px[0] + mapped_new_px[2]) / 2.0
-                ncy = (mapped_new_px[1] + mapped_new_px[3]) / 2.0
-                if abs(ocx - ncx) <= 0.12 * wl and abs(ocy - ncy) <= 0.06 * hl:
-                    ref_px = (
-                        min(old_px[0], mapped_new_px[0]),
-                        min(old_px[1], mapped_new_px[1]),
-                        max(old_px[2], mapped_new_px[2]),
-                        max(old_px[3], mapped_new_px[3]),
+            if pool is not None and len(rendered_chunk) >= 2:
+                futures = [
+                    (
+                        pair_key,
+                        pool.submit(
+                            _verify_ocr_pair_rendered,
+                            *args,
+                            diffs,
+                            dpi=dpi,
+                            want_cache=want_cache,
+                            want_suppressed_out=want_suppressed_out,
+                        ),
                     )
-                    src_img, tgt_img = left, aligned_right
-                else:
-                    ref_px = old_px
-                    src_img, tgt_img = left, aligned_right
-            elif old_px is not None:
-                ref_px = old_px
-                src_img, tgt_img = left, aligned_right
+                    for pair_key, args in rendered_chunk
+                ]
+                results = [(pair_key, fut.result()) for pair_key, fut in futures]
             else:
-                ref_px = mapped_new_px  # type: ignore[assignment]
-                src_img, tgt_img = aligned_right, left
-
-            box_area = float((ref_px[2] - ref_px[0]) * (ref_px[3] - ref_px[1]))
-            if box_area > 0.45 * page_area:
-                continue
-
-            old_text_s = str(diff.get("oldText") or "")
-            new_text_s = str(diff.get("newText") or "")
-            strict_tokens = tokens_differ(old_text_s, new_text_s) or _negation_tokens_differ(old_text_s, new_text_s)
-
-            is_same, metrics = _compare_visual_region_tiled(
-                src_img,
-                tgt_img,
-                ref_px,
-                max_shift=max_shift,
-                pad=pad,
-                strict_critical_tokens=strict_tokens,
-            )
-
-            # Top marginal letterhead check (top 16% corner, no differing numeric/negation tokens):
-            # handles BOTH duplex odd/even corner flips (left <-> right) AND independently-anchored
-            # letterhead templates (e.g., body scaled inside white margins while header stays full-bleed).
-            if (
-                not is_same
-                and not strict_tokens
-                and _is_duplex_top_corner_box(ref_px, wl, hl)
-                and (ref_px[3] - ref_px[1] + 2 * pad) < top_band_h
-            ):
-                tx0 = max(0, ref_px[0] - pad)
-                ty0 = max(0, ref_px[1] - pad)
-                tx1 = min(wl, ref_px[2] + pad)
-                ty1 = min(hl, ref_px[3] + pad)
-                if src_img is left:
-                    cand_targets = (aligned_right, right_rs)
-                else:
-                    # For new-side insert, also try cropping from unwarped right_rs at raw_new_px
-                    cand_targets = (left,)
-                for cand_t in cand_targets:
-                    if cand_t is None or cand_t.shape[:2] != (hl, wl):
-                        continue
-                    hdr_ok, hdr_metrics = _match_top_header_multiscale(
-                        src_img[ty0:ty1, tx0:tx1],
-                        cand_t[0:top_band_h, 0:wl],
+                results = [
+                    (
+                        pair_key,
+                        _verify_ocr_pair_rendered(
+                            *args,
+                            diffs,
+                            dpi=dpi,
+                            want_cache=want_cache,
+                            want_suppressed_out=want_suppressed_out,
+                        ),
                     )
-                    if hdr_ok:
-                        is_same = True
-                        metrics = {**hdr_metrics, "topHeaderBandMatched": 1.0}
-                        break
-                if not is_same and raw_new_px is not None and src_img is aligned_right:
-                    rtx0 = max(0, raw_new_px[0] - pad)
-                    rty0 = max(0, raw_new_px[1] - pad)
-                    rtx1 = min(wl, raw_new_px[2] + pad)
-                    rty1 = min(hl, raw_new_px[3] + pad)
-                    if (rty1 - rty0) < top_band_h and (rtx1 - rtx0) >= 4:
-                        hdr_ok, hdr_metrics = _match_top_header_multiscale(
-                            right_rs[rty0:rty1, rtx0:rtx1],
-                            left[0:top_band_h, 0:wl],
-                        )
-                        if hdr_ok:
-                            is_same = True
-                            metrics = {**hdr_metrics, "topHeaderBandMatched": 1.0}
+                    for pair_key, args in rendered_chunk
+                ]
 
-            if metrics:
-                ev["visualPatchMetrics"] = metrics
-            if is_same:
-                suppressed_indices.add(idx)
-                if suppressed_out is not None:
-                    suppressed_out.append(
-                        {
-                            "oldPage": old_no,
-                            "newPage": new_no,
-                            "oldText": diff.get("oldText") or "",
-                            "newText": diff.get("newText") or "",
-                            "reason": "ocr_visual_patch_identical",
-                            "metrics": metrics,
-                        }
-                    )
-            else:
-                ev["visualPatchVerified"] = True
-                ev["visualCorroboration"] = 1.0
+            for pair_key, (local_sup, local_sup_out, cache_entry, ev_updates) in results:
+                if registration_cache is not None and cache_entry:
+                    registration_cache[pair_key] = cache_entry
+                suppressed_indices.update(local_sup)
+                if suppressed_out is not None and local_sup_out:
+                    suppressed_out.extend(local_sup_out)
+                for idx, metrics, mark_verified in ev_updates:
+                    ev = diffs[idx].setdefault("evidence", {})
+                    if metrics:
+                        ev["visualPatchMetrics"] = metrics
+                    if mark_verified:
+                        ev["visualPatchVerified"] = True
+                        ev["visualCorroboration"] = 1.0
+
+            rendered_chunk.clear()
+            if (chunk_start // chunk_size) % 2 == 1:
+                gc.collect()
+    finally:
+        if pool is not None:
+            pool.shutdown(wait=True)
+        if prev_cv_threads is not None and hasattr(cv2, "setNumThreads"):
+            try:
+                cv2.setNumThreads(prev_cv_threads)
+            except Exception:
+                pass
 
     if not suppressed_indices:
         return diffs
     return [d for i, d in enumerate(diffs) if i not in suppressed_indices]
+
+
+_ESCALATING_DIFF_TYPES = frozenset(
+    {
+        "graphic",
+        "qr",
+        "layout",
+        "page_structure",
+        "font_encoding_cmap",
+        "digital_signature",
+        "ocg_layer",
+    }
+)
+_ESCALATING_METHOD_PREFIXES = ("pymupdf-image", "pymupdf-vector", "pymupdf-stamp")
+
+
+def _has_vector_over_text_occlusion(
+    page: dict[str, Any],
+    non_table_drawings: list[dict[str, Any]],
+) -> bool:
+    """Detect non-table vector strokes/fills overlapping native text (e.g. red slashes, blackout/whiteout boxes)."""
+    if not non_table_drawings:
+        return False
+    text_boxes: list[tuple[float, float, float, float]] = []
+    for blk in page.get("blocks") or []:
+        clauses = blk.get("clauses") or []
+        if clauses:
+            for cl in clauses:
+                bb = cl.get("bbox")
+                if bb and len(bb) >= 4:
+                    text_boxes.append((float(bb[0]), float(bb[1]), float(bb[2]), float(bb[3])))
+        else:
+            bb = blk.get("bbox")
+            if bb and len(bb) >= 4:
+                text_boxes.append((float(bb[0]), float(bb[1]), float(bb[2]), float(bb[3])))
+    if not text_boxes:
+        return False
+
+    for drw in non_table_drawings:
+        db = drw.get("bbox") or drw.get("rect")
+        if not db or len(db) < 4:
+            continue
+        stroke_w = float(drw.get("width") or 0.0)
+        pad = max(1.0, stroke_w * 0.5)
+        dx0 = float(db[0]) - pad
+        dy0 = float(db[1]) - pad
+        dx1 = float(db[2]) + pad
+        dy1 = float(db[3]) + pad
+        for tx0, ty0, tx1, ty1 in text_boxes:
+            if (min(dx1, tx1) - max(dx0, tx0)) > 1.0 and (min(dy1, ty1) - max(dy0, ty0)) > 1.0:
+                return True
+    return False
+
+
+def _is_healthy_native_pair(
+    old_page: dict[str, Any],
+    new_page: dict[str, Any],
+    pair_diffs: list[dict[str, Any]],
+) -> tuple[bool, str]:
+    """Fail-Closed gate for `native_roi_fast`: returns (True, 'healthy_native_pair') ONLY when both pages are
+    clean native-text pages with zero OCR/garbling/uncovered-or-large-images/vector-occlusion/dense-vectors/
+    graphic-QR-layout diffs; otherwise returns (False, escalation_reason) to force full 96 DPI visual check."""
+    old_size = (float(old_page.get("width") or 0.0), float(old_page.get("height") or 0.0))
+    new_size = (float(new_page.get("width") or 0.0), float(new_page.get("height") or 0.0))
+    geom_ok, geom_reason, _ = _check_geometry_compatibility(old_size, new_size)
+    if not geom_ok:
+        return False, geom_reason or "geometry_mismatch"
+    if int(old_page.get("rotation") or 0) != int(new_page.get("rotation") or 0):
+        return False, "rotation_mismatch"
+
+    for side, page in (("old", old_page), ("new", new_page)):
+        if page.get("error"):
+            return False, f"{side}_extract_error"
+        if not page.get("textExtractable") or int(page.get("charCount") or 0) <= 0:
+            return False, f"{side}_non_extractable_text"
+        if page.get("garbledNativeText"):
+            return False, f"{side}_garbled_native_text"
+        if page.get("ocrBlocks") or page.get("ocrError") or page.get("needsHybridOcr"):
+            return False, f"{side}_ocr_active"
+        if (
+            page.get("uncoveredImageBoxes")
+            or page.get("smallUncoveredImageBoxes")
+            or page.get("deferredLargeImageAudits")
+        ):
+            return False, f"{side}_uncovered_or_deferred_image"
+
+        pw = max(1.0, float(page.get("width") or 1.0))
+        ph = max(1.0, float(page.get("height") or 1.0))
+        page_area = pw * ph
+        repeated_bg = set(page.get("repeatedBgXrefs") or [])
+        for img in page.get("images") or []:
+            if int(img.get("xref") or 0) in repeated_bg or img.get("maskOnly"):
+                continue
+            if img.get("decodeFailed") or img.get("largeImageDeferred") or not img.get("sha256"):
+                return False, f"{side}_uninspected_image"
+            bb = img.get("bbox")
+            if bb and len(bb) >= 4:
+                area = max(0.0, float(bb[2]) - float(bb[0])) * max(0.0, float(bb[3]) - float(bb[1]))
+                if area / page_area >= 0.08:
+                    return False, f"{side}_large_embedded_image"
+
+        border_regions = list(page.get("tables") or []) + list(page.get("singleRowTableRegions") or [])
+        non_table_drawings = _filter_non_table_drawings(list(page.get("drawings") or []), border_regions)
+        if len(non_table_drawings) > 80:
+            return False, f"{side}_dense_non_table_vectors"
+        if _has_vector_over_text_occlusion(page, non_table_drawings):
+            return False, f"{side}_vector_over_text_occlusion"
+
+    for d in pair_diffs:
+        dtype = str(d.get("diffType") or "")
+        method = str(d.get("method") or "")
+        if dtype in _ESCALATING_DIFF_TYPES:
+            return False, f"structural_{dtype}_diff"
+        if method.startswith(_ESCALATING_METHOD_PREFIXES):
+            return False, f"structural_{method}_diff"
+
+    return True, "healthy_native_pair"
+
+
+def _compare_visual_rendered_pair(
+    *,
+    old_no: int,
+    new_no: int,
+    old_page: dict[str, Any],
+    new_page: dict[str, Any],
+    old_size: tuple[float, float],
+    new_size: tuple[float, float],
+    left: np.ndarray,
+    right: np.ndarray,
+    explained_old: list[list[float]],
+    explained_new: list[list[float]],
+    pair_structural_diffs: list[dict[str, Any]],
+    registration_policy: str,
+    cached_reg: dict[str, Any] | None,
+    heatmap_dir: Path | None,
+    only_on_diff: bool,
+    escalation_reason: str = "",
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Run full 96 DPI dual-channel visual comparison on one pre-rendered page pair."""
+    page_diffs: list[dict[str, Any]] = []
+    page_policy = _select_registration_policy(old_page, new_page, registration_policy)
+    identity_mat = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float64)
+
+    fast_identical = False
+    if left.shape == right.shape:
+        if np.array_equal(left, right):
+            fast_identical = True
+            mad_before = 0.0
+        else:
+            abs_quick = cv2.absdiff(left, right)
+            mad_before = float(np.mean(abs_quick))
+            if mad_before < 0.35 and int(np.max(abs_quick)) < 12:
+                fast_identical = True
+
+    if fast_identical:
+        ssim_before = 1.0
+        aligned = right
+        final_mat = identity_mat
+        dx = dy = rotation_deg = 0.0
+        scale_ratio = 1.0
+        ssim_after = 1.0
+        mad_after = mad_before
+        audit: dict[str, Any] = {
+            "policy": page_policy,
+            "transformType": "identity",
+            "transformMatrix": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            "inlierRatio": None,
+            "quadrantCoverage": None,
+            "correlationBefore": 1.0,
+            "correlationAfter": 1.0,
+            "accepted": False,
+            "fallbackReason": "fast_identical_short_circuit",
+        }
+        _annotate_box_corroboration(left, aligned, pair_structural_diffs, RENDER_DPI)
+        residual_boxes, residual_ratio, peak_residual = [], 0.0, 0.0
+        strict_shift_verified = False
+        strict_est_dx = strict_est_dy = 0.0
+        strict_shifted_ssim = 1.0
+    else:
+        can_reuse_reg = (
+            isinstance(cached_reg, dict)
+            and cached_reg.get("policy") == page_policy
+            and isinstance(cached_reg.get("shape96"), tuple)
+            and abs(int(cached_reg["shape96"][0]) - left.shape[0]) <= 2
+            and abs(int(cached_reg["shape96"][1]) - left.shape[1]) <= 2
+            and isinstance(cached_reg.get("audit"), dict)
+            and cached_reg.get("mat96") is not None
+        )
+        strict_shift_verified = False
+        strict_est_dx = strict_est_dy = 0.0
+        if can_reuse_reg and cached_reg is not None:
+            ssim_before = float(cached_reg["ssim_before"])
+            mad_before = float(cached_reg["mad_before"])
+            strict_shifted_ssim = ssim_before
+            audit = dict(cached_reg["audit"])
+            ch, cw = int(cached_reg["shape96"][0]), int(cached_reg["shape96"][1])
+            final_mat = np.array(cached_reg["mat96"], dtype=np.float64).copy()
+            if cw != left.shape[1] or ch != left.shape[0]:
+                final_mat[0, 2] *= left.shape[1] / float(max(1, cw))
+                final_mat[1, 2] *= left.shape[0] / float(max(1, ch))
+            dx = float(final_mat[0, 2])
+            dy = float(final_mat[1, 2])
+            rotation_deg = float(cached_reg.get("rot", 0.0))
+            scale_ratio = float(cached_reg.get("scale", 1.0))
+            ssim_after = float(cached_reg.get("ssim_after", ssim_before))
+            mad_after = float(cached_reg.get("mad_after", mad_before))
+            right_rs_96 = (
+                cv2.resize(right, (left.shape[1], left.shape[0]), interpolation=cv2.INTER_AREA)
+                if right.shape[:2] != left.shape[:2]
+                else right
+            )
+            if audit.get("accepted"):
+                aligned = cv2.warpAffine(
+                    right_rs_96,
+                    final_mat.astype(np.float32),
+                    (left.shape[1], left.shape[0]),
+                    flags=cv2.INTER_LINEAR,
+                    borderMode=cv2.BORDER_REPLICATE,
+                )
+            else:
+                aligned = right_rs_96
+        else:
+            ssim_before = _ssim(left, right)
+            mad_before = _mean_abs(left, right)
+            strict_shifted_ssim = ssim_before
+
+            # 高相关性像素近一致直接跳过昂贵特征配准，仍执行完整残差局部扫描
+            if ssim_before >= 0.992 and left.shape == right.shape:
+                aligned = right
+                final_mat = identity_mat
+                dx = dy = rotation_deg = 0.0
+                scale_ratio = 1.0
+                ssim_after = ssim_before
+                mad_after = mad_before
+                audit = {
+                    "policy": page_policy,
+                    "transformType": "identity",
+                    "transformMatrix": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                    "inlierRatio": None,
+                    "quadrantCoverage": None,
+                    "correlationBefore": round(ssim_before, 4),
+                    "correlationAfter": round(ssim_before, 4),
+                    "accepted": False,
+                    "fallbackReason": "high_initial_similarity_skip",
+                }
+            else:
+                aligned, final_mat, dx, dy, rotation_deg, scale_ratio, audit = _register_with_audit(
+                    left,
+                    right,
+                    policy=page_policy,
+                    ssim_before=ssim_before,
+                )
+                ssim_after = float(audit["correlationAfter"]) if audit["accepted"] else ssim_before
+                mad_after = _mean_abs(left, aligned) if audit["accepted"] else mad_before
+
+        # Strict 模式下检查 phaseCorrelate 估测的纯整页平移，保护纯平移不被误报为满屏 graphic，同时不漏平移动作下的局部篡改
+        residual_src = aligned
+        residual_mat = final_mat
+        if page_policy == "strict":
+            est_dx = float(audit.get("estimatedShiftDx") or 0.0)
+            est_dy = float(audit.get("estimatedShiftDy") or 0.0)
+            if abs(est_dx) > 1.5 or abs(est_dy) > 1.5:
+                h_l, w_l = left.shape[:2]
+                t_mat = np.array([[1.0, 0.0, est_dx], [0.0, 1.0, est_dy]], dtype=np.float64)
+                tmp_shifted = cv2.warpAffine(
+                    right,
+                    t_mat.astype(np.float32),
+                    (w_l, h_l),
+                    flags=cv2.INTER_LINEAR,
+                    borderMode=cv2.BORDER_REPLICATE,
+                )
+                s_shifted = _ssim(left, tmp_shifted)
+                if s_shifted - ssim_before > 0.015 and s_shifted >= 0.96:
+                    strict_shift_verified = True
+                    strict_est_dx, strict_est_dy = est_dx, est_dy
+                    strict_shifted_ssim = s_shifted
+                    residual_src = tmp_shifted
+                    residual_mat = t_mat
+
+        _annotate_box_corroboration(left, residual_src, pair_structural_diffs, RENDER_DPI)
+        same_dims_pre = (
+            left.shape == right.shape
+            and abs(old_size[0] - new_size[0]) <= 2.0
+            and abs(old_size[1] - new_size[1]) <= 2.0
+        )
+        has_deferred_large_img = bool(old_page.get("deferredLargeImageAudits"))
+        use_tol_env = bool(
+            (not same_dims_pre)
+            or has_deferred_large_img
+            or bool(audit["accepted"])
+        )
+        residual_boxes, residual_ratio, peak_residual = _residual_bboxes(
+            left,
+            residual_src,
+            explained_old,
+            explained_new,
+            RENDER_DPI,
+            old_size=old_size,
+            new_size=new_size,
+            transform_matrix=residual_mat,
+            ignore_border_px=(max(_BORDER_IGNORE_PX, 8) if use_tol_env else (_BORDER_IGNORE_PX if strict_shift_verified else 0)),
+            unshifted_right=right if strict_shift_verified else None,
+            min_area_px=30 if use_tol_env else 25,
+            pixel_threshold=32 if use_tol_env else 22,
+            use_tolerant_envelope=use_tol_env,
+            envelope_radius=2,
+        )
+        if use_tol_env and residual_boxes:
+            right_for_hdr = (
+                cv2.resize(right, (left.shape[1], left.shape[0]), interpolation=cv2.INTER_AREA)
+                if right.shape[:2] != left.shape[:2]
+                else right
+            )
+            residual_boxes = _filter_localized_visual_residuals(
+                left,
+                residual_src,
+                residual_boxes,
+                old_size,
+                RENDER_DPI,
+                is_cross_renderer=True,
+                unwarped_right=right_for_hdr,
+            )
+
+    # 双通道判定彼此完全独立：Registered 与 Original 互不抑制、并行留证
+    metric_triggered = (ssim_after < SSIM_CONTENT or mad_after > MEAN_ABS_CONTENT) and (
+        not strict_shift_verified
+    )
+    if strict_shift_verified:
+        metric_triggered = strict_shifted_ssim < SSIM_CONTENT
+    same_dimensions = (
+        left.shape == right.shape
+        and abs(old_size[0] - new_size[0]) <= 2.0
+        and abs(old_size[1] - new_size[1]) <= 2.0
+    )
+    is_shifted_or_warped = bool(audit["accepted"] or strict_shift_verified)
+    localized_high_contrast = (
+        (same_dimensions or is_shifted_or_warped)
+        and bool(residual_boxes)
+        and residual_ratio >= (0.00015 if is_shifted_or_warped else 0.00012)
+        and peak_residual >= (45.0 if (not same_dimensions or bool(old_page.get("deferredLargeImageAudits"))) else (32.0 if is_shifted_or_warped else 28.0))
+    )
+    has_registered_visual = (
+        (metric_triggered and bool(residual_boxes) and residual_ratio >= 0.0002)
+        or localized_high_contrast
+    )
+
+    eff_dx = strict_est_dx if strict_shift_verified else dx
+    eff_dy = strict_est_dy if strict_shift_verified else dy
+    eff_ssim_after = strict_shifted_ssim if strict_shift_verified else ssim_after
+    has_original_shift = (
+        (
+            abs(eff_dx) > 1.5
+            or abs(eff_dy) > 1.5
+            or abs(rotation_deg) >= 0.35
+            or abs(scale_ratio - 1.0) >= 0.015
+        )
+        and (eff_ssim_after - ssim_before > 0.01)
+    ) or (audit["accepted"] and ssim_before < SSIM_CONTENT and ssim_after >= SSIM_CONTENT)
+
+    before_name = f"p{old_no}-{new_no}-before.png"
+    after_name = f"p{old_no}-{new_no}-after.png"
+    write_heatmaps = heatmap_dir is not None and (
+        not only_on_diff
+        or has_registered_visual
+        or has_original_shift
+        or ssim_before < SSIM_CONTENT
+        or bool(explained_old or explained_new)
+    )
+    if write_heatmaps and heatmap_dir is not None:
+        cv2.imwrite(str(heatmap_dir / before_name), _heatmap(left, right))
+        cv2.imwrite(str(heatmap_dir / after_name), _heatmap(left, aligned))
+
+    fb_reason = str(audit.get("fallbackReason") or "")
+    est_dx_val = float(audit.get("estimatedShiftDx") or 0.0)
+    est_dy_val = float(audit.get("estimatedShiftDy") or 0.0)
+    reg_failure_signal = (
+        "out_of_bounds" in fb_reason
+        or "poor_quadrant_coverage" in fb_reason
+        or "low_inlier_ratio" in fb_reason
+        or "ransac_failed" in fb_reason
+        or "too_few_good_matches" in fb_reason
+        or "insufficient_keypoints" in fb_reason
+        or "ecc_rejected" in fb_reason
+        or "mismatch" in fb_reason
+    )
+    aligned_without_shift = (
+        abs(est_dx_val) <= 2.0
+        and abs(est_dy_val) <= 2.0
+        and ssim_before >= 0.85
+    )
+    visual_degraded = (
+        (not fast_identical)
+        and (page_policy != "strict")
+        and (not bool(audit.get("accepted")))
+        and (not strict_shift_verified)
+        and (
+            bool(audit.get("registrationFailed"))
+            or (
+                ssim_before < SSIM_CONTENT
+                and not aligned_without_shift
+                and (
+                    reg_failure_signal
+                    or ssim_before < 0.90
+                    or abs(est_dx_val) > 2.0
+                    or abs(est_dy_val) > 2.0
+                )
+            )
+        )
+    )
+    summary = {
+        "oldPage": old_no,
+        "newPage": new_no,
+        "visualStatus": "degraded" if visual_degraded else "verified",
+        "visualMode": "full_raster",
+        "escalationReason": escalation_reason,
+        "degradedReason": (fb_reason or "registration_failed_low_ssim") if visual_degraded else "",
+        "ssimBefore": round(ssim_before, 4),
+        "ssimAfter": round(ssim_after, 4),
+        "meanAbsDiffBefore": round(mad_before, 3),
+        "meanAbsDiffAfter": round(mad_after, 3),
+        "shiftDx": round(eff_dx, 2),
+        "shiftDy": round(eff_dy, 2),
+        "rotationDeg": round(rotation_deg, 3),
+        "scaleRatio": round(scale_ratio, 4),
+        "heatmapBefore": before_name if write_heatmaps else "",
+        "heatmapAfter": after_name if write_heatmaps else "",
+        "registrationAudit": audit,
+    }
+
+    # Channel 1（Original Channel）：独立输出未配准原始整页偏移/旋转/缩放证据，绝不吞噬或覆盖
+    if has_original_shift:
+        page_diffs.append(
+            _make(
+                "layout",
+                "low",
+                0.82,
+                True,
+                old_no,
+                new_no,
+                f"位移前 SSIM {ssim_before:.3f}",
+                f"配准校验 SSIM {eff_ssim_after:.3f} dx={eff_dx:.1f} dy={eff_dy:.1f} rot={rotation_deg:.2f}° scale={scale_ratio:.3f}",
+                None,
+                None,
+                old_size,
+                new_size,
+                "opencv-visual",
+                {
+                    "kind": "visual_shift",
+                    "channel": "original",
+                    "ssimBefore": summary["ssimBefore"],
+                    "ssimAfter": round(eff_ssim_after, 4),
+                    "shiftDx": summary["shiftDx"],
+                    "shiftDy": summary["shiftDy"],
+                    "rotationDeg": summary["rotationDeg"],
+                    "scaleRatio": summary["scaleRatio"],
+                    "registrationAudit": audit,
+                    "heatmapBefore": summary["heatmapBefore"],
+                    "heatmapAfter": summary["heatmapAfter"],
+                    "note": "Original Channel 保留未配准前的整页位移/旋转/缩放证据，未被配准吞没。",
+                },
+            )
+        )
+
+    # Channel 2（Registered Channel）：独立输出局部残差内容证据，双向仿射逆映射精确回投 newBBoxPdf
+    if has_registered_visual:
+        inv_source_mat = residual_mat if strict_shift_verified else final_mat
+        inv_mat = cv2.invertAffineTransform(inv_source_mat.astype(np.float64))
+        px_shape = left.shape[:2]
+        for bbox in residual_boxes:
+            new_bbox = _map_pdf_box_inverse(
+                bbox,
+                old_size,
+                new_size,
+                px_shape,
+                inv_mat,
+                RENDER_DPI,
+            )
+            page_diffs.append(
+                _make(
+                    "graphic",
+                    "high",
+                    0.84,
+                    True,
+                    old_no,
+                    new_no,
+                    f"SSIM前 {ssim_before:.3f} / 后 {eff_ssim_after:.3f}",
+                    f"平均差前 {mad_before:.1f} / 后 {mad_after:.1f}",
+                    bbox,
+                    new_bbox,
+                    old_size,
+                    new_size,
+                    "opencv-visual",
+                    {
+                        "kind": "visual_content",
+                        "channel": "registered",
+                        "ssimBefore": summary["ssimBefore"],
+                        "ssimAfter": summary["ssimAfter"],
+                        "meanAbsDiffBefore": summary["meanAbsDiffBefore"],
+                        "meanAbsDiffAfter": summary["meanAbsDiffAfter"],
+                        "residualRatio": round(residual_ratio, 5),
+                        "peakResidual": round(peak_residual, 2),
+                        "registrationAudit": audit,
+                        "heatmapBefore": summary["heatmapBefore"],
+                        "heatmapAfter": summary["heatmapAfter"],
+                        "note": "Registered Channel 在安全配准并双向仿射屏蔽已解释区后仍检出局部残差，已使用逆变换精确映射坐标。",
+                    },
+                )
+            )
+    return page_diffs, summary
 
 
 def compare_visual(
@@ -1739,8 +2362,10 @@ def compare_visual(
     structural_diffs: list[dict[str, Any]] | None = None,
     registration_policy: str = "auto",
     registration_cache: dict[tuple[int, int], dict[str, Any]] | None = None,
+    visual_mode: str | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str]:
-    """P0-2 安全双通道视觉比对：并行输出 Original（原始位移/缩放）与 Registered（配准残差）证据。"""
+    """P0-2 安全双通道视觉比对：支持 native_roi_fast 严格门控跳过健康原生页整页渲染，
+    以及对升级全页光栅页采用内存有界的并发 OpenCV 计算。"""
     from app.services.pdf_compare.session import DocumentSession
 
     confident = [pair for pair in pairs if pair["relation"] == "one_to_one" and pair.get("confident")]
@@ -1751,24 +2376,16 @@ def compare_visual(
     ]
     if not confident:
         return [], [], ("skipped_by_mode" if non_one_to_one else "not_present")
+
+    effective_mode = (visual_mode or resolve_feature_flags().visual_mode or "native_roi_fast").strip().lower()
+    if effective_mode not in {"strict_full_raster", "native_roi_fast"}:
+        effective_mode = "native_roi_fast"
+    allow_native_roi_fast = effective_mode == "native_roi_fast" and structural_diffs is not None
+
     old_map = {int(page["pageNumber"]): page for page in old_pages}
     new_map = {int(page["pageNumber"]): page for page in new_pages}
     if heatmap_dir is not None:
         heatmap_dir.mkdir(parents=True, exist_ok=True)
-
-    own_old = old_session is None
-    own_new = new_session is None
-    active_old = old_session or DocumentSession(old_bytes)
-    active_new = new_session or DocumentSession(new_bytes)
-    try:
-        _ = active_old.doc
-        _ = active_new.doc
-    except Exception:
-        if own_old:
-            active_old.close()
-        if own_new:
-            active_new.close()
-        return [], [], "failed"
 
     diffs_by_pair: dict[tuple[int, int], list[dict[str, Any]]] = {}
     for item in structural_diffs or []:
@@ -1777,440 +2394,206 @@ def compare_visual(
         if op and np_no:
             diffs_by_pair.setdefault((int(op), int(np_no)), []).append(item)
 
-    diffs: list[dict[str, Any]] = []
-    summaries: list[dict[str, Any]] = []
-    try:
-        for pair in confident:
-            old_no = int(pair["oldPage"])
-            new_no = int(pair["newPage"])
-            old_page = old_map[old_no]
-            new_page = new_map[new_no]
-            old_size = (float(old_page["width"]), float(old_page["height"]))
-            new_size = (float(new_page["width"]), float(new_page["height"]))
-            geom_ok, geom_reason, geom_meta = _check_geometry_compatibility(old_size, new_size)
-            if not geom_ok:
-                summaries.append(
-                    {
-                        "oldPage": old_no,
-                        "newPage": new_no,
-                        "visualStatus": "skipped_by_mode",
-                        "skippedReason": geom_reason,
-                        "ssimBefore": None,
-                        "ssimAfter": None,
-                        "meanAbsDiffBefore": None,
-                        "meanAbsDiffAfter": None,
-                        "shiftDx": 0.0,
-                        "shiftDy": 0.0,
-                        "rotationDeg": 0.0,
-                        "scaleRatio": 1.0,
-                        "heatmapBefore": "",
-                        "heatmapAfter": "",
-                        "registrationAudit": {
-                            "policy": "blocked_geometry_mismatch",
-                            "transformType": "none",
-                            "transformMatrix": None,
-                            "inlierRatio": None,
-                            "quadrantCoverage": None,
-                            "correlationBefore": None,
-                            "correlationAfter": None,
-                            "accepted": False,
-                            "fallbackReason": geom_reason,
-                            "geometryCheck": geom_meta,
-                            "registrationFailed": True,
-                        },
-                    }
-                )
-                continue
+    # First pass: classify every confident pair (geometry skip / native_roi_fast skip / full_raster)
+    ordered_slots: list[dict[str, Any] | None] = [None] * len(confident)
+    ordered_diffs: list[list[dict[str, Any]]] = [[] for _ in range(len(confident))]
+    raster_tasks: list[tuple[int, int, int, dict[str, Any], dict[str, Any], tuple[float, float], tuple[float, float], str]] = []
 
-            # 传入 cache=False, copy=False 以防百页长文档反复污染渲染缓存与复制大图矩阵
-            try:
-                left = active_old.render_page(old_no, RENDER_DPI, cache=False, copy=False)
-                right = active_new.render_page(new_no, RENDER_DPI, cache=False, copy=False)
-            except Exception:
-                summaries.append(
-                    {
-                        "oldPage": old_no,
-                        "newPage": new_no,
-                        "visualStatus": "failed",
-                        "error": "render_failed",
-                    }
-                )
-                continue
-
-            explained_old, explained_new = (explained_boxes or {}).get((old_no, new_no), ([], []))
-            page_policy = _select_registration_policy(old_page, new_page, registration_policy)
-            identity_mat = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float64)
-
-            fast_identical = False
-            if left.shape == right.shape:
-                if np.array_equal(left, right):
-                    fast_identical = True
-                    mad_before = 0.0
-                else:
-                    abs_quick = cv2.absdiff(left, right)
-                    mad_before = float(np.mean(abs_quick))
-                    if mad_before < 0.35 and int(np.max(abs_quick)) < 12:
-                        fast_identical = True
-
-            if fast_identical:
-                ssim_before = 1.0
-                aligned = right
-                final_mat = identity_mat
-                dx = dy = rotation_deg = 0.0
-                scale_ratio = 1.0
-                ssim_after = 1.0
-                mad_after = mad_before
-                audit = {
-                    "policy": page_policy,
-                    "transformType": "identity",
-                    "transformMatrix": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
-                    "inlierRatio": None,
-                    "quadrantCoverage": None,
-                    "correlationBefore": 1.0,
-                    "correlationAfter": 1.0,
-                    "accepted": False,
-                    "fallbackReason": "fast_identical_short_circuit",
-                }
-                _annotate_box_corroboration(left, aligned, diffs_by_pair.get((old_no, new_no), []), RENDER_DPI)
-                residual_boxes, residual_ratio, peak_residual = [], 0.0, 0.0
-                strict_shift_verified = False
-                strict_est_dx = strict_est_dy = 0.0
-                strict_shifted_ssim = 1.0
-            else:
-                cached_reg = (registration_cache or {}).get((old_no, new_no))
-                can_reuse_reg = (
-                    isinstance(cached_reg, dict)
-                    and cached_reg.get("policy") == page_policy
-                    and isinstance(cached_reg.get("shape96"), tuple)
-                    and abs(int(cached_reg["shape96"][0]) - left.shape[0]) <= 2
-                    and abs(int(cached_reg["shape96"][1]) - left.shape[1]) <= 2
-                    and isinstance(cached_reg.get("audit"), dict)
-                    and cached_reg.get("mat96") is not None
-                )
-                strict_shift_verified = False
-                strict_est_dx = strict_est_dy = 0.0
-                if can_reuse_reg and cached_reg is not None:
-                    ssim_before = float(cached_reg["ssim_before"])
-                    mad_before = float(cached_reg["mad_before"])
-                    strict_shifted_ssim = ssim_before
-                    audit = dict(cached_reg["audit"])
-                    ch, cw = int(cached_reg["shape96"][0]), int(cached_reg["shape96"][1])
-                    final_mat = np.array(cached_reg["mat96"], dtype=np.float64).copy()
-                    if cw != left.shape[1] or ch != left.shape[0]:
-                        final_mat[0, 2] *= left.shape[1] / float(max(1, cw))
-                        final_mat[1, 2] *= left.shape[0] / float(max(1, ch))
-                    dx = float(final_mat[0, 2])
-                    dy = float(final_mat[1, 2])
-                    rotation_deg = float(cached_reg.get("rot", 0.0))
-                    scale_ratio = float(cached_reg.get("scale", 1.0))
-                    ssim_after = float(cached_reg.get("ssim_after", ssim_before))
-                    mad_after = float(cached_reg.get("mad_after", mad_before))
-                    right_rs_96 = (
-                        cv2.resize(right, (left.shape[1], left.shape[0]), interpolation=cv2.INTER_AREA)
-                        if right.shape[:2] != left.shape[:2]
-                        else right
-                    )
-                    if audit.get("accepted"):
-                        aligned = cv2.warpAffine(
-                            right_rs_96,
-                            final_mat.astype(np.float32),
-                            (left.shape[1], left.shape[0]),
-                            flags=cv2.INTER_LINEAR,
-                            borderMode=cv2.BORDER_REPLICATE,
-                        )
-                    else:
-                        aligned = right_rs_96
-                else:
-                    ssim_before = _ssim(left, right)
-                    mad_before = _mean_abs(left, right)
-                    strict_shifted_ssim = ssim_before
-
-                    # 高相关性像素近一致直接跳过昂贵特征配准，仍执行完整残差局部扫描
-                    if ssim_before >= 0.992 and left.shape == right.shape:
-                        aligned = right
-                        final_mat = identity_mat
-                        dx = dy = rotation_deg = 0.0
-                        scale_ratio = 1.0
-                        ssim_after = ssim_before
-                        mad_after = mad_before
-                        audit = {
-                            "policy": page_policy,
-                            "transformType": "identity",
-                            "transformMatrix": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
-                            "inlierRatio": None,
-                            "quadrantCoverage": None,
-                            "correlationBefore": round(ssim_before, 4),
-                            "correlationAfter": round(ssim_before, 4),
-                            "accepted": False,
-                            "fallbackReason": "high_initial_similarity_skip",
-                        }
-                    else:
-                        aligned, final_mat, dx, dy, rotation_deg, scale_ratio, audit = _register_with_audit(
-                            left,
-                            right,
-                            policy=page_policy,
-                            ssim_before=ssim_before,
-                        )
-                        ssim_after = float(audit["correlationAfter"]) if audit["accepted"] else ssim_before
-                        mad_after = _mean_abs(left, aligned) if audit["accepted"] else mad_before
-
-                # Strict 模式下检查 phaseCorrelate 估测的纯整页平移，保护纯平移不被误报为满屏 graphic，同时不漏平移动作下的局部篡改
-                residual_src = aligned
-                residual_mat = final_mat
-                if page_policy == "strict":
-                    est_dx = float(audit.get("estimatedShiftDx") or 0.0)
-                    est_dy = float(audit.get("estimatedShiftDy") or 0.0)
-                    if abs(est_dx) > 1.5 or abs(est_dy) > 1.5:
-                        h_l, w_l = left.shape[:2]
-                        t_mat = np.array([[1.0, 0.0, est_dx], [0.0, 1.0, est_dy]], dtype=np.float64)
-                        tmp_shifted = cv2.warpAffine(
-                            right,
-                            t_mat.astype(np.float32),
-                            (w_l, h_l),
-                            flags=cv2.INTER_LINEAR,
-                            borderMode=cv2.BORDER_REPLICATE,
-                        )
-                        s_shifted = _ssim(left, tmp_shifted)
-                        if s_shifted - ssim_before > 0.015 and s_shifted >= 0.96:
-                            strict_shift_verified = True
-                            strict_est_dx, strict_est_dy = est_dx, est_dy
-                            strict_shifted_ssim = s_shifted
-                            residual_src = tmp_shifted
-                            residual_mat = t_mat
-
-                _annotate_box_corroboration(left, residual_src, diffs_by_pair.get((old_no, new_no), []), RENDER_DPI)
-                same_dims_pre = (
-                    left.shape == right.shape
-                    and abs(old_size[0] - new_size[0]) <= 2.0
-                    and abs(old_size[1] - new_size[1]) <= 2.0
-                )
-                has_deferred_large_img = bool(old_page.get("deferredLargeImageAudits"))
-                use_tol_env = bool(
-                    (not same_dims_pre)
-                    or has_deferred_large_img
-                    or bool(audit["accepted"])
-                )
-                residual_boxes, residual_ratio, peak_residual = _residual_bboxes(
-                    left,
-                    residual_src,
-                    explained_old,
-                    explained_new,
-                    RENDER_DPI,
-                    old_size=old_size,
-                    new_size=new_size,
-                    transform_matrix=residual_mat,
-                    ignore_border_px=(max(_BORDER_IGNORE_PX, 8) if use_tol_env else (_BORDER_IGNORE_PX if strict_shift_verified else 0)),
-                    unshifted_right=right if strict_shift_verified else None,
-                    min_area_px=30 if use_tol_env else 25,
-                    pixel_threshold=32 if use_tol_env else 22,
-                    use_tolerant_envelope=use_tol_env,
-                    envelope_radius=2,
-                )
-                if use_tol_env and residual_boxes:
-                    right_for_hdr = (
-                        cv2.resize(right, (left.shape[1], left.shape[0]), interpolation=cv2.INTER_AREA)
-                        if right.shape[:2] != left.shape[:2]
-                        else right
-                    )
-                    residual_boxes = _filter_localized_visual_residuals(
-                        left,
-                        residual_src,
-                        residual_boxes,
-                        old_size,
-                        RENDER_DPI,
-                        is_cross_renderer=True,
-                        unwarped_right=right_for_hdr,
-                    )
-
-            # 双通道判定彼此完全独立：Registered 与 Original 互不抑制、并行留证
-            metric_triggered = (ssim_after < SSIM_CONTENT or mad_after > MEAN_ABS_CONTENT) and (
-                not strict_shift_verified
-            )
-            if strict_shift_verified:
-                metric_triggered = strict_shifted_ssim < SSIM_CONTENT
-            same_dimensions = (
-                left.shape == right.shape
-                and abs(old_size[0] - new_size[0]) <= 2.0
-                and abs(old_size[1] - new_size[1]) <= 2.0
-            )
-            is_shifted_or_warped = bool(audit["accepted"] or strict_shift_verified)
-            localized_high_contrast = (
-                (same_dimensions or is_shifted_or_warped)
-                and bool(residual_boxes)
-                and residual_ratio >= (0.00015 if is_shifted_or_warped else 0.00012)
-                and peak_residual >= (45.0 if (not same_dimensions or bool(old_page.get("deferredLargeImageAudits"))) else (32.0 if is_shifted_or_warped else 28.0))
-            )
-            has_registered_visual = (
-                (metric_triggered and bool(residual_boxes) and residual_ratio >= 0.0002)
-                or localized_high_contrast
-            )
-
-            eff_dx = strict_est_dx if strict_shift_verified else dx
-            eff_dy = strict_est_dy if strict_shift_verified else dy
-            eff_ssim_after = strict_shifted_ssim if strict_shift_verified else ssim_after
-            has_original_shift = (
-                (
-                    abs(eff_dx) > 1.5
-                    or abs(eff_dy) > 1.5
-                    or abs(rotation_deg) >= 0.35
-                    or abs(scale_ratio - 1.0) >= 0.015
-                )
-                and (eff_ssim_after - ssim_before > 0.01)
-            ) or (audit["accepted"] and ssim_before < SSIM_CONTENT and ssim_after >= SSIM_CONTENT)
-
-            before_name = f"p{old_no}-{new_no}-before.png"
-            after_name = f"p{old_no}-{new_no}-after.png"
-            write_heatmaps = heatmap_dir is not None and (
-                not only_on_diff
-                or has_registered_visual
-                or has_original_shift
-                or ssim_before < SSIM_CONTENT
-                or bool(explained_old or explained_new)
-            )
-            if write_heatmaps and heatmap_dir is not None:
-                cv2.imwrite(str(heatmap_dir / before_name), _heatmap(left, right))
-                cv2.imwrite(str(heatmap_dir / after_name), _heatmap(left, aligned))
-
-            fb_reason = str(audit.get("fallbackReason") or "")
-            est_dx_val = float(audit.get("estimatedShiftDx") or 0.0)
-            est_dy_val = float(audit.get("estimatedShiftDy") or 0.0)
-            reg_failure_signal = (
-                "out_of_bounds" in fb_reason
-                or "poor_quadrant_coverage" in fb_reason
-                or "low_inlier_ratio" in fb_reason
-                or "ransac_failed" in fb_reason
-                or "too_few_good_matches" in fb_reason
-                or "insufficient_keypoints" in fb_reason
-                or "ecc_rejected" in fb_reason
-                or "mismatch" in fb_reason
-            )
-            aligned_without_shift = (
-                abs(est_dx_val) <= 2.0
-                and abs(est_dy_val) <= 2.0
-                and ssim_before >= 0.85
-            )
-            visual_degraded = (
-                (not fast_identical)
-                and (page_policy != "strict")
-                and (not bool(audit.get("accepted")))
-                and (not strict_shift_verified)
-                and (
-                    bool(audit.get("registrationFailed"))
-                    or (
-                        ssim_before < SSIM_CONTENT
-                        and not aligned_without_shift
-                        and (
-                            reg_failure_signal
-                            or ssim_before < 0.90
-                            or abs(est_dx_val) > 2.0
-                            or abs(est_dy_val) > 2.0
-                        )
-                    )
-                )
-            )
-            summary = {
+    for idx, pair in enumerate(confident):
+        old_no = int(pair["oldPage"])
+        new_no = int(pair["newPage"])
+        old_page = old_map[old_no]
+        new_page = new_map[new_no]
+        old_size = (float(old_page["width"]), float(old_page["height"]))
+        new_size = (float(new_page["width"]), float(new_page["height"]))
+        geom_ok, geom_reason, geom_meta = _check_geometry_compatibility(old_size, new_size)
+        if not geom_ok:
+            ordered_slots[idx] = {
                 "oldPage": old_no,
                 "newPage": new_no,
-                "visualStatus": "degraded" if visual_degraded else "verified",
-                "degradedReason": (fb_reason or "registration_failed_low_ssim") if visual_degraded else "",
-                "ssimBefore": round(ssim_before, 4),
-                "ssimAfter": round(ssim_after, 4),
-                "meanAbsDiffBefore": round(mad_before, 3),
-                "meanAbsDiffAfter": round(mad_after, 3),
-                "shiftDx": round(eff_dx, 2),
-                "shiftDy": round(eff_dy, 2),
-                "rotationDeg": round(rotation_deg, 3),
-                "scaleRatio": round(scale_ratio, 4),
-                "heatmapBefore": before_name if write_heatmaps else "",
-                "heatmapAfter": after_name if write_heatmaps else "",
-                "registrationAudit": audit,
+                "visualStatus": "skipped_by_mode",
+                "visualMode": "skipped_geometry",
+                "skippedReason": geom_reason,
+                "ssimBefore": None,
+                "ssimAfter": None,
+                "meanAbsDiffBefore": None,
+                "meanAbsDiffAfter": None,
+                "shiftDx": 0.0,
+                "shiftDy": 0.0,
+                "rotationDeg": 0.0,
+                "scaleRatio": 1.0,
+                "heatmapBefore": "",
+                "heatmapAfter": "",
+                "registrationAudit": {
+                    "policy": "blocked_geometry_mismatch",
+                    "transformType": "none",
+                    "transformMatrix": None,
+                    "inlierRatio": None,
+                    "quadrantCoverage": None,
+                    "correlationBefore": None,
+                    "correlationAfter": None,
+                    "accepted": False,
+                    "fallbackReason": geom_reason,
+                    "geometryCheck": geom_meta,
+                    "registrationFailed": True,
+                },
             }
-            summaries.append(summary)
+            continue
 
-            # Channel 1（Original Channel）：独立输出未配准原始整页偏移/旋转/缩放证据，绝不吞噬或覆盖
-            if has_original_shift:
-                diffs.append(
-                    _make(
-                        "layout",
-                        "low",
-                        0.82,
-                        True,
-                        old_no,
-                        new_no,
-                        f"位移前 SSIM {ssim_before:.3f}",
-                        f"配准校验 SSIM {eff_ssim_after:.3f} dx={eff_dx:.1f} dy={eff_dy:.1f} rot={rotation_deg:.2f}° scale={scale_ratio:.3f}",
-                        None,
-                        None,
-                        old_size,
-                        new_size,
-                        "opencv-visual",
-                        {
-                            "kind": "visual_shift",
-                            "channel": "original",
-                            "ssimBefore": summary["ssimBefore"],
-                            "ssimAfter": round(eff_ssim_after, 4),
-                            "shiftDx": summary["shiftDx"],
-                            "shiftDy": summary["shiftDy"],
-                            "rotationDeg": summary["rotationDeg"],
-                            "scaleRatio": summary["scaleRatio"],
-                            "registrationAudit": audit,
-                            "heatmapBefore": summary["heatmapBefore"],
-                            "heatmapAfter": summary["heatmapAfter"],
-                            "note": "Original Channel 保留未配准前的整页位移/旋转/缩放证据，未被配准吞没。",
-                        },
-                    )
-                )
+        escalation_reason = "strict_full_raster_mode"
+        if allow_native_roi_fast:
+            healthy, reason = _is_healthy_native_pair(
+                old_page,
+                new_page,
+                diffs_by_pair.get((old_no, new_no), []),
+            )
+            if healthy:
+                ordered_slots[idx] = {
+                    "oldPage": old_no,
+                    "newPage": new_no,
+                    "visualStatus": "verified",
+                    "visualMode": "native_roi_fast",
+                    "ssimBefore": 1.0,
+                    "ssimAfter": 1.0,
+                    "meanAbsDiffBefore": 0.0,
+                    "meanAbsDiffAfter": 0.0,
+                    "shiftDx": 0.0,
+                    "shiftDy": 0.0,
+                    "rotationDeg": 0.0,
+                    "scaleRatio": 1.0,
+                    "heatmapBefore": "",
+                    "heatmapAfter": "",
+                    "registrationAudit": {
+                        "policy": "native_roi_fast",
+                        "transformType": "skipped_healthy_native",
+                        "transformMatrix": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                        "inlierRatio": None,
+                        "quadrantCoverage": None,
+                        "correlationBefore": 1.0,
+                        "correlationAfter": 1.0,
+                        "accepted": False,
+                        "fallbackReason": "native_roi_fast_healthy_native_pair",
+                    },
+                }
+                continue
+            escalation_reason = reason
 
-            # Channel 2（Registered Channel）：独立输出局部残差内容证据，双向仿射逆映射精确回投 newBBoxPdf
-            if has_registered_visual:
-                inv_source_mat = residual_mat if strict_shift_verified else final_mat
-                inv_mat = cv2.invertAffineTransform(inv_source_mat.astype(np.float64))
-                px_shape = left.shape[:2]
-                for bbox in residual_boxes:
-                    new_bbox = _map_pdf_box_inverse(
-                        bbox,
-                        old_size,
-                        new_size,
-                        px_shape,
-                        inv_mat,
-                        RENDER_DPI,
-                    )
-                    diffs.append(
-                        _make(
-                            "graphic",
-                            "high",
-                            0.84,
-                            True,
-                            old_no,
-                            new_no,
-                            f"SSIM前 {ssim_before:.3f} / 后 {eff_ssim_after:.3f}",
-                            f"平均差前 {mad_before:.1f} / 后 {mad_after:.1f}",
-                            bbox,
-                            new_bbox,
-                            old_size,
-                            new_size,
-                            "opencv-visual",
-                            {
-                                "kind": "visual_content",
-                                "channel": "registered",
-                                "ssimBefore": summary["ssimBefore"],
-                                "ssimAfter": summary["ssimAfter"],
-                                "meanAbsDiffBefore": summary["meanAbsDiffBefore"],
-                                "meanAbsDiffAfter": summary["meanAbsDiffAfter"],
-                                "residualRatio": round(residual_ratio, 5),
-                                "peakResidual": round(peak_residual, 2),
-                                "registrationAudit": audit,
-                                "heatmapBefore": summary["heatmapBefore"],
-                                "heatmapAfter": summary["heatmapAfter"],
-                                "note": "Registered Channel 在安全配准并双向仿射屏蔽已解释区后仍检出局部残差，已使用逆变换精确映射坐标。",
-                            },
+        raster_tasks.append((idx, old_no, new_no, old_page, new_page, old_size, new_size, escalation_reason))
+
+    # Open PDF sessions lazily ONLY when at least one page actually requires full 96 DPI rendering
+    if raster_tasks:
+        own_old = old_session is None
+        own_new = new_session is None
+        active_old = old_session or DocumentSession(old_bytes)
+        active_new = new_session or DocumentSession(new_bytes)
+        try:
+            _ = active_old.doc
+            _ = active_new.doc
+        except Exception:
+            if own_old:
+                active_old.close()
+            if own_new:
+                active_new.close()
+            return [], [], "failed"
+
+        try:
+            max_workers = min(2, max(1, os.cpu_count() or 2))
+            use_parallel = len(raster_tasks) >= 3 and max_workers >= 2
+            chunk_size = 4 if use_parallel else 1
+
+            prev_cv_threads: int | None = None
+            if use_parallel and hasattr(cv2, "getNumThreads") and hasattr(cv2, "setNumThreads"):
+                try:
+                    prev_cv_threads = int(cv2.getNumThreads())
+                    cv2.setNumThreads(1)
+                except Exception:
+                    prev_cv_threads = None
+
+            pool = ThreadPoolExecutor(max_workers=max_workers) if use_parallel else None
+            try:
+                for chunk_start in range(0, len(raster_tasks), chunk_size):
+                    chunk = raster_tasks[chunk_start : chunk_start + chunk_size]
+                    rendered_chunk: list[tuple[int, dict[str, Any]]] = []
+                    # Render bitmaps sequentially on main thread (PyMuPDF doc is not thread-safe)
+                    for idx, old_no, new_no, old_page, new_page, old_size, new_size, esc_reason in chunk:
+                        try:
+                            left = active_old.render_page(old_no, RENDER_DPI, cache=False, copy=False)
+                            right = active_new.render_page(new_no, RENDER_DPI, cache=False, copy=False)
+                        except Exception:
+                            ordered_slots[idx] = {
+                                "oldPage": old_no,
+                                "newPage": new_no,
+                                "visualStatus": "failed",
+                                "visualMode": "full_raster",
+                                "error": "render_failed",
+                            }
+                            continue
+                        explained_old, explained_new = (explained_boxes or {}).get((old_no, new_no), ([], []))
+                        rendered_chunk.append(
+                            (
+                                idx,
+                                {
+                                    "old_no": old_no,
+                                    "new_no": new_no,
+                                    "old_page": old_page,
+                                    "new_page": new_page,
+                                    "old_size": old_size,
+                                    "new_size": new_size,
+                                    "left": left,
+                                    "right": right,
+                                    "explained_old": explained_old,
+                                    "explained_new": explained_new,
+                                    "pair_structural_diffs": diffs_by_pair.get((old_no, new_no), []),
+                                    "registration_policy": registration_policy,
+                                    "cached_reg": (registration_cache or {}).get((old_no, new_no)),
+                                    "heatmap_dir": heatmap_dir,
+                                    "only_on_diff": only_on_diff,
+                                    "escalation_reason": esc_reason,
+                                },
+                            )
                         )
-                    )
-    finally:
-        if own_old:
-            active_old.close()
-        if own_new:
-            active_new.close()
+
+                    if pool is not None and len(rendered_chunk) >= 2:
+                        futures = [
+                            (idx, pool.submit(_compare_visual_rendered_pair, **kwargs))
+                            for idx, kwargs in rendered_chunk
+                        ]
+                        for idx, fut in futures:
+                            p_diffs, p_summary = fut.result()
+                            ordered_diffs[idx] = p_diffs
+                            ordered_slots[idx] = p_summary
+                    else:
+                        for idx, kwargs in rendered_chunk:
+                            p_diffs, p_summary = _compare_visual_rendered_pair(**kwargs)
+                            ordered_diffs[idx] = p_diffs
+                            ordered_slots[idx] = p_summary
+
+                    # Release chunk bitmaps and compressed page renders immediately to keep peak RSS bounded on 8GB servers
+                    rendered_chunk.clear()
+                    if hasattr(active_old, "release_compressed_page") or hasattr(active_new, "release_compressed_page"):
+                        for _idx, old_no, new_no, *_rest in chunk:
+                            if hasattr(active_old, "release_compressed_page"):
+                                active_old.release_compressed_page(old_no)
+                            if hasattr(active_new, "release_compressed_page"):
+                                active_new.release_compressed_page(new_no)
+                    if (chunk_start // chunk_size) % 2 == 1:
+                        gc.collect()
+            finally:
+                if pool is not None:
+                    pool.shutdown(wait=True)
+                if prev_cv_threads is not None and hasattr(cv2, "setNumThreads"):
+                    try:
+                        cv2.setNumThreads(prev_cv_threads)
+                    except Exception:
+                        pass
+        finally:
+            if own_old:
+                active_old.close()
+            if own_new:
+                active_new.close()
+
+    summaries = [s for s in ordered_slots if s is not None]
+    diffs = [d for bucket in ordered_diffs for d in bucket]
 
     failed_items = [item for item in summaries if item.get("error") or item.get("visualStatus") == "failed"]
     degraded_items = [item for item in summaries if item.get("visualStatus") == "degraded"]

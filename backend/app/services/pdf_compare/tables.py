@@ -630,6 +630,7 @@ def collect_page_tables_with_continuations(
     *,
     page_height: float = 842.0,
     drawing_count: int | None = None,
+    raw_drawings: list[dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str]:
     try:
         single_row_regions: list[dict[str, Any]] = []
@@ -643,7 +644,12 @@ def collect_page_tables_with_continuations(
                 page_height=page_height,
             )
             if flags.vector_tsr:
-                vec_tables = extract_vector_topology_tables(page, blocks, rot_mat=rot_mat)
+                vec_tables = extract_vector_topology_tables(
+                    page,
+                    blocks,
+                    rot_mat=rot_mat,
+                    raw_drawings=raw_drawings,
+                )
                 for vt in vec_tables:
                     if not any(_same_table_region(vt["bbox"], item["bbox"]) for item in found):
                         found.append(vt)
@@ -717,17 +723,36 @@ def supplement_pdfplumber(data: bytes, pages: list[dict[str, Any]]) -> None:
 
 
 def _has_grid_drawings(drawings: list[dict[str, Any]]) -> bool:
-    horiz = sum(
-        1
-        for d in drawings
-        if (d["bbox"][2] - d["bbox"][0]) >= 40.0 and (d["bbox"][3] - d["bbox"][1]) <= 3.0
-    )
-    vert = sum(
-        1
-        for d in drawings
-        if (d["bbox"][3] - d["bbox"][1]) >= 25.0 and (d["bbox"][2] - d["bbox"][0]) <= 3.0
-    )
-    return horiz >= 3 and vert >= 2
+    """Require actual intersecting horizontal and vertical rules so header/footer rules don't trigger pdfplumber."""
+    horiz: list[tuple[float, float, float]] = []
+    vert: list[tuple[float, float, float]] = []
+    for d in drawings:
+        bb = d.get("bbox")
+        if not bb or len(bb) < 4:
+            continue
+        x0, y0, x1, y1 = float(bb[0]), float(bb[1]), float(bb[2]), float(bb[3])
+        w = x1 - x0
+        h = y1 - y0
+        if w >= 40.0 and h <= 3.0:
+            horiz.append(((y0 + y1) * 0.5, x0, x1))
+        elif h >= 25.0 and w <= 3.0:
+            vert.append(((x0 + x1) * 0.5, y0, y1))
+    if len(horiz) < 3 or len(vert) < 2:
+        return False
+    tol = 4.0
+    hit_h = 0
+    hit_v_set: set[int] = set()
+    for hy, hx0, hx1 in horiz:
+        h_touched = False
+        for vi, (vx, vy0, vy1) in enumerate(vert):
+            if (hx0 - tol <= vx <= hx1 + tol) and (vy0 - tol <= hy <= vy1 + tol):
+                h_touched = True
+                hit_v_set.add(vi)
+        if h_touched:
+            hit_h += 1
+            if hit_h >= 3 and len(hit_v_set) >= 2:
+                return True
+    return False
 
 
 def _looks_tabular(page: dict[str, Any]) -> bool:
@@ -751,8 +776,6 @@ def _looks_tabular(page: dict[str, Any]) -> bool:
             amounts += 1
             amount_ys.add(y_bucket)
     if years >= 2 and amounts >= 2 and len(year_ys) >= 2 and len(amount_ys) >= 2:
-        return True
-    if _from_blocks(blocks):
         return True
     return _has_grid_drawings(page.get("drawings") or [])
 

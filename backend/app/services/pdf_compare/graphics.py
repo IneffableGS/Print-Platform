@@ -206,12 +206,17 @@ def _images_perceptually_similar(left_item: dict[str, Any], right_item: dict[str
 def extract_drawings(
     page: pymupdf.Page,
     rot_mat: pymupdf.Matrix | None = None,
+    *,
+    raw_drawings: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
-    try:
-        drawings = page.get_drawings() or []
-    except Exception:
-        return items
+    if raw_drawings is None:
+        try:
+            drawings = page.get_drawings() or []
+        except Exception:
+            return items
+    else:
+        drawings = raw_drawings
     for drawing in drawings:
         rect = drawing.get("rect")
         if not rect:
@@ -461,31 +466,58 @@ def _match_by_iou(
     has_band_shift = bool(
         anchor_bands and any(abs(b["dy"]) >= 6.0 or abs(b["dx"]) >= 6.0 for b in anchor_bands)
     )
-    candidates: list[tuple[float, int, int]] = []
-    for i, item in enumerate(left):
-        l_box = item["bbox"]
-        shifted_box = None
-        if has_band_shift and anchor_bands and old_size:
-            cy = (l_box[1] + l_box[3]) / 2.0
-            dx, dy = lookup_anchor_shift(anchor_bands, cy, old_size[1])
-            if abs(dx) >= 6.0 or abs(dy) >= 6.0:
-                shifted_box = [l_box[0] + dx, l_box[1] + dy, l_box[2] + dx, l_box[3] + dy]
-        for j, other in enumerate(right):
-            score = _box_match_score(l_box, other["bbox"], old_size, new_size)
-            if shifted_box is not None:
-                score = max(score, _box_match_score(shifted_box, other["bbox"], old_size, new_size))
-            if score >= threshold:
-                candidates.append((score, i, j))
-    candidates.sort(reverse=True)
     used_left: set[int] = set()
     used_right: set[int] = set()
     pairs: list[tuple[int, int]] = []
-    for _score, i, j in candidates:
-        if i in used_left or j in used_right:
-            continue
-        used_left.add(i)
-        used_right.add(j)
-        pairs.append((i, j))
+
+    # Exact-bbox O(L+R) fast-path when pages share dimensions and have no band shift (IoU == 1.0 strictly dominates)
+    same_page_size = (
+        old_size is None
+        or new_size is None
+        or (abs(float(old_size[0]) - float(new_size[0])) <= 0.5 and abs(float(old_size[1]) - float(new_size[1])) <= 0.5)
+    )
+    if same_page_size and not has_band_shift and left and right:
+        right_by_box: dict[tuple[float, float, float, float], list[int]] = {}
+        for j, other in enumerate(right):
+            b = other["bbox"]
+            key = (float(b[0]), float(b[1]), float(b[2]), float(b[3]))
+            right_by_box.setdefault(key, []).append(j)
+        # Iterate in reverse to match candidates.sort(reverse=True) tie-breaking for score == 1.0
+        for i in range(len(left) - 1, -1, -1):
+            b = left[i]["bbox"]
+            key = (float(b[0]), float(b[1]), float(b[2]), float(b[3]))
+            bucket = right_by_box.get(key)
+            if bucket:
+                j = bucket.pop()
+                used_left.add(i)
+                used_right.add(j)
+                pairs.append((i, j))
+
+    rem_left = [i for i in range(len(left)) if i not in used_left]
+    rem_right = [j for j in range(len(right)) if j not in used_right]
+    if rem_left and rem_right:
+        candidates: list[tuple[float, int, int]] = []
+        for i in rem_left:
+            l_box = left[i]["bbox"]
+            shifted_box = None
+            if has_band_shift and anchor_bands and old_size:
+                cy = (l_box[1] + l_box[3]) / 2.0
+                dx, dy = lookup_anchor_shift(anchor_bands, cy, old_size[1])
+                if abs(dx) >= 6.0 or abs(dy) >= 6.0:
+                    shifted_box = [l_box[0] + dx, l_box[1] + dy, l_box[2] + dx, l_box[3] + dy]
+            for j in rem_right:
+                score = _box_match_score(l_box, right[j]["bbox"], old_size, new_size)
+                if shifted_box is not None:
+                    score = max(score, _box_match_score(shifted_box, right[j]["bbox"], old_size, new_size))
+                if score >= threshold:
+                    candidates.append((score, i, j))
+        candidates.sort(reverse=True)
+        for _score, i, j in candidates:
+            if i in used_left or j in used_right:
+                continue
+            used_left.add(i)
+            used_right.add(j)
+            pairs.append((i, j))
     missing = [index for index in range(len(left)) if index not in used_left]
     added = [index for index in range(len(right)) if index not in used_right]
     return pairs, missing, added
@@ -559,11 +591,39 @@ def _is_thin_neutral_segment(item: dict[str, Any]) -> bool:
     return thickness <= 1.8 and length >= 6.0 and (length / max(thickness, 0.05)) >= 8.0
 
 
+_GRID_BUCKET_PT = 16.0
+
+
+def _build_thin_neutral_spatial_index(
+    all_drawings: list[dict[str, Any]],
+) -> tuple[list[tuple[int, float, float, float, float]], dict[int, list[int]]]:
+    """Precompute thin neutral segment bboxes and a Y-band spatial index for O(1) neighbor lookup."""
+    entries: list[tuple[int, float, float, float, float]] = []
+    y_buckets: dict[int, list[int]] = {}
+    for idx, item in enumerate(all_drawings):
+        if not _is_thin_neutral_segment(item):
+            continue
+        bb = item.get("bbox")
+        if not bb or len(bb) < 4:
+            continue
+        x0, y0, x1, y1 = float(bb[0]), float(bb[1]), float(bb[2]), float(bb[3])
+        entry_idx = len(entries)
+        entries.append((idx, x0, y0, x1, y1))
+        b0 = int(y0 // _GRID_BUCKET_PT)
+        b1 = int(y1 // _GRID_BUCKET_PT)
+        # Cap vertical span buckets for tall vertical grid lines
+        for b in range(b0, min(b1, b0 + 80) + 1):
+            y_buckets.setdefault(b, []).append(entry_idx)
+    return entries, y_buckets
+
+
 def _has_table_grid_context(
     item: dict[str, Any],
     *,
     tables: list[dict[str, Any]],
     all_drawings: list[dict[str, Any]],
+    item_idx: int | None = None,
+    thin_index: tuple[list[tuple[int, float, float, float, float]], dict[int, list[int]]] | None = None,
 ) -> bool:
     bbox = item.get("bbox")
     if not bbox or len(bbox) < 4:
@@ -573,6 +633,25 @@ def _has_table_grid_context(
     ix0, iy0, ix1, iy1 = float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3])
     tol = 6.0
     neighbors = 0
+    if thin_index is not None:
+        entries, y_buckets = thin_index
+        b0 = int((iy0 - tol) // _GRID_BUCKET_PT)
+        b1 = int((iy1 + tol) // _GRID_BUCKET_PT)
+        seen_e: set[int] = set()
+        for b in range(b0, min(b1, b0 + 80) + 1):
+            for e_idx in y_buckets.get(b) or ():
+                if e_idx in seen_e:
+                    continue
+                seen_e.add(e_idx)
+                o_idx, ox0, oy0, ox1, oy1 = entries[e_idx]
+                if item_idx is not None and o_idx == item_idx:
+                    continue
+                if (ox1 + tol >= ix0 and ix1 + tol >= ox0) and (oy1 + tol >= iy0 and iy1 + tol >= oy0):
+                    neighbors += 1
+                    if neighbors >= 2:
+                        return True
+        return in_table and neighbors >= 1
+
     for other in all_drawings:
         if other is item:
             continue
@@ -594,6 +673,8 @@ def _is_table_grid_line(
     *,
     tables: list[dict[str, Any]] | None = None,
     all_drawings: list[dict[str, Any]] | None = None,
+    item_idx: int | None = None,
+    thin_index: tuple[list[tuple[int, float, float, float, float]], dict[int, list[int]]] | None = None,
 ) -> bool:
     """过滤描边细格线及 Word 细长中性填充矩形表框，完整保留印章、彩色警示框、图文块等有意义矢量图形。"""
     width = float(item.get("width") or 0.0)
@@ -615,8 +696,37 @@ def _is_table_grid_line(
             item,
             tables=tables or [],
             all_drawings=all_drawings or [],
+            item_idx=item_idx,
+            thin_index=thin_index,
         )
     return True
+
+
+def _filter_non_table_drawings(
+    raw_drawings: list[dict[str, Any]],
+    border_regions: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """O(D) table-grid line filter using a precomputed thin-neutral spatial index."""
+    if not border_regions or not raw_drawings:
+        return raw_drawings
+    # Build spatial index lazily only when at least one filled candidate needs neighbor context
+    thin_index: tuple[list[tuple[int, float, float, float, float]], dict[int, list[int]]] | None = None
+    filtered: list[dict[str, Any]] = []
+    for idx, item in enumerate(raw_drawings):
+        if _inside_tables(item["bbox"], border_regions):
+            fill_str = str(item.get("fill") or "").strip()
+            if fill_str and thin_index is None:
+                thin_index = _build_thin_neutral_spatial_index(raw_drawings)
+            if _is_table_grid_line(
+                item,
+                tables=border_regions,
+                all_drawings=raw_drawings,
+                item_idx=idx,
+                thin_index=thin_index,
+            ):
+                continue
+        filtered.append(item)
+    return filtered
 
 
 def _diff_page_drawings(
@@ -633,28 +743,8 @@ def _diff_page_drawings(
     new_border_regions = new_tables + list(new_page.get("singleRowTableRegions") or [])
     # 当存在已识别表格或单行续表边框区域时，按单侧独立跳过表内中性细格线及有网格上下文的 Word 细长填充表框，
     # 完整保留印章、徽标、彩色警示框、粗填充块等真实图形变化。
-    if old_border_regions:
-        left = [
-            item
-            for item in left_raw
-            if not (
-                _inside_tables(item["bbox"], old_border_regions)
-                and _is_table_grid_line(item, tables=old_border_regions, all_drawings=left_raw)
-            )
-        ]
-    else:
-        left = left_raw
-    if new_border_regions:
-        right = [
-            item
-            for item in right_raw
-            if not (
-                _inside_tables(item["bbox"], new_border_regions)
-                and _is_table_grid_line(item, tables=new_border_regions, all_drawings=right_raw)
-            )
-        ]
-    else:
-        right = right_raw
+    left = _filter_non_table_drawings(left_raw, old_border_regions)
+    right = _filter_non_table_drawings(right_raw, new_border_regions)
     if not left and not right:
         return []
     # Dense vector pages: region summary instead of thousands of path diffs.

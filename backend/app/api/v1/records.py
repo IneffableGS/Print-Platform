@@ -88,6 +88,52 @@ def read_verification_record(
     return {"data": {"record": record}}
 
 
+@router.get("/{record_id}/ai-trace")
+def read_verification_record_ai_trace(
+    record_id: str,
+    include_deleted: bool = Query(default=False, alias="includeDeleted"),
+    session: Session = Depends(get_session),
+) -> dict:
+    assert_record_id(record_id)
+    record = get_record(session, record_id, include_deleted=include_deleted)
+    if record is None:
+        raise ApiError(404, "not_found", "未找到指定验证记录")
+    compare_task_id = record.get("compareTaskId")
+    task_row = session.get(PdfCompareTaskRow, compare_task_id) if compare_task_id else None
+    result_json = task_row.result_json if task_row is not None and isinstance(task_row.result_json, dict) else {}
+    llm_assist = result_json.get("llmAssist") if isinstance(result_json.get("llmAssist"), dict) else None
+    final_verify = result_json.get("finalVerify") if isinstance(result_json.get("finalVerify"), dict) else None
+    ai_trace = list(result_json.get("aiTrace") or []) if isinstance(result_json.get("aiTrace"), list) else []
+    if not ai_trace:
+        if llm_assist and isinstance(llm_assist.get("aiCalls"), list):
+            ai_trace.extend(c for c in llm_assist["aiCalls"] if isinstance(c, dict))
+        if final_verify and isinstance(final_verify.get("aiTrace"), dict):
+            ai_trace.append(final_verify["aiTrace"])
+    if final_verify is None:
+        verify_engine = str(record.get("verifyEngine") or "rule_fallback")
+        final_verify = {
+            "verdict": record.get("verdict") or "",
+            "summary": str(record.get("notes") or "").strip(),
+            "engine": "ai-audit" if verify_engine == "ai_final" else "rules",
+            "verifyEngine": verify_engine,
+            "aiUsed": verify_engine == "ai_final",
+            "fieldFindings": [],
+            "legacySnapshot": True,
+        }
+    return {
+        "data": {
+            "recordId": record["id"],
+            "policyNo": record.get("policyNo") or "",
+            "documentKey": record.get("documentKey") or "",
+            "compareTaskId": compare_task_id,
+            "verifyEngine": str(record.get("verifyEngine") or (final_verify or {}).get("verifyEngine") or ""),
+            "llmAssist": llm_assist,
+            "finalVerify": final_verify,
+            "aiTrace": ai_trace,
+        }
+    }
+
+
 @router.get("/{record_id}/round-diff")
 def read_record_round_diff(
     record_id: str,
