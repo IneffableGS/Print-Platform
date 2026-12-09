@@ -363,27 +363,26 @@ FLUSH PRIVILEGES;
 "
 ```
 
-### 场景 B：已有旧版 MySQL 8.0+ 数据库（保留数据升级）
+### 场景 B：已有库 `ppf`（已跑过初始建表 SQL，保留数据增量升级）
+
+`docs/mysql-migration-v2.sql` 面向**存量库 ppf**：不建库、不删表；缺表才建、缺列/索引才补。库名校验失败会 `SIGNAL` 中止。
 
 1. **先做逻辑备份（强烈推荐）**：
 
 ```bash
-mysqldump --single-transaction --routines --triggers -h 127.0.0.1 -P 3306 -u root -p print_platform > /civs/backup_before_v2_$(date +%Y%m%d_%H%M%S).sql
+mysqldump --single-transaction --routines --triggers -h 127.0.0.1 -P 3306 -u root -p ppf > /civs/backup_before_v2_$(date +%Y%m%d_%H%M%S).sql
 ```
 
 2. **执行幂等增量迁移 SQL**（可安全重复执行，不删表、不删数据）：
 
 ```bash
 cd /civs
-mysql -h 127.0.0.1 -P 3306 -u root -p print_platform < docs/mysql-migration-v2.sql
+mysql -h 127.0.0.1 -P 3306 -u root -p ppf < docs/mysql-migration-v2.sql
 ```
 
-3. **如需回滚**（撤销本次新增列与索引，或直接用备份恢复）：
+3. **升级后启动应用**，让 `ensure_schema()` 完成 round 链纠错并写入 `pp_schema_meta.schema_release`。
 
-```bash
-mysql -h 127.0.0.1 -P 3306 -u root -p print_platform < docs/mysql-migration-v2-rollback.sql
-```
-
+4. **如需回滚**：仅支持用升级前 `mysqldump` 全量恢复。`docs/mysql-migration-v2-rollback.sql` **故意不执行 DROP COLUMN**；执行该文件只会输出备份恢复指引。
 ### 场景 C：无 MySQL 的纯离线单机验证（SQLite）
 
 无需手工建库。在 `.env` 中配置：

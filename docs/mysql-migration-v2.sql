@@ -1,29 +1,86 @@
 -- ============================================================================
--- Print-Platform MySQL 8.0+ 增量数据库迁移脚本（v2）
+-- Print-Platform MySQL 8.0+ 增量升级脚本（v2 / SCHEMA_RELEASE=2026.12.09.h1）
+-- 目标库：ppf（已用初始 mysql-schema.sql 建过部分/全部表的存量库）
 -- ============================================================================
--- 适用场景：
---   1. 基于旧版 docs/mysql-schema.sql（如 2026-11-24 / 11-26 / 11-27 版本）或
---      alembic 0001/0002 初始化的现有 MySQL 8.0+ 数据库进行平滑增量升级。
---   2. 严格保留现有表与全部历史数据，绝不执行 DROP TABLE 或 TRUNCATE。
---   3. 全脚本幂等，支持在目标库上安全重复执行，不会重复建表/加列/加索引/覆盖数据。
+-- 本脚本定位（请勿当全新建库脚本用）：
+--   * 数据库名固定为 ppf；库已存在；表可能已有一部分。
+--   * 只做幂等增量：缺表才建、缺列才加、缺索引才加；绝不 DROP/TRUNCATE。
+--   * 已有表与历史数据全部保留。
+--   * 与应用 ensure_schema(SCHEMA_RELEASE) 收敛到同一契约。
 --
--- 执行方式（示例）：
---   mysql -h 127.0.0.1 -P 3306 -u root -p print_platform < docs/mysql-migration-v2.sql
---   （若库名非 print_platform，请先调整下方 USE 语句或移除 USE 并通过命令行指定库名）
+-- 正式升级顺序：
+--   1) mysqldump 备份 ppf
+--   2) 本脚本（DBeaver：执行 SQL 脚本 / Alt+X；连接勾选 allowMultiQueries=true）
+--   3) 重启应用，完成 round 链纠错并写入 pp_schema_meta
 --
--- 执行前建议：
---   mysqldump --single-transaction --routines --triggers -u root -p print_platform > backup_before_v2.sql
+-- mysql CLI：
+--   mysqldump --single-transaction --routines --triggers -u root -p ppf > backup_before_v2.sql
+--   mysql -h 127.0.0.1 -P 3306 -u root -p ppf < docs/mysql-migration-v2.sql
+--
+-- DBeaver：
+--   * 导航器先点开库 ppf；不要 CREATE DATABASE
+--   * 必须「执行 SQL 脚本」(Alt+X)，不要「执行 SQL 语句」
+--   * 若 1064：先单独跑 USE ppf; 再从本文件 SET NAMES 起执行
 -- ============================================================================
 
-CREATE DATABASE IF NOT EXISTS print_platform
-  DEFAULT CHARACTER SET utf8mb4
-  DEFAULT COLLATE utf8mb4_unicode_ci;
-
-USE print_platform;
+-- 存量库 ppf：禁止在此建库/换库名
+USE ppf;
 
 SET NAMES utf8mb4;
 SET @OLD_SQL_SAFE_UPDATES := @@SQL_SAFE_UPDATES;
 SET SQL_SAFE_UPDATES = 0;
+
+-- ============================================================================
+-- 0a. 升级前置检查（失败则立刻中止，避免半升级继续向下执行）
+-- ============================================================================
+SET @pp_version := VERSION();
+SET @pp_major := CAST(SUBSTRING_INDEX(@pp_version, '.', 1) AS UNSIGNED);
+SET @pp_db := DATABASE();
+
+SET @pp_preflight_sql := IF(
+  @pp_db IS NULL OR @pp_db = '',
+  'SIGNAL SQLSTATE ''45000'' SET MESSAGE_TEXT = ''No default database selected. Run USE ppf; first.''',
+  'SELECT 1'
+);
+PREPARE pp_preflight_stmt FROM @pp_preflight_sql;
+EXECUTE pp_preflight_stmt;
+DEALLOCATE PREPARE pp_preflight_stmt;
+
+SET @pp_preflight_sql := IF(
+  @pp_db <> 'ppf',
+  'SIGNAL SQLSTATE ''45000'' SET MESSAGE_TEXT = ''Target database must be ppf. Refusing to migrate other schemas.''',
+  'SELECT 1'
+);
+PREPARE pp_preflight_stmt FROM @pp_preflight_sql;
+EXECUTE pp_preflight_stmt;
+DEALLOCATE PREPARE pp_preflight_stmt;
+
+SET @pp_preflight_sql := IF(
+  @pp_major < 8,
+  'SIGNAL SQLSTATE ''45000'' SET MESSAGE_TEXT = ''MySQL 8.0+ required for mysql-migration-v2.''',
+  'SELECT 1'
+);
+PREPARE pp_preflight_stmt FROM @pp_preflight_sql;
+EXECUTE pp_preflight_stmt;
+DEALLOCATE PREPARE pp_preflight_stmt;
+
+-- 存量库应已有初始表；统计核心表便于执行后核对（为 0 时仍允许继续，因后续 CREATE IF NOT EXISTS 可补齐）
+SET @pp_existing_core := (
+  SELECT COUNT(*) FROM information_schema.TABLES
+  WHERE TABLE_SCHEMA = 'ppf'
+    AND TABLE_NAME IN (
+      'verification_records', 'batch_jobs', 'batch_job_items', 'users',
+      'workbench_settings', 'pdf_compare_tasks', 'qingcloud_pdf_downloads'
+    )
+);
+
+SELECT
+  @pp_db AS target_database,
+  @pp_version AS mysql_version,
+  @pp_existing_core AS existing_core_tables,
+  '2026.12.09.h1' AS schema_release,
+  'incremental_upgrade_for_existing_ppf' AS mode;
+
 
 -- ============================================================================
 -- 0. 幂等 DDL 辅助存储过程（脚本末尾自动清理）
@@ -124,7 +181,9 @@ END$$
 DELIMITER ;
 
 -- ============================================================================
--- 1. 新增表（CREATE TABLE IF NOT EXISTS，已存在的表不受任何影响）
+-- 1. 补齐缺失表（CREATE TABLE IF NOT EXISTS）
+--    已在 ppf 中建过的表：整段跳过，结构和数据均不动。
+--    仅当初始 SQL 未覆盖的表（如较新的 qingcloud_pdf_downloads / roadmap_entries）才会新建。
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS verification_records (
   id                     VARCHAR(32)   NOT NULL,
@@ -217,7 +276,7 @@ CREATE TABLE IF NOT EXISTS batch_jobs (
   duration_ms       INT           NOT NULL DEFAULT 0,
   rules_version     VARCHAR(64)   NOT NULL DEFAULT 'batch-audit-2',
   exec_version      VARCHAR(64)   NOT NULL DEFAULT '1.0.0',
-  config_json       JSON          NULL,
+  config_json       JSON          NOT NULL,
   idempotency_key   VARCHAR(128)  NULL,
   PRIMARY KEY (id),
   UNIQUE KEY ux_batch_jobs_idempotency (idempotency_key),
@@ -350,7 +409,7 @@ CREATE TABLE IF NOT EXISTS batch_job_findings (
   severity                VARCHAR(16)   NOT NULL DEFAULT 'major',
   old_page                INT           NULL,
   new_page                INT           NULL,
-  position_json           JSON          NULL,
+  position_json           JSON          NOT NULL,
   is_rule_exception       INT           NOT NULL DEFAULT 0,
   needs_review            INT           NOT NULL DEFAULT 1,
   basis                   TEXT          NOT NULL,
@@ -398,7 +457,7 @@ CREATE TABLE IF NOT EXISTS workbench_settings (
   old_source_mode     VARCHAR(32)   NOT NULL DEFAULT 'LOCAL_DIR' COMMENT 'LOCAL_DIR 或 S3_PREFIX',
   old_scan_prefix     VARCHAR(300)  NOT NULL DEFAULT '' COMMENT '双端对象存储时旧合同扫描前缀，留空读取环境变量 OLD_S3_PREFIX',
   alerts_json         JSON          NOT NULL,
-  llm_assist_json     JSON          NULL COMMENT 'LLM 辅助复核护栏配置',
+  llm_assist_json     JSON          NOT NULL COMMENT 'LLM 辅助复核护栏配置',
   file_retention_days INT           NOT NULL DEFAULT 7 COMMENT '本地 PDF 原件 TTL 保留天数，0 表示关闭自动清理',
   PRIMARY KEY (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
@@ -496,7 +555,7 @@ CALL pp_add_column_if_missing('batch_jobs', 'progress', "INT NOT NULL DEFAULT 0"
 CALL pp_add_column_if_missing('batch_jobs', 'duration_ms', "INT NOT NULL DEFAULT 0");
 CALL pp_add_column_if_missing('batch_jobs', 'rules_version', "VARCHAR(64) NOT NULL DEFAULT 'batch-audit-2'");
 CALL pp_add_column_if_missing('batch_jobs', 'exec_version', "VARCHAR(64) NOT NULL DEFAULT '1.0.0'");
-CALL pp_add_column_if_missing('batch_jobs', 'config_json', "JSON NULL");
+CALL pp_add_column_if_missing('batch_jobs', 'config_json', "JSON NULL COMMENT 'backfill then NOT NULL'");
 CALL pp_add_column_if_missing('batch_jobs', 'idempotency_key', "VARCHAR(128) NULL");
 
 -- 2.3 batch_job_items 增量字段
@@ -540,16 +599,16 @@ CALL pp_add_column_if_missing('batch_job_items', 'qingcloud_reused', "INT NOT NU
 CALL pp_add_column_if_missing('batch_job_findings', 'compare_diff_id', "VARCHAR(64) NOT NULL DEFAULT ''");
 CALL pp_add_column_if_missing('batch_job_findings', 'old_page', "INT NULL");
 CALL pp_add_column_if_missing('batch_job_findings', 'new_page', "INT NULL");
-CALL pp_add_column_if_missing('batch_job_findings', 'position_json', "JSON NULL");
+CALL pp_add_column_if_missing('batch_job_findings', 'position_json', "JSON NULL COMMENT 'backfill then NOT NULL'");
 CALL pp_add_column_if_missing('batch_job_findings', 'is_rule_exception', "INT NOT NULL DEFAULT 0");
 
 -- 2.5 workbench_settings 增量字段
 CALL pp_add_column_if_missing('workbench_settings', 'old_source_mode', "VARCHAR(32) NOT NULL DEFAULT 'LOCAL_DIR' COMMENT 'LOCAL_DIR 或 S3_PREFIX'");
 CALL pp_add_column_if_missing('workbench_settings', 'old_scan_prefix', "VARCHAR(300) NOT NULL DEFAULT '' COMMENT '双端对象存储时旧合同扫描前缀，留空读取环境变量 OLD_S3_PREFIX'");
-CALL pp_add_column_if_missing('workbench_settings', 'alerts_json', "JSON NULL");
+CALL pp_add_column_if_missing('workbench_settings', 'alerts_json', "JSON NULL COMMENT 'backfill then NOT NULL'");
 CALL pp_add_column_if_missing('workbench_settings', 'file_retention_days', "INT NOT NULL DEFAULT 7 COMMENT '本地 PDF 原件 TTL 保留天数，0 表示关闭自动清理'");
 -- [Track B2/B3 新增] LLM 辅助复核护栏配置（此前 docs/mysql-schema.sql 遗漏）
-CALL pp_add_column_if_missing('workbench_settings', 'llm_assist_json', "JSON NULL COMMENT 'LLM 辅助复核护栏配置'");
+CALL pp_add_column_if_missing('workbench_settings', 'llm_assist_json', "JSON NULL COMMENT 'LLM 辅助复核护栏配置；backfill then NOT NULL'");
 -- [间隔调度改造新增] 执行间隔（分钟）
 CALL pp_add_column_if_missing('workbench_settings', 'schedule_interval_minutes', "INT NOT NULL DEFAULT 60 COMMENT '执行间隔（分钟，1-1440；1440 表示每天仅执行一次）'");
 
@@ -577,6 +636,48 @@ CALL pp_add_index_if_missing('verification_records', 'ix_verification_records_so
 CALL pp_add_index_if_missing('verification_records', 'ix_verification_records_batch_item_id', 'batch_item_id');
 CALL pp_add_index_if_missing('verification_records', 'ix_verification_records_deleted_at', 'deleted_at');
 CALL pp_add_index_if_missing('verification_records', 'ix_verification_records_previous_record_id', 'previous_record_id');
+
+-- 4a. 唯一索引重复键预检（存在重复则 SIGNAL，避免半升级）
+SET @pp_dup_idem := (
+  SELECT COUNT(*) FROM (
+    SELECT idempotency_key
+    FROM batch_jobs
+    WHERE idempotency_key IS NOT NULL AND idempotency_key <> ''
+    GROUP BY idempotency_key
+    HAVING COUNT(*) > 1
+  ) d
+);
+SET @pp_preflight_sql := IF(
+  @pp_dup_idem > 0,
+  'SIGNAL SQLSTATE ''45000'' SET MESSAGE_TEXT = ''Duplicate batch_jobs.idempotency_key; clean before unique index.''',
+  'SELECT 1'
+);
+PREPARE pp_preflight_stmt FROM @pp_preflight_sql;
+EXECUTE pp_preflight_stmt;
+DEALLOCATE PREPARE pp_preflight_stmt;
+
+SET @pp_qc_exists := (
+  SELECT COUNT(*) FROM information_schema.TABLES
+  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'qingcloud_pdf_downloads'
+);
+SET @pp_dup_qc := 0;
+SET @pp_qc_sql := IF(
+  @pp_qc_exists > 0,
+  'SELECT COUNT(*) INTO @pp_dup_qc FROM (SELECT object_identity FROM qingcloud_pdf_downloads GROUP BY object_identity HAVING COUNT(*) > 1) d',
+  'SET @pp_dup_qc := 0'
+);
+PREPARE pp_qc_stmt FROM @pp_qc_sql;
+EXECUTE pp_qc_stmt;
+DEALLOCATE PREPARE pp_qc_stmt;
+
+SET @pp_preflight_sql := IF(
+  @pp_dup_qc > 0,
+  'SIGNAL SQLSTATE ''45000'' SET MESSAGE_TEXT = ''Duplicate qingcloud_pdf_downloads.object_identity; clean before unique index.''',
+  'SELECT 1'
+);
+PREPARE pp_preflight_stmt FROM @pp_preflight_sql;
+EXECUTE pp_preflight_stmt;
+DEALLOCATE PREPARE pp_preflight_stmt;
 
 CALL pp_add_unique_index_if_missing('batch_jobs', 'ux_batch_jobs_idempotency', 'idempotency_key');
 CALL pp_add_index_if_missing('batch_jobs', 'ix_batch_jobs_status', 'status');
@@ -645,20 +746,111 @@ UPDATE batch_job_findings
 SET position_json = JSON_OBJECT()
 WHERE position_json IS NULL;
 
--- ============================================================================
+UPDATE verification_records
+SET vision_models_used = JSON_ARRAY()
+WHERE vision_models_used IS NULL;
+
+UPDATE verification_records
+SET checks_snapshot = JSON_OBJECT()
+WHERE checks_snapshot IS NULL;
+
+UPDATE verification_records
+SET top_diffs_summary = JSON_ARRAY()
+WHERE top_diffs_summary IS NULL;
+
+-- =============================================================================
+-- 6b. JSON 空值回填后收紧为 NOT NULL（与 ORM / ensure_schema 契约对齐）
+-- =============================================================================
+ALTER TABLE batch_jobs
+  MODIFY COLUMN config_json JSON NOT NULL;
+
+ALTER TABLE batch_job_findings
+  MODIFY COLUMN position_json JSON NOT NULL;
+
+ALTER TABLE workbench_settings
+  MODIFY COLUMN alerts_json JSON NOT NULL,
+  MODIFY COLUMN llm_assist_json JSON NOT NULL COMMENT 'LLM 辅助复核护栏配置';
+
+-- =============================================================================
+-- 6c. Schema 版本元数据（与 ensure_schema SCHEMA_RELEASE 对齐）
+-- =============================================================================
+CREATE TABLE IF NOT EXISTS pp_schema_meta (
+  meta_key    VARCHAR(64)   NOT NULL,
+  meta_value  VARCHAR(255)  NOT NULL,
+  updated_at  DATETIME(6)   NOT NULL,
+  PRIMARY KEY (meta_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='Schema 升级状态与版本标记（与 ensure_schema SCHEMA_RELEASE 对齐）';
+
+INSERT INTO pp_schema_meta (meta_key, meta_value, updated_at)
+VALUES ('schema_release', '2026.12.09.h1', NOW(6))
+ON DUPLICATE KEY UPDATE meta_value = VALUES(meta_value), updated_at = VALUES(updated_at);
+
+INSERT INTO pp_schema_meta (meta_key, meta_value, updated_at)
+VALUES ('schema_status', 'sql_migrated', NOW(6))
+ON DUPLICATE KEY UPDATE meta_value = VALUES(meta_value), updated_at = VALUES(updated_at);
+
+-- =============================================================================
 -- 7. 清理临时存储过程与恢复会话设置
--- ============================================================================
+-- =============================================================================
 DROP PROCEDURE IF EXISTS pp_add_column_if_missing;
 DROP PROCEDURE IF EXISTS pp_add_index_if_missing;
 DROP PROCEDURE IF EXISTS pp_add_unique_index_if_missing;
 
 SET SQL_SAFE_UPDATES = @OLD_SQL_SAFE_UPDATES;
 
--- ============================================================================
--- 8. 升级后结构核对摘要
--- ============================================================================
+-- =============================================================================
+-- 8. 升级后结构核对（失败 SIGNAL，避免静默半升级）
+-- =============================================================================
+SET @pp_missing := (
+  SELECT COUNT(*) FROM (
+    SELECT 'verification_records.document_type' AS col
+    FROM DUAL WHERE NOT EXISTS (
+      SELECT 1 FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'verification_records' AND COLUMN_NAME = 'document_type'
+    )
+    UNION ALL
+    SELECT 'verification_records.document_key'
+    FROM DUAL WHERE NOT EXISTS (
+      SELECT 1 FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'verification_records' AND COLUMN_NAME = 'document_key'
+    )
+    UNION ALL
+    SELECT 'batch_jobs.config_json'
+    FROM DUAL WHERE NOT EXISTS (
+      SELECT 1 FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'batch_jobs' AND COLUMN_NAME = 'config_json'
+    )
+    UNION ALL
+    SELECT 'workbench_settings.llm_assist_json'
+    FROM DUAL WHERE NOT EXISTS (
+      SELECT 1 FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'workbench_settings' AND COLUMN_NAME = 'llm_assist_json'
+    )
+    UNION ALL
+    SELECT 'pp_schema_meta'
+    FROM DUAL WHERE NOT EXISTS (
+      SELECT 1 FROM information_schema.TABLES
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'pp_schema_meta'
+    )
+  ) m
+);
+
+SET @pp_preflight_sql := IF(
+  @pp_missing > 0,
+  'SIGNAL SQLSTATE ''45000'' SET MESSAGE_TEXT = ''mysql-migration-v2 validation failed: required columns/tables missing.''',
+  'SELECT 1'
+);
+PREPARE pp_preflight_stmt FROM @pp_preflight_sql;
+EXECUTE pp_preflight_stmt;
+DEALLOCATE PREPARE pp_preflight_stmt;
+
 SELECT TABLE_NAME, COUNT(*) AS column_count
 FROM information_schema.COLUMNS
 WHERE TABLE_SCHEMA = DATABASE()
 GROUP BY TABLE_NAME
 ORDER BY TABLE_NAME;
+
+SELECT meta_key, meta_value, updated_at
+FROM pp_schema_meta
+ORDER BY meta_key;

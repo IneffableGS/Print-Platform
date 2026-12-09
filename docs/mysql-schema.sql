@@ -113,7 +113,7 @@ CREATE TABLE IF NOT EXISTS batch_jobs (
   duration_ms       INT           NOT NULL DEFAULT 0,
   rules_version     VARCHAR(64)   NOT NULL DEFAULT 'batch-audit-2',
   exec_version      VARCHAR(64)   NOT NULL DEFAULT '1.0.0',
-  config_json       JSON          NULL,
+  config_json       JSON          NOT NULL,
   idempotency_key   VARCHAR(128)  NULL,
   PRIMARY KEY (id),
   UNIQUE KEY ux_batch_jobs_idempotency (idempotency_key),
@@ -249,7 +249,7 @@ CREATE TABLE IF NOT EXISTS batch_job_findings (
   severity                VARCHAR(16)   NOT NULL DEFAULT 'major',
   old_page                INT           NULL,
   new_page                INT           NULL,
-  position_json           JSON          NULL,
+  position_json           JSON          NOT NULL,
   is_rule_exception       INT           NOT NULL DEFAULT 0,
   needs_review            INT           NOT NULL DEFAULT 1,
   basis                   TEXT          NOT NULL,
@@ -300,7 +300,7 @@ CREATE TABLE IF NOT EXISTS workbench_settings (
   old_source_mode     VARCHAR(32)   NOT NULL DEFAULT 'LOCAL_DIR' COMMENT 'LOCAL_DIR 或 S3_PREFIX',
   old_scan_prefix     VARCHAR(300)  NOT NULL DEFAULT '' COMMENT '双端对象存储时旧合同扫描前缀，留空读取环境变量 OLD_S3_PREFIX',
   alerts_json         JSON          NOT NULL,
-  llm_assist_json     JSON          NULL COMMENT 'LLM 辅助复核护栏配置',
+  llm_assist_json     JSON          NOT NULL COMMENT 'LLM 辅助复核护栏配置',
   file_retention_days INT           NOT NULL DEFAULT 7 COMMENT '本地 PDF 原件 TTL 保留天数，0 表示关闭自动清理',
   PRIMARY KEY (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
@@ -366,3 +366,12 @@ CREATE TABLE IF NOT EXISTS roadmap_entries (
   KEY ix_roadmap_entries_status (status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   COMMENT='更新日志与路线图条目';
+
+-- Schema 版本元数据（与 ensure_schema SCHEMA_RELEASE / mysql-migration-v2.sql 对齐；非业务 ORM 表）
+CREATE TABLE IF NOT EXISTS pp_schema_meta (
+  meta_key    VARCHAR(64)   NOT NULL,
+  meta_value  VARCHAR(255)  NOT NULL,
+  updated_at  DATETIME(6)   NOT NULL,
+  PRIMARY KEY (meta_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='Schema 升级状态与版本标记';
