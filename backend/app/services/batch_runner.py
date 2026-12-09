@@ -91,6 +91,15 @@ _S3_URI_DATE_RE = re.compile(r"(?:^|/)(?P<yyyy>\d{4})/(?P<mm>\d{2})/(?P<dd>\d{2}
 _BATCH_TRIGGER_LOCK = threading.Lock()
 _GLOBAL_BATCH_SLOT_LOCK = threading.Lock()
 _GLOBAL_ACTIVE_BATCH_SLOTS = 0
+_HEARTBEAT_INTERVAL_SECONDS = 5.0
+
+
+class _ResumeRescanOutsideLock(Exception):
+    """Carry a zero-item rescan out of the process-wide trigger lock."""
+
+    def __init__(self, kwargs: dict[str, Any]) -> None:
+        super().__init__("rescan outside trigger lock")
+        self.kwargs = kwargs
 
 
 @contextmanager
@@ -195,23 +204,49 @@ def _fail_bg_job_if_open(session_factory: sessionmaker, job_id: str, exc: Except
                         ).all()
                     )
                     now = _now()
-                    for item in items:
-                        if item.status in {"PENDING", "RUNNING"}:
+                    current = public_status(job.status)
+                    open_items = [item for item in items if item.status in {"PENDING", "RUNNING"}]
+                    if current == "CANCELLING":
+                        for item in open_items:
+                            transition_item_status(item, "SKIPPED")
+                            item.skip_reason = item.skip_reason or "CANCELLED"
+                            item.error_message = item.error_message or f"取消过程中执行器异常：{str(exc)[:300]}"
+                            item.finished_at = item.finished_at or now
+                            item.updated_at = now
+                        summarize_counts_only(job, items)
+                        transition_job_status(job, "CANCELLED")
+                        job.error_summary = job.error_summary or f"后台执行器异常：{str(exc)[:1800]}"
+                        job.finished_at = job.finished_at or now
+                        job.updated_at = now
+                        event_level = "warning"
+                        event_message = f"取消过程中执行器异常，任务已取消：{str(exc)[:200]}"
+                    elif not open_items:
+                        summarize_job(job, items)
+                        event_level = "warning"
+                        event_message = f"执行器异常，但合同均已结束，已按结果收口：{str(exc)[:200]}"
+                    else:
+                        for item in open_items:
                             transition_item_status(item, "FAILED")
                             item.error_message = item.error_message or f"后台执行器异常：{str(exc)[:300]}"
                             item.finished_at = now
                             item.updated_at = now
-                    transition_job_status(job, "FAILED")
-                    job.error_summary = f"后台执行器异常：{str(exc)[:1800]}"
-                    job.finished_at = now
-                    job.updated_at = now
-                    summarize_counts_only(job, items)
+                        transition_job_status(job, "FAILED")
+                        job.error_summary = f"后台执行器异常：{str(exc)[:1800]}"
+                        job.finished_at = now
+                        job.updated_at = now
+                        summarize_counts_only(job, items)
+                        event_level = "error"
+                        event_message = f"后台执行异常终止：{str(exc)[:200]}"
+                    if job.started_at is not None and job.finished_at is not None:
+                        job.duration_ms = max(
+                            0, int((job.finished_at - _as_utc(job.started_at)).total_seconds() * 1000)
+                        )
                     add_event(
                         err_session,
                         job_id,
                         "finish",
-                        f"后台执行异常终止：{str(exc)[:200]}",
-                        level="error",
+                        event_message,
+                        level=event_level,
                         detail=traceback.format_exc(),
                     )
                     _commit_with_retry(err_session)
@@ -440,7 +475,82 @@ def _merge_waiting_pairs(
     return merged, repaired_targets
 
 
+def _touch_job_heartbeat(session_factory: sessionmaker | None, job_id: str) -> None:
+    if session_factory is None or not job_id:
+        return
+    try:
+        with session_factory() as hb_session:
+            with _sqlite_write_guard(hb_session):
+                job = hb_session.get(BatchJobRow, job_id)
+                if job is not None and public_status(job.status) in {"PENDING", "RUNNING", "CANCELLING"}:
+                    job.updated_at = _now()
+                    _commit_with_retry(hb_session)
+    except Exception:  # noqa: BLE001
+        logger.debug("batch heartbeat touch skipped job=%s", job_id, exc_info=True)
+
+
+@contextmanager
+def _job_heartbeat(session_factory: sessionmaker | None, job_id: str):
+    """Refresh updated_at during scan and single-contract execution.
+
+    A one-item batch does not enter the slot-wait loop, so without this thread a
+    long compare can be marked stale while its worker is still alive.
+    """
+    if session_factory is None or not job_id:
+        yield
+        return
+    stop = threading.Event()
+
+    def _loop() -> None:
+        while not stop.is_set():
+            _touch_job_heartbeat(session_factory, job_id)
+            if stop.wait(_HEARTBEAT_INTERVAL_SECONDS):
+                return
+
+    thread = threading.Thread(target=_loop, name=f"batch-hb-{job_id}", daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join(timeout=1.0)
+
+
 def _execute_ready_bundles(
+    session: Session,
+    storage: S3Storage,
+    settings: Settings,
+    *,
+    job_id: str,
+    ready: list[tuple[str, PolicyBundle]],
+    session_factory: sessionmaker | None,
+) -> BatchJobRow:
+    with _job_heartbeat(session_factory, job_id):
+        try:
+            return _execute_ready_bundles_unguarded(
+                session,
+                storage,
+                settings,
+                job_id=job_id,
+                ready=ready,
+                session_factory=session_factory,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("batch execute failed job=%s", job_id)
+            if session_factory is not None:
+                _fail_bg_job_if_open(session_factory, job_id, exc)
+            try:
+                session.rollback()
+            except Exception:  # noqa: BLE001
+                pass
+            session.expire_all()
+            job = session.get(BatchJobRow, job_id)
+            if job is None:
+                raise
+            return job
+
+
+def _execute_ready_bundles_unguarded(
     session: Session,
     storage: S3Storage,
     settings: Settings,
@@ -2480,39 +2590,142 @@ def resume_batch_job(
 
     # Hold trigger guard across state check, item preparation, AND transition to RUNNING
     # so concurrent resume requests cannot double-execute the same job.
-    with _batch_trigger_guard(session, lock_prefix):
-        session.expire_all()
-        job = session.get(BatchJobRow, job_id)
-        if job is None:
-            raise ApiError(404, "not_found", "未找到批量任务")
-        cur_status = public_status(job.status)
-        if cur_status not in {"INTERRUPTED", "FAILED", "COMPLETED_WITH_ERRORS"}:
-            raise ApiError(
-                409,
-                "invalid_state",
-                f"当前任务状态为 {cur_status}，仅已中断、失败或包含异常的批次可断点续跑",
+    try:
+        with _batch_trigger_guard(session, lock_prefix):
+            session.expire_all()
+            job = session.get(BatchJobRow, job_id)
+            if job is None:
+                raise ApiError(404, "not_found", "未找到批量任务")
+            cur_status = public_status(job.status)
+            if cur_status not in {"INTERRUPTED", "FAILED", "COMPLETED_WITH_ERRORS"}:
+                raise ApiError(
+                    409,
+                    "invalid_state",
+                    f"当前任务状态为 {cur_status}，仅已中断、失败或包含异常的批次可断点续跑",
+                )
+            _check_no_overlapping_active_job(
+                session, settings, s3_prefix=job.s3_prefix, exclude_job_id=job.id
             )
-        _check_no_overlapping_active_job(
-            session, settings, s3_prefix=job.s3_prefix, exclude_job_id=job.id
-        )
 
-        items = list(
-            session.scalars(
-                select(BatchJobItemRow)
-                .where(BatchJobItemRow.job_id == job_id)
-                .order_by(BatchJobItemRow.policy_no)
-            ).all()
-        )
-        cfg: dict[str, Any] = job.config_json if isinstance(job.config_json, dict) else {}
-        job_pipeline_mode = str(cfg.get("pipelineMode") or _pipeline_mode(settings)).strip().lower()
-        now = _now()
+            items = list(
+                session.scalars(
+                    select(BatchJobItemRow)
+                    .where(BatchJobItemRow.job_id == job_id)
+                    .order_by(BatchJobItemRow.policy_no)
+                ).all()
+            )
+            cfg: dict[str, Any] = job.config_json if isinstance(job.config_json, dict) else {}
+            job_pipeline_mode = str(cfg.get("pipelineMode") or _pipeline_mode(settings)).strip().lower()
+            now = _now()
 
-        # 0-item scan-failed / interrupted recovery (e.g. S3 connect timeout during initial scan)
-        if not items:
-            if cur_status not in {"FAILED", "INTERRUPTED"}:
-                raise ApiError(409, "invalid_state", "该批次无合同明细，请直接触发一次新的手动跑批")
-            active_pub_email: PubEmailSendProvider | None = None
-            active_oracle: OraclePolicyProvider | None = None
+            # 0-item scan-failed / interrupted recovery (e.g. S3 connect timeout during initial scan)
+            if not items:
+                if cur_status not in {"FAILED", "INTERRUPTED"}:
+                    raise ApiError(409, "invalid_state", "该批次无合同明细，请直接触发一次新的手动跑批")
+                active_pub_email: PubEmailSendProvider | None = None
+                active_oracle: OraclePolicyProvider | None = None
+                if job_pipeline_mode == "qingcloud_mysql":
+                    active_pub_email = pub_email_provider or build_pub_email_provider(
+                        settings, engine=session.get_bind()
+                    )
+                    if not active_pub_email.configured():
+                        raise ApiError(503, "pub_email_not_configured", "MySQL pub_email_send 未配置完整，无法执行续跑")
+                    if not active_pub_email.driver_available():
+                        raise ApiError(503, "pub_email_driver_missing", "未安装 pymysql 驱动包，无法执行续跑")
+                elif job_pipeline_mode == "qingcloud_oracle":
+                    active_oracle = oracle_provider or build_oracle_provider(settings)
+                    if not active_oracle.configured():
+                        raise ApiError(503, "oracle_not_configured", "Oracle 数据库未配置完整，无法执行续跑")
+                    if not active_oracle.driver_available():
+                        raise ApiError(503, "oracle_driver_missing", "Oracle 驱动包 oracledb 未安装，无法执行续跑")
+
+                with _sqlite_write_guard(session):
+                    transition_job_status(job, "RUNNING")
+                    job.error_summary = ""
+                    job.finished_at = None
+                    job.started_at = now
+                    job.updated_at = now
+                    add_event(
+                        session,
+                        job.id,
+                        "recover",
+                        f"操作人 {actor} 对扫描阶段异常的空明细批次发起断点续跑，重新扫描 {job.s3_prefix or '默认前缀'} 并执行比对",
+                    )
+                    _commit_with_retry(session)
+
+                rescan_prefix = str(cfg.get("requestedPrefix") or job.s3_prefix or "").strip() or None
+                date_prefix = str(cfg.get("datePrefix") or _now().astimezone().strftime("%Y/%m/%d"))
+                old_source_kind, old_s3_root = _old_source_from_job(job, session, settings)
+                stored_cfg = ensure_settings(session, settings)
+                stored_old_prefix = getattr(stored_cfg, "old_scan_prefix", None)
+                req_policies_raw = cfg.get("requestedPolicyNos")
+                req_policies = (
+                    [str(p) for p in req_policies_raw if str(p).strip()]
+                    if isinstance(req_policies_raw, list) and req_policies_raw
+                    else None
+                )
+                rescan_force = bool(cfg.get("force", False))
+                rescan_mode = job_pipeline_mode
+
+                if not wait_for_completion and session_factory is not None:
+                    def _bg_rescan_resume() -> None:
+                        try:
+                            with session_factory() as bg_session:
+                                _scan_and_execute_job(
+                                    bg_session,
+                                    storage,
+                                    settings,
+                                    job_id=job_id,
+                                    pipeline_mode=rescan_mode,
+                                    prefix=rescan_prefix,
+                                    date_prefix=date_prefix,
+                                    old_source_kind=old_source_kind,
+                                    old_s3_root=old_s3_root,
+                                    stored_old_prefix=stored_old_prefix,
+                                    oracle_provider=active_oracle,
+                                    pub_email_provider=active_pub_email,
+                                    policy_nos=req_policies,
+                                    force=rescan_force,
+                                    session_factory=session_factory,
+                                )
+                        except Exception as exc:  # noqa: BLE001
+                            logger.exception("background batch rescan resume failed job=%s", job_id)
+                            _fail_bg_job_if_open(session_factory, job_id, exc)
+
+                    threading.Thread(
+                        target=_bg_rescan_resume,
+                        name=f"batch-resume-{job_id}",
+                        daemon=True,
+                    ).start()
+                    session.expire_all()
+                    return session.get(BatchJobRow, job_id) or job
+
+                raise _ResumeRescanOutsideLock(
+                    {
+                        "job_id": job_id,
+                        "pipeline_mode": rescan_mode,
+                        "prefix": rescan_prefix,
+                        "date_prefix": date_prefix,
+                        "old_source_kind": old_source_kind,
+                        "old_s3_root": old_s3_root,
+                        "stored_old_prefix": stored_old_prefix,
+                        "oracle_provider": active_oracle,
+                        "pub_email_provider": active_pub_email,
+                        "policy_nos": req_policies,
+                        "force": rescan_force,
+                        "session_factory": session_factory,
+                    }
+                )
+
+            retry_statuses = {"FAILED", "INTERRUPTED", "PENDING"}
+            if include_skipped:
+                retry_statuses.add("SKIPPED")
+            targets = [item for item in items if item.status in retry_statuses]
+            if not targets:
+                raise ApiError(409, "invalid_state", "该批次没有需要重试的失败或中断合同")
+
+            ready: list[tuple[str, PolicyBundle]] = []
+
             if job_pipeline_mode == "qingcloud_mysql":
                 active_pub_email = pub_email_provider or build_pub_email_provider(
                     settings, engine=session.get_bind()
@@ -2521,6 +2734,185 @@ def resume_batch_job(
                     raise ApiError(503, "pub_email_not_configured", "MySQL pub_email_send 未配置完整，无法执行续跑")
                 if not active_pub_email.driver_available():
                     raise ApiError(503, "pub_email_driver_missing", "未安装 pymysql 驱动包，无法执行续跑")
+
+                # Load cached QingCloud downloads by identity so resume reuses local PDFs with 0 S3 downloads.
+                target_obj_ids = [
+                    getattr(t, "qingcloud_object_identity", "")
+                    for t in targets
+                    if getattr(t, "qingcloud_object_identity", "")
+                ]
+                dl_by_id: dict[str, QingcloudPdfDownloadRow] = {}
+                if target_obj_ids:
+                    for row in session.scalars(
+                        select(QingcloudPdfDownloadRow).where(
+                            QingcloudPdfDownloadRow.object_identity.in_(target_obj_ids)
+                        )
+                    ).all():
+                        dl_by_id[row.object_identity] = row
+
+                need_s3_scan = any(
+                    not (
+                        (getattr(t, "qingcloud_local_path", "") and Path(t.qingcloud_local_path).is_file())
+                        or (
+                            getattr(t, "qingcloud_object_identity", "") in dl_by_id
+                            and dl_by_id[t.qingcloud_object_identity].local_path
+                            and Path(dl_by_id[t.qingcloud_object_identity].local_path).is_file()
+                        )
+                        or (t.old_pdf_key and storage.exists(t.old_pdf_key))
+                    )
+                    for t in targets
+                )
+                s3_olds_by_policy: dict[str, HourlyArtifact] = {}
+                if need_s3_scan:
+                    tz = _resolve_timezone(settings.batch_timezone)
+                    now_local = datetime.now(tz)
+                    scan_root = str(cfg.get("s3QingcloudScanRoot") or settings.s3_qingcloud_scan_root or "ppf/new/")
+                    all_olds, _unreadable, _dups, _eff = collect_qingcloud_date_pdfs(
+                        storage,
+                        scan_root,
+                        target_yyyy=f"{now_local.year:04d}",
+                        target_mm=f"{now_local.month:02d}",
+                        target_dd=f"{now_local.day:02d}",
+                        explicit_prefix=job.s3_prefix or None,
+                        exclude_prefixes=[settings.s3_prefix] if (settings.s3_prefix or "").strip() else None,
+                    )
+                    s3_olds_by_policy = {x.policy_no: x for x in all_olds}
+
+                email_results = active_pub_email.lookup_policies([t.policy_no for t in targets])
+
+                for item in targets:
+                    obj_id = str(getattr(item, "qingcloud_object_identity", "") or "")
+                    cached_path = ""
+                    if getattr(item, "qingcloud_local_path", "") and Path(item.qingcloud_local_path).is_file():
+                        cached_path = item.qingcloud_local_path
+                    elif obj_id in dl_by_id and dl_by_id[obj_id].local_path and Path(dl_by_id[obj_id].local_path).is_file():
+                        cached_path = dl_by_id[obj_id].local_path
+
+                    old_key = item.old_pdf_key or ""
+                    old_fp = ""
+                    etag = ""
+                    fsize = 0
+                    last_mod = ""
+                    if cached_path:
+                        dl_row = dl_by_id.get(obj_id)
+                        if dl_row is not None:
+                            old_key = old_key or dl_row.object_key
+                            etag = dl_row.etag
+                            fsize = int(dl_row.file_size or 0)
+                            last_mod = dl_row.last_modified
+                    elif old_key and storage.exists(old_key):
+                        old_fp = (
+                            storage.object_fingerprint(old_key)
+                            if hasattr(storage, "object_fingerprint")
+                            else ""
+                        )
+                        if ":" in old_fp:
+                            etag, size_raw = old_fp.rsplit(":", 1)
+                            fsize = int(size_raw) if size_raw.isdigit() else 0
+                    elif item.policy_no in s3_olds_by_policy:
+                        old_art = s3_olds_by_policy[item.policy_no]
+                        old_key = old_art.key
+                        old_fp = old_art.fingerprint
+                        etag = old_art.etag
+                        fsize = old_art.file_size
+                        last_mod = old_art.last_modified
+                    else:
+                        old_key = ""
+
+                    if not cached_path and not old_key:
+                        transition_item_status(item, "FAILED")
+                        item.error_message = "续跑定位失败：青云对象存储及本地缓存中均缺少基准文档"
+                        item.finished_at = now
+                        item.updated_at = now
+                        continue
+
+                    if not obj_id and old_key:
+                        obj_id = compute_qingcloud_object_identity(
+                            bucket=settings.s3_bucket,
+                            object_key=old_key,
+                            etag=etag,
+                            file_size=fsize,
+                        )
+
+                    res = email_results.get(item.policy_no)
+                    if res is None or res.status in {"NOT_FOUND", "EMPTY_URL"}:
+                        transition_item_status(item, "FAILED")
+                        item.oracle_match_count = res.matched_row_count if res else 0
+                        item.error_message = (
+                            "续跑查询 MySQL pub_email_send 仍未查到有效 EDOR_URL"
+                            if (res is None or res.status == "NOT_FOUND")
+                            else (res.warning or "续跑查询 MySQL pub_email_send EDOR_URL 为空")
+                        )
+                        item.finished_at = now
+                        item.updated_at = now
+                        continue
+                    if res.status == "DUPLICATE_CONFLICT":
+                        transition_item_status(item, "FAILED")
+                        item.oracle_match_count = res.matched_row_count
+                        item.error_message = res.warning[:2000]
+                        item.finished_at = now
+                        item.updated_at = now
+                        continue
+                    try:
+                        validated_url = validate_http_url(res.edor_url)
+                    except PdfDownloadError as url_exc:
+                        transition_item_status(item, "FAILED")
+                        item.oracle_match_count = res.matched_row_count
+                        item.error_message = str(url_exc)[:2000]
+                        item.finished_at = now
+                        item.updated_at = now
+                        continue
+
+                    yyyy, mm, dd = _date_parts_for_item(item, job)
+                    pair_fp = hashlib.sha256(
+                        f"QC:{obj_id}||MYSQL:{item.policy_no}:{validated_url}".encode("utf-8")
+                    ).hexdigest()
+                    transition_item_status(item, "PENDING")
+                    item.old_pdf_key = old_key
+                    item.new_pdf_key = ""
+                    item.old_source_kind = "S3"
+                    item.new_source_kind = "MYSQL_URL"
+                    item.new_pdf_url = validated_url[:2048]
+                    item.new_pdf_local_path = ""
+                    item.oracle_match_count = res.matched_row_count
+                    item.download_attempts = 0
+                    item.download_http_status = None
+                    item.qingcloud_object_identity = obj_id
+                    item.qingcloud_local_path = cached_path
+                    item.qingcloud_reused = 1 if cached_path else 0
+                    item.source_fingerprint = pair_fp
+                    item.skip_reason = ""
+                    item.pairing_state = "PAIRED"
+                    item.error_message = ""
+                    item.started_at = None
+                    item.finished_at = None
+                    item.updated_at = now
+                    ready.append(
+                        (
+                            item.id,
+                            PolicyBundle(
+                                yyyy=yyyy,
+                                mm=mm,
+                                dd=dd,
+                                policy_no=item.policy_no,
+                                old_pdf_key=old_key,
+                                new_pdf_key="",
+                                xml_key=None,
+                                hour="00",
+                                old_source_kind="S3",
+                                new_source_kind="MYSQL_URL",
+                                new_pdf_url=validated_url,
+                                oracle_match_count=res.matched_row_count,
+                                old_fingerprint=old_fp,
+                                qingcloud_object_identity=obj_id,
+                                qingcloud_etag=etag,
+                                qingcloud_file_size=fsize,
+                                qingcloud_last_modified=last_mod,
+                                qingcloud_bucket=settings.s3_bucket,
+                                qingcloud_local_path=cached_path,
+                            ),
+                        )
+                    )
             elif job_pipeline_mode == "qingcloud_oracle":
                 active_oracle = oracle_provider or build_oracle_provider(settings)
                 if not active_oracle.configured():
@@ -2528,458 +2920,179 @@ def resume_batch_job(
                 if not active_oracle.driver_available():
                     raise ApiError(503, "oracle_driver_missing", "Oracle 驱动包 oracledb 未安装，无法执行续跑")
 
+                old_s3_root = str(cfg.get("oldS3Root") or "").strip() or settings.resolved_old_s3_root
+                all_olds, _unreadable, _dups = collect_old_platform_pdfs(
+                    storage,
+                    old_s3_root,
+                    exclude_prefixes=[settings.s3_prefix] if (settings.s3_prefix or "").strip() else None,
+                )
+                s3_olds_by_policy = {x.policy_no: x for x in all_olds}
+                oracle_results = active_oracle.lookup_policies([t.policy_no for t in targets])
+
+                for item in targets:
+                    old_key = ""
+                    old_fp = ""
+                    if item.old_pdf_key and storage.exists(item.old_pdf_key):
+                        old_key = item.old_pdf_key
+                        old_fp = (
+                            storage.object_fingerprint(old_key)
+                            if hasattr(storage, "object_fingerprint")
+                            else ""
+                        )
+                    elif item.policy_no in s3_olds_by_policy:
+                        old_art = s3_olds_by_policy[item.policy_no]
+                        old_key = old_art.key
+                        old_fp = old_art.fingerprint
+                    if not old_key:
+                        transition_item_status(item, "FAILED")
+                        item.error_message = "续跑定位失败：青云对象存储中缺少基准文档"
+                        item.finished_at = now
+                        item.updated_at = now
+                        continue
+
+                    res = oracle_results.get(item.policy_no)
+                    if res is None or res.status in {"NOT_FOUND", "EMPTY_URL"}:
+                        transition_item_status(item, "FAILED")
+                        item.oracle_match_count = res.matched_row_count if res else 0
+                        item.error_message = (
+                            "续跑查询 Oracle PUB_EMAIL_SEND 仍未查到有效 EDOR_URL"
+                            if (res is None or res.status == "NOT_FOUND")
+                            else (res.warning or "续跑查询 Oracle EDOR_URL 为空")
+                        )
+                        item.finished_at = now
+                        item.updated_at = now
+                        continue
+                    if res.status == "DUPLICATE_CONFLICT":
+                        transition_item_status(item, "FAILED")
+                        item.oracle_match_count = res.matched_row_count
+                        item.error_message = res.warning[:2000]
+                        item.finished_at = now
+                        item.updated_at = now
+                        continue
+                    try:
+                        validated_url = validate_http_url(res.edor_url)
+                    except PdfDownloadError as url_exc:
+                        transition_item_status(item, "FAILED")
+                        item.oracle_match_count = res.matched_row_count
+                        item.error_message = str(url_exc)[:2000]
+                        item.finished_at = now
+                        item.updated_at = now
+                        continue
+
+                    yyyy, mm, dd = _date_parts_for_item(item, job)
+                    transition_item_status(item, "PENDING")
+                    item.old_pdf_key = old_key
+                    item.new_pdf_key = ""
+                    item.old_source_kind = "S3"
+                    item.new_source_kind = "ORACLE_URL"
+                    item.new_pdf_url = validated_url[:2048]
+                    item.new_pdf_local_path = ""
+                    item.oracle_match_count = res.matched_row_count
+                    item.download_attempts = 0
+                    item.download_http_status = None
+                    item.skip_reason = ""
+                    item.pairing_state = "PAIRED"
+                    item.error_message = ""
+                    item.started_at = None
+                    item.finished_at = None
+                    item.updated_at = now
+                    ready.append(
+                        (
+                            item.id,
+                            PolicyBundle(
+                                yyyy=yyyy,
+                                mm=mm,
+                                dd=dd,
+                                policy_no=item.policy_no,
+                                old_pdf_key=old_key,
+                                new_pdf_key="",
+                                xml_key=None,
+                                hour="00",
+                                old_source_kind="S3",
+                                new_source_kind="ORACLE_URL",
+                                new_pdf_url=validated_url,
+                                oracle_match_count=res.matched_row_count,
+                                old_fingerprint=old_fp,
+                            ),
+                        )
+                    )
+            else:
+                date_prefix = str(cfg.get("datePrefix") or _now().astimezone().strftime("%Y/%m/%d"))
+                old_kind_cfg, old_s3_root = _old_source_from_job(job, session, settings)
+                local_olds = (
+                    {x.policy_no: x for x in scan_local_old_pdfs(Path(settings.old_contract_dir))}
+                    if old_kind_cfg != "S3"
+                    else {}
+                )
+                s3_olds = (
+                    {x.policy_no: x for x in collect_day_old_artifacts(storage, old_s3_root, date_prefix)}
+                    if old_kind_cfg == "S3"
+                    else {}
+                )
+                s3_news = {x.policy_no: x for x in collect_day_artifacts(storage, settings, date_prefix)}
+
+                for item in targets:
+                    old_key, new_key, resolved_kind = _resolve_resume_paths(
+                        storage,
+                        settings,
+                        job,
+                        item,
+                        local_olds,
+                        s3_olds,
+                        s3_news,
+                    )
+                    if not old_key or not new_key:
+                        transition_item_status(item, "FAILED")
+                        item.error_message = "续跑定位失败：缺少旧版或新版 PDF 文件"
+                        item.finished_at = now
+                        item.updated_at = now
+                        continue
+                    yyyy, mm, dd = _date_parts_for_item(item, job)
+                    transition_item_status(item, "PENDING")
+                    item.old_pdf_key = old_key
+                    item.new_pdf_key = new_key
+                    item.old_source_kind = resolved_kind
+                    item.skip_reason = ""
+                    item.pairing_state = "PAIRED"
+                    item.error_message = ""
+                    item.started_at = None
+                    item.finished_at = None
+                    item.updated_at = now
+                    ready.append(
+                        (
+                            item.id,
+                            PolicyBundle(
+                                yyyy=yyyy,
+                                mm=mm,
+                                dd=dd,
+                                policy_no=item.policy_no,
+                                old_pdf_key=old_key,
+                                new_pdf_key=new_key,
+                                xml_key=None,
+                                hour="00",
+                                old_source_kind=resolved_kind,
+                            ),
+                        )
+                    )
+
             with _sqlite_write_guard(session):
+                skipped_ok = sum(1 for item in items if item.status == "SUCCESS")
                 transition_job_status(job, "RUNNING")
                 job.error_summary = ""
                 job.finished_at = None
-                job.started_at = now
                 job.updated_at = now
+                summarize_counts_only(job, items)
                 add_event(
                     session,
                     job.id,
                     "recover",
-                    f"操作人 {actor} 对扫描阶段异常的空明细批次发起断点续跑，重新扫描 {job.s3_prefix or '默认前缀'} 并执行比对",
+                    f"操作人 {actor} 发起断点续跑：跳过 {skipped_ok} 份已成功合同，重新执行 {len(ready)} 份待恢复合同"
+                    + ("（含跳过项）" if include_skipped else ""),
                 )
                 _commit_with_retry(session)
+    except _ResumeRescanOutsideLock as leave:
+        return _scan_and_execute_job(session, storage, settings, **leave.kwargs)
 
-            rescan_prefix = str(cfg.get("requestedPrefix") or job.s3_prefix or "").strip() or None
-            date_prefix = str(cfg.get("datePrefix") or _now().astimezone().strftime("%Y/%m/%d"))
-            old_source_kind, old_s3_root = _old_source_from_job(job, session, settings)
-            stored_cfg = ensure_settings(session, settings)
-            stored_old_prefix = getattr(stored_cfg, "old_scan_prefix", None)
-            req_policies_raw = cfg.get("requestedPolicyNos")
-            req_policies = (
-                [str(p) for p in req_policies_raw if str(p).strip()]
-                if isinstance(req_policies_raw, list) and req_policies_raw
-                else None
-            )
-            rescan_force = bool(cfg.get("force", False))
-            rescan_mode = job_pipeline_mode
-
-            if not wait_for_completion and session_factory is not None:
-                def _bg_rescan_resume() -> None:
-                    try:
-                        with session_factory() as bg_session:
-                            _scan_and_execute_job(
-                                bg_session,
-                                storage,
-                                settings,
-                                job_id=job_id,
-                                pipeline_mode=rescan_mode,
-                                prefix=rescan_prefix,
-                                date_prefix=date_prefix,
-                                old_source_kind=old_source_kind,
-                                old_s3_root=old_s3_root,
-                                stored_old_prefix=stored_old_prefix,
-                                oracle_provider=active_oracle,
-                                pub_email_provider=active_pub_email,
-                                policy_nos=req_policies,
-                                force=rescan_force,
-                                session_factory=session_factory,
-                            )
-                    except Exception as exc:  # noqa: BLE001
-                        logger.exception("background batch rescan resume failed job=%s", job_id)
-                        _fail_bg_job_if_open(session_factory, job_id, exc)
-
-                threading.Thread(
-                    target=_bg_rescan_resume,
-                    name=f"batch-resume-{job_id}",
-                    daemon=True,
-                ).start()
-                session.expire_all()
-                return session.get(BatchJobRow, job_id) or job
-
-            return _scan_and_execute_job(
-                session,
-                storage,
-                settings,
-                job_id=job_id,
-                pipeline_mode=rescan_mode,
-                prefix=rescan_prefix,
-                date_prefix=date_prefix,
-                old_source_kind=old_source_kind,
-                old_s3_root=old_s3_root,
-                stored_old_prefix=stored_old_prefix,
-                oracle_provider=active_oracle,
-                pub_email_provider=active_pub_email,
-                policy_nos=req_policies,
-                force=rescan_force,
-                session_factory=session_factory,
-            )
-
-        retry_statuses = {"FAILED", "INTERRUPTED", "PENDING"}
-        if include_skipped:
-            retry_statuses.add("SKIPPED")
-        targets = [item for item in items if item.status in retry_statuses]
-        if not targets:
-            raise ApiError(409, "invalid_state", "该批次没有需要重试的失败或中断合同")
-
-        ready: list[tuple[str, PolicyBundle]] = []
-
-        if job_pipeline_mode == "qingcloud_mysql":
-            active_pub_email = pub_email_provider or build_pub_email_provider(
-                settings, engine=session.get_bind()
-            )
-            if not active_pub_email.configured():
-                raise ApiError(503, "pub_email_not_configured", "MySQL pub_email_send 未配置完整，无法执行续跑")
-            if not active_pub_email.driver_available():
-                raise ApiError(503, "pub_email_driver_missing", "未安装 pymysql 驱动包，无法执行续跑")
-
-            # Load cached QingCloud downloads by identity so resume reuses local PDFs with 0 S3 downloads.
-            target_obj_ids = [
-                getattr(t, "qingcloud_object_identity", "")
-                for t in targets
-                if getattr(t, "qingcloud_object_identity", "")
-            ]
-            dl_by_id: dict[str, QingcloudPdfDownloadRow] = {}
-            if target_obj_ids:
-                for row in session.scalars(
-                    select(QingcloudPdfDownloadRow).where(
-                        QingcloudPdfDownloadRow.object_identity.in_(target_obj_ids)
-                    )
-                ).all():
-                    dl_by_id[row.object_identity] = row
-
-            need_s3_scan = any(
-                not (
-                    (getattr(t, "qingcloud_local_path", "") and Path(t.qingcloud_local_path).is_file())
-                    or (
-                        getattr(t, "qingcloud_object_identity", "") in dl_by_id
-                        and dl_by_id[t.qingcloud_object_identity].local_path
-                        and Path(dl_by_id[t.qingcloud_object_identity].local_path).is_file()
-                    )
-                    or (t.old_pdf_key and storage.exists(t.old_pdf_key))
-                )
-                for t in targets
-            )
-            s3_olds_by_policy: dict[str, HourlyArtifact] = {}
-            if need_s3_scan:
-                tz = _resolve_timezone(settings.batch_timezone)
-                now_local = datetime.now(tz)
-                scan_root = str(cfg.get("s3QingcloudScanRoot") or settings.s3_qingcloud_scan_root or "ppf/new/")
-                all_olds, _unreadable, _dups, _eff = collect_qingcloud_date_pdfs(
-                    storage,
-                    scan_root,
-                    target_yyyy=f"{now_local.year:04d}",
-                    target_mm=f"{now_local.month:02d}",
-                    target_dd=f"{now_local.day:02d}",
-                    explicit_prefix=job.s3_prefix or None,
-                    exclude_prefixes=[settings.s3_prefix] if (settings.s3_prefix or "").strip() else None,
-                )
-                s3_olds_by_policy = {x.policy_no: x for x in all_olds}
-
-            email_results = active_pub_email.lookup_policies([t.policy_no for t in targets])
-
-            for item in targets:
-                obj_id = str(getattr(item, "qingcloud_object_identity", "") or "")
-                cached_path = ""
-                if getattr(item, "qingcloud_local_path", "") and Path(item.qingcloud_local_path).is_file():
-                    cached_path = item.qingcloud_local_path
-                elif obj_id in dl_by_id and dl_by_id[obj_id].local_path and Path(dl_by_id[obj_id].local_path).is_file():
-                    cached_path = dl_by_id[obj_id].local_path
-
-                old_key = item.old_pdf_key or ""
-                old_fp = ""
-                etag = ""
-                fsize = 0
-                last_mod = ""
-                if cached_path:
-                    dl_row = dl_by_id.get(obj_id)
-                    if dl_row is not None:
-                        old_key = old_key or dl_row.object_key
-                        etag = dl_row.etag
-                        fsize = int(dl_row.file_size or 0)
-                        last_mod = dl_row.last_modified
-                elif old_key and storage.exists(old_key):
-                    old_fp = (
-                        storage.object_fingerprint(old_key)
-                        if hasattr(storage, "object_fingerprint")
-                        else ""
-                    )
-                    if ":" in old_fp:
-                        etag, size_raw = old_fp.rsplit(":", 1)
-                        fsize = int(size_raw) if size_raw.isdigit() else 0
-                elif item.policy_no in s3_olds_by_policy:
-                    old_art = s3_olds_by_policy[item.policy_no]
-                    old_key = old_art.key
-                    old_fp = old_art.fingerprint
-                    etag = old_art.etag
-                    fsize = old_art.file_size
-                    last_mod = old_art.last_modified
-                else:
-                    old_key = ""
-
-                if not cached_path and not old_key:
-                    transition_item_status(item, "FAILED")
-                    item.error_message = "续跑定位失败：青云对象存储及本地缓存中均缺少基准文档"
-                    item.finished_at = now
-                    item.updated_at = now
-                    continue
-
-                if not obj_id and old_key:
-                    obj_id = compute_qingcloud_object_identity(
-                        bucket=settings.s3_bucket,
-                        object_key=old_key,
-                        etag=etag,
-                        file_size=fsize,
-                    )
-
-                res = email_results.get(item.policy_no)
-                if res is None or res.status in {"NOT_FOUND", "EMPTY_URL"}:
-                    transition_item_status(item, "FAILED")
-                    item.oracle_match_count = res.matched_row_count if res else 0
-                    item.error_message = (
-                        "续跑查询 MySQL pub_email_send 仍未查到有效 EDOR_URL"
-                        if (res is None or res.status == "NOT_FOUND")
-                        else (res.warning or "续跑查询 MySQL pub_email_send EDOR_URL 为空")
-                    )
-                    item.finished_at = now
-                    item.updated_at = now
-                    continue
-                if res.status == "DUPLICATE_CONFLICT":
-                    transition_item_status(item, "FAILED")
-                    item.oracle_match_count = res.matched_row_count
-                    item.error_message = res.warning[:2000]
-                    item.finished_at = now
-                    item.updated_at = now
-                    continue
-                try:
-                    validated_url = validate_http_url(res.edor_url)
-                except PdfDownloadError as url_exc:
-                    transition_item_status(item, "FAILED")
-                    item.oracle_match_count = res.matched_row_count
-                    item.error_message = str(url_exc)[:2000]
-                    item.finished_at = now
-                    item.updated_at = now
-                    continue
-
-                yyyy, mm, dd = _date_parts_for_item(item, job)
-                pair_fp = hashlib.sha256(
-                    f"QC:{obj_id}||MYSQL:{item.policy_no}:{validated_url}".encode("utf-8")
-                ).hexdigest()
-                transition_item_status(item, "PENDING")
-                item.old_pdf_key = old_key
-                item.new_pdf_key = ""
-                item.old_source_kind = "S3"
-                item.new_source_kind = "MYSQL_URL"
-                item.new_pdf_url = validated_url[:2048]
-                item.new_pdf_local_path = ""
-                item.oracle_match_count = res.matched_row_count
-                item.download_attempts = 0
-                item.download_http_status = None
-                item.qingcloud_object_identity = obj_id
-                item.qingcloud_local_path = cached_path
-                item.qingcloud_reused = 1 if cached_path else 0
-                item.source_fingerprint = pair_fp
-                item.skip_reason = ""
-                item.pairing_state = "PAIRED"
-                item.error_message = ""
-                item.started_at = None
-                item.finished_at = None
-                item.updated_at = now
-                ready.append(
-                    (
-                        item.id,
-                        PolicyBundle(
-                            yyyy=yyyy,
-                            mm=mm,
-                            dd=dd,
-                            policy_no=item.policy_no,
-                            old_pdf_key=old_key,
-                            new_pdf_key="",
-                            xml_key=None,
-                            hour="00",
-                            old_source_kind="S3",
-                            new_source_kind="MYSQL_URL",
-                            new_pdf_url=validated_url,
-                            oracle_match_count=res.matched_row_count,
-                            old_fingerprint=old_fp,
-                            qingcloud_object_identity=obj_id,
-                            qingcloud_etag=etag,
-                            qingcloud_file_size=fsize,
-                            qingcloud_last_modified=last_mod,
-                            qingcloud_bucket=settings.s3_bucket,
-                            qingcloud_local_path=cached_path,
-                        ),
-                    )
-                )
-        elif job_pipeline_mode == "qingcloud_oracle":
-            active_oracle = oracle_provider or build_oracle_provider(settings)
-            if not active_oracle.configured():
-                raise ApiError(503, "oracle_not_configured", "Oracle 数据库未配置完整，无法执行续跑")
-            if not active_oracle.driver_available():
-                raise ApiError(503, "oracle_driver_missing", "Oracle 驱动包 oracledb 未安装，无法执行续跑")
-
-            old_s3_root = str(cfg.get("oldS3Root") or "").strip() or settings.resolved_old_s3_root
-            all_olds, _unreadable, _dups = collect_old_platform_pdfs(
-                storage,
-                old_s3_root,
-                exclude_prefixes=[settings.s3_prefix] if (settings.s3_prefix or "").strip() else None,
-            )
-            s3_olds_by_policy = {x.policy_no: x for x in all_olds}
-            oracle_results = active_oracle.lookup_policies([t.policy_no for t in targets])
-
-            for item in targets:
-                old_key = ""
-                old_fp = ""
-                if item.old_pdf_key and storage.exists(item.old_pdf_key):
-                    old_key = item.old_pdf_key
-                    old_fp = (
-                        storage.object_fingerprint(old_key)
-                        if hasattr(storage, "object_fingerprint")
-                        else ""
-                    )
-                elif item.policy_no in s3_olds_by_policy:
-                    old_art = s3_olds_by_policy[item.policy_no]
-                    old_key = old_art.key
-                    old_fp = old_art.fingerprint
-                if not old_key:
-                    transition_item_status(item, "FAILED")
-                    item.error_message = "续跑定位失败：青云对象存储中缺少基准文档"
-                    item.finished_at = now
-                    item.updated_at = now
-                    continue
-
-                res = oracle_results.get(item.policy_no)
-                if res is None or res.status in {"NOT_FOUND", "EMPTY_URL"}:
-                    transition_item_status(item, "FAILED")
-                    item.oracle_match_count = res.matched_row_count if res else 0
-                    item.error_message = (
-                        "续跑查询 Oracle PUB_EMAIL_SEND 仍未查到有效 EDOR_URL"
-                        if (res is None or res.status == "NOT_FOUND")
-                        else (res.warning or "续跑查询 Oracle EDOR_URL 为空")
-                    )
-                    item.finished_at = now
-                    item.updated_at = now
-                    continue
-                if res.status == "DUPLICATE_CONFLICT":
-                    transition_item_status(item, "FAILED")
-                    item.oracle_match_count = res.matched_row_count
-                    item.error_message = res.warning[:2000]
-                    item.finished_at = now
-                    item.updated_at = now
-                    continue
-                try:
-                    validated_url = validate_http_url(res.edor_url)
-                except PdfDownloadError as url_exc:
-                    transition_item_status(item, "FAILED")
-                    item.oracle_match_count = res.matched_row_count
-                    item.error_message = str(url_exc)[:2000]
-                    item.finished_at = now
-                    item.updated_at = now
-                    continue
-
-                yyyy, mm, dd = _date_parts_for_item(item, job)
-                transition_item_status(item, "PENDING")
-                item.old_pdf_key = old_key
-                item.new_pdf_key = ""
-                item.old_source_kind = "S3"
-                item.new_source_kind = "ORACLE_URL"
-                item.new_pdf_url = validated_url[:2048]
-                item.new_pdf_local_path = ""
-                item.oracle_match_count = res.matched_row_count
-                item.download_attempts = 0
-                item.download_http_status = None
-                item.skip_reason = ""
-                item.pairing_state = "PAIRED"
-                item.error_message = ""
-                item.started_at = None
-                item.finished_at = None
-                item.updated_at = now
-                ready.append(
-                    (
-                        item.id,
-                        PolicyBundle(
-                            yyyy=yyyy,
-                            mm=mm,
-                            dd=dd,
-                            policy_no=item.policy_no,
-                            old_pdf_key=old_key,
-                            new_pdf_key="",
-                            xml_key=None,
-                            hour="00",
-                            old_source_kind="S3",
-                            new_source_kind="ORACLE_URL",
-                            new_pdf_url=validated_url,
-                            oracle_match_count=res.matched_row_count,
-                            old_fingerprint=old_fp,
-                        ),
-                    )
-                )
-        else:
-            date_prefix = str(cfg.get("datePrefix") or _now().astimezone().strftime("%Y/%m/%d"))
-            old_kind_cfg, old_s3_root = _old_source_from_job(job, session, settings)
-            local_olds = (
-                {x.policy_no: x for x in scan_local_old_pdfs(Path(settings.old_contract_dir))}
-                if old_kind_cfg != "S3"
-                else {}
-            )
-            s3_olds = (
-                {x.policy_no: x for x in collect_day_old_artifacts(storage, old_s3_root, date_prefix)}
-                if old_kind_cfg == "S3"
-                else {}
-            )
-            s3_news = {x.policy_no: x for x in collect_day_artifacts(storage, settings, date_prefix)}
-
-            for item in targets:
-                old_key, new_key, resolved_kind = _resolve_resume_paths(
-                    storage,
-                    settings,
-                    job,
-                    item,
-                    local_olds,
-                    s3_olds,
-                    s3_news,
-                )
-                if not old_key or not new_key:
-                    transition_item_status(item, "FAILED")
-                    item.error_message = "续跑定位失败：缺少旧版或新版 PDF 文件"
-                    item.finished_at = now
-                    item.updated_at = now
-                    continue
-                yyyy, mm, dd = _date_parts_for_item(item, job)
-                transition_item_status(item, "PENDING")
-                item.old_pdf_key = old_key
-                item.new_pdf_key = new_key
-                item.old_source_kind = resolved_kind
-                item.skip_reason = ""
-                item.pairing_state = "PAIRED"
-                item.error_message = ""
-                item.started_at = None
-                item.finished_at = None
-                item.updated_at = now
-                ready.append(
-                    (
-                        item.id,
-                        PolicyBundle(
-                            yyyy=yyyy,
-                            mm=mm,
-                            dd=dd,
-                            policy_no=item.policy_no,
-                            old_pdf_key=old_key,
-                            new_pdf_key=new_key,
-                            xml_key=None,
-                            hour="00",
-                            old_source_kind=resolved_kind,
-                        ),
-                    )
-                )
-
-        with _sqlite_write_guard(session):
-            skipped_ok = sum(1 for item in items if item.status == "SUCCESS")
-            transition_job_status(job, "RUNNING")
-            job.error_summary = ""
-            job.finished_at = None
-            job.updated_at = now
-            summarize_counts_only(job, items)
-            add_event(
-                session,
-                job.id,
-                "recover",
-                f"操作人 {actor} 发起断点续跑：跳过 {skipped_ok} 份已成功合同，重新执行 {len(ready)} 份待恢复合同"
-                + ("（含跳过项）" if include_skipped else ""),
-            )
-            _commit_with_retry(session)
 
     if (
         not wait_for_completion

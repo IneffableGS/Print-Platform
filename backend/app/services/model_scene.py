@@ -13,7 +13,9 @@ Workbench AI uses two scenes only:
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import contextvars
+from datetime import datetime, timezone
 import json
 import logging
 import os
@@ -21,17 +23,12 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from contextlib import contextmanager
+import uuid
 from typing import Any, Iterator, Literal
 
 SceneTask = Literal["recognize", "audit"]
 
 logger = logging.getLogger(__name__)
-
-_AI_TRACE_BUCKET: contextvars.ContextVar[list[dict[str, Any]] | None] = contextvars.ContextVar(
-    "ai_trace_bucket",
-    default=None,
-)
 
 _TOKEN: str | None = None
 _TOKEN_EXPIRES_AT: float | None = None
@@ -65,7 +62,6 @@ class ModelSceneError(RuntimeError):
         self.http_status = http_status
         self.retryable = retryable
         self.auth_expired = auth_expired or http_status in {401, 403}
-        self.ai_trace: dict[str, Any] | None = None
 
 
 def clear_token_cache() -> None:
@@ -216,55 +212,180 @@ def _timeout_seconds() -> int:
     return max(5, min(120, milliseconds // 1000))
 
 
-def redact_text(text: str, *, limit: int | None = None) -> str:
-    """Replace platform secrets and the live bearer token before persistence or logs."""
-    cleaned = text if isinstance(text, str) else str(text or "")
+_TRACE_COLLECTOR: contextvars.ContextVar[list[dict[str, Any]] | None] = contextvars.ContextVar(
+    "model_scene_trace_collector",
+    default=None,
+)
+_DEFAULT_TRACE_MAX_CHARS = 24000
+_DEFAULT_LOG_RAW_MAX_CHARS = 4000
+
+
+def _log_raw_io_enabled() -> bool:
+    raw = _raw_env("MODEL_LOG_RAW_IO").lower()
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    return True
+
+
+def _log_raw_max_chars() -> int:
+    raw = _raw_env("MODEL_LOG_RAW_MAX_CHARS")
+    if not raw:
+        return _DEFAULT_LOG_RAW_MAX_CHARS
+    try:
+        val = int(raw)
+    except ValueError:
+        return _DEFAULT_LOG_RAW_MAX_CHARS
+    return max(500, min(_DEFAULT_TRACE_MAX_CHARS, val))
+
+
+def redact_text(text: str, max_chars: int = _DEFAULT_TRACE_MAX_CHARS) -> str:
+    """Redact credentials/tokens and bound output length safely."""
+    safe = str(text or "")
     for name in ("MODEL_CLIENT_SEC", "MODEL_CLIENT_KEY"):
         secret = _env(name)
         if len(secret) > 3:
-            cleaned = cleaned.replace(secret, "***")
-    token = _TOKEN or ""
-    if len(token) > 3:
-        cleaned = cleaned.replace(token, "***")
-    if limit is not None and limit >= 0 and len(cleaned) > limit:
-        return cleaned[:limit]
-    return cleaned
+            safe = safe.replace(secret, "***")
+    if _TOKEN and len(_TOKEN) > 3:
+        safe = safe.replace(_TOKEN, "***")
+    if max_chars > 0 and len(safe) > max_chars:
+        return f"{safe[:max_chars]}\n... [已截断，原文共 {len(safe)} 字符]"
+    return safe
 
 
 def _redact(text: str) -> str:
-    return redact_text(text, limit=320)
-
-
-def _raw_io_enabled() -> bool:
-    return _raw_env("MODEL_LOG_RAW_IO").lower() in {"1", "true", "yes", "on"}
-
-
-def _publish_trace(trace: dict[str, Any]) -> None:
-    bucket = _AI_TRACE_BUCKET.get()
-    if bucket is not None:
-        bucket.append(trace)
-    if _raw_io_enabled():
-        logger.info(
-            "[AI_SCENE_TRACE] purpose=%s ok=%s task=%s domain=%s elapsedMs=%s request=%s response=%s error=%s",
-            trace.get("purpose") or "",
-            trace.get("ok"),
-            trace.get("task") or "",
-            trace.get("sceneDomain") or "",
-            trace.get("elapsedMs"),
-            trace.get("requestPreview") or "",
-            trace.get("rawResponse") or "",
-            trace.get("error") or "",
-        )
+    return redact_text(text, max_chars=320)
 
 
 @contextmanager
 def capture_ai_traces() -> Iterator[list[dict[str, Any]]]:
+    """Collect structured AI call traces emitted in the current execution context."""
+    parent = _TRACE_COLLECTOR.get()
     bucket: list[dict[str, Any]] = []
-    token = _AI_TRACE_BUCKET.set(bucket)
+    token = _TRACE_COLLECTOR.set(bucket)
     try:
         yield bucket
     finally:
-        _AI_TRACE_BUCKET.reset(token)
+        _TRACE_COLLECTOR.reset(token)
+        if parent is not None and bucket:
+            parent.extend(bucket)
+
+
+def _extract_request_preview(
+    system_instruction: str,
+    user_parts: list[dict[str, Any]],
+    params: list[dict[str, str]] | None = None,
+) -> tuple[str, str]:
+    """Return (title_value, text_preview_without_base64_images)."""
+    if params:
+        title_val = ""
+        article_val = ""
+        image_notes: list[str] = []
+        for entry in params:
+            k = str(entry.get("key") or "")
+            v = str(entry.get("value") or "")
+            if k == "title":
+                title_val = v
+            elif k == "articleContent":
+                article_val = v
+            elif k not in {"taskType", "articleRefineContentLength"} and v:
+                image_notes.append(f"[{k}: len={len(v)}]")
+        if image_notes:
+            article_val = f"{article_val}\n{' '.join(image_notes)}".strip()
+        return title_val[:80], article_val
+
+    texts: list[str] = []
+    img_count = 0
+    for part in user_parts:
+        if part.get("type") == "text" and part.get("text"):
+            texts.append(str(part["text"]))
+        elif part.get("type") == "image_url":
+            img_count += 1
+    article = "\n".join(piece for piece in [system_instruction, *texts] if piece).strip()
+    if img_count:
+        article = f"{article}\n[attached_images={img_count}]".strip()
+    first_line = next((line.strip() for line in article.splitlines() if line.strip()), "AI 调用")
+    return first_line[:80], article
+
+
+def _record_ai_trace(
+    *,
+    task: SceneTask,
+    purpose: str,
+    title: str,
+    request_text: str,
+    raw_response: str,
+    ok: bool,
+    error: str,
+    elapsed_ms: float,
+    called_at: str,
+) -> dict[str, Any]:
+    scene = scene_config(task) if task in _TASK_ENV else {"domain": "", "version": ""}
+    safe_req = redact_text(request_text, max_chars=_DEFAULT_TRACE_MAX_CHARS)
+    safe_resp = redact_text(raw_response, max_chars=_DEFAULT_TRACE_MAX_CHARS)
+    safe_err = redact_text(error, max_chars=500) if error else ""
+    trace: dict[str, Any] = {
+        "callId": f"ai_{uuid.uuid4().hex[:10]}",
+        "purpose": purpose or task,
+        "task": task,
+        "sceneDomain": scene.get("domain") or "",
+        "sceneVersion": scene.get("version") or "1.0",
+        "model": model_name(),
+        "title": title[:80],
+        "calledAt": called_at,
+        "elapsedMs": round(float(elapsed_ms), 2),
+        "ok": bool(ok),
+        "error": safe_err,
+        "promptChars": len(request_text),
+        "requestPreview": safe_req,
+        "responseChars": len(raw_response),
+        "rawResponse": safe_resp,
+    }
+    collector = _TRACE_COLLECTOR.get()
+    if collector is not None:
+        collector.append(trace)
+
+    log_cap = _log_raw_max_chars()
+    if ok:
+        if _log_raw_io_enabled():
+            logger.info(
+                "[AI_SCENE_TRACE] callId=%s task=%s purpose=%s domain=%s model=%s ok=true elapsedMs=%.1f promptChars=%d responseChars=%d title=%s\n--- REQUEST ---\n%s\n--- RESPONSE ---\n%s",
+                trace["callId"],
+                task,
+                trace["purpose"],
+                trace["sceneDomain"],
+                trace["model"],
+                trace["elapsedMs"],
+                trace["promptChars"],
+                trace["responseChars"],
+                trace["title"],
+                redact_text(request_text, max_chars=log_cap),
+                redact_text(raw_response, max_chars=log_cap),
+            )
+        else:
+            logger.info(
+                "[AI_SCENE_TRACE] callId=%s task=%s purpose=%s domain=%s model=%s ok=true elapsedMs=%.1f promptChars=%d responseChars=%d",
+                trace["callId"],
+                task,
+                trace["purpose"],
+                trace["sceneDomain"],
+                trace["model"],
+                trace["elapsedMs"],
+                trace["promptChars"],
+                trace["responseChars"],
+            )
+    else:
+        logger.warning(
+            "[AI_SCENE_TRACE] callId=%s task=%s purpose=%s domain=%s model=%s ok=false elapsedMs=%.1f promptChars=%d error=%s",
+            trace["callId"],
+            task,
+            trace["purpose"],
+            trace["sceneDomain"],
+            trace["model"],
+            trace["elapsedMs"],
+            trace["promptChars"],
+            safe_err,
+        )
+    return trace
 
 
 def _user_info(app_id: str) -> dict[str, Any]:
@@ -471,25 +592,72 @@ def _invoke(token: str, params: list[dict[str, str]], task: SceneTask) -> str:
     return content
 
 
-def _complete_content(params: list[dict[str, str]], task: SceneTask) -> str:
-    token = _ensure_token()
-    try:
-        return _invoke(token, params, task)
-    except ModelSceneError as first:
-        if first.auth_expired:
-            _invalidate_token(token)
-            token = _ensure_token()
-            return _invoke(token, params, task)
-        if not first.retryable:
-            raise
+def complete(
+    system_instruction: str,
+    user_parts: list[dict[str, Any]],
+    task: SceneTask = "recognize",
+    title: str | None = None,
+    *,
+    purpose: str | None = None,
+) -> str:
+    called_at = datetime.now(timezone.utc).isoformat()
+    t0 = time.monotonic()
+    if not configured():
+        raise ModelSceneError("私有化模型平台未配置")
+    if task not in _TASK_ENV:
+        raise ModelSceneError(f"未知场景任务：{task}")
+    params = prompt_params(system_instruction, user_parts, task, title=title)
+    title_val, req_preview = _extract_request_preview(system_instruction, user_parts, params)
+    effective_purpose = (purpose or task).strip() or task
+
+    def _run_with_retry() -> str:
+        token = _ensure_token()
         try:
-            token = _ensure_token()
             return _invoke(token, params, task)
-        except ModelSceneError as second:
-            if second.auth_expired:
+        except ModelSceneError as first:
+            if first.auth_expired:
                 _invalidate_token(token)
-                return _invoke(_ensure_token(), params, task)
-            raise
+                token = _ensure_token()
+                return _invoke(token, params, task)
+            if not first.retryable:
+                raise
+            try:
+                token = _ensure_token()
+                return _invoke(token, params, task)
+            except ModelSceneError as second:
+                if second.auth_expired:
+                    _invalidate_token(token)
+                    return _invoke(_ensure_token(), params, task)
+                raise
+
+    try:
+        content = _run_with_retry()
+    except Exception as exc:
+        _record_ai_trace(
+            task=task,
+            purpose=effective_purpose,
+            title=title or title_val,
+            request_text=req_preview,
+            raw_response="",
+            ok=False,
+            error=str(exc),
+            elapsed_ms=(time.monotonic() - t0) * 1000.0,
+            called_at=called_at,
+        )
+        raise
+
+    _record_ai_trace(
+        task=task,
+        purpose=effective_purpose,
+        title=title or title_val,
+        request_text=req_preview,
+        raw_response=content,
+        ok=True,
+        error="",
+        elapsed_ms=(time.monotonic() - t0) * 1000.0,
+        called_at=called_at,
+    )
+    return content
 
 
 def complete_with_trace(
@@ -497,67 +665,71 @@ def complete_with_trace(
     user_parts: list[dict[str, Any]],
     task: SceneTask = "recognize",
     title: str | None = None,
-    purpose: str = "",
+    *,
+    purpose: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
-    """Call the scene API and return ``(content, redacted trace)``.
+    """Invoke complete() and return (content, redacted_trace_dict).
 
-    ``complete`` stays the string-only wrapper. Failures still raise
-    ``ModelSceneError`` and attach the same trace on ``ai_trace``.
+    On error, attaches `ai_trace` onto the raised exception before re-raising.
     """
-    if not configured():
-        raise ModelSceneError("私有化模型平台未配置")
-    if task not in _TASK_ENV:
-        raise ModelSceneError(f"未知场景任务：{task}")
-    scene = scene_config(task)
-    params = prompt_params(system_instruction, user_parts, task, title=title)
-    request_preview = redact_text(json.dumps(params, ensure_ascii=False))
-    started = time.monotonic()
-    resolved_purpose = purpose or task
+    called_at = datetime.now(timezone.utc).isoformat()
+    t0 = time.monotonic()
+    title_val, req_preview = _extract_request_preview(system_instruction, user_parts)
+    effective_purpose = (purpose or task).strip() or task
 
-    def _trace(*, ok: bool, content: str, error: str) -> dict[str, Any]:
-        safe_content = redact_text(content)
-        safe_error = redact_text(error)
-        return {
-            "callId": f"ai_{resolved_purpose}_{int(time.time() * 1000) % 1_000_000:06d}",
-            "purpose": resolved_purpose,
-            "task": task,
-            "sceneDomain": scene.get("domain") or "",
-            "sceneVersion": scene.get("version") or "1.0",
-            "model": model_name(),
-            "title": (title or "")[:80],
-            "calledAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            "elapsedMs": round((time.monotonic() - started) * 1000.0, 2),
-            "ok": ok,
-            "error": safe_error[:500],
-            "promptChars": len(request_preview),
-            "requestPreview": request_preview,
-            "responseChars": len(safe_content),
-            "rawResponse": safe_content,
-        }
+    with capture_ai_traces() as traces:
+        try:
+            try:
+                content = complete(
+                    system_instruction,
+                    user_parts,
+                    task=task,
+                    title=title,
+                    purpose=effective_purpose,
+                )
+            except TypeError:
+                # Compatible with tests that monkeypatch complete() without `purpose` kwarg
+                content = complete(
+                    system_instruction,
+                    user_parts,
+                    task=task,
+                    title=title,
+                )
+        except Exception as exc:
+            trace = (
+                traces[-1]
+                if traces
+                else _record_ai_trace(
+                    task=task,
+                    purpose=effective_purpose,
+                    title=title or title_val,
+                    request_text=req_preview,
+                    raw_response="",
+                    ok=False,
+                    error=str(exc),
+                    elapsed_ms=(time.monotonic() - t0) * 1000.0,
+                    called_at=called_at,
+                )
+            )
+            try:
+                setattr(exc, "ai_trace", trace)
+            except Exception:  # noqa: BLE001
+                pass
+            raise
 
-    try:
-        content = _complete_content(params, task)
-    except ModelSceneError as exc:
-        trace = _trace(ok=False, content="", error=str(exc))
-        exc.ai_trace = trace
-        _publish_trace(trace)
-        raise
-    trace = _trace(ok=True, content=content, error="")
-    _publish_trace(trace)
-    return content, trace
-
-
-def complete(
-    system_instruction: str,
-    user_parts: list[dict[str, Any]],
-    task: SceneTask = "recognize",
-    title: str | None = None,
-) -> str:
-    content, _trace = complete_with_trace(
-        system_instruction,
-        user_parts,
-        task=task,
-        title=title,
-        purpose=task,
+    trace = (
+        traces[-1]
+        if traces
+        else _record_ai_trace(
+            task=task,
+            purpose=effective_purpose,
+            title=title or title_val,
+            request_text=req_preview,
+            raw_response=content,
+            ok=True,
+            error="",
+            elapsed_ms=(time.monotonic() - t0) * 1000.0,
+            called_at=called_at,
+        )
     )
-    return content
+    return content, trace

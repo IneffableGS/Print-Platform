@@ -190,8 +190,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 logger.warning("roadmap seed skipped", exc_info=True)
 
         def _scheduled_run() -> None:
-            from sqlalchemy.orm import sessionmaker
-
             from app.services.batch_runner import run_batch
             from app.services.oracle_client import build_oracle_provider
             from app.services.pub_email_client import build_pub_email_provider
@@ -203,7 +201,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             pub_email_provider = getattr(_app.state, "pub_email_provider", None) or build_pub_email_provider(
                 resolved, engine=engine
             )
-            factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+            factory = _app.state.session_factory
             if not storage.configured():
                 logger.warning("scheduled batch skipped: S3 not configured")
                 try:

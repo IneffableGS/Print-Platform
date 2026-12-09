@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import type {
+  AiTraceBundle,
   BatchConnectionsCheck,
   BatchHealthData,
   BatchJob,
@@ -25,7 +26,6 @@ import type {
   VerificationRecordItem,
   WorkbenchSettingsData,
 } from '../types';
-import type { AiTraceViewModel } from '../utils/pdfCompareHelpers';
 import { AiTraceModal, AiTraceViewer } from './AiTraceViewer';
 import { CtaArrowButton, GlassRadioGroup } from './DesignPrimitives';
 
@@ -56,7 +56,7 @@ export function VerificationRecordsPanel({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [detailRecord, setDetailRecord] = useState<VerificationRecordItem | null>(null);
   const [detailTab, setDetailTab] = useState<'diffs' | 'ai'>('diffs');
-  const [recordAiBundle, setRecordAiBundle] = useState<AiTraceViewModel | null>(null);
+  const [recordAiBundle, setRecordAiBundle] = useState<AiTraceBundle | null>(null);
   const [recordAiLoading, setRecordAiLoading] = useState(false);
   const [recordAiError, setRecordAiError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -592,9 +592,10 @@ export function VerificationRecordsPanel({
                 </>
               ) : (
                 <AiTraceViewer
-                  view={recordAiBundle}
+                  bundle={recordAiBundle}
                   loading={recordAiLoading}
                   error={recordAiError}
+                  onRefresh={() => loadRecordAiTrace(detailRecord.id)}
                 />
               )}
             </div>
@@ -695,7 +696,7 @@ export function BatchJobsPanel({ onNavigate }: { onNavigate: (path: string) => v
   const [prefixInput, setPrefixInput] = useState('');
   const [notice, setNotice] = useState<{ kind: 'error' | 'info'; text: string } | null>(null);
   const [aiModalItem, setAiModalItem] = useState<BatchJobItem | null>(null);
-  const [aiModalBundle, setAiModalBundle] = useState<AiTraceViewModel | null>(null);
+  const [aiModalBundle, setAiModalBundle] = useState<AiTraceBundle | null>(null);
   const [aiModalLoading, setAiModalLoading] = useState(false);
   const [aiModalError, setAiModalError] = useState('');
 
@@ -890,7 +891,7 @@ export function BatchJobsPanel({ onNavigate }: { onNavigate: (path: string) => v
 
   const filteredItems = useMemo(() => {
     return items.filter((item) => {
-      if (onlyAnomalies && (item.status === 'DONE' || item.status === 'SUCCESS') && item.verdict === 'PASS' && item.diffCount === 0) {
+      if (onlyAnomalies && item.status === 'DONE' && item.verdict === 'PASS' && item.diffCount === 0) {
         return false;
       }
       if (itemStatusFilter !== 'ALL' && item.status !== itemStatusFilter) return false;
@@ -909,7 +910,7 @@ export function BatchJobsPanel({ onNavigate }: { onNavigate: (path: string) => v
   const canResumeJob = (job: BatchJob) =>
     ['FAILED', 'PARTIAL_FAILED', 'INTERRUPTED', 'CANCELLED'].includes(job.status);
 
-  const canCancelJob = (job: BatchJob) => job.status === 'QUEUED' || job.status === 'PENDING' || job.status === 'RUNNING';
+  const canCancelJob = (job: BatchJob) => job.status === 'QUEUED' || job.status === 'RUNNING';
 
   const batchReady = Boolean(health?.batchReady);
   const runningJobsCount = jobs.filter((j) => j.status === 'QUEUED' || j.status === 'RUNNING').length;
@@ -1537,9 +1538,19 @@ export function BatchJobsPanel({ onNavigate }: { onNavigate: (path: string) => v
       <AiTraceModal
         open={Boolean(aiModalItem)}
         title={aiModalItem ? `AI 基座返回结果 · ${aiModalItem.policyNo}` : 'AI 基座返回结果'}
-        view={aiModalBundle}
+        subtitle={
+          aiModalItem
+            ? `批次 ${selectedJob?.id || aiModalItem.jobId} · 明细 ${aiModalItem.id}`
+            : undefined
+        }
+        bundle={aiModalBundle}
         loading={aiModalLoading}
         error={aiModalError}
+        onRefresh={
+          aiModalItem && selectedJob
+            ? () => openBatchItemAiTrace(selectedJob.id, aiModalItem)
+            : undefined
+        }
         onClose={() => {
           setAiModalItem(null);
           setAiModalBundle(null);

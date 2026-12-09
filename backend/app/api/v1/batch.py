@@ -18,7 +18,6 @@ from app.models.batch import (
     BatchJobRow,
     QingcloudPdfDownloadRow,
 )
-from app.services.pub_email_client import PubEmailSendProvider, build_pub_email_provider
 from app.services.audit_logs import record_audit_log
 from app.services.batch_audit import (
     add_event,
@@ -41,8 +40,20 @@ from app.services.oracle_client import (
 )
 from app.services.pdf_compare_store import get_task as get_compare_task
 from app.services.pdf_downloader import redact_url
+from app.services.pub_email_client import (
+    PubEmailSendProvider,
+    build_pub_email_provider,
+    pub_email_config_gaps,
+    pub_email_target_summary,
+)
 from app.services.records import ApiError, get_record
-from app.services.s3_client import BotoS3Storage, S3Storage, build_s3_storage, s3_config_gaps
+from app.services.s3_client import (
+    BotoS3Storage,
+    S3Storage,
+    build_s3_storage,
+    classify_s3_error,
+    s3_config_gaps,
+)
 
 router = APIRouter(prefix="/batch")
 
@@ -69,8 +80,10 @@ def get_pub_email_provider(request: Request) -> PubEmailSendProvider:
     provider = getattr(request.app.state, "pub_email_provider", None)
     if provider is not None:
         return provider
-    engine = getattr(request.app.state, "engine", None)
-    return build_pub_email_provider(request.app.state.settings, engine=engine)
+    return build_pub_email_provider(
+        request.app.state.settings,
+        engine=getattr(request.app.state, "engine", None),
+    )
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -125,7 +138,6 @@ def _item_to_api(item: BatchJobItemRow) -> dict:
         "downloadHttpStatus": getattr(item, "download_http_status", None),
         "pairingState": getattr(item, "pairing_state", None) or "PAIRED",
         "repairedByJobId": getattr(item, "repaired_by_job_id", None) or None,
-        "sourceFingerprint": getattr(item, "source_fingerprint", "") or "",
         "qingcloudObjectIdentity": getattr(item, "qingcloud_object_identity", "") or "",
         "qingcloudLocalPath": getattr(item, "qingcloud_local_path", "") or "",
         "qingcloudReused": bool(getattr(item, "qingcloud_reused", 0)),
@@ -174,6 +186,7 @@ def batch_health(
     settings: Settings = Depends(get_settings),
     storage: S3Storage = Depends(get_s3_storage),
     oracle_provider: OraclePolicyProvider = Depends(get_oracle_provider),
+    pub_email_provider: PubEmailSendProvider = Depends(get_pub_email_provider),
 ) -> dict:
     from app.services.batch_scheduler import get_next_scheduled_at
     from app.services.s3_layout import _normalize_prefix
@@ -183,28 +196,33 @@ def batch_health(
     s3_ok = storage.configured()
     s3_gaps = s3_config_gaps(settings)
     pipeline_mode = (
-        str(getattr(settings, "batch_pipeline_mode", "qingcloud_oracle") or "qingcloud_oracle")
+        str(getattr(settings, "batch_pipeline_mode", "qingcloud_mysql") or "qingcloud_mysql")
         .strip()
         .upper()
     )
+    pub_email_ok = pub_email_provider.configured()
+    pub_email_drv_ok = pub_email_provider.driver_available()
+    pub_email_gaps = pub_email_config_gaps(settings) if not pub_email_ok else []
     oracle_ok = oracle_provider.configured()
     oracle_drv_ok = oracle_provider.driver_available()
     oracle_gaps = oracle_config_gaps(settings) if not oracle_ok else []
     old_mode = str(stored.get("oldSourceMode") or "LOCAL_DIR").strip().upper()
     old_dir = Path(settings.old_contract_dir)
     old_dir_ok = old_mode != "LOCAL_DIR" or (old_dir.exists() and old_dir.is_dir())
-    pub_email = get_pub_email_provider(request)
-    pub_email_ok = bool(pub_email.configured() and pub_email.driver_available())
-    if pipeline_mode == "QINGCLOUD_ORACLE":
+    if pipeline_mode == "QINGCLOUD_MYSQL":
+        batch_ready = s3_ok and pub_email_ok and pub_email_drv_ok
+    elif pipeline_mode == "QINGCLOUD_ORACLE":
         batch_ready = s3_ok and oracle_ok and oracle_drv_ok
-    elif pipeline_mode == "QINGCLOUD_MYSQL":
-        batch_ready = s3_ok and pub_email_ok
     else:
         batch_ready = s3_ok and old_dir_ok
     db_dialect = getattr(getattr(request.app.state, "engine", None), "dialect", None)
     dialect_name = getattr(db_dialect, "name", "mysql")
     exec_mode = str(getattr(settings, "batch_executor_mode", "process") or "process").lower()
-    interval_minutes = int(stored.get("scheduleIntervalMinutes") or settings.batch_schedule_interval_minutes or 60)
+    interval_minutes = int(
+        stored.get("scheduleIntervalMinutes")
+        or getattr(settings, "batch_schedule_interval_minutes", 60)
+        or 60
+    )
     next_scheduled_at = get_next_scheduled_at(
         request.app,
         enabled=bool(stored["scheduleEnabled"]),
@@ -219,17 +237,27 @@ def batch_health(
             "s3MissingFields": s3_gaps,
             "s3EndpointConfigured": bool((settings.s3_endpoint_url or "").strip()),
             "s3BucketConfigured": bool((settings.s3_bucket or "").strip()),
+            "s3QingcloudScanRoot": _normalize_prefix(settings.s3_qingcloud_scan_root) or "ppf/new/",
             "s3NewPdfRoot": settings.s3_new_pdf_root,
             "s3OldPdfRoot": settings.resolved_old_s3_root,
             "s3VerifyPrefix": _normalize_prefix(settings.s3_prefix) or "pdf-verify/",
-            "s3ConnectTimeoutSeconds": float(getattr(settings, "s3_connect_timeout_seconds", 10.0) or 10.0),
-            "s3QingcloudScanRoot": _normalize_prefix(getattr(settings, "s3_qingcloud_scan_root", "") or "") or "ppf/new/",
-            "scheduleIntervalMinutes": interval_minutes,
+            "s3ConnectTimeoutSeconds": float(
+                getattr(settings, "s3_connect_timeout_seconds", 10.0) or 10.0
+            ),
+            "s3ReadTimeoutSeconds": float(
+                getattr(settings, "s3_read_timeout_seconds", 30.0) or 30.0
+            ),
+            "s3MaxAttempts": int(getattr(settings, "s3_max_attempts", 3) or 3),
+            "s3BypassProxy": bool(getattr(settings, "s3_bypass_proxy", False)),
             "pubEmailConfigured": pub_email_ok,
+            "pubEmailDriverAvailable": pub_email_drv_ok,
+            "pubEmailMissingFields": pub_email_gaps,
+            "pubEmailTarget": pub_email_target_summary(settings),
             "oracleConfigured": oracle_ok,
             "oracleDriverAvailable": oracle_drv_ok,
             "oracleMissingFields": oracle_gaps,
             "oracleTarget": oracle_target_summary(settings),
+            "downloadedQingcloudPdfDir": settings.downloaded_qingcloud_pdf_dir,
             "downloadedNewPdfDir": settings.downloaded_new_pdf_dir,
             "batchReady": batch_ready,
             "oldContractDirReady": old_dir_ok,
@@ -240,6 +268,8 @@ def batch_health(
             "maxTasksPerChild": int(getattr(settings, "batch_worker_max_tasks_per_child", 8)),
             "scheduleEnabled": stored["scheduleEnabled"],
             "scheduleTime": stored["scheduleTime"],
+            "scheduleIntervalMinutes": interval_minutes,
+            "scheduleSummary": stored.get("scheduleSummary") or "",
             "nextScheduledAt": next_scheduled_at,
             "cron": stored["scheduleCron"],
             "scanPrefix": stored["scanPrefix"],
@@ -252,65 +282,6 @@ def batch_health(
     }
 
 
-def _download_to_api(row: QingcloudPdfDownloadRow) -> dict:
-    return {
-        "id": row.id,
-        "objectIdentity": row.object_identity,
-        "bucket": row.bucket,
-        "objectKey": row.object_key,
-        "etag": row.etag,
-        "fileSize": int(row.file_size or 0),
-        "lastModified": row.last_modified or "",
-        "fileName": row.file_name or "",
-        "policyNo": row.policy_no or "",
-        "scanDate": row.scan_date or "",
-        "localPath": row.local_path or "",
-        "sha256": row.sha256 or "",
-        "pageCount": int(row.page_count or 0),
-        "status": row.status or "",
-        "firstJobId": row.first_job_id,
-        "lastJobId": row.last_job_id,
-        "errorMessage": row.error_message or "",
-        "createdAt": _iso(row.created_at),
-        "updatedAt": _iso(row.updated_at),
-        "downloadedAt": _iso(row.downloaded_at),
-    }
-
-
-@router.get("/downloads")
-def list_qingcloud_downloads(
-    session: Session = Depends(get_session),
-    policy_no: str | None = Query(default=None, alias="policyNo", max_length=200),
-    status: str | None = Query(default=None, max_length=32),
-    scan_date: str | None = Query(default=None, alias="scanDate", max_length=10),
-    limit: int = Query(default=50, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
-) -> dict:
-    stmt = select(QingcloudPdfDownloadRow)
-    if policy_no and policy_no.strip():
-        stmt = stmt.where(QingcloudPdfDownloadRow.policy_no == policy_no.strip())
-    if status and status.strip():
-        stmt = stmt.where(QingcloudPdfDownloadRow.status == status.strip())
-    if scan_date and scan_date.strip():
-        stmt = stmt.where(QingcloudPdfDownloadRow.scan_date == scan_date.strip())
-    total = int(session.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
-    rows = list(
-        session.scalars(
-            stmt.order_by(QingcloudPdfDownloadRow.updated_at.desc(), QingcloudPdfDownloadRow.id.desc())
-            .limit(limit)
-            .offset(offset)
-        ).all()
-    )
-    return {
-        "data": {
-            "downloads": [_download_to_api(row) for row in rows],
-            "total": total,
-            "limit": limit,
-            "offset": offset,
-        }
-    }
-
-
 @router.post("/connections/check", dependencies=[Depends(require_admin_access)])
 def batch_check_connections(
     request: Request,
@@ -318,71 +289,102 @@ def batch_check_connections(
     settings: Settings = Depends(get_settings),
     storage: S3Storage = Depends(get_s3_storage),
     oracle_provider: OraclePolicyProvider = Depends(get_oracle_provider),
+    pub_email_provider: PubEmailSendProvider = Depends(get_pub_email_provider),
 ) -> dict:
     operator = get_operator(request)
+    pipeline_mode = (
+        str(getattr(settings, "batch_pipeline_mode", "qingcloud_mysql") or "qingcloud_mysql")
+        .strip()
+        .lower()
+    )
+    probe_root = (
+        settings.s3_qingcloud_scan_root
+        if pipeline_mode == "qingcloud_mysql"
+        else settings.resolved_old_s3_root
+    )
     s3_result: dict
-    if not storage.configured():
+    if isinstance(storage, BotoS3Storage):
+        s3_result = storage.test_connection(prefix=probe_root)
+    elif not storage.configured():
         s3_result = {
             "ok": False,
-            "root": settings.resolved_old_s3_root,
+            "root": probe_root,
             "latencyMs": 0,
+            "errorCode": "S3_NOT_CONFIGURED",
             "error": f"青云对象存储配置缺失：{', '.join(s3_config_gaps(settings))}",
         }
     else:
         started = time_mod.monotonic()
         try:
-            if isinstance(storage, BotoS3Storage):
-                storage._get_client().list_objects_v2(
-                    Bucket=settings.s3_bucket,
-                    Prefix=settings.resolved_old_s3_root,
-                    MaxKeys=1,
-                )
-            else:
-                storage.list_prefix_keys(settings.resolved_old_s3_root)
+            storage.list_prefix_keys(probe_root)
             s3_result = {
                 "ok": True,
-                "root": settings.resolved_old_s3_root,
+                "root": probe_root,
                 "latencyMs": max(0, int((time_mod.monotonic() - started) * 1000)),
+                "errorCode": "",
                 "error": "",
             }
         except Exception as exc:  # noqa: BLE001
+            err_code, diag_msg, _ = classify_s3_error(
+                exc,
+                endpoint=settings.s3_endpoint_url,
+                bucket=settings.s3_bucket,
+            )
             s3_result = {
                 "ok": False,
-                "root": settings.resolved_old_s3_root,
+                "root": probe_root,
                 "latencyMs": max(0, int((time_mod.monotonic() - started) * 1000)),
-                "error": f"{type(exc).__name__}: {str(exc)[:300]}",
+                "errorCode": err_code,
+                "error": diag_msg[:500],
             }
 
-    oracle_result = oracle_provider.test_connection()
-    pipeline_mode = (
-        str(getattr(settings, "batch_pipeline_mode", "qingcloud_oracle") or "qingcloud_oracle")
-        .strip()
-        .upper()
-    )
-    pub_email = get_pub_email_provider(request)
-    pub_email_ok = bool(pub_email.configured() and pub_email.driver_available())
-    if pipeline_mode == "QINGCLOUD_MYSQL":
-        ready = bool(s3_result["ok"] and pub_email_ok)
-    else:
+    if pipeline_mode == "qingcloud_mysql":
+        pub_email_result = pub_email_provider.test_connection()
+        oracle_result = None
+        ready = bool(s3_result["ok"] and pub_email_result.get("ok"))
+        audit_detail = {
+            "pipelineMode": pipeline_mode,
+            "s3Ok": bool(s3_result["ok"]),
+            "s3ErrorCode": s3_result.get("errorCode", ""),
+            "pubEmailOk": bool(pub_email_result.get("ok")),
+            "pubEmailTarget": pub_email_result.get("target", ""),
+        }
+    elif pipeline_mode == "qingcloud_oracle":
+        pub_email_result = None
+        oracle_result = oracle_provider.test_connection()
         ready = bool(s3_result["ok"] and oracle_result.get("ok"))
+        audit_detail = {
+            "pipelineMode": pipeline_mode,
+            "s3Ok": bool(s3_result["ok"]),
+            "s3ErrorCode": s3_result.get("errorCode", ""),
+            "oracleOk": bool(oracle_result.get("ok")),
+            "oracleTarget": oracle_result.get("target", ""),
+        }
+    else:
+        pub_email_result = None
+        oracle_result = None
+        ready = bool(s3_result["ok"])
+        audit_detail = {
+            "pipelineMode": pipeline_mode,
+            "s3Ok": bool(s3_result["ok"]),
+            "s3ErrorCode": s3_result.get("errorCode", ""),
+        }
+
     record_audit_log(
         session,
         operator=operator,
         action="CHECK_CONNECTIONS",
         target_type="batch_connections",
-        target_id="qingcloud_oracle",
-        detail={
-            "s3Ok": bool(s3_result["ok"]),
-            "oracleOk": bool(oracle_result.get("ok")),
-            "oracleTarget": oracle_result.get("target", ""),
-        },
+        target_id=pipeline_mode,
+        detail=audit_detail,
     )
     session.commit()
     return {
         "data": {
+            "pipelineMode": pipeline_mode.upper(),
             "s3": s3_result,
+            "pubEmail": pub_email_result,
             "oracle": oracle_result,
-            "pubEmailConfigured": pub_email_ok,
             "ready": ready,
         }
     }
@@ -403,11 +405,25 @@ def batch_run(
     if not storage.configured():
         raise ApiError(503, "s3_not_configured", "青云对象存储未配置，无法执行批量任务")
     pipeline_mode = (
-        str(getattr(settings, "batch_pipeline_mode", "qingcloud_oracle") or "qingcloud_oracle")
+        str(getattr(settings, "batch_pipeline_mode", "qingcloud_mysql") or "qingcloud_mysql")
         .strip()
         .lower()
     )
-    if pipeline_mode == "qingcloud_oracle":
+    if pipeline_mode == "qingcloud_mysql":
+        if not pub_email_provider.configured():
+            gaps = ", ".join(pub_email_config_gaps(settings))
+            raise ApiError(
+                503,
+                "pub_email_not_configured",
+                f"MySQL pub_email_send 数据源未配置完整（缺失：{gaps or 'PUB_EMAIL_MYSQL_*'}），无法执行批量任务",
+            )
+        if not pub_email_provider.driver_available():
+            raise ApiError(
+                503,
+                "pub_email_driver_missing",
+                "MySQL 驱动包 pymysql 未安装，无法执行批量任务",
+            )
+    elif pipeline_mode == "qingcloud_oracle":
         if not oracle_provider.configured():
             gaps = ", ".join(oracle_config_gaps(settings))
             raise ApiError(
@@ -804,6 +820,87 @@ def batch_item_detail(item_id: str, session: Session = Depends(get_session)) -> 
     }
 
 
+def _build_batch_item_ai_trace(session: Session, item: BatchJobItemRow) -> dict:
+    verification_record = (
+        get_record(session, item.verification_record_id)
+        if item.verification_record_id
+        else None
+    )
+    compare_task_id = getattr(item, "compare_task_id", None) or (
+        (verification_record or {}).get("compareTaskId")
+    )
+    compare_task = get_compare_task(session, compare_task_id) if compare_task_id else None
+    llm_assist = (
+        compare_task.get("llmAssist")
+        if isinstance(compare_task, dict) and isinstance(compare_task.get("llmAssist"), dict)
+        else None
+    )
+    final_verify = (
+        compare_task.get("finalVerify")
+        if isinstance(compare_task, dict) and isinstance(compare_task.get("finalVerify"), dict)
+        else None
+    )
+    ai_trace: list[dict] = (
+        list(compare_task.get("aiTrace") or [])
+        if isinstance(compare_task, dict) and isinstance(compare_task.get("aiTrace"), list)
+        else []
+    )
+    if not ai_trace:
+        if llm_assist and isinstance(llm_assist.get("aiCalls"), list):
+            ai_trace.extend(c for c in llm_assist["aiCalls"] if isinstance(c, dict))
+        if final_verify and isinstance(final_verify.get("aiTrace"), dict):
+            ai_trace.append(final_verify["aiTrace"])
+    if final_verify is None and isinstance(verification_record, dict):
+        verify_engine = str(verification_record.get("verifyEngine") or "rule_fallback")
+        final_verify = {
+            "verdict": verification_record.get("verdict") or "",
+            "summary": str(verification_record.get("notes") or "").strip(),
+            "engine": "ai-audit" if verify_engine == "ai_final" else "rules",
+            "verifyEngine": verify_engine,
+            "aiUsed": verify_engine == "ai_final",
+            "fieldFindings": [],
+            "legacySnapshot": True,
+        }
+    return {
+        "itemId": item.id,
+        "jobId": item.job_id,
+        "policyNo": item.policy_no,
+        "compareTaskId": compare_task_id,
+        "verificationRecordId": item.verification_record_id,
+        "verifyEngine": (
+            (final_verify or {}).get("verifyEngine")
+            or (verification_record or {}).get("verifyEngine")
+            or ""
+        ),
+        "llmAssist": llm_assist,
+        "finalVerify": final_verify,
+        "aiTrace": ai_trace,
+    }
+
+
+@router.get("/jobs/{job_id}/items/{item_id}/ai-trace")
+def batch_job_item_ai_trace(
+    job_id: str,
+    item_id: str,
+    session: Session = Depends(get_session),
+) -> dict:
+    item = session.get(BatchJobItemRow, item_id)
+    if item is None or item.job_id != job_id:
+        raise ApiError(404, "not_found", "未找到该批次下的合同明细")
+    return {"data": _build_batch_item_ai_trace(session, item)}
+
+
+@router.get("/items/{item_id}/ai-trace")
+def batch_item_ai_trace(
+    item_id: str,
+    session: Session = Depends(get_session),
+) -> dict:
+    item = session.get(BatchJobItemRow, item_id)
+    if item is None:
+        raise ApiError(404, "not_found", "未找到合同明细")
+    return {"data": _build_batch_item_ai_trace(session, item)}
+
+
 @router.post("/jobs/{job_id}/cancellations", dependencies=[Depends(require_admin_access)])
 @router.post("/jobs/{job_id}/cancel", dependencies=[Depends(require_admin_access)])
 def batch_cancel(job_id: str, request: Request, session: Session = Depends(get_session)) -> dict:
@@ -841,6 +938,42 @@ def batch_cancel(job_id: str, request: Request, session: Session = Depends(get_s
     )
     session.commit()
     return {"data": {"job": _job_to_api(job, items)}}
+
+
+@router.get("/downloads")
+def batch_downloads(
+    session: Session = Depends(get_session),
+    policy_no: str | None = Query(default=None, alias="policyNo"),
+    status: str | None = Query(default=None),
+    scan_date: str | None = Query(default=None, alias="scanDate"),
+    limit: int = Query(default=50),
+    offset: int = Query(default=0),
+) -> dict:
+    stmt = select(QingcloudPdfDownloadRow)
+    if policy_no and policy_no.strip():
+        stmt = stmt.where(QingcloudPdfDownloadRow.policy_no == policy_no.strip())
+    if status and status.strip():
+        stmt = stmt.where(QingcloudPdfDownloadRow.status == status.strip())
+    if scan_date and scan_date.strip():
+        stmt = stmt.where(QingcloudPdfDownloadRow.scan_date == scan_date.strip())
+    total = int(session.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
+    clamped = _clamp_limit(limit, 500)
+    safe_offset = max(0, offset)
+    rows = list(
+        session.scalars(
+            stmt.order_by(QingcloudPdfDownloadRow.created_at.desc())
+            .limit(clamped)
+            .offset(safe_offset)
+        ).all()
+    )
+    return {
+        "data": {
+            "downloads": [_download_to_api(row) for row in rows],
+            "total": total,
+            "limit": clamped,
+            "offset": safe_offset,
+        }
+    }
 
 
 @router.post("/jobs/{job_id}/runs", dependencies=[Depends(require_admin_access)])
@@ -898,6 +1031,32 @@ def batch_resume(
         ).all()
     )
     return {"data": {"job": _job_to_api(job, items)}}
+
+
+def _download_to_api(row: QingcloudPdfDownloadRow) -> dict:
+    return {
+        "id": row.id,
+        "objectIdentity": row.object_identity,
+        "bucket": row.bucket,
+        "objectKey": row.object_key,
+        "objectKeyHash": row.object_key_hash,
+        "etag": row.etag,
+        "fileSize": int(row.file_size or 0),
+        "lastModified": row.last_modified or "",
+        "fileName": row.file_name or "",
+        "policyNo": row.policy_no,
+        "scanDate": row.scan_date or "",
+        "localPath": row.local_path or "",
+        "sha256": row.sha256 or "",
+        "pageCount": int(row.page_count or 0),
+        "status": row.status,
+        "firstJobId": row.first_job_id,
+        "lastJobId": row.last_job_id,
+        "errorMessage": row.error_message or "",
+        "createdAt": _iso(row.created_at),
+        "updatedAt": _iso(row.updated_at),
+        "downloadedAt": _iso(row.downloaded_at),
+    }
 
 
 def _finding_to_api(row: BatchJobFindingRow, item: BatchJobItemRow | None = None) -> dict:
