@@ -486,7 +486,7 @@ def summarize_job(job: BatchJobRow, items: list[BatchJobItemRow]) -> None:
         job.duration_ms = max(0, int((now - _as_utc(job.started_at)).total_seconds() * 1000))
 
 
-def recover_interrupted_jobs(session: Session) -> int:
+def recover_interrupted_jobs(session: Session, *, settings: Any | None = None) -> int:
     """Mark jobs that were still open when the process stopped. Do not call them successful."""
     jobs = list(
         session.scalars(select(BatchJobRow).where(BatchJobRow.status.in_(_OPEN_STATUSES))).all()
@@ -523,7 +523,7 @@ def recover_interrupted_jobs(session: Session) -> int:
             from app.core.config import Settings
             from app.services.alert_notify import notify_jobs_interrupted
 
-            notify_jobs_interrupted(session, Settings(), jobs)
+            notify_jobs_interrupted(session, settings or Settings(), jobs)
         except Exception:  # noqa: BLE001
             # 告警失败不影响中断标记落库
             pass

@@ -1,6 +1,6 @@
-# Print-Platform 无网络 Linux 服务器离线部署手册
+# Print-Platform (CIVS) 无网络 Linux 服务器离线部署手册
 
-本文档面向**完全不联网（无外网访问）**的 Linux x86_64 生产或测试服务器，覆盖从**准备机离线打包**到**目标服务器安装、数据库初始化/升级、服务启动、Nginx 反向代理、健康检查、运维启停及故障排查**的完整操作流程。
+本文档面向**完全不联网（无外网访问）**的 Linux x86_64 生产或测试服务器，覆盖从**准备机离线打包**到**目标服务器安装、数据库初始化/升级、服务启动（systemd 服务名：`civs`）、Nginx 反向代理、健康检查、运维启停及故障排查**的完整操作流程。
 
 > **网络边界总览**
 >
@@ -76,8 +76,8 @@ print-platform-offline/
 │   ├── install-ocr-offline.sh     # PaddleOCR 离线栈安装 + 冒烟测试（--no-index --no-deps，固定版本）
 │   ├── ocr-requirements-linux.txt # PaddleOCR 离线栈 29 个固定版本清单
 │   ├── offline-verify.sh          # 一键接口、零外链、7 套字体与离线资源自检脚本
-│   ├── nginx.conf                 # Docker 用 Nginx 参考配置（宿主机部署请使用本文第六节配置）
-│   ├── print-platform.service     # systemd 托管单元文件
+│   ├── nginx.conf                 # Docker 用 Nginx 参考配置（宿主机部署请使用本文第七节配置）
+│   ├── print-platform.service     # systemd 托管单元模板文件（部署时注册为 civs.service）
 │   └── env.example                # 完整环境变量参考示例
 ├── .env.example                   # 根目录环境变量模板
 ├── start.sh                       # 统一启动脚本（自动读取 .env，优先使用内置 Python 与离线 wheel）
@@ -431,19 +431,35 @@ OFFLINE_MODE=1 SKIP_BUILD=1 HOST_ADDRESS=0.0.0.0 PORT=8001 ./start.sh
 
 看到 `Uvicorn running on http://0.0.0.0:8001` 后，新开终端完成第八节健康检查，确认无误后 `Ctrl+C` 停止前台进程，再切换为 `systemd` 托管。
 
-### 3. 注册为 systemd 后台常驻服务（生产推荐）
+> **重要提示**：直接运行 `./start.sh` 属于**前台启动**，附属于当前 SSH 终端会话。一旦关闭 SSH 窗口，前台进程会被系统自动终止。生产环境务必按下方第 3 步切换为 `systemd` 后台常驻服务 `civs`。
+
+### 3. 注册为 systemd 后台常驻服务 `civs`（生产推荐）
 
 > **执行用户**：`root` 或 `sudo` 用户
 
+**步骤 1：停止可能残留的前台进程**（避免占用 `8001` 端口导致后台服务启动失败）
+
 ```bash
-sudo cp /civs/deploy/print-platform.service /etc/systemd/system/print-platform.service
+pkill -f "uvicorn app.main:app" || true
+# 验证 8001 端口已释放（无输出即表示已释放）
+ss -ltnp | grep 8001
 ```
 
-编辑 `/etc/systemd/system/print-platform.service`，确认 `[Service]` 段中的 `User`、`Group`、`WorkingDirectory`、`EnvironmentFile` 与 `ExecStart` 均指向 `root` 与 `/civs`：
+**步骤 2：复制并注册为 `civs.service`**
+
+```bash
+sudo cp /civs/deploy/print-platform.service /etc/systemd/system/civs.service
+```
+
+> **注意**：仅执行 `cp` 命令只是将配置文件复制到了系统目录，**不会**自动加载配置或启动后台服务，必须继续完成后续的核对与 `systemctl` 启动步骤。
+
+**步骤 3：核对 `/etc/systemd/system/civs.service` 配置**
+
+编辑 `/etc/systemd/system/civs.service`，确认 `[Service]` 段中的 `User`、`Group`、`WorkingDirectory`、`EnvironmentFile` 与 `ExecStart` 均指向 `root` 与 `/civs`：
 
 ```ini
 [Unit]
-Description=Print Platform
+Description=CIVS (Print Platform)
 After=network.target
 
 [Service]
@@ -460,13 +476,15 @@ RestartSec=5
 WantedBy=multi-user.target
 ```
 
-加载并启动服务：
+**步骤 4：重载 systemd 配置、设置开机自启并立即启动 `civs` 服务**
 
 ```bash
 sudo systemctl daemon-reload
-sudo systemctl enable --now print-platform
-sudo systemctl status print-platform --no-pager
+sudo systemctl enable --now civs
+sudo systemctl status civs --no-pager
 ```
+
+*验证标准*：`systemctl status civs` 输出中显示 **`active (running)`**，即表示 `civs` 服务已成功在后台常驻运行，此时关闭 SSH 窗口或断开连接，服务均不会中断。
 
 ### 4. 前置 Nginx 反向代理（可选，宿主机配置）
 
@@ -581,25 +599,25 @@ backend/.venv/bin/python scripts/ocr_smoke_test.py --root /civs
 
 ## 九、阶段 G：停止、重启、日志查看与版本升级（完全离线）
 
-### 1. systemd 托管方式（推荐）
+### 1. systemd 托管方式（推荐，服务名：`civs`）
 
 > **执行用户**：`root` 或 `sudo` 用户
 
 ```bash
 # 查看运行状态
-sudo systemctl status print-platform --no-pager
+sudo systemctl status civs --no-pager
 
 # 停止服务
-sudo systemctl stop print-platform
+sudo systemctl stop civs
 
 # 启动服务
-sudo systemctl start print-platform
+sudo systemctl start civs
 
 # 重启服务（修改 .env 或升级后执行）
-sudo systemctl restart print-platform
+sudo systemctl restart civs
 
 # 实时查看 systemd 日志
-sudo journalctl -u print-platform -f -n 100
+sudo journalctl -u civs -f -n 100
 ```
 
 ### 2. 前台/手工启动方式
@@ -627,7 +645,7 @@ tail -f /civs/.data/diagnostics/server.log
 
 ```bash
 # 1) 停止服务并备份当前版本目录（保留 .env 与 .data）
-sudo systemctl stop print-platform
+sudo systemctl stop civs
 sudo cp -a /civs /civs.bak.$(date +%Y%m%d_%H%M%S)
 
 # 2) 若涉及数据库变更，先按第六节备份 MySQL 并执行 docs/mysql-migration-v2.sql
@@ -642,7 +660,7 @@ cd /civs
 ./deploy/offline-install.sh
 
 # 5) 启动并验证
-sudo systemctl start print-platform
+sudo systemctl start civs
 ./deploy/offline-verify.sh http://127.0.0.1:8001
 ```
 
@@ -652,6 +670,7 @@ sudo systemctl start print-platform
 
 | 现象 / 报错 | 原因 | 离线排查与处理 |
 |---|---|---|
+| **关闭 SSH 终端后服务自动停止**（即使已执行 `cp` 复制 `.service` 文件） | 仅复制配置文件不会让系统加载或启动后台服务；实际运行的仍是当前 SSH 终端里用 `./start.sh` 启动的前台进程，SSH 断开后前台进程会被系统终止 | 按顺序切换为 `systemd` 托管：<br>1. 停止残留前台进程：`pkill -f "uvicorn app.main:app" \|\| true`，并用 `ss -ltnp \| grep 8001` 确认端口已释放；<br>2. 核对 `/etc/systemd/system/civs.service` 中 `User/Group` 为 `root` 且路径均为 `/civs`；<br>3. 重载并启动：`sudo systemctl daemon-reload && sudo systemctl enable --now civs`；<br>4. 执行 `sudo systemctl status civs --no-pager`，确认状态为 **`active (running)`** 后即可安全关闭 SSH |
 | `tar` 解压提示 `ignoring unknown extended header keyword 'SCHILY.fflags'` | Windows `bsdtar` 打包带入了 BSD 文件标志扩展头，Linux `GNU tar` 不识别并自动跳过 | **无任何影响**，可安全忽略；若想消除提示，可在 Linux 解压时加 `--warning=no-unknown-keyword` |
 | `offline-install.sh` 报 `PaddleOCR 离线栈安装或冒烟测试失败` | 常见原因：CPU 无 AVX、缺少/损坏 `backend/vendor/paddleocr` 模型、wheel 版本不匹配、或系统缺 `libgomp.so.1` 且未触发预加载 | 执行 `/civs/backend/.venv/bin/python /civs/scripts/ocr_smoke_test.py --root /civs` 查看具体 `[ocr-smoke] FAIL ...` 报错；若为 CPU 核数少/无 AVX 场景，可在 `.env` 配置 `OCR_ENGINE_PREFERENCE=rapidocr` 回退至 RapidOCR |
 | `offline-install.sh` 报 `当前系统 glibc 为 2.17，低于离线包最低要求 2.27` | 服务器为 CentOS 7 等旧发行版，`scipy-1.17.1` 需要 `manylinux_2_27` | 更换至 `glibc >= 2.27` 的 Linux（Rocky/RHEL 8+、Kylin V10 SP2+、openEuler 20.03+、Ubuntu 18.04+、Debian 10+） |

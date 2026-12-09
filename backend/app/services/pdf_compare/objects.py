@@ -782,8 +782,31 @@ def _inspect_single_signature(
     }
 
 
+def _detect_catalog_docmdp_level(doc: pymupdf.Document) -> int | None:
+    try:
+        cat_xref = doc.pdf_catalog()
+        if cat_xref:
+            cat_str = doc.xref_object(cat_xref, compressed=False)
+            if "/Perms" in cat_str or "/DocMDP" in cat_str:
+                m_p = re.search(r"/DocMDP.*?/P\s+([123])", cat_str, re.DOTALL)
+                if m_p:
+                    return int(m_p.group(1))
+    except Exception:
+        pass
+    return None
+
+
 def _collect_signatures(doc: pymupdf.Document, pdf_bytes: bytes) -> dict[str, Any]:
     """全量扫描 PDF 底层 xref，捕获所有 /Type /Sig 与 /FT /Sig（含无 AcroForm 的 BJCA 签章）。"""
+    # Fail-Closed 字节预筛：仅当原始字节既不含 /Sig 也不含压缩对象流 /ObjStm 时，才可确定不存在任何签章对象
+    if pdf_bytes and (b"/Sig" not in pdf_bytes) and (b"/ObjStm" not in pdf_bytes):
+        return {
+            "count": 0,
+            "signatures": [],
+            "postSigModified": False,
+            "docMdpLevel": _detect_catalog_docmdp_level(doc),
+        }
+
     # 先建立页面 xref -> 1-based 页码映射，零页面渲染即可解析 /P 引用的页码
     page_xref_to_no: dict[int, int] = {}
     for p_idx in range(doc.page_count):
@@ -801,8 +824,11 @@ def _collect_signatures(doc: pymupdf.Document, pdf_bytes: bytes) -> dict[str, An
             if doc.xref_is_stream(xr):
                 continue
             type_kind, type_val = doc.xref_get_key(xr, "Type")
-            ft_kind, ft_val = doc.xref_get_key(xr, "FT")
             is_sig_val = type_kind == "name" and type_val == "/Sig"
+            # 非 /Sig 且明确属于 /Page /Font /XObject /ExtGState 等非注释字典的对象不可能是 /FT /Sig 域，避免冗余 C 调用
+            if not is_sig_val and type_kind == "name" and type_val not in {"/Annot", ""}:
+                continue
+            ft_kind, ft_val = doc.xref_get_key(xr, "FT")
             is_sig_widget = ft_kind == "name" and ft_val == "/Sig"
             if not is_sig_val and not is_sig_widget:
                 continue
@@ -857,17 +883,7 @@ def _collect_signatures(doc: pymupdf.Document, pdf_bytes: bytes) -> dict[str, An
                         s["postSigModified"] = True
 
     # 检测 /Perms /DocMDP 认证权限级别（P=1 禁止修改 / P=2 仅填表签章 / P=3 允许批注）
-    docmdp_level: int | None = None
-    try:
-        cat_xref = doc.pdf_catalog()
-        if cat_xref:
-            cat_str = doc.xref_object(cat_xref, compressed=False)
-            if "/Perms" in cat_str or "/DocMDP" in cat_str:
-                m_p = re.search(r"/DocMDP.*?/P\s+([123])", cat_str, re.DOTALL)
-                if m_p:
-                    docmdp_level = int(m_p.group(1))
-    except Exception:
-        pass
+    docmdp_level = _detect_catalog_docmdp_level(doc)
     if docmdp_level is None and signatures:
         for v_xr in sig_val_xrefs:
             try:

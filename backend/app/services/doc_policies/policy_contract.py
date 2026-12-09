@@ -213,6 +213,57 @@ def _norm(value: str) -> str:
     return re.sub(r"[\s\u00A0]+", "", value or "").strip()
 
 
+_CN_UPPER_DIGIT = {
+    "零": 0, "壹": 1, "贰": 2, "叁": 3, "肆": 4,
+    "伍": 5, "陆": 6, "柒": 7, "捌": 8, "玖": 9,
+}
+_CN_UPPER_UNIT = {"拾": 10, "佰": 100, "仟": 1000}
+
+
+def parse_chinese_uppercase_amount(raw: str) -> float | None:
+    """Parse 人民币大写金额. Returns None when the text has no uppercase numeral."""
+    text = re.sub(r"[\s人民币￥¥,，]", "", raw or "")
+    text = re.sub(r"[（(].*", "", text)
+    text = text.replace("整", "").replace("正", "")
+    if not text or not re.search(r"[零壹贰叁肆伍陆柒捌玖]", text):
+        return None
+    yuan_parts = re.split(r"[圆元]", text, maxsplit=1)
+    integer_src = yuan_parts[0]
+    fraction_src = yuan_parts[1] if len(yuan_parts) > 1 else ""
+
+    def _section(section: str) -> int:
+        total = 0
+        current = 0
+        for ch in section:
+            if ch in _CN_UPPER_DIGIT:
+                current = _CN_UPPER_DIGIT[ch]
+            elif ch in _CN_UPPER_UNIT:
+                if current == 0:
+                    current = 1
+                total += current * _CN_UPPER_UNIT[ch]
+                current = 0
+        return total + current
+
+    integer = 0
+    if "亿" in integer_src:
+        hi, integer_src = integer_src.split("亿", 1)
+        integer += _section(hi) * 100_000_000
+    if "万" in integer_src:
+        hi, lo = integer_src.split("万", 1)
+        integer += _section(hi) * 10_000 + _section(lo)
+    else:
+        integer += _section(integer_src)
+
+    fraction = 0.0
+    jiao = re.search(r"([零壹贰叁肆伍陆柒捌玖])角", fraction_src)
+    fen = re.search(r"([零壹贰叁肆伍陆柒捌玖])分", fraction_src)
+    if jiao:
+        fraction += _CN_UPPER_DIGIT[jiao.group(1)] * 0.1
+    if fen:
+        fraction += _CN_UPPER_DIGIT[fen.group(1)] * 0.01
+    return round(integer + fraction, 2)
+
+
 def _parse_chinese_small_int(raw: str) -> int | None:
     s = (raw or "").strip()
     if s.isdigit():
@@ -221,16 +272,24 @@ def _parse_chinese_small_int(raw: str) -> int | None:
         "零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
         "五": 5, "六": 6, "七": 7, "八": 8, "九": 9,
     }
-    if s == "十":
-        return 10
-    if len(s) == 1 and s in digits:
-        return digits[s]
-    m = re.match(r"^([一二两三四五六七八九])?十([一二三四五六七八九])?$", s)
-    if m:
-        tens = digits[m.group(1)] if m.group(1) else 1
-        ones = digits[m.group(2)] if m.group(2) else 0
-        return tens * 10 + ones
-    return None
+    units = {"十": 10, "百": 100, "千": 1000}
+    if not s or any(ch not in digits and ch not in units for ch in s):
+        return None
+    total = 0
+    current = 0
+    seen_unit = False
+    for ch in s:
+        if ch in digits:
+            current = digits[ch]
+        else:
+            if current == 0:
+                current = 1
+            total += current * units[ch]
+            current = 0
+            seen_unit = True
+    if not seen_unit and len(s) == 1:
+        return digits.get(s)
+    return total + current
 
 
 def _normalize_iso_date_token(raw: str) -> str | None:
@@ -276,9 +335,22 @@ def canonicalize_policy_field_value(field_key: str, val: str) -> str:
     if field_key == "AppntBankAccNo":
         return re.sub(r"[-—–|｜·•]+", "", norm)
     if field_key in ("Amnt", "ShiftPremAndPrem"):
-        m = re.search(r"([0-9,]+\.\d{2})", norm)
-        if m:
-            return m.group(1).replace(",", "")
+        upper = parse_chinese_uppercase_amount(norm)
+        arabic: float | None = None
+        decimal = re.search(r"([0-9,]+\.\d{2})", norm)
+        wan = re.search(r"([0-9]+(?:\.[0-9]+)?)万", norm)
+        if decimal:
+            arabic = float(decimal.group(1).replace(",", ""))
+        elif wan and upper is None:
+            arabic = float(wan.group(1)) * 10000.0
+        if upper is not None and arabic is not None and abs(upper - arabic) > 0.001:
+            return f"UPPER_LOWER_MISMATCH:{upper:.2f}!={arabic:.2f}"
+        if arabic is not None:
+            return f"{arabic:.2f}"
+        if upper is not None:
+            return f"{upper:.2f}"
+        if wan:
+            return f"{float(wan.group(1)) * 10000.0:.2f}"
     if field_key == "PayIntv":
         if norm in (
             "一次交清", "趸交", "趸缴", "一次缴清", "一次性交清",
@@ -362,7 +434,13 @@ def canonicalize_policy_field_value(field_key: str, val: str) -> str:
             if iso.startswith("3000-") or iso.startswith("9999-"):
                 return "长期"
             return iso
+    if field_key == "CValiDate":
+        iso = _normalize_iso_date_token(norm)
+        if iso:
+            return iso
     if field_key == "BnfNames":
+        if "顺位" in norm or "%" in norm:
+            return norm
         if re.fullmatch(r"(?:按)?法定(?:受益人|继承人|继承|顺序)?(?:[（(][^）)]*[）)])?", norm):
             return "法定"
         if re.fullmatch(r"(?:同被保险人|被保险人本人|被保险人)", norm):
@@ -1459,7 +1537,10 @@ def extract_policy_core_checks(
 
         old_norm = canonicalize_policy_field_value(field_key, old_val)
         new_norm = canonicalize_policy_field_value(field_key, new_val)
-        if old_norm == new_norm:
+        if old_norm.startswith("UPPER_LOWER_MISMATCH:") or new_norm.startswith("UPPER_LOWER_MISMATCH:"):
+            status = "NEW_PLATFORM_ERR"
+            note = "大小写金额不一致"
+        elif old_norm == new_norm:
             status = "MATCH"
             note = "打印服务商与打印平台 PDF 抽取一致"
         elif old_val and not new_val:
@@ -1482,6 +1563,63 @@ def extract_policy_core_checks(
                 "newPage": new_page,
                 "status": status,
                 "note": note,
+            }
+        )
+
+    def _rider_blob(pages: list[tuple[int, str]]) -> tuple[str, int | None]:
+        rows: list[str] = []
+        page_no: int | None = None
+        for page_number, text in pages:
+            for line in str(text or "").splitlines():
+                if "附加" not in line:
+                    continue
+                rows.append(re.sub(r"\s+", "", line))
+                page_no = page_no or page_number
+        return "\n".join(rows), page_no
+
+    old_riders, old_rider_page = _rider_blob(old_pages)
+    new_riders, new_rider_page = _rider_blob(new_pages)
+    if old_riders or new_riders:
+        checks.append(
+            {
+                "fieldKey": "RiderSchedule",
+                "fieldLabel": "附加险保障表",
+                "xmlValue": "",
+                "oldPdfValue": old_riders,
+                "newPdfValue": new_riders,
+                "oldPage": old_rider_page,
+                "newPage": new_rider_page,
+                "status": "MATCH" if old_riders == new_riders else "NEW_PLATFORM_ERR",
+                "note": "附加险保障表一致" if old_riders == new_riders else "附加险保障表存在差异",
+            }
+        )
+
+    def _rider_blob(pages: list[tuple[int, str]]) -> tuple[str, int | None]:
+        rows: list[str] = []
+        page_no: int | None = None
+        for page_number, text in pages:
+            for line in str(text or "").splitlines():
+                if "附加" not in line:
+                    continue
+                rows.append(re.sub(r"\s+", "", line))
+                page_no = page_no or page_number
+        return "\n".join(rows), page_no
+
+    old_riders, old_rider_page = _rider_blob(old_pages)
+    new_riders, new_rider_page = _rider_blob(new_pages)
+    if old_riders or new_riders:
+        same = old_riders == new_riders
+        checks.append(
+            {
+                "fieldKey": "RiderSchedule",
+                "fieldLabel": "附加险保障表",
+                "xmlValue": "",
+                "oldPdfValue": old_riders,
+                "newPdfValue": new_riders,
+                "oldPage": old_rider_page,
+                "newPage": new_rider_page,
+                "status": "MATCH" if same else "NEW_PLATFORM_ERR",
+                "note": "附加险保障表一致" if same else "附加险保障表存在差异",
             }
         )
 

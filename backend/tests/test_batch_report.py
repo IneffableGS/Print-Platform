@@ -114,6 +114,7 @@ def _seed_job_with_core_checks(app):
             top_diffs_summary=[],
         )
         session.add_all([rec1, rec2])
+        session.flush()
 
         item1 = BatchJobItemRow(
             id="item_1",
@@ -283,7 +284,9 @@ def test_notify_batch_job_finished_uses_core_fields_only(tmp_path):
                 updated_at=now,
                 finished_at=now,
             )
-            session.add_all([job, rec, item])
+            session.add_all([job, rec])
+            session.flush()
+            session.add(item)
             session.commit()
 
             report = build_batch_report(session, job, items=[item])
@@ -291,5 +294,5 @@ def test_notify_batch_job_finished_uses_core_fields_only(tmp_path):
             assert report["summary"]["inconsistentPolicies"] == 0
 
             with patch("app.services.alert_notify.send_smtp_mail") as mocked_mail:
-                notify_batch_job_finished(session, job, [item], batch_report=report)
+                notify_batch_job_finished(session, app.state.settings, job, [item], batch_report=report)
                 mocked_mail.assert_not_called()

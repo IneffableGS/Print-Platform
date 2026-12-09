@@ -492,3 +492,9 @@
 - 加固 `WorkbenchSettingsPanel.tsx` 异步读取/保存/测试邮件的 `try / catch / finally` 与默认关注字段初始化，避免服务异常时停留在“正在读取设置…”。
 - 重构亮色光学玻璃拟态系统：通过 `#f1f6fe` 冰蓝径向光晕与 `body::before` 极细冷蓝网格作为折射介质，搭配 46%–82% 校准透光层与镜面内高光边，为登录右卡、上传卡片、双屏对比、KPI 看板、设置分区与详情弹窗提供真实可读的磨砂层次。
 - 全站应用「汇文明朝体 + 思源宋体 SC + 思源黑体 SC + Inter」四字体体系、响应式字号/间距 Token（`1160px` 内容柱、`.wb-sheet-pad`、`@media (max-width: 639px)`），并修复 `<main>` `z-10` 与 `.wb-reveal.is-visible` 的层叠/定位陷阱。
+
+### 2026-12-08 (AI Foundation Model Result & Raw Trace Viewer)
+
+- **统一 AI 基座返回与原始报文查看组件（`AiTraceViewer.tsx`、`CompareWorkspace.tsx`、`SecondaryPages.tsx`）**：新增共享组件 `AiTraceViewer` 与 `z-50` 弹窗变体 `AiTraceModal`，完全复用既有冷白纯蓝切割玻璃 Token（`0px` 直角 `.wb-glass-well` / `.wb-hairline-grid` / 原始报文 `<pre>` 区块、`4px` `.wb-glass-modal`、方案 03 `GlassRadioGroup`、`Geist Mono` 等宽报文、`#D2042D` 异常/冲突语义色，无任何紫色或新增色彩/圆角 Token）。
+- **三端统一查看入口与 KPI 4 格禁令保持**：手工比对页在覆盖率条提供折叠抽屉「AI 基座返回与原始报文」，批量任务「文档处理明细」行提供「查看 AI 返回」按钮弹窗，验收台账详情弹窗新增「AI 基座返回结果」视图切换；支持「结构化结果（`llmAssist` + `finalVerify`）」与「基座原始报文（脱敏 Prompt + `data.content` 原文 + 一键复制/导出 JSON）」双视图。主界面 4 格 KPI 第 4 格（`终验引擎与核对耗时`）继续严格不展示具体模型名称。
+

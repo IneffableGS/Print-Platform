@@ -206,12 +206,17 @@ def _images_perceptually_similar(left_item: dict[str, Any], right_item: dict[str
 def extract_drawings(
     page: pymupdf.Page,
     rot_mat: pymupdf.Matrix | None = None,
+    *,
+    raw_drawings: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
-    try:
-        drawings = page.get_drawings() or []
-    except Exception:
-        return items
+    if raw_drawings is None:
+        try:
+            drawings = page.get_drawings() or []
+        except Exception:
+            return items
+    else:
+        drawings = raw_drawings
     for drawing in drawings:
         rect = drawing.get("rect")
         if not rect:
@@ -461,34 +466,248 @@ def _match_by_iou(
     has_band_shift = bool(
         anchor_bands and any(abs(b["dy"]) >= 6.0 or abs(b["dx"]) >= 6.0 for b in anchor_bands)
     )
-    candidates: list[tuple[float, int, int]] = []
-    for i, item in enumerate(left):
-        l_box = item["bbox"]
-        shifted_box = None
-        if has_band_shift and anchor_bands and old_size:
-            cy = (l_box[1] + l_box[3]) / 2.0
-            dx, dy = lookup_anchor_shift(anchor_bands, cy, old_size[1])
-            if abs(dx) >= 6.0 or abs(dy) >= 6.0:
-                shifted_box = [l_box[0] + dx, l_box[1] + dy, l_box[2] + dx, l_box[3] + dy]
-        for j, other in enumerate(right):
-            score = _box_match_score(l_box, other["bbox"], old_size, new_size)
-            if shifted_box is not None:
-                score = max(score, _box_match_score(shifted_box, other["bbox"], old_size, new_size))
-            if score >= threshold:
-                candidates.append((score, i, j))
-    candidates.sort(reverse=True)
     used_left: set[int] = set()
     used_right: set[int] = set()
     pairs: list[tuple[int, int]] = []
-    for _score, i, j in candidates:
-        if i in used_left or j in used_right:
-            continue
-        used_left.add(i)
-        used_right.add(j)
-        pairs.append((i, j))
+
+    # Exact-bbox O(L+R) fast-path when pages share dimensions and have no band shift (IoU == 1.0 strictly dominates)
+    same_page_size = (
+        old_size is None
+        or new_size is None
+        or (abs(float(old_size[0]) - float(new_size[0])) <= 0.5 and abs(float(old_size[1]) - float(new_size[1])) <= 0.5)
+    )
+    if same_page_size and not has_band_shift and left and right:
+        right_by_box: dict[tuple[float, float, float, float], list[int]] = {}
+        for j, other in enumerate(right):
+            b = other["bbox"]
+            key = (float(b[0]), float(b[1]), float(b[2]), float(b[3]))
+            right_by_box.setdefault(key, []).append(j)
+        # Iterate in reverse to match candidates.sort(reverse=True) tie-breaking for score == 1.0
+        for i in range(len(left) - 1, -1, -1):
+            b = left[i]["bbox"]
+            key = (float(b[0]), float(b[1]), float(b[2]), float(b[3]))
+            bucket = right_by_box.get(key)
+            if bucket:
+                j = bucket.pop()
+                used_left.add(i)
+                used_right.add(j)
+                pairs.append((i, j))
+
+    rem_left = [i for i in range(len(left)) if i not in used_left]
+    rem_right = [j for j in range(len(right)) if j not in used_right]
+    if rem_left and rem_right:
+        candidates: list[tuple[float, int, int]] = []
+        for i in rem_left:
+            l_box = left[i]["bbox"]
+            shifted_box = None
+            if has_band_shift and anchor_bands and old_size:
+                cy = (l_box[1] + l_box[3]) / 2.0
+                dx, dy = lookup_anchor_shift(anchor_bands, cy, old_size[1])
+                if abs(dx) >= 6.0 or abs(dy) >= 6.0:
+                    shifted_box = [l_box[0] + dx, l_box[1] + dy, l_box[2] + dx, l_box[3] + dy]
+            for j in rem_right:
+                score = _box_match_score(l_box, right[j]["bbox"], old_size, new_size)
+                if shifted_box is not None:
+                    score = max(score, _box_match_score(shifted_box, right[j]["bbox"], old_size, new_size))
+                if score >= threshold:
+                    candidates.append((score, i, j))
+        candidates.sort(reverse=True)
+        for _score, i, j in candidates:
+            if i in used_left or j in used_right:
+                continue
+            used_left.add(i)
+            used_right.add(j)
+            pairs.append((i, j))
     missing = [index for index in range(len(left)) if index not in used_left]
     added = [index for index in range(len(right)) if index not in used_right]
     return pairs, missing, added
+
+
+def _is_stamp_red(color: str) -> bool:
+    parts = [piece for piece in str(color or "").split(",") if piece]
+    if len(parts) < 3:
+        return False
+    try:
+        red, green, blue = float(parts[0]), float(parts[1]), float(parts[2])
+    except ValueError:
+        return False
+    return (red - max(green, blue)) >= 0.25
+
+
+def _stamp_cluster(drawings: list[dict[str, Any]]) -> tuple[float, float, float, float] | None:
+    marks: list[tuple[float, float, float]] = []
+    for item in drawings:
+        if not (_is_stamp_red(str(item.get("stroke") or "")) or _is_stamp_red(str(item.get("fill") or ""))):
+            continue
+        bbox = item.get("bbox") or []
+        if len(bbox) < 4:
+            continue
+        width = float(bbox[2]) - float(bbox[0])
+        height = float(bbox[3]) - float(bbox[1])
+        if width < 8 or height < 8 or abs(width - height) > max(width, height) * 0.35:
+            continue
+        marks.append(((float(bbox[0]) + float(bbox[2])) / 2.0, (float(bbox[1]) + float(bbox[3])) / 2.0, min(width, height)))
+    if len(marks) < 2:
+        return None
+    cx = sum(item[0] for item in marks) / len(marks)
+    cy = sum(item[1] for item in marks) / len(marks)
+    radii = [item[2] for item in marks if abs(item[0] - cx) <= 20 and abs(item[1] - cy) <= 20]
+    if len(radii) < 2:
+        return None
+    return cx, cy, min(radii), max(radii)
+
+
+def _diff_vector_stamp(old_page: dict[str, Any], new_page: dict[str, Any]) -> dict[str, Any] | None:
+    old_mark = _stamp_cluster(list(old_page.get("drawings") or []))
+    new_mark = _stamp_cluster(list(new_page.get("drawings") or []))
+    if old_mark is None or new_mark is None:
+        return None
+    if abs(old_mark[0] - new_mark[0]) > 24 or abs(old_mark[1] - new_mark[1]) > 24:
+        return None
+    if abs(old_mark[2] - new_mark[2]) < 3 and abs(old_mark[3] - new_mark[3]) < 3:
+        return None
+    old_size = (float(old_page.get("width") or 0), float(old_page.get("height") or 0))
+    new_size = (float(new_page.get("width") or 0), float(new_page.get("height") or 0))
+    box = [
+        old_mark[0] - old_mark[3] / 2.0,
+        old_mark[1] - old_mark[3] / 2.0,
+        old_mark[0] + old_mark[3] / 2.0,
+        old_mark[1] + old_mark[3] / 2.0,
+    ]
+    return _make(
+        "graphic",
+        "high",
+        0.9,
+        True,
+        old_page.get("pageNumber"),
+        new_page.get("pageNumber"),
+        "矢量印章",
+        "矢量印章",
+        box,
+        box,
+        old_size,
+        new_size,
+        "pymupdf-stamp",
+        {
+            "kind": "stamp_changed",
+            "vectorRoiVerified": True,
+            "oldInner": round(old_mark[2], 2),
+            "newInner": round(new_mark[2], 2),
+        },
+    )
+
+
+def _checkbox_squares(drawings: list[dict[str, Any]]) -> list[list[float]]:
+    squares: list[list[float]] = []
+    for item in drawings:
+        if _is_stamp_red(str(item.get("stroke") or "")) or _is_stamp_red(str(item.get("fill") or "")):
+            continue
+        bbox = item.get("bbox") or []
+        if len(bbox) < 4:
+            continue
+        width = float(bbox[2]) - float(bbox[0])
+        height = float(bbox[3]) - float(bbox[1])
+        if 8.0 <= min(width, height) and max(width, height) <= 20.0 and abs(width - height) <= 3.0:
+            squares.append([float(v) for v in bbox[:4]])
+    return squares
+
+
+def _drawing_inside(outer: list[float], inner: list[float]) -> bool:
+    return inner[0] > outer[0] and inner[1] > outer[1] and inner[2] < outer[2] and inner[3] < outer[3]
+
+
+def _diff_vector_checkboxes(
+    old_page: dict[str, Any],
+    new_page: dict[str, Any],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    old_drawings = list(old_page.get("drawings") or [])
+    new_drawings = list(new_page.get("drawings") or [])
+    old_squares = _checkbox_squares(old_drawings)
+    new_squares = _checkbox_squares(new_drawings)
+    diffs: list[dict[str, Any]] = []
+    old_size = (float(old_page.get("width") or 0), float(old_page.get("height") or 0))
+    new_size = (float(new_page.get("width") or 0), float(new_page.get("height") or 0))
+    for square in old_squares:
+        old_checked = any(_drawing_inside(square, list(item.get("bbox") or [])) for item in old_drawings if item.get("bbox"))
+        partner = next((box for box in new_squares if raw_iou(square, box) >= 0.5), None)
+        new_checked = False
+        if partner is not None:
+            new_checked = any(_drawing_inside(partner, list(item.get("bbox") or [])) for item in new_drawings if item.get("bbox"))
+        if old_checked == new_checked:
+            continue
+        diffs.append(
+            _make(
+                "business_content",
+                "high",
+                0.9,
+                True,
+                old_page.get("pageNumber"),
+                new_page.get("pageNumber"),
+                "勾选" if old_checked else "未勾选",
+                "勾选" if new_checked else "未勾选",
+                square,
+                partner,
+                old_size,
+                new_size,
+                "pymupdf-vector-checkbox",
+                {"kind": "vector_checkbox_change"},
+            )
+        )
+    return diffs, [], []
+
+
+def _red_stamp_drawings(drawings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    stamps: list[dict[str, Any]] = []
+    for item in drawings:
+        if not (_is_stamp_red(str(item.get("stroke") or "")) or _is_stamp_red(str(item.get("fill") or ""))):
+            continue
+        bbox = item.get("bbox") or []
+        if len(bbox) < 4:
+            continue
+        width = float(bbox[2]) - float(bbox[0])
+        height = float(bbox[3]) - float(bbox[1])
+        if width >= 24 and height >= 24 and abs(width - height) <= max(width, height) * 0.35:
+            stamps.append(item)
+    return stamps
+
+
+def _diff_page_stamps(old_page: dict[str, Any], new_page: dict[str, Any]) -> list[dict[str, Any]]:
+    old_stamps = _red_stamp_drawings(list(old_page.get("drawings") or []))
+    new_stamps = _red_stamp_drawings(list(new_page.get("drawings") or []))
+    old_size = (float(old_page.get("width") or 0), float(old_page.get("height") or 0))
+    new_size = (float(new_page.get("width") or 0), float(new_page.get("height") or 0))
+    diffs: list[dict[str, Any]] = []
+    used_new: set[int] = set()
+    for old_item in old_stamps:
+        match = None
+        for index, new_item in enumerate(new_stamps):
+            if index in used_new:
+                continue
+            if raw_iou(old_item["bbox"], new_item["bbox"]) >= 0.3:
+                match = index
+                break
+        if match is None:
+            diffs.append(
+                _make(
+                    "graphic",
+                    "high",
+                    0.9,
+                    True,
+                    old_page.get("pageNumber"),
+                    new_page.get("pageNumber"),
+                    "红色印章",
+                    "",
+                    old_item["bbox"],
+                    None,
+                    old_size,
+                    new_size,
+                    "pymupdf-stamp",
+                    {"kind": "stamp_missing", "stampColor": "red"},
+                )
+            )
+        else:
+            used_new.add(match)
+    return diffs
 
 
 def diff_graphics(
@@ -507,6 +726,9 @@ def diff_graphics(
         bands = compute_page_anchor_bands(old_page, new_page)
         diffs.extend(_diff_page_drawings(old_page, new_page, anchor_bands=bands))
         diffs.extend(_diff_page_images(old_page, new_page, anchor_bands=bands))
+        stamp_diff = _diff_vector_stamp(old_page, new_page)
+        if stamp_diff is not None:
+            diffs.append(stamp_diff)
     return diffs
 
 
@@ -559,12 +781,49 @@ def _is_thin_neutral_segment(item: dict[str, Any]) -> bool:
     return thickness <= 1.8 and length >= 6.0 and (length / max(thickness, 0.05)) >= 8.0
 
 
+_GRID_BUCKET_PT = 16.0
+
+
+def _build_thin_segment_grid(
+    all_drawings: list[dict[str, Any]],
+) -> tuple[list[tuple[int, float, float, float, float]], dict[int, list[int]]]:
+    return _build_thin_neutral_spatial_index(all_drawings)
+
+
+def _build_thin_neutral_spatial_index(
+    all_drawings: list[dict[str, Any]],
+) -> tuple[list[tuple[int, float, float, float, float]], dict[int, list[int]]]:
+    """Precompute thin neutral segment bboxes and a Y-band spatial index for O(1) neighbor lookup."""
+    entries: list[tuple[int, float, float, float, float]] = []
+    y_buckets: dict[int, list[int]] = {}
+    for idx, item in enumerate(all_drawings):
+        if not _is_thin_neutral_segment(item):
+            continue
+        bb = item.get("bbox")
+        if not bb or len(bb) < 4:
+            continue
+        x0, y0, x1, y1 = float(bb[0]), float(bb[1]), float(bb[2]), float(bb[3])
+        entry_idx = len(entries)
+        entries.append((idx, x0, y0, x1, y1))
+        b0 = int(y0 // _GRID_BUCKET_PT)
+        b1 = int(y1 // _GRID_BUCKET_PT)
+        # Cap vertical span buckets for tall vertical grid lines
+        for b in range(b0, min(b1, b0 + 80) + 1):
+            y_buckets.setdefault(b, []).append(entry_idx)
+    return entries, y_buckets
+
+
 def _has_table_grid_context(
     item: dict[str, Any],
     *,
     tables: list[dict[str, Any]],
     all_drawings: list[dict[str, Any]],
+    item_idx: int | None = None,
+    thin_index: tuple[list[tuple[int, float, float, float, float]], dict[int, list[int]]] | None = None,
+    spatial_grid: tuple[list[tuple[int, float, float, float, float]], dict[int, list[int]]] | None = None,
 ) -> bool:
+    if thin_index is None:
+        thin_index = spatial_grid
     bbox = item.get("bbox")
     if not bbox or len(bbox) < 4:
         return False
@@ -573,6 +832,25 @@ def _has_table_grid_context(
     ix0, iy0, ix1, iy1 = float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3])
     tol = 6.0
     neighbors = 0
+    if thin_index is not None:
+        entries, y_buckets = thin_index
+        b0 = int((iy0 - tol) // _GRID_BUCKET_PT)
+        b1 = int((iy1 + tol) // _GRID_BUCKET_PT)
+        seen_e: set[int] = set()
+        for b in range(b0, min(b1, b0 + 80) + 1):
+            for e_idx in y_buckets.get(b) or ():
+                if e_idx in seen_e:
+                    continue
+                seen_e.add(e_idx)
+                o_idx, ox0, oy0, ox1, oy1 = entries[e_idx]
+                if item_idx is not None and o_idx == item_idx:
+                    continue
+                if (ox1 + tol >= ix0 and ix1 + tol >= ox0) and (oy1 + tol >= iy0 and iy1 + tol >= oy0):
+                    neighbors += 1
+                    if neighbors >= 2:
+                        return True
+        return in_table and neighbors >= 1
+
     for other in all_drawings:
         if other is item:
             continue
@@ -594,6 +872,8 @@ def _is_table_grid_line(
     *,
     tables: list[dict[str, Any]] | None = None,
     all_drawings: list[dict[str, Any]] | None = None,
+    item_idx: int | None = None,
+    thin_index: tuple[list[tuple[int, float, float, float, float]], dict[int, list[int]]] | None = None,
 ) -> bool:
     """过滤描边细格线及 Word 细长中性填充矩形表框，完整保留印章、彩色警示框、图文块等有意义矢量图形。"""
     width = float(item.get("width") or 0.0)
@@ -615,8 +895,37 @@ def _is_table_grid_line(
             item,
             tables=tables or [],
             all_drawings=all_drawings or [],
+            item_idx=item_idx,
+            thin_index=thin_index,
         )
     return True
+
+
+def _filter_non_table_drawings(
+    raw_drawings: list[dict[str, Any]],
+    border_regions: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """O(D) table-grid line filter using a precomputed thin-neutral spatial index."""
+    if not border_regions or not raw_drawings:
+        return raw_drawings
+    # Build spatial index lazily only when at least one filled candidate needs neighbor context
+    thin_index: tuple[list[tuple[int, float, float, float, float]], dict[int, list[int]]] | None = None
+    filtered: list[dict[str, Any]] = []
+    for idx, item in enumerate(raw_drawings):
+        if _inside_tables(item["bbox"], border_regions):
+            fill_str = str(item.get("fill") or "").strip()
+            if fill_str and thin_index is None:
+                thin_index = _build_thin_neutral_spatial_index(raw_drawings)
+            if _is_table_grid_line(
+                item,
+                tables=border_regions,
+                all_drawings=raw_drawings,
+                item_idx=idx,
+                thin_index=thin_index,
+            ):
+                continue
+        filtered.append(item)
+    return filtered
 
 
 def _diff_page_drawings(
@@ -633,28 +942,8 @@ def _diff_page_drawings(
     new_border_regions = new_tables + list(new_page.get("singleRowTableRegions") or [])
     # 当存在已识别表格或单行续表边框区域时，按单侧独立跳过表内中性细格线及有网格上下文的 Word 细长填充表框，
     # 完整保留印章、徽标、彩色警示框、粗填充块等真实图形变化。
-    if old_border_regions:
-        left = [
-            item
-            for item in left_raw
-            if not (
-                _inside_tables(item["bbox"], old_border_regions)
-                and _is_table_grid_line(item, tables=old_border_regions, all_drawings=left_raw)
-            )
-        ]
-    else:
-        left = left_raw
-    if new_border_regions:
-        right = [
-            item
-            for item in right_raw
-            if not (
-                _inside_tables(item["bbox"], new_border_regions)
-                and _is_table_grid_line(item, tables=new_border_regions, all_drawings=right_raw)
-            )
-        ]
-    else:
-        right = right_raw
+    left = _filter_non_table_drawings(left_raw, old_border_regions)
+    right = _filter_non_table_drawings(right_raw, new_border_regions)
     if not left and not right:
         return []
     # Dense vector pages: region summary instead of thousands of path diffs.

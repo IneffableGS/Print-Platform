@@ -133,6 +133,15 @@ export interface BatchJob {
   items?: BatchJobItem[];
 }
 
+export interface QingcloudDownloadRow {
+  id: string;
+  objectIdentity: string;
+  policyNo: string;
+  status: string;
+  scanDate: string;
+  fileName?: string;
+}
+
 export interface BatchItemDetail {
   item: BatchJobItem;
   job: BatchJob | null;

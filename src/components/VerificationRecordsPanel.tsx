@@ -12,7 +12,9 @@ import {
   VerificationVerdict,
   VerifyEngineSource,
 } from '../types/contract';
-import { DOCUMENT_TYPE_LABELS, recordGroupKey } from '../utils/pdfCompareHelpers';
+import { DOCUMENT_TYPE_LABELS, buildAiTraceView, recordGroupKey } from '../utils/pdfCompareHelpers';
+import { AiTraceViewer } from './AiTraceViewer';
+import type { PdfCompareTask } from '../types/pdfCompare';
 import {
   BookmarkCheck,
   CheckCircle2,
@@ -576,6 +578,10 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
     topFieldFilter,
   ]);
 
+  const [linkedTrace, setLinkedTrace] = useState<PdfCompareTask | null>(null);
+  const [linkedTraceLoading, setLinkedTraceLoading] = useState(false);
+  const [linkedTraceError, setLinkedTraceError] = useState('');
+
   const selectedRecord = useMemo(
     () =>
       selectedId
@@ -604,6 +610,43 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
       })
       .finally(() => {
         if (!cancelled) setRoundDiffLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedRecord]);
+
+  useEffect(() => {
+    const taskId = selectedRecord?.compareTaskId;
+    if (!selectedRecord || selectedRecord.deletedAt || !taskId) {
+      setLinkedTrace(null);
+      setLinkedTraceError('');
+      setLinkedTraceLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLinkedTraceLoading(true);
+    setLinkedTraceError('');
+    apiJson<{ data?: { task?: PdfCompareTask }; error?: { message?: string } }>(
+      `/api/v1/pdf-compare/tasks/${encodeURIComponent(taskId)}`,
+    )
+      .then(({ response, data }) => {
+        if (cancelled) return;
+        if (!response.ok || !data?.data?.task) {
+          setLinkedTrace(null);
+          setLinkedTraceError(data?.error?.message || '未能通过关联比对任务读取 AI 轨迹');
+          return;
+        }
+        setLinkedTrace(data.data.task);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setLinkedTrace(null);
+          setLinkedTraceError(err instanceof Error ? err.message : '未能通过关联比对任务读取 AI 轨迹');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLinkedTraceLoading(false);
       });
     return () => {
       cancelled = true;
@@ -1775,6 +1818,18 @@ export const VerificationRecordsPanel: React.FC<VerificationRecordsPanelProps> =
             )}
 
             <div className="p-6 sm:p-7 space-y-6 overflow-y-auto">
+              <section className="space-y-3" aria-label="AI 基座返回">
+                <h3 className="wb-subtitle text-[15px] m-0">AI 基座返回结果</h3>
+                {!selectedRecord.compareTaskId ? (
+                  <p className="wb-meta m-0">该验收记录没有关联比对任务，不能另存或重算轨迹。</p>
+                ) : (
+                  <AiTraceViewer
+                    view={buildAiTraceView(linkedTrace)}
+                    loading={linkedTraceLoading}
+                    error={linkedTraceError}
+                  />
+                )}
+              </section>
               {editingId === selectedRecord.id && (
                 <div className="wb-glass-well p-4 space-y-3">
                   <div className="wb-subtitle">编辑审核结论与备注</div>

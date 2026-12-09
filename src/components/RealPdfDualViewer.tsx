@@ -23,9 +23,11 @@ import {
   hasReflowOrMultiPageMatches,
   isInformationalDiff,
   isOversizedOrWholePageHighlight,
+  buildAiTraceView,
   resolveHeatmapPair,
   shouldShowSidebarDiffPanel,
 } from '../utils/pdfCompareHelpers';
+import { AiTraceViewer } from './AiTraceViewer';
 import { AiPageAuditState } from './PageElementsInspector';
 import { comparePageElements } from '../utils/pageElements';
 import {
@@ -1269,72 +1271,25 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
                   </span>
                 );
               })}
-              {engineTask.llmAssist && (
+              {(engineTask.llmAssist || engineTask.finalVerify || (engineTask.aiTrace?.length || 0) > 0) && (
                 <button
                   type="button"
                   className="wb-badge wb-badge-brand cursor-pointer"
                   aria-expanded={llmDrawerOpen}
                   onClick={() => setLlmDrawerOpen((open) => !open)}
                 >
-                  AI 辅助分析：{LLM_ASSIST_STATUS_LABEL[engineTask.llmAssist.status] || engineTask.llmAssist.status}
+                  AI 基座返回与原始报文
+                  {engineTask.llmAssist
+                    ? `：${LLM_ASSIST_STATUS_LABEL[engineTask.llmAssist.status] || engineTask.llmAssist.status}`
+                    : ''}
                   <ChevronDown className={`w-3 h-3 transition-transform ${llmDrawerOpen ? 'rotate-180' : ''}`} />
                 </button>
               )}
             </div>
 
-            {llmDrawerOpen && engineTask.llmAssist && (
-              <div className="wb-glass-well p-3.5 space-y-2 text-[13px]">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-medium text-ink-900">
-                    AI 辅助分析（只读建议，不改裁定）
-                  </span>
-                  <span className="wb-meta wb-num">
-                    状态：{LLM_ASSIST_STATUS_LABEL[engineTask.llmAssist.status] || engineTask.llmAssist.status}
-                    {typeof engineTask.llmAssist.elapsedMs === 'number' ? ` · ${engineTask.llmAssist.elapsedMs}ms` : ''}
-                  </span>
-                </div>
-                {engineTask.llmAssist.fallbackReason && (
-                  <p className="wb-meta text-ink-600">{engineTask.llmAssist.fallbackReason}</p>
-                )}
-                {engineTask.llmAssist.summary && (
-                  <p className="text-ink-700 leading-relaxed">{engineTask.llmAssist.summary}</p>
-                )}
-                {(engineTask.llmAssist.clusters?.length || 0) > 0 && (
-                  <div className="space-y-1">
-                    {engineTask.llmAssist.clusters?.map((cl, idx) => (
-                      <div key={cl.clusterId || idx} className="rounded-[2px] border border-border-subtle bg-surface-0/70 px-2.5 py-1.5">
-                        <span className="wb-badge wb-badge-brand mr-2">{cl.theme || cl.clusterId || `聚类 ${idx + 1}`}</span>
-                        <span className="text-ink-800">{cl.explanation || ''}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                {(engineTask.llmAssist.suggestions?.length || 0) > 0 && (
-                  <ul className="space-y-1.5">
-                    {engineTask.llmAssist.suggestions?.map((item, idx) => (
-                      <li key={idx} className="rounded-[2px] border border-border-subtle bg-surface-0/70 px-2.5 py-1.5">
-                        <span className="wb-badge mr-1.5">{item.status || 'LLM_SUGGESTION'}</span>
-                        <span className={`wb-badge mr-2 ${item.quoteVerified ? 'wb-badge-success' : 'wb-badge-warning'}`}>
-                          {item.quoteVerified ? '原文已核验' : '原文未核验'}
-                        </span>
-                        <span className="text-ink-800">{item.claim || ''}</span>
-                        {item.quote ? <span className="block wb-meta mt-0.5">原件引用：{item.quote}</span> : null}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {(engineTask.llmAssist.conflicts?.length || 0) > 0 && (
-                  <div className="rounded-[2px] border border-warning-line bg-warning-soft/75 px-2.5 py-1.5 text-[12.5px] text-warning space-y-1">
-                    <div>
-                      存在 {engineTask.llmAssist.conflicts?.length} 条与确定性规则不一致的 AI 建议，系统已强制采信确定性裁定（deterministic_authoritative）。
-                    </div>
-                    {engineTask.llmAssist.conflicts?.slice(0, 3).map((cf, idx) => (
-                      <div key={idx} className="text-[12px] opacity-90">
-                        {cf.diffId ? `[${cf.diffId}] ` : ''}{cf.llmClaim || 'suggested_dismiss'} → 确定性风险：{cf.deterministicRisk || '—'}
-                      </div>
-                    ))}
-                  </div>
-                )}
+            {llmDrawerOpen && (engineTask.llmAssist || engineTask.finalVerify || (engineTask.aiTrace?.length || 0) > 0) && (
+              <div className="wb-glass-well p-3.5">
+                <AiTraceViewer view={buildAiTraceView(engineTask)} />
               </div>
             )}
           </div>

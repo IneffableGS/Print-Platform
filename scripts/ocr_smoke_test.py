@@ -52,7 +52,9 @@ def main() -> int:
         os.environ[key] = sandbox_home
     for key in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
         os.environ[key] = "http://127.0.0.1:9"  # 任何联网尝试都会立即失败
-    os.environ.setdefault("FLAGS_use_mkldnn", "0")
+    os.environ["FLAGS_use_mkldnn"] = "0"
+    os.environ["FLAGS_enable_mkldnn"] = "0"
+    os.environ["FLAGS_enable_ir_optim"] = "0"
 
     sys.path.insert(0, str(root / "backend"))
     try:

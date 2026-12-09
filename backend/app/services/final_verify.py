@@ -184,6 +184,7 @@ def final_verify_with_ai(
         policy_no=effective_key or "未编号",
         payload=json.dumps(payload, ensure_ascii=False),
     )
+    raw = ""
     try:
         raw = complete(
             "",
@@ -201,6 +202,19 @@ def final_verify_with_ai(
         fallback["engine"] = "rules-fallback"
         fallback["verifyEngine"] = "rule_fallback"
         fallback["aiError"] = str(exc)[:500]
+        fallback["aiUsed"] = False
+        fallback["rawRequest"] = rendered.body
+        fallback["rawResponse"] = raw if isinstance(raw, str) else ""
+        fallback["aiTrace"] = {
+            "purpose": "final_verify",
+            "task": "audit",
+            "ok": False,
+            "error": str(exc)[:500],
+            "requestPreview": rendered.body,
+            "rawResponse": fallback["rawResponse"],
+            "promptChars": len(rendered.body),
+            "responseChars": len(fallback["rawResponse"]),
+        }
         return fallback
 
     data = parsed if isinstance(parsed, dict) else {}
@@ -238,6 +252,18 @@ def final_verify_with_ai(
         "engine": "ai-audit",
         "verifyEngine": "ai_final",
         "aiUsed": True,
+        "rawRequest": rendered.body,
+        "rawResponse": raw,
+        "aiTrace": {
+            "purpose": "final_verify",
+            "task": "audit",
+            "ok": True,
+            "error": "",
+            "requestPreview": rendered.body,
+            "rawResponse": raw,
+            "promptChars": len(rendered.body),
+            "responseChars": len(raw),
+        },
         "fieldFindings": data.get("fieldFindings")
         if isinstance(data.get("fieldFindings"), list)
         else [],

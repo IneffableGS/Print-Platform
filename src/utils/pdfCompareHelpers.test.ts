@@ -20,6 +20,9 @@ import {
   shouldHideSidebarDiffForDocumentType,
   shouldIncludeLocalComparisonDiffs,
   shouldShowSidebarDiffPanel,
+  buildAiTraceView,
+  collectAiTraceCalls,
+  serializeAiTraceForExport,
 } from './pdfCompareHelpers.ts';
 import type { PdfCompareTask } from '../types/pdfCompare.ts';
 
@@ -512,6 +515,43 @@ test('shouldHideEmptyUnanchoredDiff hides reflow-verified uncertain markers but 
     ),
     false,
   );
+});
+
+test('AI trace view is read-only and keeps negation, amounts, and redacted export', () => {
+  const task = makeMinimalTask({
+    verdict: '存在异常',
+    llmAssist: {
+      enabled: true,
+      status: 'completed',
+      model: 'hidden-from-kpi',
+      rawResponse: '酒后驾驶本公司不承担保险责任',
+      rawRequest: '保额100000元 Authorization: Bearer TOK_LIVE_SECRET',
+      summary: '只读建议',
+    },
+    finalVerify: {
+      verdict: 'FAIL',
+      summary: '确定性护栏：金额不一致',
+      aiUsed: true,
+      rawResponse: 'AI 误判一致',
+      fieldFindings: [{ fieldKey: 'Amnt', fieldLabel: '基本保险金额', status: 'NEW_PLATFORM_ERR', note: '100000 → 200000' }],
+    },
+  });
+  const before = task.verdict;
+  const calls = collectAiTraceCalls(task);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].rawResponse, '酒后驾驶本公司不承担保险责任');
+  assert.equal(calls[1].purpose, 'final_verify');
+  assert.equal(task.verdict, before);
+  const view = buildAiTraceView(task);
+  assert.ok(view);
+  assert.equal(view?.verdict, '存在异常');
+  assert.equal(view?.finalVerify?.fieldFindings?.[0].status, 'NEW_PLATFORM_ERR');
+  const exported = serializeAiTraceForExport(view!);
+  assert.equal(exported.includes('Bearer TOK_LIVE_SECRET'), false);
+  assert.equal(exported.includes('Bearer ***'), true);
+  assert.equal(exported.includes('不承担'), true);
+  assert.equal(exported.includes('100000'), true);
+  assert.equal(task.verdict, '存在异常');
 });
 
 

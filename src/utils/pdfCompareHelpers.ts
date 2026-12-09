@@ -2,9 +2,12 @@ import { ThreeWayFieldCheck, ThreeWayStatus, VerificationRecord } from '../types
 import {
   DIFF_TYPE_LABEL,
   DocumentTypeOption,
+  PdfAiCallTrace,
   PdfCompareDiff,
   PdfCompareDiffType,
   PdfCompareTask,
+  PdfFinalVerifyResult,
+  PdfLlmAssistResult,
   PdfVisualPage,
 } from '../types/pdfCompare';
 
@@ -612,4 +615,90 @@ export function resolveArchiveIdentityPayload(input: {
     documentKey: docKey,
     policyNo: docType === 'policy_contract' ? rawPolicyNo || docKey : rawPolicyNo,
   };
+}
+
+export interface AiTraceViewModel {
+  taskId?: string;
+  documentType?: string;
+  verdict?: string;
+  llmAssist: PdfLlmAssistResult | null;
+  finalVerify: PdfFinalVerifyResult | null;
+  aiTrace: PdfAiCallTrace[];
+}
+
+function pushUniqueTrace(calls: PdfAiCallTrace[], seen: Set<string>, item: PdfAiCallTrace | null | undefined) {
+  if (!item || typeof item !== 'object') return;
+  const key = item.callId || `${item.purpose || ''}:${item.calledAt || ''}:${item.rawResponse?.length || 0}:${calls.length}`;
+  if (seen.has(key)) return;
+  seen.add(key);
+  calls.push(item);
+}
+
+/** Read-only merge of persisted AI calls. Does not alter verdict, risk, or task status. */
+export function collectAiTraceCalls(input: {
+  aiTrace?: PdfAiCallTrace[] | null;
+  llmAssist?: PdfLlmAssistResult | null;
+  finalVerify?: PdfFinalVerifyResult | null;
+}): PdfAiCallTrace[] {
+  const calls: PdfAiCallTrace[] = [];
+  const seen = new Set<string>();
+  for (const item of input.aiTrace || []) pushUniqueTrace(calls, seen, item);
+  for (const item of input.llmAssist?.aiCalls || []) pushUniqueTrace(calls, seen, item);
+  pushUniqueTrace(calls, seen, input.finalVerify?.aiTrace);
+  if (calls.length > 0) return calls;
+
+  const llm = input.llmAssist;
+  if (llm && (llm.rawRequest || llm.rawResponse)) {
+    pushUniqueTrace(calls, seen, {
+      callId: 'llm_assist_primary',
+      purpose: 'llm_triage',
+      task: 'audit',
+      calledAt: llm.calledAt,
+      elapsedMs: llm.elapsedMs,
+      ok: llm.status === 'completed',
+      error: llm.fallbackReason || '',
+      promptChars: (llm.rawRequest || '').length,
+      requestPreview: llm.rawRequest || '',
+      responseChars: (llm.rawResponse || '').length,
+      rawResponse: llm.rawResponse || '',
+      model: llm.model,
+    });
+  }
+  const fv = input.finalVerify;
+  if (fv && (fv.rawRequest || fv.rawResponse)) {
+    pushUniqueTrace(calls, seen, {
+      callId: 'final_verify_primary',
+      purpose: 'final_verify',
+      task: 'audit',
+      calledAt: fv.calledAt,
+      elapsedMs: fv.elapsedMs,
+      ok: Boolean(fv.aiUsed),
+      error: fv.aiError || '',
+      promptChars: (fv.rawRequest || '').length,
+      requestPreview: fv.rawRequest || '',
+      responseChars: (fv.rawResponse || '').length,
+      rawResponse: fv.rawResponse || '',
+    });
+  }
+  return calls;
+}
+
+export function buildAiTraceView(
+  task: Pick<PdfCompareTask, 'id' | 'documentType' | 'verdict' | 'llmAssist' | 'finalVerify' | 'aiTrace'> | null | undefined,
+): AiTraceViewModel | null {
+  if (!task) return null;
+  return {
+    taskId: task.id,
+    documentType: task.documentType,
+    verdict: task.verdict,
+    llmAssist: task.llmAssist ?? null,
+    finalVerify: task.finalVerify ?? null,
+    aiTrace: collectAiTraceCalls(task),
+  };
+}
+
+/** Export JSON for inspection. Strips bearer tokens that may have survived an older payload. */
+export function serializeAiTraceForExport(view: AiTraceViewModel): string {
+  const text = JSON.stringify(view, null, 2);
+  return text.replace(/Bearer\s+\S+/gi, 'Bearer ***');
 }

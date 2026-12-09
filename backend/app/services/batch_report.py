@@ -196,6 +196,7 @@ def build_single_policy_result_payload(
     record: dict[str, Any],
     *,
     focus_fields: list[str] | None = None,
+    ai_result: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Enrich per-policy result.json uploaded to S3 with core-fields-only batch report fields.
 
@@ -225,6 +226,13 @@ def build_single_policy_result_payload(
         "coreFields": evaluation["coreFields"],
         "diffCoreFields": evaluation["diffCoreFields"],
     }
+    if isinstance(ai_result, dict):
+        if ai_result.get("llmAssist") is not None:
+            enriched["llmAssist"] = ai_result["llmAssist"]
+        if ai_result.get("finalVerify") is not None:
+            enriched["finalVerify"] = ai_result["finalVerify"]
+        if isinstance(ai_result.get("aiTrace"), list):
+            enriched["aiTrace"] = ai_result["aiTrace"]
     return enriched
 
 

@@ -13,6 +13,7 @@ Workbench AI uses two scenes only:
 
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 import os
@@ -20,11 +21,17 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from typing import Any, Literal
+from contextlib import contextmanager
+from typing import Any, Iterator, Literal
 
 SceneTask = Literal["recognize", "audit"]
 
 logger = logging.getLogger(__name__)
+
+_AI_TRACE_BUCKET: contextvars.ContextVar[list[dict[str, Any]] | None] = contextvars.ContextVar(
+    "ai_trace_bucket",
+    default=None,
+)
 
 _TOKEN: str | None = None
 _TOKEN_EXPIRES_AT: float | None = None
@@ -58,6 +65,7 @@ class ModelSceneError(RuntimeError):
         self.http_status = http_status
         self.retryable = retryable
         self.auth_expired = auth_expired or http_status in {401, 403}
+        self.ai_trace: dict[str, Any] | None = None
 
 
 def clear_token_cache() -> None:
@@ -208,14 +216,55 @@ def _timeout_seconds() -> int:
     return max(5, min(120, milliseconds // 1000))
 
 
-def _redact(text: str) -> str:
+def redact_text(text: str, *, limit: int | None = None) -> str:
+    """Replace platform secrets and the live bearer token before persistence or logs."""
+    cleaned = text if isinstance(text, str) else str(text or "")
     for name in ("MODEL_CLIENT_SEC", "MODEL_CLIENT_KEY"):
         secret = _env(name)
         if len(secret) > 3:
-            text = text.replace(secret, "***")
-    if _TOKEN and len(_TOKEN) > 3:
-        text = text.replace(_TOKEN, "***")
-    return text[:320]
+            cleaned = cleaned.replace(secret, "***")
+    token = _TOKEN or ""
+    if len(token) > 3:
+        cleaned = cleaned.replace(token, "***")
+    if limit is not None and limit >= 0 and len(cleaned) > limit:
+        return cleaned[:limit]
+    return cleaned
+
+
+def _redact(text: str) -> str:
+    return redact_text(text, limit=320)
+
+
+def _raw_io_enabled() -> bool:
+    return _raw_env("MODEL_LOG_RAW_IO").lower() in {"1", "true", "yes", "on"}
+
+
+def _publish_trace(trace: dict[str, Any]) -> None:
+    bucket = _AI_TRACE_BUCKET.get()
+    if bucket is not None:
+        bucket.append(trace)
+    if _raw_io_enabled():
+        logger.info(
+            "[AI_SCENE_TRACE] purpose=%s ok=%s task=%s domain=%s elapsedMs=%s request=%s response=%s error=%s",
+            trace.get("purpose") or "",
+            trace.get("ok"),
+            trace.get("task") or "",
+            trace.get("sceneDomain") or "",
+            trace.get("elapsedMs"),
+            trace.get("requestPreview") or "",
+            trace.get("rawResponse") or "",
+            trace.get("error") or "",
+        )
+
+
+@contextmanager
+def capture_ai_traces() -> Iterator[list[dict[str, Any]]]:
+    bucket: list[dict[str, Any]] = []
+    token = _AI_TRACE_BUCKET.set(bucket)
+    try:
+        yield bucket
+    finally:
+        _AI_TRACE_BUCKET.reset(token)
 
 
 def _user_info(app_id: str) -> dict[str, Any]:
@@ -422,17 +471,7 @@ def _invoke(token: str, params: list[dict[str, str]], task: SceneTask) -> str:
     return content
 
 
-def complete(
-    system_instruction: str,
-    user_parts: list[dict[str, Any]],
-    task: SceneTask = "recognize",
-    title: str | None = None,
-) -> str:
-    if not configured():
-        raise ModelSceneError("私有化模型平台未配置")
-    if task not in _TASK_ENV:
-        raise ModelSceneError(f"未知场景任务：{task}")
-    params = prompt_params(system_instruction, user_parts, task, title=title)
+def _complete_content(params: list[dict[str, str]], task: SceneTask) -> str:
     token = _ensure_token()
     try:
         return _invoke(token, params, task)
@@ -451,3 +490,74 @@ def complete(
                 _invalidate_token(token)
                 return _invoke(_ensure_token(), params, task)
             raise
+
+
+def complete_with_trace(
+    system_instruction: str,
+    user_parts: list[dict[str, Any]],
+    task: SceneTask = "recognize",
+    title: str | None = None,
+    purpose: str = "",
+) -> tuple[str, dict[str, Any]]:
+    """Call the scene API and return ``(content, redacted trace)``.
+
+    ``complete`` stays the string-only wrapper. Failures still raise
+    ``ModelSceneError`` and attach the same trace on ``ai_trace``.
+    """
+    if not configured():
+        raise ModelSceneError("私有化模型平台未配置")
+    if task not in _TASK_ENV:
+        raise ModelSceneError(f"未知场景任务：{task}")
+    scene = scene_config(task)
+    params = prompt_params(system_instruction, user_parts, task, title=title)
+    request_preview = redact_text(json.dumps(params, ensure_ascii=False))
+    started = time.monotonic()
+    resolved_purpose = purpose or task
+
+    def _trace(*, ok: bool, content: str, error: str) -> dict[str, Any]:
+        safe_content = redact_text(content)
+        safe_error = redact_text(error)
+        return {
+            "callId": f"ai_{resolved_purpose}_{int(time.time() * 1000) % 1_000_000:06d}",
+            "purpose": resolved_purpose,
+            "task": task,
+            "sceneDomain": scene.get("domain") or "",
+            "sceneVersion": scene.get("version") or "1.0",
+            "model": model_name(),
+            "title": (title or "")[:80],
+            "calledAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "elapsedMs": round((time.monotonic() - started) * 1000.0, 2),
+            "ok": ok,
+            "error": safe_error[:500],
+            "promptChars": len(request_preview),
+            "requestPreview": request_preview,
+            "responseChars": len(safe_content),
+            "rawResponse": safe_content,
+        }
+
+    try:
+        content = _complete_content(params, task)
+    except ModelSceneError as exc:
+        trace = _trace(ok=False, content="", error=str(exc))
+        exc.ai_trace = trace
+        _publish_trace(trace)
+        raise
+    trace = _trace(ok=True, content=content, error="")
+    _publish_trace(trace)
+    return content, trace
+
+
+def complete(
+    system_instruction: str,
+    user_parts: list[dict[str, Any]],
+    task: SceneTask = "recognize",
+    title: str | None = None,
+) -> str:
+    content, _trace = complete_with_trace(
+        system_instruction,
+        user_parts,
+        task=task,
+        title=title,
+        purpose=task,
+    )
+    return content
