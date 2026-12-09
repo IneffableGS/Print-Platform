@@ -110,58 +110,6 @@ def _span_payload(span: dict[str, Any], rot_mat: Any = None) -> dict[str, Any]:
     }
 
 
-def _collapse_pseudo_bold_spans(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Drop a second identical stroke offset by <=2.5pt and mark the survivor bold."""
-    for blk in blocks:
-        spans = list(blk.get("spans") or [])
-        if len(spans) < 2:
-            continue
-        kept: list[dict[str, Any]] = []
-        for span in spans:
-            text = str(span.get("text") or "")
-            bbox = span.get("bbox") or [0.0, 0.0, 0.0, 0.0]
-            absorbed = False
-            for prev in kept:
-                prev_text = str(prev.get("text") or "")
-                prev_box = prev.get("bbox") or [0.0, 0.0, 0.0, 0.0]
-                if (
-                    text.strip()
-                    and text.strip() == prev_text.strip()
-                    and abs(float(bbox[0]) - float(prev_box[0])) <= 2.5
-                    and abs(float(bbox[1]) - float(prev_box[1])) <= 2.5
-                ):
-                    prev["flags"] = int(prev.get("flags") or 0) | 16
-                    prev["bold"] = True
-                    absorbed = True
-                    break
-            if not absorbed:
-                kept.append(span)
-        if len(kept) != len(spans):
-            blk["spans"] = kept
-            blk["text"] = "".join(str(span.get("text") or "") for span in kept)
-            blk["norm"] = normalize_text(blk["text"])
-            blk["bbox"] = _union_bbox([tuple(span["bbox"]) for span in kept if span.get("bbox")]) or blk.get("bbox")
-    merged: list[dict[str, Any]] = []
-    for blk in blocks:
-        text = str(blk.get("text") or "")
-        bbox = blk.get("bbox") or [0.0, 0.0, 0.0, 0.0]
-        if merged:
-            prev = merged[-1]
-            prev_box = prev.get("bbox") or [0.0, 0.0, 0.0, 0.0]
-            if (
-                text.strip()
-                and normalize_text(text) == normalize_text(str(prev.get("text") or ""))
-                and abs(float(bbox[0]) - float(prev_box[0])) <= 2.5
-                and abs(float(bbox[1]) - float(prev_box[1])) <= 2.5
-            ):
-                spans = prev.get("spans") or []
-                if spans:
-                    spans[0]["flags"] = int(spans[0].get("flags") or 0) | 16
-                continue
-        merged.append(blk)
-    return merged
-
-
 def _clauses_from_block(block_text: str, spans: list[dict[str, Any]], block_bbox: list[float]) -> list[dict[str, Any]]:
     """按句读切分，并把字符区间映回 span，保留原始文字、坐标与 PUA 归一化证据。"""
     pieces: list[tuple[int, int, dict[str, Any]]] = []
@@ -440,24 +388,17 @@ def _page_visual_hash(
     session: DocumentSession | None,
     *,
     text_extractable: bool = False,
-    needs_hybrid_ocr: bool = False,
-    char_count: int = 0,
-    repeated_bg_xrefs: set[int] | None = None,
 ) -> str:
     page_area = max(1.0, page_width * page_height)
-    bg_xrefs = repeated_bg_xrefs or set()
-    if not text_extractable or (needs_hybrid_ocr and char_count < 60):
-        min_cov = 0.35 if not text_extractable else 0.65
+    if not text_extractable:
         dominant: list[tuple[float, str]] = []
         for img in images:
-            if bg_xrefs and int(img.get("xref") or 0) in bg_xrefs:
-                continue
             bbox = img.get("bbox")
             dhash = img.get("dhash") or ""
             if not bbox or len(bbox) < 4 or not dhash:
                 continue
             area = max(0.0, float(bbox[2]) - float(bbox[0])) * max(0.0, float(bbox[3]) - float(bbox[1]))
-            if area / page_area >= min_cov:
+            if area / page_area >= 0.35:
                 dominant.append((area, str(dhash)))
         if dominant:
             dominant.sort(reverse=True)
@@ -613,37 +554,14 @@ def _estimate_page_line_gap(raw_blocks: list[dict[str, Any]], rot_mat: Any) -> f
         if int(raw.get("type") or 0) != 0:
             continue
         for line in raw.get("lines") or []:
-            x0 = float("inf")
-            y0 = float("inf")
-            x1 = float("-inf")
-            y1 = float("-inf")
-            max_sz = 0.0
-            has_non_ws = False
-            for s in line.get("spans") or []:
-                raw_txt = str(s.get("text") or "")
-                if not raw_txt or not raw_txt.strip():
-                    continue
-                if not strip_invisible_nonchars(raw_txt).strip():
-                    continue
-                has_non_ws = True
-                bb = s.get("bbox") or (0.0, 0.0, 0.0, 0.0)
-                tbb = transform_bbox(bb, rot_mat) if rot_mat is not None else bb
-                bx0, by0, bx1, by1 = float(tbb[0]), float(tbb[1]), float(tbb[2]), float(tbb[3])
-                if bx0 < x0:
-                    x0 = bx0
-                if by0 < y0:
-                    y0 = by0
-                if bx1 > x1:
-                    x1 = bx1
-                if by1 > y1:
-                    y1 = by1
-                sz_val = float(s.get("size") or 0.0)
-                if sz_val > max_sz:
-                    max_sz = sz_val
-            if not has_non_ws:
+            lspans = [_span_payload(s, rot_mat=rot_mat) for s in (line.get("spans") or [])]
+            lspans = [s for s in lspans if s["text"].strip()]
+            if not lspans:
                 continue
-            lbox = [round(x0, 2), round(y0, 2), round(x1, 2), round(y1, 2)]
-            sz = round(max_sz, 2) if max_sz > 0.0 else 10.5
+            lbox = _union_bbox([tuple(s["bbox"]) for s in lspans])
+            if not lbox:
+                continue
+            sz = max((float(s["size"]) for s in lspans if s["size"]), default=10.5)
             lines_meta.append((lbox, sz))
             sizes.append(sz)
     if len(lines_meta) < 2:
@@ -764,28 +682,6 @@ def _block_in_regions(bbox: list[float], regions: list[dict[str, Any]]) -> bool:
         if ix1 > ix0 and iy1 > iy0 and ((ix1 - ix0) * (iy1 - iy0)) / area >= 0.45:
             return True
     return False
-
-
-def _detect_garbled_font_regions(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Flag spans whose ToUnicode/CMap output collapsed into replacement characters."""
-    regions: list[dict[str, Any]] = []
-    for block in blocks or []:
-        spans = block.get("spans") or []
-        if not spans and block.get("text"):
-            spans = [block]
-        for span in spans:
-            text = str(span.get("text") or "")
-            if "\ufffd" not in text:
-                continue
-            regions.append(
-                {
-                    "font": str(span.get("font") or ""),
-                    "text": text,
-                    "bbox": span.get("bbox"),
-                    "hasReplacementChar": True,
-                }
-            )
-    return regions
 
 
 def _is_eligible_prose_block(
@@ -973,15 +869,12 @@ def extract_page(
         text_dict = {"blocks": []}
         error = f"第 {page_number} 页文字提取失败：{type(exc).__name__}"
 
-    raw_drawings: list[dict[str, Any]] | None = None
     drawings: list[dict[str, Any]] = []
     images: list[dict[str, Any]] = []
     try:
-        raw_drawings = page.get_drawings() or []
-        drawings = extract_drawings(page, rot_mat=rot_mat, raw_drawings=raw_drawings)
+        drawings = extract_drawings(page, rot_mat=rot_mat)
         drawing_count = len(drawings)
     except Exception:
-        raw_drawings = None
         drawing_count = 0
         error = error or f"第 {page_number} 页矢量枚举失败"
     try:
@@ -1043,7 +936,6 @@ def extract_page(
             blk_entry["puaMappings"] = block_pua
         blocks.append(blk_entry)
 
-    blocks = _collapse_pseudo_bold_spans(blocks)
     blocks, column_count = order_blocks_reading(blocks, page_width, page_height)
     raw_text = "\n".join(block["text"] for block in blocks)
     compact_len = len(re.sub(r"\s+", "", raw_text))
@@ -1069,8 +961,6 @@ def extract_page(
             blocks,
             rot_mat=rot_mat,
             page_height=page_height,
-            drawing_count=drawing_count,
-            raw_drawings=raw_drawings,
         )
         blocks = _merge_wrapped_prose_blocks(
             blocks,
@@ -1133,9 +1023,6 @@ def extract_page(
             float(rect.height),
             session,
             text_extractable=text_extractable,
-            needs_hybrid_ocr=needs_hybrid_ocr,
-            char_count=char_count,
-            repeated_bg_xrefs=repeated_bg_xrefs,
         )
 
     page_data = {

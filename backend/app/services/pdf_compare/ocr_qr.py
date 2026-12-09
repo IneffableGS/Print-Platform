@@ -34,9 +34,8 @@ OCR_RENDER_DPI = 200
 QR_RENDER_DPI = 150
 _OCR_MAX_SIDE_PX = 2400
 _OCR_REC_BATCH_NUM = 6
-_OCR_REC_BUCKETS = (4.0, 8.0, 16.0, 24.0)
+_OCR_REC_BUCKETS = (8.0, 16.0, 24.0)
 _OCR_MAX_CROP_WH = 24.0
-_MAX_REC_CROP_CACHE = 2048
 _OCR_ASCII_ONLY_RE = re.compile(r"^[A-Za-z._\-]+$")
 _OCR_HEADING_START_RE = re.compile(
     r"^(?:第[一二三四五六七八九十百0-9]+[条章节款项]|"
@@ -55,9 +54,9 @@ def _apply_paddle_cpu_safety_env() -> None:
     """关闭会在部分麒麟/虚拟机 CPU 上触发 SIGILL 的 oneDNN 与 IR 融合。
 
     PaddleOCR 2.10 的 ``tools/infer/utility.py`` 写死 ``config.switch_ir_optim(True)``。
-    预测器初始化随后进入 ``IRAttentionFusePass``，在没有对应 AVX2/AVX512 指令的
-    CPU 上由操作系统报 ``Illegal instruction``。该信号会直接杀死进程，Python
-    的 ``except`` 接不住。环境变量必须在 ``import paddle`` 之前写好。
+    预测器初始化随后进入 ``SelfAttentionFusePass`` / ``IRAttentionFusePass``，在没有
+    对应 AVX2/AVX512 指令的 CPU 上由操作系统报 ``Illegal instruction``。该信号会直接
+    杀死进程，Python 的 ``except`` 接不住。环境变量必须在 ``import paddle`` 之前写好。
     """
     os.environ["FLAGS_use_mkldnn"] = "0"
     os.environ["FLAGS_enable_mkldnn"] = "0"
@@ -265,6 +264,7 @@ def _ocr_engine():
             # Resolve CPU threads BEFORE importing paddleocr (which sets OMP_NUM_THREADS=1 on import).
             cpu_threads = _resolve_ocr_cpu_threads()
             try:
+                # SIGILL 会杀死进程，必须在首次 import/init 前关闭 IR 融合与 MKLDNN。
                 _apply_paddle_cpu_safety_env()
                 _preload_bundled_runtime_libs()
                 from paddleocr import PaddleOCR
@@ -520,14 +520,9 @@ def _decode_qr(
 ) -> list[dict[str, Any]]:
     if image_bgr is None or image_bgr.size == 0:
         return []
-    gray_img = (
-        cv2.cvtColor(image_bgr, cv2.COLOR_BGR2GRAY)
-        if image_bgr.ndim == 3 and hasattr(cv2, "cvtColor")
-        else image_bgr
-    )
     cache_key: tuple[str, int, int, int] | None = None
     if qr_cache is not None:
-        cache_key = _image_pixel_key(gray_img, dpi)
+        cache_key = _image_pixel_key(image_bgr, dpi)
         cached = qr_cache.get(cache_key)
         if cached is not None:
             return _shift_qr_entries(cached, offset_pt)
@@ -540,18 +535,17 @@ def _decode_qr(
 
     pad_px = 12 if pad_quiet_zone else 0
     if pad_px > 0:
-        border_val: Any = 255 if gray_img.ndim == 2 else (255, 255, 255)
         scan_img = cv2.copyMakeBorder(
-            gray_img,
+            image_bgr,
             pad_px,
             pad_px,
             pad_px,
             pad_px,
             cv2.BORDER_CONSTANT,
-            value=border_val,
+            value=(255, 255, 255),
         )
     else:
-        scan_img = gray_img
+        scan_img = image_bgr
 
     formats = _resolve_zxing_formats(zxingcpp)
     try:
@@ -627,7 +621,7 @@ def _split_wide_crop(crop: np.ndarray, max_wh: float = _OCR_MAX_CROP_WH) -> list
 
 
 def _normalize_rec_crop(crop: np.ndarray) -> tuple[float, np.ndarray]:
-    """将识别片段统一规范化至固定四档纵横比桶 (h=48, w=192/384/768/1152)，锁定 OneDNN 推理形状。"""
+    """将识别片段统一规范化至固定三档纵横比桶 (h=48, w=384/768/1152)，锁定 OneDNN 推理形状。"""
     target_h = 48
     h, w = crop.shape[:2] if crop is not None and crop.size > 0 else (0, 0)
     if h <= 0 or w <= 0:
@@ -715,20 +709,8 @@ def _merge_uncovered_boxes(
     return merged
 
 
-def _rec_crop_cache_key(bucket: float, norm_crop: np.ndarray) -> tuple[float, int, int, str]:
-    arr = np.ascontiguousarray(norm_crop)
-    h, w = arr.shape[:2]
-    digest = hashlib.blake2b(memoryview(arr), digest_size=16).hexdigest()
-    return (float(bucket), int(h), int(w), digest)
-
-
-def _run_bucketed_ocr(
-    engine: Any,
-    image: np.ndarray,
-    *,
-    rec_crop_cache: dict[tuple[float, int, int, str], tuple[str, float]] | None = None,
-) -> list[Any] | None:
-    """使用 text_detector + 字缝切分 + 四桶定形批处理 + 精确像素级文本行去重缓存调用 text_recognizer。"""
+def _run_bucketed_ocr(engine: Any, image: np.ndarray) -> list[Any] | None:
+    """使用 text_detector + 字缝切分 + 三桶定形批处理调用 text_recognizer；不满足时返回 None 回退默认路径。"""
     if not (hasattr(engine, "text_detector") and hasattr(engine, "text_recognizer")):
         return None
     try:
@@ -745,22 +727,15 @@ def _run_bucketed_ocr(
         key=lambda b: (round(float(np.min(b[:, 1])) / 10.0) * 10.0, float(np.min(b[:, 0]))),
     )
 
-    grouped: dict[int, list[tuple[int, str, float]]] = {}
-    by_bucket: dict[float, list[tuple[int, int, np.ndarray, tuple[float, int, int, str] | None]]] = {}
+    by_bucket: dict[float, list[tuple[int, int, np.ndarray]]] = {}
     for bi, box in enumerate(boxes):
         crop = get_rotate_crop_image(image, box)
         parts = _split_wide_crop(crop)
         for ci, part in enumerate(parts):
             bucket, norm_crop = _normalize_rec_crop(part)
-            ckey: tuple[float, int, int, str] | None = None
-            if rec_crop_cache is not None:
-                ckey = _rec_crop_cache_key(bucket, norm_crop)
-                hit = rec_crop_cache.get(ckey)
-                if hit is not None:
-                    grouped.setdefault(bi, []).append((ci, hit[0], hit[1]))
-                    continue
-            by_bucket.setdefault(bucket, []).append((bi, ci, norm_crop, ckey))
+            by_bucket.setdefault(bucket, []).append((bi, ci, norm_crop))
 
+    grouped: dict[int, list[tuple[int, str, float]]] = {}
     for bucket, items in by_bucket.items():
         if not items:
             continue
@@ -776,12 +751,10 @@ def _run_bucketed_ocr(
             )
             batch_inputs.extend([dummy] * pad_n)
         rec_res, _ = engine.text_recognizer(batch_inputs)
-        for (bi, ci, _, ckey), payload in zip(items, (rec_res or [])[:real_n]):
+        for (bi, ci, _), payload in zip(items, (rec_res or [])[:real_n]):
             txt = str(payload[0] if isinstance(payload, (list, tuple)) else payload or "")
             sc = float(payload[1]) if isinstance(payload, (list, tuple)) and len(payload) > 1 else 0.0
             grouped.setdefault(bi, []).append((ci, txt, sc))
-            if rec_crop_cache is not None and ckey is not None and len(rec_crop_cache) < _MAX_REC_CROP_CACHE:
-                rec_crop_cache[ckey] = (txt, sc)
 
     rows: list[Any] = []
     for bi, box in enumerate(boxes):
@@ -802,7 +775,6 @@ def _ocr_image(
     *,
     offset_pt: tuple[float, float] = (0.0, 0.0),
     ocr_cache: dict[tuple[str, int, int, int], list[dict[str, Any]]] | None = None,
-    rec_crop_cache: dict[tuple[float, int, int, str], tuple[str, float]] | None = None,
     error_out: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     if image_bgr is None or image_bgr.size == 0:
@@ -834,7 +806,7 @@ def _ocr_image(
     try:
         with _OCR_LOCK:
             try:
-                rows = _run_bucketed_ocr(engine, image, rec_crop_cache=rec_crop_cache)
+                rows = _run_bucketed_ocr(engine, image)
             except Exception as exc:
                 logger.warning("Bucketed OCR failed, falling back to engine.ocr: %s: %s", type(exc).__name__, exc)
                 rows = None
@@ -1071,17 +1043,7 @@ def _structure_ocr_blocks(
                 "text": text,
                 "norm": normalize_text(text),
                 "bbox": bbox,
-                "spans": [
-                    {
-                        "text": str(unit.get("text") or ""),
-                        "bbox": unit.get("bbox"),
-                        "font": "",
-                        "size": float(unit.get("size") or 0),
-                        "flags": 0,
-                        "score": unit.get("score"),
-                    }
-                    for unit in grp
-                ],
+                "spans": [],
                 "clauses": clauses,
                 "source": "ocr",
             }
@@ -1130,62 +1092,15 @@ def _apply_hybrid_ocr_units(
     refresh_page_features(page)
 
 
-def _apply_full_ocr_units(
-    page: dict[str, Any],
-    units: list[dict[str, Any]],
-    ocr_errors: list[str],
-) -> None:
-    from app.services.pdf_compare.extract import refresh_page_features
-
-    page["ocrBlocks"] = units
-    if ocr_errors:
-        page["ocrError"] = ocr_errors[0]
-    if not units:
-        if not ocr_errors and _ocr_engine() is None:
-            page["ocrError"] = _OCR_ERROR or "ocr_unavailable"
-        return
-    pw = float(page.get("width") or 0.0)
-    ph = float(page.get("height") or 0.0)
-    blocks = _structure_ocr_blocks(units, pw, ph)
-    page["textExtractable"] = True
-    page["blocks"] = blocks
-    page["rawText"] = "\n".join(block["text"] for block in blocks)
-    page["lineText"] = page["rawText"]
-    page["normText"] = normalize_text(page["rawText"])
-    page["charCount"] = len(page["normText"])
-    if not page.get("tables"):
-        page["tables"] = _from_blocks(page["blocks"])
-    refresh_page_features(page)
-
-
-def _has_vector_qr_candidate(page: dict[str, Any]) -> bool:
-    """A tight cluster of many tiny square strokes is a vector QR, not a table rule."""
-    small: list[list[float]] = []
-    for item in page.get("drawings") or []:
-        bbox = item.get("bbox") or []
-        if len(bbox) < 4:
-            continue
-        width = abs(float(bbox[2]) - float(bbox[0]))
-        height = abs(float(bbox[3]) - float(bbox[1]))
-        if 1.5 <= width <= 8.0 and 1.5 <= height <= 8.0:
-            small.append([float(v) for v in bbox[:4]])
-    if len(small) < 20:
-        return False
-    min_x = min(box[0] for box in small)
-    min_y = min(box[1] for box in small)
-    max_x = max(box[2] for box in small)
-    max_y = max(box[3] for box in small)
-    return (max_x - min_x) <= 80 and (max_y - min_y) <= 80
-
-
 def _fill_ocr(
     page: dict[str, Any],
     image: np.ndarray,
     *,
     hybrid: bool = False,
     ocr_cache: dict[tuple[str, int, int, int], list[dict[str, Any]]] | None = None,
-    rec_crop_cache: dict[tuple[float, int, int, str], tuple[str, float]] | None = None,
 ) -> None:
+    from app.services.pdf_compare.extract import refresh_page_features
+
     ocr_errors: list[str] = []
     if hybrid:
         uncovered_boxes = _merge_uncovered_boxes(
@@ -1212,29 +1127,34 @@ def _fill_ocr(
                         dpi=OCR_RENDER_DPI,
                         offset_pt=(x0_px * 72.0 / OCR_RENDER_DPI, y0_px * 72.0 / OCR_RENDER_DPI),
                         ocr_cache=ocr_cache,
-                        rec_crop_cache=rec_crop_cache,
                         error_out=ocr_errors,
                     )
                 )
         else:
-            units = _ocr_image(
-                image,
-                dpi=OCR_RENDER_DPI,
-                ocr_cache=ocr_cache,
-                rec_crop_cache=rec_crop_cache,
-                error_out=ocr_errors,
-            )
+            units = _ocr_image(image, dpi=OCR_RENDER_DPI, ocr_cache=ocr_cache, error_out=ocr_errors)
         _apply_hybrid_ocr_units(page, units, ocr_errors)
         return
 
-    units = _ocr_image(
-        image,
-        dpi=OCR_RENDER_DPI,
-        ocr_cache=ocr_cache,
-        rec_crop_cache=rec_crop_cache,
-        error_out=ocr_errors,
-    )
-    _apply_full_ocr_units(page, units, ocr_errors)
+    units = _ocr_image(image, dpi=OCR_RENDER_DPI, ocr_cache=ocr_cache, error_out=ocr_errors)
+    page["ocrBlocks"] = units
+    if ocr_errors:
+        page["ocrError"] = ocr_errors[0]
+    if not units:
+        if not ocr_errors and _ocr_engine() is None:
+            page["ocrError"] = _OCR_ERROR or "ocr_unavailable"
+        return
+    pw = float(page.get("width") or 0.0)
+    ph = float(page.get("height") or 0.0)
+    blocks = _structure_ocr_blocks(units, pw, ph)
+    page["textExtractable"] = True
+    page["blocks"] = blocks
+    page["rawText"] = "\n".join(block["text"] for block in blocks)
+    page["lineText"] = page["rawText"]
+    page["normText"] = normalize_text(page["rawText"])
+    page["charCount"] = len(page["normText"])
+    if not page.get("tables"):
+        page["tables"] = _from_blocks(page["blocks"])
+    refresh_page_features(page)
 
 
 def _downscale_for_qr(image: np.ndarray, src_dpi: int) -> tuple[np.ndarray, int]:
@@ -1415,59 +1335,6 @@ def _match_clean_image_for_box(
         return None
     cand = matched[0]
     return cand if _is_clean_embedded_image(cand, page, repeated_bg=repeated_bg) else None
-
-
-def _match_clean_full_page_image(
-    page: dict[str, Any],
-    *,
-    repeated_bg: set[int] | None = None,
-) -> dict[str, Any] | None:
-    """Return the unique clean full-page scanned image when safe for cross-page SHA256 OCR/QR cache reuse.
-
-    Fail-Closed invariants:
-    - Never matches pages with garbledNativeText (native glyphs exist over/around the page).
-    - Never matches pages with native blocks, multiple content images, or overlapping drawings.
-    - Requires valid sha256 and >= 70% page coverage.
-    """
-    if page.get("garbledNativeText") or page.get("blocks"):
-        return None
-    pw = max(1.0, float(page.get("width") or 1.0))
-    ph = max(1.0, float(page.get("height") or 1.0))
-    page_area = pw * ph
-    bg = repeated_bg if repeated_bg is not None else set(page.get("repeatedBgXrefs") or [])
-    content_imgs = [
-        img
-        for img in (page.get("images") or [])
-        if int(img.get("xref") or 0) not in bg and not img.get("maskOnly")
-    ]
-    if len(content_imgs) != 1:
-        return None
-    cand = content_imgs[0]
-    if not _is_clean_embedded_image(cand, page, repeated_bg=bg):
-        return None
-    bb = cand.get("bbox")
-    if not bb or len(bb) < 4:
-        return None
-    area = max(0.0, float(bb[2]) - float(bb[0])) * max(0.0, float(bb[3]) - float(bb[1]))
-    if area / page_area < 0.70:
-        return None
-    # Ensure no drawings exist outside the clean image either (e.g., margin stamps or annotations drawn as vectors)
-    if page.get("drawings"):
-        x0, y0, x1, y1 = float(bb[0]), float(bb[1]), float(bb[2]), float(bb[3])
-        for drw in page.get("drawings") or []:
-            db = drw.get("bbox") or drw.get("rect")
-            if not db or len(db) < 4:
-                continue
-            if (
-                not drw.get("fill")
-                and abs(float(db[0]) - x0) <= 4.0
-                and abs(float(db[1]) - y0) <= 4.0
-                and abs(float(db[2]) - x1) <= 4.0
-                and abs(float(db[3]) - y1) <= 4.0
-            ):
-                continue
-            return None
-    return cand
 
 
 def _merge_boxes_list(raw_boxes: list[list[float]]) -> list[list[float]]:
@@ -1752,11 +1619,9 @@ def apply_ocr_and_qr(
     )
 
     ocr_cache: dict[tuple[str, int, int, int], list[dict[str, Any]]] = {}
-    rec_crop_cache: dict[tuple[float, int, int, str], tuple[str, float]] = {}
     qr_cache: dict[tuple[str, int, int, int], list[dict[str, Any]]] = {}
     ocr_sha_cache: dict[tuple[str, float], list[dict[str, Any]]] = {}
     qr_sha_cache: dict[tuple[str, float], list[dict[str, Any]]] = {}
-    full_page_ocr_sha_cache: dict[tuple[str, float, int], tuple[list[dict[str, Any]], list[dict[str, Any]]]] = {}
     ocr_ran = False
     ocr_failed = False
     rendered_pages = 0
@@ -1917,7 +1782,6 @@ def apply_ocr_and_qr(
                                         dpi=OCR_RENDER_DPI,
                                         offset_pt=offset_pt,
                                         ocr_cache=ocr_cache,
-                                        rec_crop_cache=rec_crop_cache,
                                         error_out=local_ocr_errors,
                                     )
                                     if local_ocr_errors:
@@ -1963,7 +1827,6 @@ def apply_ocr_and_qr(
                                         dpi=OCR_RENDER_DPI,
                                         offset_pt=offset_pt,
                                         ocr_cache=ocr_cache,
-                                        rec_crop_cache=rec_crop_cache,
                                         error_out=ocr_errors,
                                     )
                                 )
@@ -2009,30 +1872,6 @@ def apply_ocr_and_qr(
                             gc.collect()
                         continue
 
-                # Fast path 3: clean single-image full-page scan -> cross-side/cross-page SHA256 OCR+QR cache reuse
-                # Eliminates redundant 200 DPI renders and PaddleOCR runs on identical scanned pages (~50% faster).
-                clean_full_img = (
-                    _match_clean_full_page_image(page, repeated_bg=repeated_bg)
-                    if (needs_full_ocr and not needs_hybrid_ocr)
-                    else None
-                )
-                full_sha_key: tuple[str, float, int] | None = None
-                if clean_full_img is not None:
-                    base_k = _image_sha_cache_key(clean_full_img)
-                    full_sha_key = (base_k[0], base_k[1], int(page.get("rotation") or 0))
-                    cached_full = full_page_ocr_sha_cache.get(full_sha_key)
-                    if cached_full is not None:
-                        cached_ocr_norm, cached_qr_norm = cached_full
-                        img_box = list(clean_full_img["bbox"])
-                        remapped_units = _remap_normalized_ocr(cached_ocr_norm, img_box)
-                        page["qrCodes"] = _remap_normalized_qr(cached_qr_norm, img_box) if needs_qr else []
-                        ocr_ran = True
-                        _apply_full_ocr_units(page, remapped_units, [])
-                        if page.get("ocrError"):
-                            ocr_failed = True
-                        _report_ocr_page_done()
-                        continue
-
                 # Full-page rasterization path (full OCR, >=75% hybrid OCR, or qr_roi_only disabled).
                 target_dpi = OCR_RENDER_DPI if (needs_full_ocr or needs_hybrid_ocr) else QR_RENDER_DPI
                 try:
@@ -2068,23 +1907,9 @@ def apply_ocr_and_qr(
                             image,
                             hybrid=needs_hybrid_ocr and not needs_full_ocr,
                             ocr_cache=ocr_cache,
-                            rec_crop_cache=rec_crop_cache,
                         )
                         if page.get("ocrError"):
                             ocr_failed = True
-                        elif (
-                            full_sha_key is not None
-                            and clean_full_img is not None
-                            and not page.get("qrError")
-                            and needs_qr
-                        ):
-                            img_box = list(clean_full_img["bbox"])
-                            full_page_ocr_sha_cache[full_sha_key] = (
-                                _normalize_ocr_to_box(list(page.get("ocrBlocks") or []), img_box),
-                                _normalize_qr_to_box(list(page.get("qrCodes") or []), img_box),
-                            )
-                        if hasattr(sess, "store_downscaled_render"):
-                            sess.store_downscaled_render(pno, image, target_dpi, QR_RENDER_DPI)
                         _report_ocr_page_done()
                 finally:
                     del image

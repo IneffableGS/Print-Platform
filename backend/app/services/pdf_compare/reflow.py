@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from bisect import bisect_left, bisect_right
 import re
 from typing import Any
 
@@ -81,56 +80,34 @@ def _unit_overlap_stats(
     target_pages: list[dict[str, Any]],
     *,
     ignore_norms: set[str] | None = None,
-    unit_cache: dict[int, list[tuple[str, str]]] | None = None,
 ) -> tuple[float, int]:
     ignored = ignore_norms or set()
-
-    def _get_filtered_units(pg: dict[str, Any]) -> list[tuple[str, str]]:
-        pid = id(pg)
-        if unit_cache is not None and pid in unit_cache:
-            return unit_cache[pid]
-        extracted = [
-            (str(u["norm"]), str(u.get("text") or ""))
-            for u in _extract_raw_page_units(pg)
-            if len(str(u.get("norm") or "")) >= 8 and str(u.get("norm") or "") not in ignored
-        ]
-        if unit_cache is not None:
-            unit_cache[pid] = extracted
-        return extracted
-
-    src_units = _get_filtered_units(src_page)
-    total_chars = sum(len(un) for un, _ut in src_units)
+    src_units = [
+        u
+        for u in _extract_raw_page_units(src_page)
+        if len(str(u.get("norm") or "")) >= 8 and str(u.get("norm") or "") not in ignored
+    ]
+    total_chars = sum(len(str(u["norm"])) for u in src_units)
     if total_chars < 18 or not target_pages:
         return 0.0, 0
-    target_units: list[tuple[str, str]] = []
-    for tp in target_pages:
-        target_units.extend(_get_filtered_units(tp))
+    target_units = [
+        (str(tu["norm"]), str(tu.get("text") or ""))
+        for tp in target_pages
+        for tu in _extract_raw_page_units(tp)
+        if len(str(tu.get("norm") or "")) >= 8 and str(tu.get("norm") or "") not in ignored
+    ]
     if not target_units:
         return 0.0, 0
-    target_norm_set = {tn for tn, _tt in target_units}
     target_concat = "".join(tn for tn, _tt in target_units)
     matched_chars = 0
-    for un, ut in src_units:
-        lu = len(un)
-        if un in target_norm_set or un in target_concat:
-            matched_chars += lu
-            continue
-        hit = False
-        for tn, tt in target_units:
-            lt = len(tn)
-            if lt <= lu and tn in un:
-                hit = True
-                break
-            # Mathematical upper bound for fuzz.ratio >= 90: 2*min(lu,lt)/(lu+lt) >= 0.90 => min/max >= 9/11 (~0.818)
-            min_l = lu if lu < lt else lt
-            max_l = lt if lu < lt else lu
-            if min_l * 11 < max_l * 9:
-                continue
-            if not tokens_differ(ut, tt) and fuzz.ratio(un, tn) >= 90:
-                hit = True
-                break
-        if hit:
-            matched_chars += lu
+    for u in src_units:
+        un = str(u["norm"])
+        ut = str(u.get("text") or "")
+        if un in target_concat or any(
+            tn in un or (not tokens_differ(ut, tt) and fuzz.ratio(un, tn) >= 90)
+            for tn, tt in target_units
+        ):
+            matched_chars += len(un)
     return matched_chars / float(total_chars), matched_chars
 
 
@@ -185,8 +162,6 @@ def select_reflow_windows(
                 df_map[un] = df_map.get(un, 0) + 1
         repeated_norms.update(un for un, cnt in df_map.items() if cnt >= 3)
 
-    unit_cache: dict[int, list[tuple[str, str]]] = {}
-
     # Seed split/merge candidates first
     in_window = [p.get("relation") in {"split_candidate", "merge_candidate"} for p in pairs]
 
@@ -208,12 +183,12 @@ def select_reflow_windows(
                             if o_p + step in old_owner:
                                 cand_old_idxs.add(old_owner[o_p + step])
             cand_old_pages = [old_map[o_p] for ci in cand_old_idxs for o_p in pair_olds[ci] if o_p in old_map]
-            ratio, matched = _unit_overlap_stats(np, cand_old_pages, ignore_norms=repeated_norms, unit_cache=unit_cache)
+            ratio, matched = _unit_overlap_stats(np, cand_old_pages, ignore_norms=repeated_norms)
             if ratio >= 0.25 and matched >= 18:
                 in_window[idx] = True
                 for ci in cand_old_idxs:
                     c_pages = [old_map[o_p] for o_p in pair_olds[ci] if o_p in old_map]
-                    if c_pages and _unit_overlap_stats(np, c_pages, ignore_norms=repeated_norms, unit_cache=unit_cache)[1] >= 10:
+                    if c_pages and _unit_overlap_stats(np, c_pages, ignore_norms=repeated_norms)[1] >= 10:
                         in_window[ci] = True
         elif rel == "missing" and pair_olds[idx]:
             op_no = pair_olds[idx][0]
@@ -230,12 +205,12 @@ def select_reflow_windows(
                             if n_p + step in new_owner:
                                 cand_new_idxs.add(new_owner[n_p + step])
             cand_new_pages = [new_map[n_p] for ci in cand_new_idxs for n_p in pair_news[ci] if n_p in new_map]
-            ratio, matched = _unit_overlap_stats(op, cand_new_pages, ignore_norms=repeated_norms, unit_cache=unit_cache)
+            ratio, matched = _unit_overlap_stats(op, cand_new_pages, ignore_norms=repeated_norms)
             if ratio >= 0.25 and matched >= 18:
                 in_window[idx] = True
                 for ci in cand_new_idxs:
                     c_pages = [new_map[n_p] for n_p in pair_news[ci] if n_p in new_map]
-                    if c_pages and _unit_overlap_stats(op, c_pages, ignore_norms=repeated_norms, unit_cache=unit_cache)[1] >= 10:
+                    if c_pages and _unit_overlap_stats(op, c_pages, ignore_norms=repeated_norms)[1] >= 10:
                         in_window[ci] = True
 
     # Seed reflowSpillover pairs (pagination drift / partial spillover pages) along with overlapping neighbors
@@ -252,12 +227,12 @@ def select_reflow_windows(
         for adj_n in (n_pno - 1, n_pno + 1):
             adj_np = new_map.get(adj_n)
             owner = new_owner.get(adj_n)
-            if op and adj_np and owner is not None and _unit_overlap_stats(op, [adj_np], ignore_norms=repeated_norms, unit_cache=unit_cache)[1] >= 12:
+            if op and adj_np and owner is not None and _unit_overlap_stats(op, [adj_np], ignore_norms=repeated_norms)[1] >= 12:
                 in_window[owner] = True
         for adj_o in (o_pno - 1, o_pno + 1):
             adj_op = old_map.get(adj_o)
             owner = old_owner.get(adj_o)
-            if np and adj_op and owner is not None and _unit_overlap_stats(np, [adj_op], ignore_norms=repeated_norms, unit_cache=unit_cache)[1] >= 12:
+            if np and adj_op and owner is not None and _unit_overlap_stats(np, [adj_op], ignore_norms=repeated_norms)[1] >= 12:
                 in_window[owner] = True
 
     if not any(in_window):
@@ -288,20 +263,16 @@ def select_reflow_windows(
                 has_orient = bool(op and np and _page_aspect_differs(op, np))
                 has_bridge = (o_pno in bridged_old_pages) or (n_pno in bridged_new_pages)
                 low_conf = rel == "one_to_one" and (not pair.get("confident") or bool(pair.get("reflowSpillover")))
-                if has_orient or has_bridge or low_conf:
-                    in_window[idx] = True
-                    changed = True
-                    continue
                 adj_new_pages = [new_map[an] for an in active_news if abs(an - n_pno) <= 1 and an in new_map]
                 adj_old_pages = [old_map[ao] for ao in active_olds if abs(ao - o_pno) <= 1 and ao in old_map]
-                o_ratio, o_matched = _unit_overlap_stats(op, adj_new_pages, ignore_norms=repeated_norms, unit_cache=unit_cache) if (op and adj_new_pages) else (0.0, 0)
-                n_ratio, n_matched = _unit_overlap_stats(np, adj_old_pages, ignore_norms=repeated_norms, unit_cache=unit_cache) if (np and adj_old_pages) else (0.0, 0)
+                o_ratio, o_matched = _unit_overlap_stats(op, adj_new_pages, ignore_norms=repeated_norms) if (op and adj_new_pages) else (0.0, 0)
+                n_ratio, n_matched = _unit_overlap_stats(np, adj_old_pages, ignore_norms=repeated_norms) if (np and adj_old_pages) else (0.0, 0)
                 is_exact_match = rel == "one_to_one" and bool(pair.get("confident")) and float(pair.get("score") or 0.0) >= 0.94
                 has_spillover = bool(
                     (o_matched >= (24 if is_exact_match else 14) and (not is_exact_match or o_ratio >= 0.08))
                     or (n_matched >= (24 if is_exact_match else 14) and (not is_exact_match or n_ratio >= 0.08))
                 )
-                if has_spillover:
+                if has_orient or has_bridge or low_conf or has_spillover:
                     in_window[idx] = True
                     changed = True
 
@@ -493,38 +464,18 @@ def _find_order_inversions(
     matched_del_ins: list[tuple[int, int, int, int, tuple[str, int, int]]],
     ops: list[tuple[str, int, int]],
 ) -> set[int]:
-    """Detect pairs whose relative position against surrounding exact-matched anchors inverted (O(A + R log A))."""
-    anchors = sorted((oi, nj) for op, oi, nj in ops if op == "match")
+    """Detect pairs whose relative position against surrounding exact-matched anchors inverted."""
+    # Anchor map: old_idx -> new_idx
+    anchors = [(oi, nj) for op, oi, nj in ops if op == "match"]
     if not anchors:
         return set()
-    n_anc = len(anchors)
-    anc_ois = [a[0] for a in anchors]
-    anc_njs = [a[1] for a in anchors]
-    # prefix_max_nj[k] = max(anc_njs[:k+1]), suffix_min_nj[k] = min(anc_njs[k:])
-    prefix_max_nj = [0] * n_anc
-    cur_max = anc_njs[0]
-    for k in range(n_anc):
-        if anc_njs[k] > cur_max:
-            cur_max = anc_njs[k]
-        prefix_max_nj[k] = cur_max
-    suffix_min_nj = [0] * n_anc
-    cur_min = anc_njs[-1]
-    for k in range(n_anc - 1, -1, -1):
-        if anc_njs[k] < cur_min:
-            cur_min = anc_njs[k]
-        suffix_min_nj[k] = cur_min
-
     inverted_indices: set[int] = set()
     for idx, (_d_pos, oi, _i_pos, nj, _op) in enumerate(matched_del_ins):
-        # Exists a_oi < oi with a_nj > nj  <=>  max(a_nj for a_oi < oi) > nj
-        left_cnt = bisect_left(anc_ois, oi)
-        if left_cnt > 0 and prefix_max_nj[left_cnt - 1] > nj:
-            inverted_indices.add(idx)
-            continue
-        # Exists a_oi > oi with a_nj < nj  <=>  min(a_nj for a_oi > oi) < nj
-        right_pos = bisect_right(anc_ois, oi)
-        if right_pos < n_anc and suffix_min_nj[right_pos] < nj:
-            inverted_indices.add(idx)
+        # Look for an anchor where old order and new order disagree wrt (oi, nj)
+        for a_oi, a_nj in anchors:
+            if (oi < a_oi and nj > a_nj) or (oi > a_oi and nj < a_nj):
+                inverted_indices.add(idx)
+                break
     return inverted_indices
 
 
@@ -587,19 +538,6 @@ def diff_reflow_window(
     used_ins: set[int] = set()
     relocated_pairs: list[tuple[int, int, int, int, tuple[str, int, int]]] = []
 
-    # Pre-index inserts by exact normalized text for O(1) exact relocation lookup,
-    # plus pre-extracted long inserts (>=8 chars) for fuzzy >=92.0 matching with length-ratio pruning.
-    ins_by_norm: dict[str, list[tuple[int, int]]] = {}
-    long_ins: list[tuple[int, int, str, str, int]] = []
-    for i_pos in ins_positions:
-        nj = ops[i_pos][2]
-        ru = new_body[nj]
-        rn = str(ru.get("norm") or "")
-        rt = str(ru.get("text") or "")
-        ins_by_norm.setdefault(rn, []).append((i_pos, nj))
-        if len(rn) >= 8:
-            long_ins.append((i_pos, nj, rn, rt, len(rn)))
-
     for d_pos in del_positions:
         oi = ops[d_pos][1]
         lu = old_body[oi]
@@ -609,38 +547,28 @@ def diff_reflow_window(
         best_i_pos = -1
         best_sim = 0.0
         best_dist = 1e9
-
-        # Exact-norm O(1) lookup first (strictly dominates any fuzzy <100.0 candidate)
-        exact_cands = ins_by_norm.get(ln)
-        if exact_cands:
-            for i_pos, nj in exact_cands:
-                if i_pos in used_ins:
-                    continue
-                dist = abs(rel_o - (nj / new_len_f))
-                if dist < best_dist:
+        for i_pos in ins_positions:
+            if i_pos in used_ins:
+                continue
+            nj = ops[i_pos][2]
+            ru = new_body[nj]
+            rn = str(ru.get("norm") or "")
+            rt = str(ru.get("text") or "")
+            dist = abs(rel_o - (nj / new_len_f))
+            if ln == rn:
+                if best_sim < 100.0 or dist < best_dist:
                     best_i_pos = i_pos
                     best_sim = 100.0
                     best_dist = dist
-
-        if best_i_pos < 0 and len(ln) >= 8:
-            len_ln = len(ln)
-            for i_pos, nj, rn, rt, len_rn in long_ins:
-                if i_pos in used_ins:
-                    continue
-                # Mathematical upper bound for fuzz.ratio >= 92.0: 2*min/(len_ln+len_rn) >= 0.92 => min/max >= 23/27 (~0.8518)
-                min_l = len_ln if len_ln < len_rn else len_rn
-                max_l = len_rn if len_ln < len_rn else len_ln
-                if min_l * 27 < max_l * 23:
-                    continue
-                if not tokens_differ(lt, rt):
-                    sim = fuzz.ratio(ln, rn)
-                    if sim >= 92.0:
-                        dist = abs(rel_o - (nj / new_len_f))
-                        if sim > best_sim or (sim == best_sim and dist < best_dist):
-                            best_sim = sim
-                            best_i_pos = i_pos
-                            best_dist = dist
-
+                continue
+            if best_sim >= 100.0:
+                continue
+            if min(len(ln), len(rn)) >= 8 and not tokens_differ(lt, rt):
+                sim = fuzz.ratio(ln, rn)
+                if sim >= 92.0 and (sim > best_sim or (sim == best_sim and dist < best_dist)):
+                    best_sim = sim
+                    best_i_pos = i_pos
+                    best_dist = dist
         if best_i_pos >= 0:
             used_ins.add(best_i_pos)
             nj = ops[best_i_pos][2]

@@ -93,20 +93,20 @@ SUBSTANTIVE_TERM_RE = re.compile(
 )
 NEGATION_TOKEN_RE = re.compile(r"(?:不|非|无|免|否|除)")
 PAGE_FOOTER_RE = re.compile(
-    r"^(?:第\s*\d+\s*页(?:\s*(?:[,，/／]\s*)?共\s*\d+\s*页)?|共\s*\d+\s*页|page\s*\d+(?:\s*(?:of|/)\s*\d+)?|[-—–]\s*\d+\s*[-—–]|\d+\s*/\s*\d+)$",
+    r"^(?:第\s*\d+\s*页(?:\s*[,，/／]\s*共\s*\d+\s*页)?|共\s*\d+\s*页|page\s*\d+(?:\s*(?:of|/)\s*\d+)?|[-—–]\s*\d+\s*[-—–]|\d+\s*/\s*\d+)$",
     re.IGNORECASE,
 )
 # Vertical outer-margin section/page-counter ribbons on insurance contracts (e.g. "01/02保险单", "08/22电子投保单", "01/09客户服务指南")
 MARGIN_SIDEBAR_RE = re.compile(
     r"^(?:"
-    r"(?:电子)?投保单\d{1,3}/\d{1,3}|\d{1,3}/\d{1,3}(?:电子)?投保单|"
-    r"保险单\d{1,3}/\d{1,3}|\d{1,3}/\d{1,3}保险单|"
-    r"现金价值表\d{1,3}/\d{1,3}|\d{1,3}/\d{1,3}现金价值表|"
-    r"客户服务指南\d{1,3}/\d{1,3}|\d{1,3}/\d{1,3}客户服务指南|"
-    r"批注栏\d{1,3}/\d{1,3}|\d{1,3}/\d{1,3}批注栏|"
-    r"目录\d{1,3}/\d{1,3}|\d{1,3}/\d{1,3}目录|"
-    r"保险条款\d{1,3}/\d{1,3}|\d{1,3}/\d{1,3}保险条款|"
-    r"产品说明书\d{1,3}/\d{1,3}|\d{1,3}/\d{1,3}产品说明书|"
+    r"(?:电子)?投保单\d{1,2}/\d{1,2}|\d{1,2}/\d{1,2}(?:电子)?投保单|"
+    r"保险单\d{1,2}/\d{1,2}|\d{1,2}/\d{1,2}保险单|"
+    r"现金价值表\d{1,2}/\d{1,2}|\d{1,2}/\d{1,2}现金价值表|"
+    r"客户服务指南\d{1,2}/\d{1,2}|\d{1,2}/\d{1,2}客户服务指南|"
+    r"批注栏\d{1,2}/\d{1,2}|\d{1,2}/\d{1,2}批注栏|"
+    r"目录\d{1,2}/\d{1,2}|\d{1,2}/\d{1,2}目录|"
+    r"保险条款\d{1,2}/\d{1,2}|\d{1,2}/\d{1,2}保险条款|"
+    r"产品说明书\d{1,2}/\d{1,2}|\d{1,2}/\d{1,2}产品说明书|"
     r"(?:电子)?投保单|保险单|现金价值表|客户服务指南|批注栏"
     r")$"
 )
@@ -137,7 +137,7 @@ def _is_product_margin_counter_ribbon(raw_value: str, norm_value: str) -> bool:
     if not match:
         return False
     num, denom = int(match.group(1)), int(match.group(2))
-    if not (1 <= num <= denom <= 999 and denom >= 2):
+    if not (1 <= num <= denom <= 99 and denom >= 2):
         return False
     # Strip the counter token from raw text and verify remaining text is a compact CJK section/product label.
     remainder = normalize_text((raw_value or "")[: match.start(1)] + (raw_value or "")[match.end(2) :])
@@ -147,35 +147,11 @@ def _is_product_margin_counter_ribbon(raw_value: str, norm_value: str) -> bool:
     return cjk_count >= 2
 
 
-def is_marginal_chrome_box(
-    bbox: list[float] | tuple[float, float, float, float] | None,
-    page_size: tuple[float, float] | None,
-) -> bool:
-    """True when a box sits in the header, footer, or side margin bands used by chrome stripping."""
-    if not bbox or len(bbox) < 4 or not page_size:
-        return False
-    pw, ph = float(page_size[0]), float(page_size[1])
-    if pw <= 0 or ph <= 0:
-        return False
-    x0, y0, x1, y1 = float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3])
-    in_top = (y1 / ph) <= 0.12
-    in_bottom = (y0 / ph) >= 0.88
-    in_left = (x1 / pw) <= 0.10
-    in_right = (x0 / pw) >= 0.90
-    return in_top or in_bottom or in_left or in_right
-
-
-def is_margin_sidebar_text(
-    value: str,
-    bbox: list[float] | dict[str, float] | None = None,
-    page_size: tuple[float, float] | None = None,
-) -> bool:
+def is_margin_sidebar_text(value: str) -> bool:
     norm = normalize_text(value)
     if not norm or len(norm) > 28:
         return False
     if MARGIN_SIDEBAR_RE.fullmatch(norm):
-        if bbox is not None and page_size is not None and not is_marginal_chrome_box(bbox, page_size):
-            return False
         return True
     return _is_product_margin_counter_ribbon(value or "", norm)
 
@@ -216,24 +192,11 @@ def is_outer_margin_ribbon(
     return False
 
 
-def is_page_footer(
-    value: str,
-    bbox: list[float] | dict[str, float] | tuple[float, float, float, float] | None = None,
-    page_size: tuple[float, float] | None = None,
-) -> bool:
+def is_page_footer(value: str) -> bool:
     norm = normalize_text(value)
     if not norm:
         return False
-    if PAGE_FOOTER_RE.fullmatch(norm):
-        if (
-            bbox is not None
-            and page_size is not None
-            and not is_marginal_chrome_box(bbox, page_size)
-            and re.fullmatch(r"\d+\s*/\s*\d+", norm)
-        ):
-            return False
-        return True
-    return bool(is_margin_sidebar_text(value, bbox=bbox, page_size=page_size))
+    return bool(PAGE_FOOTER_RE.fullmatch(norm) or is_margin_sidebar_text(value))
 
 
 def normalize_pua_text(

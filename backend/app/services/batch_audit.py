@@ -35,16 +35,7 @@ ITEM_STATUSES = {
     "INTERRUPTED",
 }
 JOB_TRANSITIONS: dict[str, set[str]] = {
-    "PENDING": {
-        "PENDING",
-        "RUNNING",
-        "CANCELLING",
-        "CANCELLED",
-        "FAILED",
-        "INTERRUPTED",
-        "COMPLETED",
-        "COMPLETED_WITH_ERRORS",
-    },
+    "PENDING": {"PENDING", "RUNNING", "CANCELLING", "CANCELLED", "FAILED", "INTERRUPTED"},
     "RUNNING": {
         "RUNNING",
         "COMPLETED",
@@ -59,22 +50,15 @@ JOB_TRANSITIONS: dict[str, set[str]] = {
     "COMPLETED_WITH_ERRORS": {"COMPLETED_WITH_ERRORS", "RUNNING"},
     "FAILED": {"FAILED", "RUNNING"},
     "CANCELLED": {"CANCELLED"},
-    "INTERRUPTED": {
-        "INTERRUPTED",
-        "RUNNING",
-        "COMPLETED",
-        "COMPLETED_WITH_ERRORS",
-        "CANCELLED",
-        "FAILED",
-    },
+    "INTERRUPTED": {"INTERRUPTED", "RUNNING"},
 }
 ITEM_TRANSITIONS: dict[str, set[str]] = {
     "PENDING": {"PENDING", "RUNNING", "SKIPPED", "FAILED", "INTERRUPTED"},
     "RUNNING": {"RUNNING", "SUCCESS", "FAILED", "INTERRUPTED", "SKIPPED"},
     "SUCCESS": {"SUCCESS"},
     "FAILED": {"FAILED", "PENDING", "SKIPPED"},
-    "SKIPPED": {"SKIPPED", "PENDING", "FAILED"},
-    "INTERRUPTED": {"INTERRUPTED", "PENDING", "SKIPPED", "FAILED"},
+    "SKIPPED": {"SKIPPED", "PENDING"},
+    "INTERRUPTED": {"INTERRUPTED", "PENDING", "SKIPPED"},
 }
 
 _SECTION_MAP = {
@@ -483,152 +467,72 @@ def refresh_job_counts(session: Session, job_id: str) -> BatchJobRow | None:
     return job
 
 
-def _touch_duration(job: BatchJobRow, now: datetime) -> None:
-    job.finished_at = job.finished_at or now
+def summarize_job(job: BatchJobRow, items: list[BatchJobItemRow]) -> None:
+    summarize_counts_only(job, items)
+    now = _now()
+    current_pub = public_status(job.status)
+    if current_pub in {"CANCELLING", "CANCELLED"}:
+        transition_job_status(job, "CANCELLED")
+    elif current_pub == "INTERRUPTED":
+        # Preserve INTERRUPTED if stale-job recovery raced with a finishing worker.
+        pass
+    elif job.failed_items or job.interrupted_items:
+        transition_job_status(job, "COMPLETED_WITH_ERRORS")
+    else:
+        transition_job_status(job, "COMPLETED")
+    job.finished_at = now
     job.updated_at = now
     if job.started_at is not None:
         job.duration_ms = max(0, int((now - _as_utc(job.started_at)).total_seconds() * 1000))
 
 
-def _seal_open_items(
-    items: list[BatchJobItemRow],
-    *,
-    target_status: str,
-    message: str,
-    skip_reason: str = "",
-) -> None:
-    now = _now()
-    for item in items:
-        if item.status not in {"PENDING", "RUNNING"}:
-            continue
-        transition_item_status(item, target_status)
-        if target_status == "SKIPPED":
-            item.skip_reason = item.skip_reason or skip_reason or "CANCELLED"
-        item.error_message = item.error_message or message
-        item.finished_at = item.finished_at or now
-        item.updated_at = now
-
-
-def summarize_job(job: BatchJobRow, items: list[BatchJobItemRow]) -> None:
-    """Close leftover contracts before publishing a terminal job status.
-
-    COMPLETED is only valid when every contract is already SUCCESS or SKIPPED.
-    """
-    now = _now()
-    current_pub = public_status(job.status)
-    if current_pub in {"COMPLETED", "COMPLETED_WITH_ERRORS", "CANCELLED", "FAILED"}:
-        summarize_counts_only(job, items)
-        _touch_duration(job, now)
-        return
-    if current_pub == "CANCELLING":
-        _seal_open_items(
-            items,
-            target_status="SKIPPED",
-            message="任务已取消，该合同未完成",
-            skip_reason="CANCELLED",
-        )
-    else:
-        _seal_open_items(
-            items,
-            target_status="FAILED",
-            message="批次结束时该合同仍未完成，未记为成功",
-        )
-    summarize_counts_only(job, items)
-    if current_pub == "CANCELLING":
-        transition_job_status(job, "CANCELLED")
-    elif job.failed_items or job.interrupted_items:
-        transition_job_status(job, "COMPLETED_WITH_ERRORS")
-    else:
-        transition_job_status(job, "COMPLETED")
-    _touch_duration(job, now)
-
-
-def _finalize_open_job(
-    session: Session,
-    job: BatchJobRow,
-    items: list[BatchJobItemRow],
-    *,
-    open_item_message: str,
-    job_message: str,
-    event_message: str,
-) -> None:
-    now = _now()
-    current = public_status(job.status)
-    open_items = [item for item in items if item.status in {"PENDING", "RUNNING"}]
-    if current in {"CANCELLING", "CANCELLED"}:
-        for item in open_items:
-            transition_item_status(item, "SKIPPED")
-            item.skip_reason = item.skip_reason or "CANCELLED"
-            item.error_message = item.error_message or open_item_message
-            item.updated_at = now
-            item.finished_at = item.finished_at or now
-        summarize_counts_only(job, items)
-        transition_job_status(job, "CANCELLED")
-        job.error_summary = job.error_summary or job_message
-        _touch_duration(job, now)
-        add_event(session, job.id, "recover", event_message, level="warning")
-        return
-    if items and not open_items:
-        summarize_job(job, items)
-        add_event(
-            session,
-            job.id,
-            "recover",
-            f"{event_message}；合同均已结束，已补写最终状态",
-            level="warning",
-        )
-        return
-    for item in open_items:
-        transition_item_status(item, "INTERRUPTED")
-        item.error_message = item.error_message or open_item_message
-        item.updated_at = now
-        item.finished_at = item.finished_at or now
-    transition_job_status(job, "INTERRUPTED")
-    job.error_summary = job.error_summary or job_message
-    summarize_counts_only(job, items)
-    _touch_duration(job, now)
-    add_event(session, job.id, "recover", event_message, level="warning")
-
-
-def recover_interrupted_jobs(session: Session, *, settings: Any | None = None) -> int:
-    """Close jobs left open by a process restart.
-
-    Unfinished contracts become INTERRUPTED and are not treated as success.
-    A job whose contracts already finished only gets its missing terminal status.
-    """
+def recover_interrupted_jobs(session: Session) -> int:
+    """Mark jobs that were still open when the process stopped. Do not call them successful."""
     jobs = list(
         session.scalars(select(BatchJobRow).where(BatchJobRow.status.in_(_OPEN_STATUSES))).all()
     )
     recovered = 0
+    now = _now()
     for job in jobs:
         items = list(
             session.scalars(select(BatchJobItemRow).where(BatchJobItemRow.job_id == job.id)).all()
         )
-        _finalize_open_job(
+        for item in items:
+            if item.status in {"PENDING", "RUNNING"}:
+                transition_item_status(item, "INTERRUPTED")
+                item.error_message = item.error_message or "服务重启时该合同尚未完成，未自动重跑"
+                item.updated_at = now
+                item.finished_at = item.finished_at or now
+        transition_job_status(job, "INTERRUPTED")
+        job.error_summary = job.error_summary or "服务重启时任务仍在执行，已标为中断，未当作成功"
+        job.finished_at = job.finished_at or now
+        job.updated_at = now
+        summarize_counts_only(job, items)
+        if job.started_at is not None:
+            job.duration_ms = max(0, int((now - _as_utc(job.started_at)).total_seconds() * 1000))
+        add_event(
             session,
-            job,
-            items,
-            open_item_message="服务重启时该合同尚未完成，未自动重跑",
-            job_message="服务重启时任务仍在执行，已标为中断，未当作成功",
-            event_message="服务重启，未完成的任务已收口",
+            job.id,
+            "recover",
+            "服务重启，未完成的任务标为中断",
+            level="warning",
         )
         recovered += 1
     if recovered:
-        interrupted = [job for job in jobs if public_status(job.status) == "INTERRUPTED"]
-        if interrupted:
-            try:
-                from app.core.config import Settings
-                from app.services.alert_notify import notify_jobs_interrupted
+        try:
+            from app.core.config import Settings
+            from app.services.alert_notify import notify_jobs_interrupted
 
-                notify_jobs_interrupted(session, settings or Settings(), interrupted)
-            except Exception:  # noqa: BLE001
-                pass
+            notify_jobs_interrupted(session, Settings(), jobs)
+        except Exception:  # noqa: BLE001
+            # 告警失败不影响中断标记落库
+            pass
         session.commit()
     return recovered
 
 
 def recover_stale_running_jobs(session: Session, stale_minutes: int) -> int:
-    """Close open jobs that have not updated past stale_minutes."""
+    """Mark open jobs that have not updated past stale_minutes as INTERRUPTED."""
     if stale_minutes <= 0:
         return 0
     now = _now()
@@ -644,13 +548,25 @@ def recover_stale_running_jobs(session: Session, stale_minutes: int) -> int:
         items = list(
             session.scalars(select(BatchJobItemRow).where(BatchJobItemRow.job_id == job.id)).all()
         )
-        _finalize_open_job(
+        for item in items:
+            if item.status in {"PENDING", "RUNNING"}:
+                transition_item_status(item, "INTERRUPTED")
+                item.error_message = item.error_message or f"合同执行超过 {stale_minutes} 分钟未更新，已标记为中断"
+                item.updated_at = now
+                item.finished_at = item.finished_at or now
+        transition_job_status(job, "INTERRUPTED")
+        job.error_summary = job.error_summary or f"任务超过 {stale_minutes} 分钟未更新，已标记为中断"
+        job.finished_at = job.finished_at or now
+        job.updated_at = now
+        summarize_counts_only(job, items)
+        if job.started_at is not None:
+            job.duration_ms = max(0, int((now - _as_utc(job.started_at)).total_seconds() * 1000))
+        add_event(
             session,
-            job,
-            items,
-            open_item_message=f"合同执行超过 {stale_minutes} 分钟未更新，已标记为中断",
-            job_message=f"任务超过 {stale_minutes} 分钟未更新，已标记为中断",
-            event_message=f"任务超过 {stale_minutes} 分钟未响应，已收口",
+            job.id,
+            "recover",
+            f"任务超过 {stale_minutes} 分钟未响应，已标记为中断",
+            level="warning",
         )
         recovered += 1
     if recovered:

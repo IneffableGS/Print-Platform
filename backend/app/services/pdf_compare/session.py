@@ -99,13 +99,11 @@ class DocumentSession:
         render_backend: str = "pymupdf",
         max_cached_renders: int = 16,
         max_cached_bytes: int = 64 * 1024 * 1024,
-        max_compressed_bytes: int = 32 * 1024 * 1024,
     ) -> None:
         self.data = data
         self.render_backend = render_backend if render_backend in {"pymupdf", "pdfium"} else "pymupdf"
         self.max_cached_renders = max(1, int(max_cached_renders))
         self.max_cached_bytes = max(1024 * 1024, int(max_cached_bytes))
-        self.max_compressed_bytes = max(0, int(max_compressed_bytes))
         self._doc: pymupdf.Document | None = None
         self._pdfium_doc: Any = None
         self.open_count = 0
@@ -116,8 +114,6 @@ class DocumentSession:
         self.cache_hits = 0
         self._render_cache: OrderedDict[tuple[int, int, str], np.ndarray] = OrderedDict()
         self._cached_bytes = 0
-        self._compressed_renders: OrderedDict[tuple[int, int, str], bytes] = OrderedDict()
-        self._compressed_bytes = 0
         self._dhash_cache: dict[int, str] = {}
         self.image_cache: dict[int, dict[str, Any]] = {}
 
@@ -151,59 +147,6 @@ class DocumentSession:
         ):
             _evicted_key, evicted_arr = self._render_cache.popitem(last=False)
             self._cached_bytes = max(0, self._cached_bytes - int(evicted_arr.nbytes))
-
-    def store_downscaled_render(
-        self,
-        page_number: int,
-        src_bgr: np.ndarray,
-        src_dpi: int,
-        target_dpi: int,
-    ) -> bool:
-        """将已渲染的高 DPI 图像无损压缩（PNG level=1）缓存至有界压缩池，供后续 150/96 DPI 阶段复用。"""
-        if self.max_compressed_bytes <= 0 or src_bgr is None or getattr(src_bgr, "size", 0) == 0:
-            return False
-        if not hasattr(cv2, "imencode") or not hasattr(cv2, "imdecode"):
-            return False
-        pno = int(page_number)
-        s_dpi = max(1, int(src_dpi))
-        t_dpi = max(1, int(target_dpi))
-        key = (pno, t_dpi, self.render_backend)
-        if key in self._compressed_renders:
-            self._compressed_renders.move_to_end(key)
-            return True
-        arr = src_bgr
-        if s_dpi > t_dpi:
-            ratio = float(t_dpi) / float(s_dpi)
-            tw = max(1, int(round(src_bgr.shape[1] * ratio)))
-            th = max(1, int(round(src_bgr.shape[0] * ratio)))
-            arr = cv2.resize(src_bgr, (tw, th), interpolation=cv2.INTER_AREA)
-        png_flag = getattr(cv2, "IMWRITE_PNG_COMPRESSION", 16)
-        try:
-            ok, encoded = cv2.imencode(".png", arr, [png_flag, 1])
-        except Exception:
-            return False
-        if not ok or encoded is None:
-            return False
-        raw_bytes = encoded.tobytes()
-        nbytes = len(raw_bytes)
-        if nbytes <= 0 or nbytes > self.max_compressed_bytes:
-            return False
-        self._compressed_renders[key] = raw_bytes
-        self._compressed_bytes += nbytes
-        self._compressed_renders.move_to_end(key)
-        while self._compressed_renders and self._compressed_bytes > self.max_compressed_bytes:
-            _ev_key, ev_bytes = self._compressed_renders.popitem(last=False)
-            self._compressed_bytes = max(0, self._compressed_bytes - len(ev_bytes))
-        return True
-
-    def release_compressed_page(self, page_number: int) -> None:
-        """主动释放指定页的所有压缩渲染缓存，避免后续阶段常驻内存。"""
-        pno = int(page_number)
-        to_remove = [k for k in self._compressed_renders if k[0] == pno]
-        for k in to_remove:
-            removed = self._compressed_renders.pop(k, None)
-            if removed is not None:
-                self._compressed_bytes = max(0, self._compressed_bytes - len(removed))
 
     def _rasterize_bgr(self, page_number: int, target_dpi: int) -> np.ndarray:
         scale = target_dpi / 72.0
@@ -350,33 +293,6 @@ class DocumentSession:
                 return arr.copy() if copy else arr
             return arr
 
-        # 优先从有界无损 PNG 压缩池解码复用（避免 200 DPI OCR 后在 150/96 DPI 阶段重复解码巨幅 CCITTFax/水印页）
-        comp_key: tuple[int, int, str] | None = None
-        if key in self._compressed_renders:
-            comp_key = key
-        else:
-            for k in self._compressed_renders:
-                if k[0] == pno and k[2] == self.render_backend and k[1] > target_dpi:
-                    if comp_key is None or k[1] < comp_key[1]:
-                        comp_key = k
-        if comp_key is not None and hasattr(cv2, "imdecode"):
-            comp_bytes = self._compressed_renders[comp_key]
-            self._compressed_renders.move_to_end(comp_key)
-            decoded = cv2.imdecode(np.frombuffer(comp_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
-            if decoded is not None and decoded.size > 0:
-                if comp_key[1] > target_dpi:
-                    ratio = target_dpi / float(comp_key[1])
-                    tw = max(1, int(round(decoded.shape[1] * ratio)))
-                    th = max(1, int(round(decoded.shape[0] * ratio)))
-                    arr = cv2.resize(decoded, (tw, th), interpolation=cv2.INTER_AREA)
-                else:
-                    arr = decoded
-                self.cache_hits += 1
-                if cache:
-                    self._store_render(key, arr)
-                    return arr.copy() if copy else arr
-                return arr
-
         arr = self._rasterize_bgr(pno, target_dpi)
         self.render_count += 1
         if cache:
@@ -399,8 +315,6 @@ class DocumentSession:
             self._pdfium_doc = None
         self._render_cache.clear()
         self._cached_bytes = 0
-        self._compressed_renders.clear()
-        self._compressed_bytes = 0
         self._dhash_cache.clear()
         self.image_cache.clear()
 

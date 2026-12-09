@@ -212,50 +212,6 @@ export interface PdfLlmConflict {
   resolution?: string;
 }
 
-export interface PdfAiCallTrace {
-  callId?: string;
-  purpose?: string;
-  task?: string;
-  sceneDomain?: string;
-  sceneVersion?: string;
-  model?: string;
-  title?: string;
-  calledAt?: string;
-  elapsedMs?: number;
-  ok?: boolean;
-  error?: string;
-  promptChars?: number;
-  requestPreview?: string;
-  responseChars?: number;
-  rawResponse?: string;
-}
-
-export interface PdfFinalVerifyFieldFinding {
-  fieldKey?: string;
-  fieldLabel?: string;
-  status?: string;
-  exempted?: boolean;
-  note?: string;
-  reason?: string;
-}
-
-export interface PdfFinalVerifyResult {
-  verdict?: string;
-  summary?: string;
-  focusFields?: string[];
-  engine?: string;
-  verifyEngine?: string;
-  aiUsed?: boolean;
-  aiError?: string;
-  calledAt?: string;
-  elapsedMs?: number;
-  rawRequest?: string;
-  rawResponse?: string;
-  legacySnapshot?: boolean;
-  fieldFindings?: PdfFinalVerifyFieldFinding[];
-  aiTrace?: PdfAiCallTrace | null;
-}
-
 export interface PdfLlmAssistResult {
   enabled: boolean;
   status: string;
@@ -272,15 +228,6 @@ export interface PdfLlmAssistResult {
   conflicts?: PdfLlmConflict[];
   warnings?: string[];
   fallbackReason?: string;
-  promptHash?: string;
-  rawRequest?: string;
-  rawResponse?: string;
-  aiCalls?: PdfAiCallTrace[];
-  inputScope?: {
-    diffCountSent?: number;
-    diffCountTotal?: number;
-    policyId?: string;
-  };
 }
 
 export interface PdfCompareTask {
@@ -307,8 +254,6 @@ export interface PdfCompareTask {
     note?: string;
   }>;
   llmAssist?: PdfLlmAssistResult;
-  finalVerify?: PdfFinalVerifyResult | null;
-  aiTrace?: PdfAiCallTrace[];
   statement: string;
   progress?: {
     stage: string;

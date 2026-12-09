@@ -330,7 +330,7 @@ def test_skip_unchanged_hybrid_ocr_skips_identical_images_but_runs_changed_and_p
         def close(self) -> None:
             pass
 
-    def _fake_ocr(img, dpi=OCR_RENDER_DPI, *, offset_pt=(0.0, 0.0), ocr_cache=None, rec_crop_cache=None, error_out=None):
+    def _fake_ocr(img, dpi=OCR_RENDER_DPI, *, offset_pt=(0.0, 0.0), ocr_cache=None, error_out=None):
         ocr_calls.append((dpi, offset_pt[0]))
         return [
             {

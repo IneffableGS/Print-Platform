@@ -3,7 +3,6 @@ from __future__ import annotations
 from contextlib import ExitStack
 import hashlib
 from pathlib import Path
-import time
 from typing import Any
 
 from app.services.doc_policies import (
@@ -11,8 +10,6 @@ from app.services.doc_policies import (
     PolicyDiffContext,
     resolve_policy,
 )
-from app.services.pdf_compare.char_bbox import attach_char_level_bboxes
-from app.services.pdf_compare.diff_cards import build_diff_cards_and_tiers
 from app.services.pdf_compare.evidence import EvidenceLedger
 from app.services.pdf_compare.extract import (
     PdfReadError,
@@ -27,7 +24,6 @@ from app.services.pdf_compare.fusion import (
     dedupe_and_cluster_structural_diffs,
 )
 from app.services.pdf_compare.graphics import diff_graphics
-from app.services.pdf_compare.layout_health import run_layout_health_audit
 from app.services.pdf_compare.llm_triage import DEFAULT_LLM_ASSIST_CONFIG, run_batch_llm_assist
 from app.services.pdf_compare.match import match_pages
 from app.services.pdf_compare.objects import inspect_pdf_objects
@@ -574,25 +570,6 @@ def _statement(verdict: str, coverage: dict[str, Any], diffs: list[dict[str, Any
     return "解析失败、页面无法确信配对，或检测覆盖不足。不能把本次结果当作两份 PDF 一致。"
 
 
-def _current_peak_rss_mb() -> float | None:
-    try:
-        import resource
-
-        raw = float(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
-        # Linux reports KiB, macOS reports bytes
-        if raw > 10 * 1024 * 1024:
-            return round(raw / (1024.0 * 1024.0), 2)
-        return round(raw / 1024.0, 2)
-    except Exception:
-        return None
-
-
-def _release_page_image_thumbs(pages: list[dict[str, Any]]) -> None:
-    for page in pages:
-        for img in page.get("images") or []:
-            img.pop("thumb", None)
-
-
 def compare_pdf_bytes(
     old_bytes: bytes,
     new_bytes: bytes,
@@ -612,11 +589,7 @@ def compare_pdf_bytes(
     llm_enabled: bool | None = None,
     llm_client: Any = None,
     progress_callback: Any = None,
-    visual_mode: str | None = None,
 ) -> dict[str, Any]:
-    t_total_start = time.perf_counter()
-    stage_timings_ms: dict[str, float] = {}
-
     def _report_progress(stage: str, message: str, percent: int) -> None:
         if progress_callback is None:
             return
@@ -625,13 +598,7 @@ def compare_pdf_bytes(
         except Exception:
             pass
 
-    flags = resolve_feature_flags()
-    effective_visual_mode = (visual_mode or flags.visual_mode or "native_roi_fast").strip().lower()
-    if effective_visual_mode not in {"strict_full_raster", "native_roi_fast"}:
-        effective_visual_mode = "native_roi_fast"
-
     _report_progress("extract", "正在解析两份 PDF 文档结构与文本层...", 5)
-    t_stage = time.perf_counter()
     with ExitStack() as stack:
         identical_bytes = (
             bool(old_bytes)
@@ -652,7 +619,6 @@ def compare_pdf_bytes(
             new_session = stack.enter_context(DocumentSession(new_bytes, render_backend=render_backend))
             old_doc = _load(old_bytes, session=old_session)
             new_doc = _load(new_bytes, session=new_session)
-        stage_timings_ms["extract"] = round((time.perf_counter() - t_stage) * 1000.0, 2)
         empty_view = {
             "ok": False,
             "error": "预检失败",
@@ -706,14 +672,6 @@ def compare_pdf_bytes(
         verified_new_tables: set[tuple[int, int]] | None = None
         table_audit: dict[str, Any] = {}
         reflow_audits: list[dict[str, Any]] = []
-        layout_health_summary: dict[str, Any] = {
-            "oldCount": 0,
-            "newCount": 0,
-            "newAccidentsCount": 0,
-            "findings": [],
-        }
-        diff_cards: list[dict[str, Any]] = []
-        noise_breakdown: dict[str, int] = {}
 
         if old_doc.get("ok") and new_doc.get("ok"):
             identical = identical_bytes
@@ -740,25 +698,12 @@ def compare_pdf_bytes(
                 diffs = []
             else:
                 pre_pairs: list[dict[str, Any]] | None = None
-                pre_old_sig: list[tuple[str, str]] | None = None
-                pre_new_sig: list[tuple[str, str]] | None = None
                 if (
-                    flags.skip_unchanged_hybrid_ocr
+                    resolve_feature_flags().skip_unchanged_hybrid_ocr
                     and any(p.get("needsHybridOcr") and p.get("textExtractable") for p in old_doc["pages"])
                     and any(p.get("needsHybridOcr") and p.get("textExtractable") for p in new_doc["pages"])
                 ):
-                    t_pre_match = time.perf_counter()
                     pre_pairs = match_pages(old_doc["pages"], new_doc["pages"])
-                    stage_timings_ms["preMatch"] = round((time.perf_counter() - t_pre_match) * 1000.0, 2)
-                    pre_old_sig = [
-                        (str(p.get("normText") or ""), str(p.get("pageVisualHash") or ""))
-                        for p in old_doc["pages"]
-                    ]
-                    pre_new_sig = [
-                        (str(p.get("normText") or ""), str(p.get("pageVisualHash") or ""))
-                        for p in new_doc["pages"]
-                    ]
-                t_ocr = time.perf_counter()
                 _, ocr_state, _ = apply_ocr_and_qr(
                     old_bytes,
                     new_bytes,
@@ -770,30 +715,14 @@ def compare_pdf_bytes(
                     pre_pairs=pre_pairs,
                     policy_id=active_policy.policy_id,
                 )
-                stage_timings_ms["ocrQr"] = round((time.perf_counter() - t_ocr) * 1000.0, 2)
                 _report_progress("align_diff", "正在执行页面对齐、表格与条款差异分析...", 75)
-                t_match = time.perf_counter()
-                can_reuse_pre_pairs = False
-                if pre_pairs is not None:
-                    if ocr_state == "not_needed":
-                        can_reuse_pre_pairs = True
-                    elif pre_old_sig is not None and pre_new_sig is not None:
-                        post_old_sig = [
-                            (str(p.get("normText") or ""), str(p.get("pageVisualHash") or ""))
-                            for p in old_doc["pages"]
-                        ]
-                        post_new_sig = [
-                            (str(p.get("normText") or ""), str(p.get("pageVisualHash") or ""))
-                            for p in new_doc["pages"]
-                        ]
-                        can_reuse_pre_pairs = post_old_sig == pre_old_sig and post_new_sig == pre_new_sig
-                pairs = pre_pairs if can_reuse_pre_pairs else match_pages(old_doc["pages"], new_doc["pages"])
-                stage_timings_ms["match"] = round((time.perf_counter() - t_match) * 1000.0, 2)
-
+                pairs = (
+                    pre_pairs
+                    if (pre_pairs is not None and ocr_state == "not_needed")
+                    else match_pages(old_doc["pages"], new_doc["pages"])
+                )
                 qr_diffs = diff_qr_pages(old_doc["pages"], new_doc["pages"], pairs)
                 qr_state, qr_uninspected = evaluate_qr_coverage(old_doc["pages"], new_doc["pages"], pairs)
-
-                t_tables = time.perf_counter()
                 table_diffs, table_audit = diff_tables_with_audit(old_doc["pages"], new_doc["pages"], pairs)
                 verified_old_tables = table_audit.get("verifiedOldTables")
                 verified_new_tables = table_audit.get("verifiedNewTables")
@@ -804,9 +733,6 @@ def compare_pdf_bytes(
                     verified_old_tables=verified_old_tables,
                     verified_new_tables=verified_new_tables,
                 )
-                stage_timings_ms["tables"] = round((time.perf_counter() - t_tables) * 1000.0, 2)
-
-                t_text = time.perf_counter()
                 diffs = diff_matched_pages(
                     old_doc["pages"],
                     new_doc["pages"],
@@ -817,9 +743,7 @@ def compare_pdf_bytes(
                     reflow_audit_out=reflow_audits,
                 )
                 diffs.extend(table_diffs)
-                stage_timings_ms["textDiff"] = round((time.perf_counter() - t_text) * 1000.0, 2)
 
-            t_obj = time.perf_counter()
             obj_diffs, objects_state, integrity_state, pdf_objects_summary = inspect_pdf_objects(
                 old_bytes,
                 new_bytes,
@@ -830,7 +754,6 @@ def compare_pdf_bytes(
                 new_session=new_session,
                 identical_bytes=identical,
             )
-            stage_timings_ms["objects"] = round((time.perf_counter() - t_obj) * 1000.0, 2)
 
             if identical:
                 # 同一文件字节级相同：图形和视觉差分为零，仍保留对象/签章自检结果
@@ -845,8 +768,6 @@ def compare_pdf_bytes(
                     {
                         "oldPage": int(pair["oldPage"]),
                         "newPage": int(pair["newPage"]),
-                        "visualStatus": "verified",
-                        "visualMode": "identical_bytes",
                         "ssimBefore": 1.0,
                         "ssimAfter": 1.0,
                         "meanAbsDiffBefore": 0.0,
@@ -860,19 +781,9 @@ def compare_pdf_bytes(
                     for pair in confident
                 ]
             else:
-                t_gfx = time.perf_counter()
                 diffs.extend(diff_graphics(old_doc["pages"], new_doc["pages"], pairs))
-                stage_timings_ms["graphics"] = round((time.perf_counter() - t_gfx) * 1000.0, 2)
-
-                # Release decoded image thumbnail buffers immediately after diff_graphics completes
-                _release_page_image_thumbs(old_doc["pages"])
-                _release_page_image_thumbs(new_doc["pages"])
-                old_session.image_cache.clear()
-                new_session.image_cache.clear()
-
                 diffs.extend(qr_diffs)
                 diffs.extend(obj_diffs)
-                t_fusion = time.perf_counter()
                 ledger.record(diffs)
                 diffs = dedupe_and_cluster_structural_diffs(
                     diffs,
@@ -880,10 +791,7 @@ def compare_pdf_bytes(
                     new_pages=new_doc["pages"],
                     ledger=ledger,
                 )
-                stage_timings_ms["fusion"] = round((time.perf_counter() - t_fusion) * 1000.0, 2)
-
                 _report_progress("visual_verify", "正在执行 OCR 像素级视觉复核...", 84)
-                t_vverify = time.perf_counter()
                 visual_reg_cache: dict[tuple[int, int], dict[str, Any]] = {}
                 diffs = verify_ocr_diffs_visually(
                     diffs,
@@ -894,12 +802,9 @@ def compare_pdf_bytes(
                     new_session=new_session,
                     registration_cache=visual_reg_cache,
                 )
-                stage_timings_ms["visualVerify"] = round((time.perf_counter() - t_vverify) * 1000.0, 2)
-
                 explained = collect_explained_boxes(diffs)
                 heat_path = Path(heatmap_dir) if heatmap_dir else None
                 _report_progress("visual_compare", "正在执行全页配准与局部视觉比对...", 91)
-                t_vcomp = time.perf_counter()
                 visual_diffs, visual_pages, visual_state = compare_visual(
                     old_bytes,
                     new_bytes,
@@ -913,14 +818,11 @@ def compare_pdf_bytes(
                     new_session=new_session,
                     structural_diffs=diffs,
                     registration_cache=visual_reg_cache,
-                    visual_mode=effective_visual_mode,
                 )
-                stage_timings_ms["visualCompare"] = round((time.perf_counter() - t_vcomp) * 1000.0, 2)
                 ledger.record(visual_diffs, source_hint="visual")
                 diffs.extend(visual_diffs)
 
             _report_progress("finalize", "正在生成核验结论与核心字段对照...", 96)
-            t_fin = time.perf_counter()
             diffs = refine_semantic_diffs(diffs, old_doc["pages"], new_doc["pages"])
             apply_calibrated_confidence(diffs, old_doc["pages"], new_doc["pages"], pairs)
             if enable_semantic_verify or semantic_verifier is not None:
@@ -929,26 +831,9 @@ def compare_pdf_bytes(
                 adjusted = active_policy.adjust_diff_risk(diff, policy_context)
                 if adjusted:
                     diff.update(adjusted)
-            layout_diffs, layout_health_summary = run_layout_health_audit(
-                old_doc.get("pages") or [],
-                new_doc.get("pages") or [],
-                pairs,
-                diffs,
-            )
-            diffs.extend(layout_diffs)
-            stage_timings_ms["finalize"] = round((time.perf_counter() - t_fin) * 1000.0, 2)
 
         for index, diff in enumerate(diffs, start=1):
             diff["id"] = f"DIFF-{index:04d}"
-        if old_doc.get("ok") and new_doc.get("ok") and flags.char_bbox:
-            attach_char_level_bboxes(
-                diffs,
-                old_doc.get("pages") or [],
-                new_doc.get("pages") or [],
-                old_session=old_session,
-                new_session=new_session,
-            )
-        diff_cards, noise_breakdown = build_diff_cards_and_tiers(diffs)
 
         coverage = _coverage(
             old_doc,
@@ -1079,42 +964,9 @@ def compare_pdf_bytes(
                     "conflicts": [],
                 }
 
-        native_roi_verified_pages = sum(
-            1 for p in visual_pages if p.get("visualMode") == "native_roi_fast"
-        )
-        full_raster_pages = sum(
-            1 for p in visual_pages if p.get("visualMode") == "full_raster"
-        )
-        skipped_visual_pages = sum(
-            1 for p in visual_pages if p.get("visualStatus") == "skipped_by_mode"
-        )
-        escalation_reasons: dict[str, int] = {}
-        for p in visual_pages:
-            if p.get("visualMode") == "full_raster":
-                reason = str(p.get("escalationReason") or "full_raster")
-                escalation_reasons[reason] = escalation_reasons.get(reason, 0) + 1
-        visual_audit_summary = {
-            "mode": effective_visual_mode,
-            "nativeRoiVerifiedPages": native_roi_verified_pages,
-            "fullRasterPages": full_raster_pages,
-            "skippedPages": skipped_visual_pages,
-            "identicalBytesPages": sum(1 for p in visual_pages if p.get("identicalBytes")),
-            "escalationReasons": escalation_reasons,
-        }
-        stage_timings_ms["total"] = round((time.perf_counter() - t_total_start) * 1000.0, 2)
-        performance_summary = {
-            "stageTimingsMs": stage_timings_ms,
-            "peakRssMb": _current_peak_rss_mb(),
-            "renderCount": old_session.render_count + (0 if identical_bytes else new_session.render_count),
-            "clipRenderCount": old_session.clip_render_count + (0 if identical_bytes else new_session.clip_render_count),
-            "dhashRenderCount": old_session.dhash_render_count + (0 if identical_bytes else new_session.dhash_render_count),
-            "cacheHits": old_session.cache_hits + (0 if identical_bytes else new_session.cache_hits),
-        }
-
         result: dict[str, Any] = {
             "id": task_id,
             "engineVersion": "engine-v2.0-b3",
-            "visualAuditMode": effective_visual_mode,
             "documentType": active_policy.policy_id,
             "policyInfo": policy_info.to_dict(),
             "documentIdentity": doc_identity.to_dict(),
@@ -1149,16 +1001,12 @@ def compare_pdf_bytes(
                 "highRiskCount": high_risk,
                 "reviewCount": review_count,
                 "coverage": coverage,
-                "visualAudit": visual_audit_summary,
-                "performance": performance_summary,
                 "detectionConfidence": det_summary,
                 "alignmentConfidence": align_summary,
                 "coverageCompleteness": cov_summary,
                 "puaNormalizations": pua_summary,
                 "logicalTables": logical_tables_summary,
                 "globalReflow": global_reflow_summary,
-                "layoutHealth": layout_health_summary,
-                "noiseBreakdown": noise_breakdown,
                 "policy": policy_info.to_dict(),
                 "comparisonScopes": {
                     "contentAndVisual": {
@@ -1178,8 +1026,6 @@ def compare_pdf_bytes(
             },
             "pageMatches": pairs,
             "diffs": diffs,
-            "diffCards": diff_cards,
-            "layoutHealth": layout_health_summary,
             "rawEvidences": ledger.export_raw_evidences(),
             "evidenceRelations": ledger.export_edges(),
             "unresolvedConflicts": unresolved_conflicts,
@@ -1202,16 +1048,6 @@ def compare_pdf_bytes(
                 "elapsedMs": llm_assist.get("elapsedMs"),
                 "fallbackReason": llm_assist.get("fallbackReason") or "",
             }
-        ai_trace: list[dict[str, Any]] = []
-        seen_call_ids: set[str] = set()
-        for entry in (llm_assist or {}).get("aiCalls") or []:
-            if isinstance(entry, dict):
-                cid = str(entry.get("callId") or "")
-                if not cid or cid not in seen_call_ids:
-                    if cid:
-                        seen_call_ids.add(cid)
-                    ai_trace.append(entry)
-        result["aiTrace"] = ai_trace
         if include_page_texts:
             result["_pageLineTexts"] = {
                 "old": [

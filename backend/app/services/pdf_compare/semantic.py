@@ -16,31 +16,6 @@ from app.services.pdf_compare.normalize import (
 logger = logging.getLogger(__name__)
 
 _NUM_TOKEN = re.compile(r"(?<!\d)\d+(?:,\d{3})*(?:\.\d+)?(?!\d)")
-_NEGATION_MARKERS = (
-    "不承担",
-    "不给付",
-    "不予",
-    "不负责",
-    "不得",
-    "不应",
-    "未承担",
-    "免责",
-)
-
-
-def _has_protected_semantic_change(old_text: str, new_text: str) -> bool:
-    """Block semantic folding when polarity, numbers, or identifiers actually changed."""
-    old = old_text or ""
-    new = new_text or ""
-    if _NUM_TOKEN.findall(old) != _NUM_TOKEN.findall(new):
-        return True
-    for marker in _NEGATION_MARKERS:
-        if (marker in old) != (marker in new):
-            return True
-    # "不X" dropped or inserted next to a responsibility verb, e.g. 不承担 -> 承担
-    old_polarity = len(re.findall(r"不(?=承担|给付|予赔|负责|赔偿)", old))
-    new_polarity = len(re.findall(r"不(?=承担|给付|予赔|负责|赔偿)", new))
-    return old_polarity != new_polarity
 _PROTECTED_TYPES = {"numeric", "table_data", "qr", "page_structure"}
 _RELOCATABLE_KV_RE = re.compile(r"^\s*([\u4e00-\u9fff]{2,10})\s*[：:]\s*([^\s，。；;]{1,24})\s*$")
 _OCR_PUNCT_ONLY_STRIP_RE = re.compile(r"[^\u4e00-\u9fffA-Za-z0-9]+")
@@ -398,8 +373,6 @@ def run_semantic_verification(
         new_text = str(diff.get("newText") or "")
         if diff.get("diffType") in _PROTECTED_TYPES or tokens_differ(old_text, new_text):
             continue
-        if _has_protected_semantic_change(old_text, new_text):
-            continue
         calls += 1
         try:
             verdict_data = engine.verify_diff(diff) or {}
@@ -564,12 +537,7 @@ def refine_semantic_diffs(
                         opp_text = _nearby_pages_text(new_map, diff.get("newPage") or diff.get("oldPage"), radius=2)
                     else:
                         opp_text = _nearby_pages_text(old_map, diff.get("oldPage") or diff.get("newPage"), radius=2)
-                    paired = (
-                        f"{lbl_norm}：{val_norm}" in opp_text
-                        or f"{lbl_norm}:{val_norm}" in opp_text
-                        or f"{lbl_norm}{val_norm}" in opp_text
-                    )
-                    if lbl_norm and val_norm and paired:
+                    if lbl_norm and val_norm and (lbl_norm in opp_text) and (val_norm in opp_text):
                         diff["diffType"] = "layout"
                         diff["risk"] = "low"
                         diff["needsReview"] = False

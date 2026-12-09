@@ -52,9 +52,11 @@ def main() -> int:
         os.environ[key] = sandbox_home
     for key in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
         os.environ[key] = "http://127.0.0.1:9"  # 任何联网尝试都会立即失败
+    # 必须强制覆盖：PaddleOCR 2.10 写死 switch_ir_optim(True)，部分麒麟/VM CPU 会 SIGILL。
     os.environ["FLAGS_use_mkldnn"] = "0"
     os.environ["FLAGS_enable_mkldnn"] = "0"
     os.environ["FLAGS_enable_ir_optim"] = "0"
+    os.environ.setdefault("PADDLE_OCR_DISABLE_MKLDNN", "1")
 
     sys.path.insert(0, str(root / "backend"))
     try:
@@ -62,6 +64,9 @@ def main() -> int:
         import numpy as np
 
         import app.services.pdf_compare.ocr_qr as ocr_qr
+
+        # 在可能 import paddle 之前再写一遍，并打上 hardcode IR 补丁入口依赖的安全环境。
+        ocr_qr._apply_paddle_cpu_safety_env()
     except Exception as exc:  # noqa: BLE001
         print(f"[ocr-smoke] FAIL 导入失败: {type(exc).__name__}: {exc}")
         return 3

@@ -115,6 +115,7 @@ def _seed_job_with_core_checks(app):
             top_diffs_summary=[],
         )
         session.add_all([rec1, rec2])
+        session.flush()
 
         item1 = BatchJobItemRow(
             id="item_1",

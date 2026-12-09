@@ -153,163 +153,102 @@ def build_synthetic_policy_pair(
     return _build_one(False), _build_one(True)
 
 
-def _diff_fingerprint(diff: dict[str, Any]) -> tuple[Any, ...]:
-    return (
-        str(diff.get("diffType") or diff.get("type") or ""),
-        str(diff.get("risk") or ""),
-        diff.get("oldPage"),
-        diff.get("newPage"),
-        str(diff.get("oldText") or "").strip()[:80],
-        str(diff.get("newText") or "").strip()[:80],
-    )
+def run_benchmark(pages: int) -> dict[str, Any]:
+    old_bytes, new_bytes = build_synthetic_policy_pair(pages=pages)
 
+    stage_ms: dict[str, float] = {}
+    session_stats: list[dict[str, int]] = []
+    orig_session_close = DocumentSession.close
 
-def _compare_against_baseline(current_result: dict[str, Any], baseline_path: Path) -> dict[str, Any]:
-    baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
-    base_diffs = baseline.get("diffs") or []
-    cur_diffs = current_result.get("diffs") or []
-    base_fp = {_diff_fingerprint(d) for d in base_diffs}
-    cur_fp = {_diff_fingerprint(d) for d in cur_diffs}
-    base_high = {_diff_fingerprint(d) for d in base_diffs if d.get("risk") == "high"}
-    cur_high = {_diff_fingerprint(d) for d in cur_diffs if d.get("risk") == "high"}
-    missing_high = sorted(base_high - cur_high)
-    empty_unanchored = [
-        d.get("id")
-        for d in cur_diffs
-        if not str(d.get("oldText") or "").strip()
-        and not str(d.get("newText") or "").strip()
-        and not d.get("oldBbox")
-        and not d.get("newBbox")
-    ]
-    return {
-        "baselineVerdict": baseline.get("verdictCode"),
-        "currentVerdict": current_result.get("verdictCode"),
-        "verdictMatch": baseline.get("verdictCode") == current_result.get("verdictCode"),
-        "baselineDiffCount": len(base_diffs),
-        "currentDiffCount": len(cur_diffs),
-        "baselineHighRiskCount": len(base_high),
-        "currentHighRiskCount": len(cur_high),
-        "missingFromCurrentCount": len(base_fp - cur_fp),
-        "addedInCurrentCount": len(cur_fp - base_fp),
-        "missingHighRiskCount": len(missing_high),
-        "missingHighRiskSamples": [list(x) for x in missing_high[:5]],
-        "unanchoredEmptyDiffs": empty_unanchored,
-        "parityOk": (
-            baseline.get("verdictCode") == current_result.get("verdictCode")
-            and len(missing_high) == 0
-            and len(empty_unanchored) == 0
-        ),
-    }
+    def _tracked_close(self: DocumentSession) -> None:
+        session_stats.append(
+            {
+                "openCount": self.open_count,
+                "renderCount": self.render_count,
+                "dhashRenderCount": self.dhash_render_count,
+                "cacheHits": self.cache_hits,
+            }
+        )
+        orig_session_close(self)
 
+    def _wrap_stage(attr: str, label: str):
+        orig = getattr(engine_mod, attr)
 
-def run_benchmark(
-    pages: int,
-    *,
-    old_path: Path | None = None,
-    new_path: Path | None = None,
-    visual_mode: str = "native_roi_fast",
-    save_json: Path | None = None,
-    baseline_json: Path | None = None,
-    save_heatmaps_only_on_diff: bool = True,
-) -> dict[str, Any]:
-    if old_path and new_path:
-        old_bytes = old_path.read_bytes()
-        new_bytes = new_path.read_bytes()
-        old_name = old_path.name
-        new_name = new_path.name
-        synthetic = False
-    else:
-        old_bytes, new_bytes = build_synthetic_policy_pair(pages=pages)
-        old_name = "old_policy.pdf"
-        new_name = "new_policy.pdf"
-        synthetic = True
+        def _inner(*args: Any, **kwargs: Any) -> Any:
+            t0 = time.perf_counter()
+            try:
+                return orig(*args, **kwargs)
+            finally:
+                stage_ms[label] = round(stage_ms.get(label, 0.0) + (time.perf_counter() - t0) * 1000.0, 2)
 
+        return orig, _inner
+
+    patched: list[tuple[str, Any]] = []
+    for attr, label in (
+        ("extract_document", "extract"),
+        ("apply_ocr_and_qr", "ocr_qr"),
+        ("match_pages", "match"),
+        ("diff_tables_with_audit", "tables"),
+        ("diff_matched_pages", "text_diff"),
+        ("inspect_pdf_objects", "objects"),
+        ("diff_graphics", "graphics"),
+        ("compare_visual", "visual"),
+    ):
+        orig, wrapped = _wrap_stage(attr, label)
+        patched.append((attr, orig))
+        setattr(engine_mod, attr, wrapped)
+
+    DocumentSession.close = _tracked_close  # type: ignore[method-assign]
     rss_before, _ = _current_and_peak_rss_mb()
-    cpu_start = time.process_time()
     t_start = time.perf_counter()
-    result = engine_mod.compare_pdf_bytes(
-        old_bytes,
-        new_bytes,
-        task_id="BENCH-001",
-        old_name=old_name,
-        new_name=new_name,
-        save_heatmaps_only_on_diff=save_heatmaps_only_on_diff,
-        visual_mode=visual_mode,
-    )
-    wall_s = max(1e-6, time.perf_counter() - t_start)
-    cpu_s = max(0.0, time.process_time() - cpu_start)
+    try:
+        result = engine_mod.compare_pdf_bytes(
+            old_bytes,
+            new_bytes,
+            task_id="BENCH-001",
+            old_name="old_policy.pdf",
+            new_name="new_policy.pdf",
+            save_heatmaps_only_on_diff=True,
+        )
+    finally:
+        DocumentSession.close = orig_session_close  # type: ignore[method-assign]
+        for attr, orig in patched:
+            setattr(engine_mod, attr, orig)
+
+    total_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
     rss_after, rss_peak = _current_and_peak_rss_mb()
-
-    if save_json is not None:
-        save_json.parent.mkdir(parents=True, exist_ok=True)
-        save_json.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    summary = result.get("summary") or {}
-    perf = summary.get("performance") or {}
     diffs = result.get("diffs") or []
-    report: dict[str, Any] = {
-        "source": "synthetic" if synthetic else "real_pdf",
-        "oldFile": old_name,
-        "newFile": new_name,
-        "oldPages": summary.get("oldPageCount"),
-        "newPages": summary.get("newPageCount"),
-        "visualMode": result.get("visualAuditMode"),
-        "totalMs": round(wall_s * 1000.0, 2),
-        "cpuMs": round(cpu_s * 1000.0, 2),
-        "avgCpuCoresUsed": round(cpu_s / wall_s, 2),
-        "stageTimingsMs": perf.get("stageTimingsMs") or {},
+    header_unit_hit = any(
+        "WAN" in str(d.get("newText") or "") or "YUAN" in str(d.get("oldText") or "")
+        for d in diffs
+    )
+    amount_hit = any(
+        "100,010.00" in str(d.get("newText") or "") or "100,000.00" in str(d.get("oldText") or "")
+        for d in diffs
+    )
+    return {
+        "pagesPerSide": pages,
+        "totalMs": total_ms,
+        "stageMs": stage_ms,
         "renderTotals": {
-            "renderCount": perf.get("renderCount", 0),
-            "clipRenderCount": perf.get("clipRenderCount", 0),
-            "dhashRenderCount": perf.get("dhashRenderCount", 0),
-            "cacheHits": perf.get("cacheHits", 0),
+            "renderCount": sum(s["renderCount"] for s in session_stats),
+            "dhashRenderCount": sum(s["dhashRenderCount"] for s in session_stats),
+            "openCount": sum(s["openCount"] for s in session_stats),
+            "cacheHits": sum(s["cacheHits"] for s in session_stats),
         },
-        "visualAudit": summary.get("visualAudit") or {},
         "rssMb": {"before": rss_before, "after": rss_after, "peak": rss_peak},
         "verdict": result.get("verdictCode"),
         "diffCount": len(diffs),
-        "highRiskCount": summary.get("highRiskCount", 0),
-        "coverage": summary.get("coverage"),
+        "coverage": (result.get("summary") or {}).get("coverage"),
+        "probes": {"amountHit": amount_hit, "tableHeaderUnitHit": header_unit_hit},
     }
-    if synthetic:
-        header_unit_hit = any(
-            "WAN" in str(d.get("newText") or "") or "YUAN" in str(d.get("oldText") or "")
-            for d in diffs
-        )
-        amount_hit = any(
-            "100,010.00" in str(d.get("newText") or "") or "100,000.00" in str(d.get("oldText") or "")
-            for d in diffs
-        )
-        report["probes"] = {"amountHit": amount_hit, "tableHeaderUnitHit": header_unit_hit}
-    if baseline_json is not None and baseline_json.exists():
-        report["baselineParity"] = _compare_against_baseline(result, baseline_json)
-    return report
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Benchmark pdf_compare on real business PDFs or synthetic long policies."
-    )
-    parser.add_argument("--old", type=Path, default=None, help="Path to baseline/old PDF file")
-    parser.add_argument("--new", type=Path, default=None, help="Path to target/new PDF file")
-    parser.add_argument("--pages", type=int, default=70, help="Pages per synthetic PDF side (default: 70)")
-    parser.add_argument(
-        "--visual-mode",
-        choices=["native_roi_fast", "strict_full_raster"],
-        default="native_roi_fast",
-        help="Visual comparison mode (default: native_roi_fast)",
-    )
-    parser.add_argument("--save-json", type=Path, default=None, help="Save full compare result JSON for parity diffing")
-    parser.add_argument("--baseline-json", type=Path, default=None, help="Verify diff parity against saved baseline JSON")
+    parser = argparse.ArgumentParser(description="Benchmark pdf_compare on synthetic long policies.")
+    parser.add_argument("--pages", type=int, default=80, help="Pages per PDF side (default: 80)")
     args = parser.parse_args()
-    report = run_benchmark(
-        args.pages,
-        old_path=args.old,
-        new_path=args.new,
-        visual_mode=args.visual_mode,
-        save_json=args.save_json,
-        baseline_json=args.baseline_json,
-    )
+    report = run_benchmark(args.pages)
     print(json.dumps(report, ensure_ascii=False, indent=2))
 
 

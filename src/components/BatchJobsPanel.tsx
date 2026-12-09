@@ -17,8 +17,6 @@ import {
   X,
 } from 'lucide-react';
 import { apiJson, apiUrl } from '../utils/api';
-import { buildAiTraceView } from '../utils/pdfCompareHelpers';
-import { AiTraceModal } from './AiTraceViewer';
 import {
   BatchReportFilterMode,
   buildFallbackBatchReport,
@@ -39,7 +37,6 @@ import {
   BatchFinding,
   BatchHealth,
   BatchItemDetail,
-  QingcloudDownloadRow,
   BatchJob,
   BatchJobItem,
   BatchJobReport,
@@ -294,12 +291,6 @@ export function BatchJobsPanel({
   const [resumingId, setResumingId] = useState<string | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [aiTraceOpen, setAiTraceOpen] = useState(false);
-  const [downloads, setDownloads] = useState<QingcloudDownloadRow[]>([]);
-  const [downloadTotal, setDownloadTotal] = useState(0);
-  const [downloadQuery, setDownloadQuery] = useState('');
-  const [downloadsLoading, setDownloadsLoading] = useState(false);
-  const [downloadsError, setDownloadsError] = useState<string | null>(null);
 
 
   const load = useCallback(async () => {
@@ -695,33 +686,6 @@ export function BatchJobsPanel({
     ? formatNextScheduledLabel(health.nextScheduledAt, health.scheduleTime)
     : null;
 
-  const loadDownloads = useCallback(async (policyNo?: string) => {
-    setDownloadsLoading(true);
-    setDownloadsError(null);
-    try {
-      const params = new URLSearchParams();
-      params.set('limit', '50');
-      if (policyNo?.trim()) params.set('policyNo', policyNo.trim());
-      const { response, data } = await apiJson<{
-        data?: { downloads?: QingcloudDownloadRow[]; total?: number };
-        error?: { message?: string };
-      }>(`/api/v1/batch/downloads?${params.toString()}`);
-      if (!response.ok) {
-        throw new Error(data?.error?.message || '读取下载台账失败');
-      }
-      setDownloads(data?.data?.downloads || []);
-      setDownloadTotal(data?.data?.total ?? (data?.data?.downloads || []).length);
-    } catch (err) {
-      setDownloadsError(err instanceof Error ? err.message : '读取下载台账失败');
-    } finally {
-      setDownloadsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadDownloads();
-  }, [loadDownloads]);
-
   return (
     <div className="space-y-8 sm:space-y-9">
       {/* Module 1: Frameless Top Title & Primary Action Bar directly on optical canvas */}
@@ -1059,58 +1023,6 @@ export function BatchJobsPanel({
           <span>{error}</span>
         </div>
       )}
-
-      <section className="glass-panel" aria-label="青云下载台账">
-        <div className="px-5 py-4 border-b border-border-subtle flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="wb-subtitle m-0">青云下载台账</h3>
-            <p className="wb-meta m-0 mt-1">只读。不改变下载、去重或批量任务状态。共 {downloadTotal} 条。</p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              value={downloadQuery}
-              onChange={(event) => setDownloadQuery(event.target.value)}
-              placeholder="按保单号筛选"
-              className="wb-input h-9 w-44"
-            />
-            <button type="button" className="wb-btn-secondary h-9" onClick={() => void loadDownloads(downloadQuery)}>
-              {downloadsLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
-              查询
-            </button>
-          </div>
-        </div>
-        {downloadsError && (
-          <div className="px-5 py-3 text-[13px] text-danger">{downloadsError}</div>
-        )}
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left text-[13.5px]">
-            <thead>
-              <tr className="bg-surface-2/80 text-[12.5px] text-ink-600">
-                <th className="py-2.5 px-4 font-semibold">保单号</th>
-                <th className="py-2.5 px-4 font-semibold">对象标识</th>
-                <th className="py-2.5 px-4 font-semibold">状态</th>
-                <th className="py-2.5 px-4 font-semibold">扫描日期</th>
-              </tr>
-            </thead>
-            <tbody>
-              {downloads.length === 0 ? (
-                <tr>
-                  <td colSpan={4} className="py-6 px-4 wb-meta text-center">暂无下载记录</td>
-                </tr>
-              ) : (
-                downloads.map((row) => (
-                  <tr key={row.id || row.objectIdentity} className="border-t border-border-subtle">
-                    <td className="py-2.5 px-4 wb-mono">{row.policyNo || '—'}</td>
-                    <td className="py-2.5 px-4 wb-mono break-all">{row.objectIdentity || '—'}</td>
-                    <td className="py-2.5 px-4">{row.status || '—'}</td>
-                    <td className="py-2.5 px-4 wb-num">{row.scanDate || '—'}</td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
 
       {/* 任务列表 */}
       <div className="space-y-3">
@@ -1809,13 +1721,6 @@ export function BatchJobsPanel({
                             : `批量报告口径：核心不一致 (${itemCoreEvaluation.coreFieldSummary.diff} 项)`}
                         </span>
                       )}
-                      <button
-                        type="button"
-                        className="wb-btn-secondary h-7 px-2.5 text-[12.5px]"
-                        onClick={() => setAiTraceOpen(true)}
-                      >
-                        查看 AI 返回
-                      </button>
                       {outcomeBadge(itemDetail.item.outcome)}
                       {severityBadge(itemDetail.item.severity)}
                       <span className="wb-badge">文档名：{itemDetail.item.contractName || itemDetail.item.policyNo}</span>
@@ -2190,12 +2095,6 @@ export function BatchJobsPanel({
         </div>
       )}
       </section>
-      <AiTraceModal
-        open={aiTraceOpen}
-        title="AI 基座返回与原始报文"
-        view={buildAiTraceView(itemDetail?.compareTask)}
-        onClose={() => setAiTraceOpen(false)}
-      />
     </div>
   );
 }

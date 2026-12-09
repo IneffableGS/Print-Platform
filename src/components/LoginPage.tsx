@@ -6,12 +6,10 @@ import {
   HelpCircle,
   Loader2,
 } from 'lucide-react';
-import { api } from '../api/client';
-import type { UserSession } from '../types';
-import { saveAuthSession } from '../utils/api';
+import { AuthSession, apiJson, saveAuthSession } from '../utils/api';
 
 interface LoginPageProps {
-  onSuccess: (session: UserSession) => void;
+  onLoginSuccess: (session: AuthSession) => void;
 }
 
 /**
@@ -23,7 +21,7 @@ const SSO_AUTH_URL =
   (import.meta.env.VITE_SSO_AUTH_URL as string | undefined)?.trim() || '';
 
 export const LoginPage: React.FC<LoginPageProps> = ({
-  onSuccess,
+  onLoginSuccess,
 }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -96,26 +94,48 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
     setIsSubmitting(true);
     try {
-      const logged = await api.login(trimmedUsername, password);
-      const session: UserSession = {
-        token: logged.token,
-        username: logged.username || trimmedUsername,
-        displayName: logged.displayName || logged.username || trimmedUsername,
-        role: logged.role || 'reviewer',
-      };
-      saveAuthSession({
-        token: session.token,
-        username: session.username,
-        role: session.role,
+      const { response, data } = await apiJson<{
+        data?: {
+          token?: string;
+          username?: string;
+          role?: string;
+        };
+        error?: {
+          code?: string;
+          message?: string;
+        };
+      }>('/api/v1/sessions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: trimmedUsername,
+          password,
+        }),
       });
-      onSuccess(session);
+
+      if (!response.ok || !data?.data?.token) {
+        const rawMsg = data?.error?.message || '';
+        const friendlyMsg =
+          response.status === 401 || rawMsg.includes('用户名或密码不正确')
+            ? '工号或密码不正确，请核对后重试'
+            : rawMsg || '登录失败，请稍后重试';
+        setSubmitError(friendlyMsg);
+        return;
+      }
+
+      const session: AuthSession = {
+        token: data.data.token,
+        username: data.data.username || trimmedUsername,
+        role: data.data.role || 'reviewer',
+      };
+      saveAuthSession(session);
+      onLoginSuccess(session);
     } catch (err) {
-      const raw = err instanceof Error ? err.message : '';
-      const friendlyMsg =
-        raw.includes('用户名或密码不正确') || raw.includes('请先登录')
-          ? '工号或密码不正确，请核对后重试'
-          : raw || '无法连接认证服务，请确认后端服务已启动';
-      setSubmitError(friendlyMsg);
+      setSubmitError(
+        err instanceof Error
+          ? err.message
+          : '无法连接认证服务，请确认后端服务已启动'
+      );
     } finally {
       setIsSubmitting(false);
     }

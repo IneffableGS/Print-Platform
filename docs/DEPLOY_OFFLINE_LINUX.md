@@ -583,9 +583,10 @@ curl -fsS http://127.0.0.1:8001/api/v1/health; echo
 # 2) 查看批量通道配置健康状态（需登录或按需查看）
 curl -fsS http://127.0.0.1:8001/api/v1/batch/health; echo
 
-# 3) 独立复验 PaddleOCR 离线推理（屏蔽 HOME 与网络代理）
+# 3) 独立复验 PaddleOCR 离线推理（屏蔽 HOME/网络；关闭会 SIGILL 的 IR 融合）
 cd /civs
-backend/.venv/bin/python scripts/ocr_smoke_test.py --root /civs
+FLAGS_use_mkldnn=0 FLAGS_enable_mkldnn=0 FLAGS_enable_ir_optim=0 PADDLE_OCR_DISABLE_MKLDNN=1 \
+  backend/.venv/bin/python scripts/ocr_smoke_test.py --root /civs
 ```
 
 ### 3. 浏览器端抽检（内网终端浏览器）
@@ -671,7 +672,8 @@ sudo systemctl start civs
 |---|---|---|
 | **关闭 SSH 终端后服务自动停止**（即使已执行 `cp` 复制 `.service` 文件） | 仅复制配置文件不会让系统加载或启动后台服务；实际运行的仍是当前 SSH 终端里用 `./start.sh` 启动的前台进程，SSH 断开后前台进程会被系统终止 | 按顺序切换为 `systemd` 托管：<br>1. 停止残留前台进程：`pkill -f "uvicorn app.main:app" \|\| true`，并用 `ss -ltnp \| grep 8001` 确认端口已释放；<br>2. 核对 `/etc/systemd/system/civs.service` 中 `User/Group` 为 `root` 且路径均为 `/civs`；<br>3. 重载并启动：`sudo systemctl daemon-reload && sudo systemctl enable --now civs`；<br>4. 执行 `sudo systemctl status civs --no-pager`，确认状态为 **`active (running)`** 后即可安全关闭 SSH |
 | `tar` 解压提示 `ignoring unknown extended header keyword 'SCHILY.fflags'` | Windows `bsdtar` 打包带入了 BSD 文件标志扩展头，Linux `GNU tar` 不识别并自动跳过 | **无任何影响**，可安全忽略；若想消除提示，可在 Linux 解压时加 `--warning=no-unknown-keyword` |
-| `offline-install.sh` 报 `PaddleOCR 离线栈安装或冒烟测试失败` | 常见原因：CPU 无 AVX、缺少/损坏 `backend/vendor/paddleocr` 模型、wheel 版本不匹配、或系统缺 `libgomp.so.1` 且未触发预加载 | 执行 `/civs/backend/.venv/bin/python /civs/scripts/ocr_smoke_test.py --root /civs` 查看具体 `[ocr-smoke] FAIL ...` 报错；若为 CPU 核数少/无 AVX 场景，可在 `.env` 配置 `OCR_ENGINE_PREFERENCE=rapidocr` 回退至 RapidOCR |
+| `offline-install.sh` 报 `PaddleOCR ...失败` 且出现 `Illegal instruction` / `SIGILL` / `SelfAttentionFusePass` | PaddleOCR 2.10 写死 `switch_ir_optim(True)`；部分麒麟/VM CPU 在 IR 融合时非法指令；**SIGILL 直接杀进程**，旧脚本“先默认再降级”跑不到第二步 | 使用已修复的 `deploy/install-ocr-offline.sh`（首次冒烟即关 MKLDNN/IR）；或手动：`FLAGS_use_mkldnn=0 FLAGS_enable_mkldnn=0 FLAGS_enable_ir_optim=0 PADDLE_OCR_DISABLE_MKLDNN=1 backend/.venv/bin/python scripts/ocr_smoke_test.py --root /civs`；确认 `ocr_qr.py` 含 `_apply_paddle_cpu_safety_env` / `_install_paddle_cpu_safety_patch` |
+| `offline-install.sh` 报 `PaddleOCR 离线栈安装或冒烟测试失败`（无 SIGILL） | 常见原因：CPU 无 AVX、缺少/损坏 `backend/vendor/paddleocr` 模型、wheel 版本不匹配、或系统缺 `libgomp.so.1` 且未触发预加载 | 执行带安全环境变量的 `ocr_smoke_test.py` 查看 `[ocr-smoke] FAIL ...`；若确无 AVX，可在 `.env` 配置 `OCR_ENGINE_PREFERENCE=rapidocr` 回退至 RapidOCR |
 | `offline-install.sh` 报 `当前系统 glibc 为 2.17，低于离线包最低要求 2.27` | 服务器为 CentOS 7 等旧发行版，`scipy-1.17.1` 需要 `manylinux_2_27` | 更换至 `glibc >= 2.27` 的 Linux（Rocky/RHEL 8+、Kylin V10 SP2+、openEuler 20.03+、Ubuntu 18.04+、Debian 10+） |
 | OCR 冒烟失败或提示 `Your machine doesn't support AVX` | PaddlePaddle 2.6.2 要求 CPU 支持 AVX | 运行 `grep -c -w avx /proc/cpuinfo`；虚拟机需在宿主机开启 AVX 直通。若确无 AVX，后端会自动降级，扫描页无法产出 `verified` 结论 |
 | 报错 `libgomp.so.1: cannot open shared object file` | 最小化系统未装 `libgomp` 且包内文件丢失或权限不可读 | 确认 `/civs/backend/vendor/syslibs/x86_64/libgomp.so.1` 存在且可读；检查 `latest.txt` 中 `doctor.py` 对 `libgomp` 的输出 |

@@ -57,11 +57,17 @@ mkdir -p "$ROOT/.data"
 OCR_HINT_FILE="$ROOT/.data/ocr_runtime.env"
 rm -f "$OCR_HINT_FILE"
 
-echo "[ocr] 运行 OCR 冒烟测试（屏蔽用户缓存与网络，关闭会触发 SIGILL 的 IR 融合）"
-# 麒麟等虚拟机在 PaddleOCR 写死的 switch_ir_optim(True) -> IRAttentionFusePass 上会收到 SIGILL。
+# 麒麟等虚拟机在 PaddleOCR 写死的 switch_ir_optim(True) -> SelfAttentionFusePass 上会收到 SIGILL。
 # 安全开关必须出现在第一次启动里；SIGILL 会杀死进程，不能等 Python 捕获后再重试。
-if FLAGS_use_mkldnn=0 FLAGS_enable_mkldnn=0 FLAGS_enable_ir_optim=0 PADDLE_OCR_DISABLE_MKLDNN=1 \
-  "$VENV_PY" "$SMOKE" --root "$ROOT"; then
+SAFE_PADDLE_ENV=(
+  FLAGS_use_mkldnn=0
+  FLAGS_enable_mkldnn=0
+  FLAGS_enable_ir_optim=0
+  PADDLE_OCR_DISABLE_MKLDNN=1
+)
+
+echo "[ocr] 运行 OCR 冒烟测试（屏蔽用户缓存与网络，关闭会触发 SIGILL 的 IR 融合）"
+if env "${SAFE_PADDLE_ENV[@]}" "$VENV_PY" "$SMOKE" --root "$ROOT"; then
   cat > "$OCR_HINT_FILE" <<'EOF'
 FLAGS_use_mkldnn=0
 FLAGS_enable_mkldnn=0
@@ -73,14 +79,14 @@ EOF
 fi
 
 echo "[ocr] PaddleOCR 安全模式冒烟失败，再试一次并保留诊断..."
-if FLAGS_use_mkldnn=0 FLAGS_enable_mkldnn=0 FLAGS_enable_ir_optim=0 PADDLE_OCR_DISABLE_MKLDNN=1 \
-  "$VENV_PY" "$SMOKE" --root "$ROOT"; then
+if env "${SAFE_PADDLE_ENV[@]}" "$VENV_PY" "$SMOKE" --root "$ROOT"; then
   cat > "$OCR_HINT_FILE" <<'EOF'
-PADDLE_OCR_DISABLE_MKLDNN=1
 FLAGS_use_mkldnn=0
+FLAGS_enable_mkldnn=0
 FLAGS_enable_ir_optim=0
+PADDLE_OCR_DISABLE_MKLDNN=1
 EOF
-  echo "[ocr] PaddleOCR 在禁用 MKL-DNN/IR 优化后通过冒烟，已记录运行时参数至 $OCR_HINT_FILE"
+  echo "[ocr] PaddleOCR 二次冒烟通过，已记录运行时参数至 $OCR_HINT_FILE"
   exit 0
 fi
 

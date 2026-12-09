@@ -389,22 +389,15 @@ def match_pages(old_pages: list[dict[str, Any]], new_pages: list[dict[str, Any]]
         coarse: list[list[float]] = [[0.0] * m for _ in range(n)]
         eval_mask = [[False] * m for _ in range(n)]
         for i in range(n):
-            o_norm_i = old_norms[i]
-            o_blank_i = old_blanks[i]
-            o_ng_i = old_ngrams[i]
-            o_rare_i = old_rare[i]
-            o_page_i = old_pages[i]
             for j in range(m):
-                if o_blank_i and new_blanks[j]:
+                if old_blanks[i] and new_blanks[j]:
                     c_val = 0.45
-                elif o_blank_i != new_blanks[j]:
+                elif old_blanks[i] != new_blanks[j]:
                     c_val = 0.0
-                elif o_norm_i and o_norm_i == new_norms[j]:
-                    c_val = 1.0
                 else:
-                    dice = _dice_similarity(o_ng_i, new_ngrams[j])
-                    vis = _visual_score(o_page_i, new_pages[j]) or 0.0
-                    anc_hit = 1.0 if (o_rare_i & new_rare[j]) else 0.0
+                    dice = _dice_similarity(old_ngrams[i], new_ngrams[j])
+                    vis = _visual_score(old_pages[i], new_pages[j]) or 0.0
+                    anc_hit = 1.0 if (old_rare[i] & new_rare[j]) else 0.0
                     c_val = 0.65 * dice + 0.25 * vis + 0.15 * anc_hit
                 coarse[i][j] = c_val
                 if abs(i - j) <= 2 or c_val >= 0.62:
@@ -419,26 +412,10 @@ def match_pages(old_pages: list[dict[str, Any]], new_pages: list[dict[str, Any]]
                 if coarse[ii][j] > 0.05:
                     eval_mask[ii][j] = True
 
-    _MASKED_TEXT_STUB: dict[str, Any] = {
-        "combinedScore": 0.0,
-        "textScore": 0.0,
-        "anchorScore": 0.0,
-        "tableScore": None,
-        "visualScore": None,
-        "dhashScore": None,
-        "geomScore": 0.0,
-        "sharedUniqueAnchors": [],
-        "isBlankPair": False,
-        "isNoTextAssetPair": False,
-    }
     pair_info: list[list[dict[str, Any]]] = [[{} for _ in range(m)] for _ in range(n)]
     scores: list[list[float]] = [[0.0] * m for _ in range(n)]
     for i in range(n):
         for j in range(m):
-            if eval_mask is not None and not eval_mask[i][j] and old_norms[i] and new_norms[j]:
-                pair_info[i][j] = _MASKED_TEXT_STUB
-                scores[i][j] = 0.0
-                continue
             pre_text: float | None = None
             if eval_mask is not None and not eval_mask[i][j]:
                 pre_text = 0.0 if (old_norms[i] and new_norms[j]) else None
@@ -492,7 +469,7 @@ def match_pages(old_pages: list[dict[str, Any]], new_pages: list[dict[str, Any]]
                     best_val = m_val
                     best_op = "match"
 
-            # 1:2 拆页（old[i-1] <-> new[j-2..j-1]），若 max(s_a, s_b) > 0.95 则 comb<=1.0 数学上不可能满足 +0.05 增益
+            # 1:2 拆页（old[i-1] <-> new[j-2..j-1]），长文档复用 eval_mask 剪枝避免 O(N*M) 全量拼接 rapidfuzz
             if (
                 j >= 2
                 and len(old_norms[i - 1]) >= 24
@@ -500,28 +477,26 @@ def match_pages(old_pages: list[dict[str, Any]], new_pages: list[dict[str, Any]]
                 and len(new_norms[j - 1]) >= 6
                 and (eval_mask is None or eval_mask[i - 1][j - 2] or eval_mask[i - 1][j - 1])
             ):
-                s_a = scores[i - 1][j - 2]
-                s_b = scores[i - 1][j - 1]
-                max_s = s_a if s_a >= s_b else s_b
-                if max_s <= 0.95 and (max_s < 0.84 or min(s_a, s_b) >= 0.25):
-                    s_key = (i - 1, j - 2)
-                    comb = split_cache.get(s_key)
-                    if comb is None:
-                        comb = _page_score(old_norms[i - 1], new_norms[j - 2] + new_norms[j - 1]) or 0.0
-                        split_cache[s_key] = comb
-                    if comb >= DP_SPLIT_MERGE_MIN_SCORE:
-                        t_a = float((pair_info[i - 1][j - 2] or {}).get("textScore") or 0.0)
-                        t_b = float((pair_info[i - 1][j - 1] or {}).get("textScore") or 0.0)
-                        significant_gain = comb >= max_s + 0.05 and (
-                            comb >= max(t_a, t_b) + 0.04 or max_s < 0.84
-                        )
-                        if significant_gain:
-                            sp_val = dp[i - 1][j - 2] + (2.0 * comb - DP_SPLIT_MERGE_PENALTY)
-                            if sp_val > best_val:
-                                best_val = sp_val
-                                best_op = "split"
+                s_key = (i - 1, j - 2)
+                comb = split_cache.get(s_key)
+                if comb is None:
+                    comb = _page_score(old_norms[i - 1], new_norms[j - 2] + new_norms[j - 1]) or 0.0
+                    split_cache[s_key] = comb
+                if comb >= DP_SPLIT_MERGE_MIN_SCORE:
+                    s_a = scores[i - 1][j - 2]
+                    s_b = scores[i - 1][j - 1]
+                    t_a = float((pair_info[i - 1][j - 2] or {}).get("textScore") or 0.0)
+                    t_b = float((pair_info[i - 1][j - 1] or {}).get("textScore") or 0.0)
+                    significant_gain = comb >= max(s_a, s_b) + 0.05 and (
+                        comb >= max(t_a, t_b) + 0.04 or max(s_a, s_b) < 0.84
+                    )
+                    if significant_gain and (max(s_a, s_b) < 0.84 or min(s_a, s_b) >= 0.25):
+                        sp_val = dp[i - 1][j - 2] + (2.0 * comb - DP_SPLIT_MERGE_PENALTY)
+                        if sp_val > best_val:
+                            best_val = sp_val
+                            best_op = "split"
 
-            # 2:1 合页（old[i-2..i-1] <-> new[j-1]），同上跳过数学上不可能满足 +0.05 增益的强 1:1 页
+            # 2:1 合页（old[i-2..i-1] <-> new[j-1]），长文档复用 eval_mask 剪枝
             if (
                 i >= 2
                 and len(new_norms[j - 1]) >= 24
@@ -529,26 +504,24 @@ def match_pages(old_pages: list[dict[str, Any]], new_pages: list[dict[str, Any]]
                 and len(old_norms[i - 1]) >= 6
                 and (eval_mask is None or eval_mask[i - 2][j - 1] or eval_mask[i - 1][j - 1])
             ):
-                s_a = scores[i - 2][j - 1]
-                s_b = scores[i - 1][j - 1]
-                max_s = s_a if s_a >= s_b else s_b
-                if max_s <= 0.95 and (max_s < 0.84 or min(s_a, s_b) >= 0.25):
-                    mg_key = (i - 2, j - 1)
-                    comb = merge_cache.get(mg_key)
-                    if comb is None:
-                        comb = _page_score(old_norms[i - 2] + old_norms[i - 1], new_norms[j - 1]) or 0.0
-                        merge_cache[mg_key] = comb
-                    if comb >= DP_SPLIT_MERGE_MIN_SCORE:
-                        t_a = float((pair_info[i - 2][j - 1] or {}).get("textScore") or 0.0)
-                        t_b = float((pair_info[i - 1][j - 1] or {}).get("textScore") or 0.0)
-                        significant_gain = comb >= max_s + 0.05 and (
-                            comb >= max(t_a, t_b) + 0.04 or max_s < 0.84
-                        )
-                        if significant_gain:
-                            mg_val = dp[i - 2][j - 1] + (2.0 * comb - DP_SPLIT_MERGE_PENALTY)
-                            if mg_val > best_val:
-                                best_val = mg_val
-                                best_op = "merge"
+                mg_key = (i - 2, j - 1)
+                comb = merge_cache.get(mg_key)
+                if comb is None:
+                    comb = _page_score(old_norms[i - 2] + old_norms[i - 1], new_norms[j - 1]) or 0.0
+                    merge_cache[mg_key] = comb
+                if comb >= DP_SPLIT_MERGE_MIN_SCORE:
+                    s_a = scores[i - 2][j - 1]
+                    s_b = scores[i - 1][j - 1]
+                    t_a = float((pair_info[i - 2][j - 1] or {}).get("textScore") or 0.0)
+                    t_b = float((pair_info[i - 1][j - 1] or {}).get("textScore") or 0.0)
+                    significant_gain = comb >= max(s_a, s_b) + 0.05 and (
+                        comb >= max(t_a, t_b) + 0.04 or max(s_a, s_b) < 0.84
+                    )
+                    if significant_gain and (max(s_a, s_b) < 0.84 or min(s_a, s_b) >= 0.25):
+                        mg_val = dp[i - 2][j - 1] + (2.0 * comb - DP_SPLIT_MERGE_PENALTY)
+                        if mg_val > best_val:
+                            best_val = mg_val
+                            best_op = "merge"
 
             dp[i][j] = best_val
             back[i][j] = best_op

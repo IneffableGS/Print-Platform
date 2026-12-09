@@ -3,8 +3,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import os
-import secrets
 import shutil
 import threading
 import time
@@ -15,16 +13,11 @@ from pathlib import Path
 from typing import Iterator
 
 from sqlalchemy import delete, select
-from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
-from app.models.batch import (
-    BatchJobFindingRow,
-    BatchJobItemRow,
-    BatchJobRow,
-    QingcloudPdfDownloadRow,
-)
+from app.models.batch import BatchJobFindingRow, BatchJobItemRow, BatchJobRow
 from app.models.pdf_compare import PdfCompareTaskRow
 from app.services.batch_audit import (
     add_event,
@@ -40,14 +33,12 @@ from app.services.ignore_rules import get_active_ignore_rules
 from app.services.pdf_downloader import (
     PdfDownloadError,
     build_new_pdf_storage_path,
-    build_qingcloud_pdf_storage_path,
     download_pdf_from_url,
     redact_url,
     require_valid_pdf_file,
-    validate_pdf_file,
 )
 from app.services.records import create_record, normalize_create, update_record_evidence
-from app.services.s3_client import S3Storage, is_s3_connectivity_error
+from app.services.s3_client import S3Storage
 from app.services.s3_layout import (
     ARCHIVE_NEW_PDF,
     ARCHIVE_OLD_PDF,
@@ -105,13 +96,6 @@ def _compute_bundle_fingerprint(
     bundle: PolicyBundle,
     local_old_sha256: str,
 ) -> str:
-    new_kind = str(getattr(bundle, "new_source_kind", "S3") or "S3")
-    qc_obj_id = str(getattr(bundle, "qingcloud_object_identity", "") or "")
-    if new_kind == "MYSQL_URL" and qc_obj_id:
-        old_sig = f"QC:{qc_obj_id}"
-        new_sig = f"MYSQL:{bundle.policy_no}:{getattr(bundle, 'new_pdf_url', '')}"
-        return hashlib.sha256(f"{old_sig}||{new_sig}".encode("utf-8")).hexdigest()
-
     old_is_s3 = getattr(bundle, "old_source_kind", "LOCAL") == "S3"
     if old_is_s3:
         old_fp = getattr(bundle, "old_fingerprint", "") or (
@@ -122,10 +106,8 @@ def _compute_bundle_fingerprint(
         old_sig = f"S3:{bundle.old_pdf_key}:{old_fp}"
     else:
         old_sig = f"LOCAL:{bundle.old_pdf_key}:{local_old_sha256}"
-    if new_kind == "ORACLE_URL":
+    if getattr(bundle, "new_source_kind", "S3") == "ORACLE_URL":
         new_sig = f"ORACLE:{bundle.policy_no}:{getattr(bundle, 'new_pdf_url', '')}"
-    elif new_kind == "MYSQL_URL":
-        new_sig = f"MYSQL:{bundle.policy_no}:{getattr(bundle, 'new_pdf_url', '')}"
     else:
         new_fp = (
             storage.object_fingerprint(bundle.new_pdf_key)
@@ -134,81 +116,6 @@ def _compute_bundle_fingerprint(
         )
         new_sig = f"S3:{bundle.new_pdf_key}:{new_fp}"
     return hashlib.sha256(f"{old_sig}||{new_sig}".encode("utf-8")).hexdigest()
-
-
-def _upsert_qingcloud_download_record(
-    session: Session,
-    *,
-    job_id: str,
-    bundle: PolicyBundle,
-    local_path: Path,
-    sha256: str,
-    page_count: int,
-    file_size: int,
-) -> None:
-    obj_id = str(getattr(bundle, "qingcloud_object_identity", "") or "").strip()
-    if not obj_id:
-        return
-    now = _now()
-    key_hash = hashlib.sha256((bundle.old_pdf_key or "").encode("utf-8")).hexdigest()
-    scan_date = f"{bundle.yyyy}-{bundle.mm}-{bundle.dd}"
-    file_name = Path(bundle.old_pdf_key).name or f"{bundle.policy_no}.pdf"
-    bucket = str(getattr(bundle, "qingcloud_bucket", "") or "")
-    etag = str(getattr(bundle, "qingcloud_etag", "") or "")
-    last_mod = str(getattr(bundle, "qingcloud_last_modified", "") or "")
-    size_val = int(getattr(bundle, "qingcloud_file_size", 0) or file_size or 0)
-
-    def _apply() -> None:
-        existing = session.scalar(
-            select(QingcloudPdfDownloadRow).where(
-                QingcloudPdfDownloadRow.object_identity == obj_id
-            )
-        )
-        if existing is not None:
-            existing.local_path = str(local_path)
-            existing.sha256 = sha256 or existing.sha256
-            existing.page_count = int(page_count or existing.page_count or 0)
-            existing.file_size = size_val or existing.file_size
-            existing.status = "DOWNLOADED"
-            existing.last_job_id = job_id
-            existing.error_message = ""
-            existing.downloaded_at = existing.downloaded_at or now
-            existing.updated_at = now
-        else:
-            session.add(
-                QingcloudPdfDownloadRow(
-                    id=f"QD-{secrets.token_hex(4)}",
-                    object_identity=obj_id,
-                    bucket=bucket[:128],
-                    object_key=bundle.old_pdf_key[:1024],
-                    object_key_hash=key_hash,
-                    etag=etag[:128],
-                    file_size=size_val,
-                    last_modified=last_mod[:64],
-                    file_name=file_name[:255],
-                    policy_no=bundle.policy_no[:200],
-                    scan_date=scan_date[:10],
-                    local_path=str(local_path)[:1024],
-                    sha256=sha256[:64],
-                    page_count=int(page_count or 0),
-                    status="DOWNLOADED",
-                    first_job_id=job_id,
-                    last_job_id=job_id,
-                    error_message="",
-                    created_at=now,
-                    updated_at=now,
-                    downloaded_at=now,
-                )
-            )
-        _commit_with_retry(session)
-
-    try:
-        with _sqlite_write_guard(session):
-            _apply()
-    except IntegrityError:
-        session.rollback()
-        with _sqlite_write_guard(session):
-            _apply()
 
 
 def _download_s3_with_retry(
@@ -335,23 +242,19 @@ def process_policy_bundle(
             return "SKIPPED"
 
         old_is_s3 = getattr(bundle, "old_source_kind", "LOCAL") == "S3"
-        new_source_kind = str(getattr(bundle, "new_source_kind", "S3") or "S3")
-        new_is_url = new_source_kind in {"ORACLE_URL", "MYSQL_URL"}
-        qc_obj_id = str(getattr(bundle, "qingcloud_object_identity", "") or "").strip()
+        new_is_oracle = getattr(bundle, "new_source_kind", "S3") == "ORACLE_URL"
         old_source = Path(bundle.old_pdf_key)
         transition_item_status(item, "RUNNING")
         item.started_at = _now()
         item.updated_at = item.started_at
         item.xml_key = ""
         item.old_source_kind = "S3" if old_is_s3 else "LOCAL"
-        item.new_source_kind = new_source_kind
-        item.new_pdf_url = bundle.new_pdf_url if new_is_url else ""
+        item.new_source_kind = "ORACLE_URL" if new_is_oracle else "S3"
+        item.new_pdf_url = bundle.new_pdf_url if new_is_oracle else ""
         item.oracle_match_count = int(getattr(bundle, "oracle_match_count", 0) or 0)
         item.pairing_state = "PAIRED"
         item.old_pdf_key = bundle.old_pdf_key
         item.new_pdf_key = bundle.new_pdf_key
-        if qc_obj_id:
-            item.qingcloud_object_identity = qc_obj_id
         # Remove any prior findings if this item is being resumed/re-run.
         session.execute(delete(BatchJobFindingRow).where(BatchJobFindingRow.item_id == item_id))
         add_event(session, job_id, "item", f"{bundle.policy_no} 开始比对", item_id=item_id)
@@ -367,107 +270,24 @@ def process_policy_bundle(
         old_path = work_dir / ARCHIVE_OLD_PDF
         new_path = work_dir / ARCHIVE_NEW_PDF
         # 只读下载/拷贝源 PDF 到临时计算目录，绝不移动或删除 Linux 与青云对象存储原路径下的 PDF
-        qc_reused = False
-        qc_saved_path: Path | None = None
         if old_is_s3:
-            cached_candidate_str = str(getattr(bundle, "qingcloud_local_path", "") or "").strip()
-            if qc_obj_id and cached_candidate_str:
-                cached_candidate = Path(cached_candidate_str)
-                if cached_candidate.is_file():
-                    try:
-                        cached_val = validate_pdf_file(cached_candidate, label="基准文档")
-                        shutil.copyfile(cached_candidate, old_path)
-                        qc_reused = True
-                        qc_saved_path = cached_candidate
-                        _upsert_qingcloud_download_record(
-                            session,
-                            job_id=job_id,
-                            bundle=bundle,
-                            local_path=cached_candidate,
-                            sha256=cached_val.sha256,
-                            page_count=cached_val.page_count,
-                            file_size=cached_val.file_size,
-                        )
-                        with _sqlite_write_guard(session):
-                            item = session.get(BatchJobItemRow, item_id)
-                            if item is not None:
-                                item.qingcloud_object_identity = qc_obj_id
-                                item.qingcloud_local_path = str(cached_candidate)
-                                item.qingcloud_reused = 1
-                                item.updated_at = _now()
-                            add_event(
-                                session,
-                                job_id,
-                                "download",
-                                f"{bundle.policy_no} 复用青云本地缓存基准文档（0 次 S3 下载，{cached_val.page_count} 页）",
-                                item_id=item_id,
-                            )
-                            _commit_with_retry(session)
-                    except Exception:
-                        qc_reused = False
-                        qc_saved_path = None
-
-            if not qc_reused:
-                _download_s3_with_retry(storage, bundle.old_pdf_key, old_path)
-                if qc_obj_id:
-                    old_val = require_valid_pdf_file(old_path, label="基准文档")
-                    qc_dest = build_qingcloud_pdf_storage_path(
-                        Path(settings.downloaded_qingcloud_pdf_dir),
-                        yyyy=yyyy,
-                        mm=mm,
-                        dd=dd,
-                        object_identity=qc_obj_id,
-                        policy_no=bundle.policy_no,
-                    )
-                    qc_dest.parent.mkdir(parents=True, exist_ok=True)
-                    part_qc = qc_dest.with_name(f".{qc_dest.name}.{os.getpid()}.part")
-                    try:
-                        shutil.copyfile(old_path, part_qc)
-                        os.replace(part_qc, qc_dest)
-                    finally:
-                        part_qc.unlink(missing_ok=True)
-                    qc_saved_path = qc_dest
-                    _upsert_qingcloud_download_record(
-                        session,
-                        job_id=job_id,
-                        bundle=bundle,
-                        local_path=qc_dest,
-                        sha256=old_val.sha256,
-                        page_count=old_val.page_count,
-                        file_size=old_val.file_size,
-                    )
-                    with _sqlite_write_guard(session):
-                        item = session.get(BatchJobItemRow, item_id)
-                        if item is not None:
-                            item.qingcloud_object_identity = qc_obj_id
-                            item.qingcloud_local_path = str(qc_dest)
-                            item.qingcloud_reused = 0
-                            item.updated_at = _now()
-                        add_event(
-                            session,
-                            job_id,
-                            "download",
-                            f"{bundle.policy_no} 已从青云获取并缓存基准文档（{old_val.page_count} 页，{old_val.file_size} 字节）",
-                            item_id=item_id,
-                        )
-                        _commit_with_retry(session)
+            _download_s3_with_retry(storage, bundle.old_pdf_key, old_path)
         else:
             if not old_source.is_file():
                 raise FileNotFoundError(f"本地旧合同不存在：{old_source}")
             shutil.copyfile(old_source, old_path)
 
-        if new_is_url:
-            if not qc_obj_id:
-                old_val = require_valid_pdf_file(old_path, label="基准文档")
-                with _sqlite_write_guard(session):
-                    add_event(
-                        session,
-                        job_id,
-                        "download",
-                        f"{bundle.policy_no} 已从青云获取基准文档（{old_val.page_count} 页，{old_val.file_size} 字节）",
-                        item_id=item_id,
-                    )
-                    _commit_with_retry(session)
+        if new_is_oracle:
+            old_val = require_valid_pdf_file(old_path, label="基准文档")
+            with _sqlite_write_guard(session):
+                add_event(
+                    session,
+                    job_id,
+                    "download",
+                    f"{bundle.policy_no} 已从青云获取基准文档（{old_val.page_count} 页，{old_val.file_size} 字节）",
+                    item_id=item_id,
+                )
+                _commit_with_retry(session)
 
             saved_new_path = build_new_pdf_storage_path(
                 Path(settings.downloaded_new_pdf_dir),
@@ -542,7 +362,7 @@ def process_policy_bundle(
                 item.skip_reason = "CANCELLED"
                 item.pairing_state = "PAIRED"
                 item.old_pdf_key = bundle.old_pdf_key
-                item.new_pdf_key = str(actual_new_path) if new_is_url else bundle.new_pdf_key
+                item.new_pdf_key = str(actual_new_path) if new_is_oracle else bundle.new_pdf_key
                 item.error_message = "任务已取消，比对未完成"
                 item.finished_at = _now()
                 item.updated_at = item.finished_at
@@ -559,11 +379,11 @@ def process_policy_bundle(
                 return "SKIPPED"
             item.s3_uri = result_prefix
             item.old_pdf_key = bundle.old_pdf_key
-            item.new_pdf_key = str(actual_new_path) if new_is_url else bundle.new_pdf_key
+            item.new_pdf_key = str(actual_new_path) if new_is_oracle else bundle.new_pdf_key
             old_pdf_name_snap = item.old_pdf_name or Path(bundle.old_pdf_key).name or ARCHIVE_OLD_PDF
             new_pdf_name_snap = (
                 actual_new_path.name
-                if new_is_url
+                if new_is_oracle
                 else (item.new_pdf_name or Path(bundle.new_pdf_key).name or ARCHIVE_NEW_PDF)
             )
             from app.services.workbench_settings import get_focus_fields, get_llm_assist_config
@@ -571,7 +391,7 @@ def process_policy_bundle(
             focus_fields = get_focus_fields(session, settings)
             llm_assist_cfg = get_llm_assist_config(session, settings)
             active_rules = get_active_ignore_rules(session)
-            if new_is_url:
+            if new_is_oracle:
                 add_event(
                     session,
                     job_id,
@@ -621,8 +441,8 @@ def process_policy_bundle(
                     new_name=new_pdf_name_snap,
                     old_size=old_size,
                     new_size=new_size,
-                    old_path=str(qc_saved_path) if qc_saved_path is not None else bundle.old_pdf_key,
-                    new_path=str(actual_new_path) if new_is_url else bundle.new_pdf_key,
+                    old_path=bundle.old_pdf_key,
+                    new_path=str(actual_new_path) if new_is_oracle else bundle.new_pdf_key,
                     old_sha256=old_sha256,
                     new_sha256=new_sha256,
                 )
@@ -679,17 +499,12 @@ def process_policy_bundle(
             result_payload = build_single_policy_result_payload(
                 record,
                 focus_fields=focus_fields,
-                ai_result={
-                    "llmAssist": payload.get("llmAssist"),
-                    "finalVerify": payload.get("finalVerify"),
-                    "aiTrace": payload.get("aiTrace") or [],
-                },
             )
             result_bytes = json.dumps(result_payload, ensure_ascii=False, indent=2).encode("utf-8")
             try:
                 storage.upload_bytes(f"{result_prefix}result.json", result_bytes, "application/json")
             except Exception as upload_exc:  # noqa: BLE001
-                if not new_is_url:
+                if not new_is_oracle:
                     raise
                 logger.warning("result.json upload warning policy=%s: %s", bundle.policy_no, upload_exc)
                 with _sqlite_write_guard(session):
@@ -710,9 +525,7 @@ def process_policy_bundle(
             assert item is not None
             item.s3_uri = result_prefix
             item.old_pdf_key = bundle.old_pdf_key
-            item.new_pdf_key = str(actual_new_path) if new_is_url else bundle.new_pdf_key
-            if qc_saved_path is not None:
-                item.qingcloud_local_path = str(qc_saved_path)
+            item.new_pdf_key = str(actual_new_path) if new_is_oracle else bundle.new_pdf_key
             if not getattr(item, "source_fingerprint", ""):
                 item.source_fingerprint = computed_fp
 
@@ -767,7 +580,7 @@ def process_policy_bundle(
                 )
                 refresh_job_counts(session, job_id)
                 _commit_with_retry(session)
-        if bool(getattr(settings, "s3_upload_result_json", True)) and not is_s3_connectivity_error(exc):
+        if bool(getattr(settings, "s3_upload_result_json", True)):
             try:
                 error_bytes = json.dumps(
                     {

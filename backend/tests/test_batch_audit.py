@@ -1,6 +1,5 @@
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-import time
 
 import pymupdf
 import pytest
@@ -19,11 +18,10 @@ from app.services.batch_audit import (
     findings_from_checks,
     recover_interrupted_jobs,
     recover_stale_running_jobs,
-    summarize_job,
     transition_item_status,
     transition_job_status,
 )
-from app.services.batch_runner import resume_batch_job, run_batch
+from app.services.batch_runner import run_batch
 from app.services.s3_client import FakeS3Storage
 
 
@@ -503,181 +501,3 @@ def test_cancel_and_query_apis(tmp_path):
         assert cjob["status"] == "CANCELLED"
         assert cjob["items"][0]["status"] == "SKIPPED"
         assert cjob["items"][0]["skipReason"] == "CANCELLED"
-
-
-def _job(job_id: str, status: str, when: datetime | None = None) -> BatchJobRow:
-    now = when or datetime.now(timezone.utc)
-    return BatchJobRow(
-        id=job_id,
-        created_at=now,
-        updated_at=now,
-        started_at=now,
-        trigger="MANUAL",
-        status=status,
-        s3_prefix="ppf/new/2026/11/18/",
-        config_json={"pipelineMode": "legacy_s3_local", "datePrefix": "2026/11/18"},
-    )
-
-
-def _item(item_id: str, job_id: str, policy_no: str, status: str, when: datetime | None = None) -> BatchJobItemRow:
-    now = when or datetime.now(timezone.utc)
-    return BatchJobItemRow(
-        id=item_id,
-        job_id=job_id,
-        policy_no=policy_no,
-        status=status,
-        created_at=now,
-        updated_at=now,
-    )
-
-
-def test_summarize_fail_closes_open_items_and_promotes_finished_interrupt():
-    now = datetime.now(timezone.utc)
-    running = _job("job-open-seal", "RUNNING", now)
-    ok = _item("item-ok", running.id, "PN-OK", "SUCCESS", now)
-    hung = _item("item-hung", running.id, "PN-HUNG", "RUNNING", now)
-    summarize_job(running, [ok, hung])
-    assert hung.status == "FAILED"
-    assert "未记为成功" in hung.error_message
-    assert running.status == "COMPLETED_WITH_ERRORS"
-    assert ok.status == "SUCCESS"
-
-    finished = _job("job-raced", "INTERRUPTED", now)
-    done = _item("item-done", finished.id, "PN-DONE", "SUCCESS", now)
-    summarize_job(finished, [done])
-    assert done.status == "SUCCESS"
-    assert finished.status == "COMPLETED"
-
-
-def test_recover_finished_job_writes_terminal_status_and_cancel_stays_cancelled(tmp_path):
-    engine = _engine(tmp_path)
-    old = datetime.now(timezone.utc) - timedelta(minutes=180)
-    with Session(engine) as session:
-        session.add(_job("job-done", "RUNNING", old))
-        session.add(_item("item-done", "job-done", "PN-DONE", "SUCCESS", old))
-        session.add(_job("job-cancel", "CANCELLING", old))
-        session.add(_item("item-cancel", "job-cancel", "PN-CANCEL", "RUNNING", old))
-        session.commit()
-
-        assert recover_interrupted_jobs(session) == 2
-        done = session.get(BatchJobRow, "job-done")
-        cancel = session.get(BatchJobRow, "job-cancel")
-        assert done is not None and done.status == "COMPLETED"
-        assert done.progress == 100
-        assert session.get(BatchJobItemRow, "item-done").status == "SUCCESS"
-        assert cancel is not None and cancel.status == "CANCELLED"
-        skipped = session.get(BatchJobItemRow, "item-cancel")
-        assert skipped.status == "SKIPPED"
-        assert skipped.skip_reason == "CANCELLED"
-
-        assert recover_stale_running_jobs(session, stale_minutes=120) == 0
-
-
-def test_resume_of_interrupted_item_without_files_fails_closed(tmp_path):
-    engine = _engine(tmp_path)
-    settings = _settings(tmp_path)
-    factory = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
-    now = datetime.now(timezone.utc)
-    with factory() as session:
-        session.add(_job("job-resume", "INTERRUPTED", now))
-        session.add(
-            _item("item-resume", "job-resume", "PN-MISS", "INTERRUPTED", now)
-        )
-        session.commit()
-        job = resume_batch_job(
-            session,
-            FakeS3Storage(prefix="print-verify/"),
-            settings,
-            job_id="job-resume",
-            session_factory=factory,
-            actor="resume-test",
-        )
-        item = session.get(BatchJobItemRow, "item-resume")
-    assert item is not None
-    assert item.status == "FAILED"
-    assert "续跑定位失败" in item.error_message
-    assert job.status == "COMPLETED_WITH_ERRORS"
-
-
-def test_zero_item_resume_does_not_hold_trigger_lock(tmp_path, monkeypatch):
-    import app.services.batch_runner as runner_mod
-
-    engine = _engine(tmp_path)
-    settings = _settings(tmp_path)
-    factory = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
-    now = datetime.now(timezone.utc)
-    seen = {}
-
-    def probe(session, storage, settings, **kwargs):
-        acquired = runner_mod._BATCH_TRIGGER_LOCK.acquire(blocking=False)
-        seen["acquired"] = acquired
-        if acquired:
-            runner_mod._BATCH_TRIGGER_LOCK.release()
-        return session.get(BatchJobRow, kwargs["job_id"])
-
-    monkeypatch.setattr(runner_mod, "_scan_and_execute_job", probe)
-    with factory() as session:
-        session.add(_job("job-empty", "FAILED", now))
-        session.commit()
-        resume_batch_job(
-            session,
-            FakeS3Storage(prefix="print-verify/"),
-            settings,
-            job_id="job-empty",
-            session_factory=factory,
-        )
-    assert seen["acquired"] is True
-
-
-def test_single_item_run_heartbeats_and_lost_final_write_is_recovered(tmp_path, monkeypatch):
-    import app.services.batch_runner as runner_mod
-    from app.services.batch_audit import summarize_job as real_summarize
-
-    engine = _engine(tmp_path)
-    settings = _settings(tmp_path)
-    old = Path(settings.old_contract_dir)
-    (old / "PN1.pdf").write_bytes(b"%PDF-1.4")
-    fake = FakeS3Storage(prefix="print-verify/")
-    fake.put("ppf/new/2026/11/18/09/PN1.pdf", b"%PDF-1.4")
-    factory = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
-    monkeypatch.setattr(runner_mod, "_HEARTBEAT_INTERVAL_SECONDS", 0.05)
-    samples: list[tuple[datetime, datetime]] = []
-
-    def slow(**kwargs):
-        with factory() as probe:
-            before = probe.scalars(select(BatchJobRow)).one().updated_at
-        time.sleep(0.35)
-        with factory() as probe:
-            after = probe.scalars(select(BatchJobRow)).one().updated_at
-        samples.append((before, after))
-        session = kwargs["session"]
-        item = session.get(BatchJobItemRow, kwargs["item_id"])
-        assert item is not None
-        item.status = "SUCCESS"
-        session.commit()
-        return "SUCCESS"
-
-    calls = {"n": 0}
-
-    def flaky(job, items):
-        calls["n"] += 1
-        if calls["n"] == 1:
-            raise RuntimeError("finish write failed")
-        return real_summarize(job, items)
-
-    monkeypatch.setattr(runner_mod, "process_policy_bundle", slow)
-    monkeypatch.setattr(runner_mod, "summarize_job", flaky)
-    with factory() as session:
-        job = run_batch(
-            session,
-            fake,
-            settings,
-            trigger="MANUAL",
-            prefix="ppf/new/2026/11/18/",
-            session_factory=factory,
-        )
-        item = session.scalars(select(BatchJobItemRow).where(BatchJobItemRow.job_id == job.id)).one()
-    assert samples and samples[0][1] > samples[0][0]
-    assert calls["n"] >= 2
-    assert item.status == "SUCCESS"
-    assert job.status == "COMPLETED"
