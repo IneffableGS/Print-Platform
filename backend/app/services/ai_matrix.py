@@ -18,6 +18,10 @@ FIELD_KEYS = {
 }
 STATUSES = frozenset({'MATCH', 'OLD_MATCH_XML_ONLY', 'NEW_MATCH_XML_ONLY', 'XML_ONLY',
                       'BOTH_DIFF', 'OLD_PLATFORM_DIFF', 'NEW_PLATFORM_ERR'})
+PRIVATE_POLICY_FIELDS = frozenset({
+    'ContNo', 'PrtNo', 'AppntName', 'AppntIDNo', 'InsuredName', 'InsuredIDNo',
+    'InsuredIdTypeValidDate', 'AppntBankAccNo', 'BnfNames',
+})
 _NON_TEXT = re.compile(
     r'data\s*:[^\s,]{0,160};\s*base64\s*,|(?:https?|blob)\s*:|<\s*(?:img|svg)\b|'
     r'(?:iVBORw0KGgo|/9j/|R0lGOD|UklGR|JVBERi)[A-Za-z0-9+/=]+|'
@@ -57,6 +61,15 @@ class MatrixInput:
                 raise ValueError('核心矩阵字段缺失或类型无效')
             if row.fieldKey not in allowed or row.fieldKey in keys or row.status not in STATUSES:
                 raise ValueError('核心矩阵字段、状态或关联无效')
+            if row.fieldKey == 'ContNo' and different_policy_numbers(row.oldPdfValue, row.newPdfValue):
+                raise ValueError('基准和目标保单号不同，停止发送矩阵')
             if any(_NON_TEXT.search(value) for value in (row.oldPdfValue, row.newPdfValue)):
                 raise ValueError('核心矩阵文本含有不支持的数据格式')
             keys.add(row.fieldKey)
+
+
+def different_policy_numbers(old_value: object, new_value: object) -> bool:
+    if not isinstance(old_value, str) or not isinstance(new_value, str):
+        return False
+    old_number, new_number = old_value.strip().upper(), new_value.strip().upper()
+    return bool(old_number and new_number and old_number != new_number)

@@ -6,7 +6,7 @@
 - 打印服务商与打印平台 PDF 的预检、页面匹配、文本/表格/矢量/图片/视觉/OCR/二维码差异在 API 进程里计算，结果写入数据库表 `pdf_compare_tasks`，原件和热力图写在 `.data/pdf-compare/{任务号}/`。
 - 本平台聚焦打印服务商与打印平台双版本 PDF 核对（单边预核对 `SINGLE_PDF` / 双版本比对 `DUAL_PDF`）、验证台账与对象存储批量任务，**不涉及 XML 三方对比**。浏览器不再把写死坐标的页面要素差异当成 PDF 结论。
 - 后端是 `backend/` 里的一个 FastAPI 进程，前缀 `/api/v1`。
-- 默认主数据库为 **MySQL 8.0+**（`mysql+pymysql://...`，`utf8mb4`，配置 `pool_pre_ping`、`pool_size`、`max_overflow` 与 `pool_recycle`）；离线单测或无数据库环境仍可通过 `DATABASE_URL=sqlite+pysqlite:///...` 切换至嵌入式 SQLite，本地历史 SQLite 数据可通过 `scripts/migrate_sqlite_to_mysql.py` 一键幂等迁入 MySQL。应用启动在 `lifespan` 中自动执行幂等建库、建表与字段补齐（兼容 MySQL 与 SQLite 方言，`schema_migrate.py`），生产完整 DDL 见 `docs/mysql-schema.sql`。
+- 默认主数据库为 **MySQL 8.0+**（`mysql+pymysql://...`，`utf8mb4`，配置 `pool_pre_ping`、`pool_size`、`max_overflow` 与 `pool_recycle`）；离线单测或无数据库环境仍可通过 `DATABASE_URL=sqlite+pysqlite:///...` 切换至嵌入式 SQLite，本地历史 SQLite 数据可通过 `scripts/migrate_sqlite_to_mysql.py` 一键幂等迁入 MySQL。默认启动校验已部署的 MySQL 架构，显式启用 `DATABASE_AUTO_MIGRATE` 或使用 SQLite 时运行幂等建表与字段补齐。生产 DDL 与验收见 [离线部署手册](DEPLOY_OFFLINE_LINUX.md)。
 - 手工：服务端归档复核人确认过的快照（经 `/api/v1/pdf-compare` 或本地字段快照归档），同时自动按 BBox 裁剪旧/新 PDF 局部对比图固化至独立证据目录 `.data/evidence/{record_id}/`（WebP/PNG，与原件 TTL 清理隔离），并持久化 `verify_engine`（`ai_final` / `rule_fallback` / `local_ocr_preview`）、`round_no` 与 `previous_record_id`（同合同保留全部历史轮次并提供 `GET /api/v1/verification-records/{id}/round-diff` 与 `POST /api/v1/records/export` 图文 ZIP/HTML 导出）；当仅走本地 OCR 预览时前端与明细明确提示「仅本地 OCR 预览，不作为双版本一致结论」。
 - 批量：API 扫描青云新合同 `ppf/new/{yyyy}/{MM}/{dd}/{HH}/`，旧合同支持双模来源（`LOCAL_DIR` 本地 `oldContracts/` 或 `S3_PREFIX` 青云 `OLD_S3_PREFIX`）。**新旧合同都必须有，不读取 XML**。缺单跳过项标为 `pairing_state=WAITING_PAIR`，下一轮定时/手动 `POST /api/v1/batch/jobs` 自动跨日补齐重配并标记 `REPAIRED`；针对中断/失败任务支持 `POST /api/v1/batch/jobs/{id}/runs`（跳过已成功合同）。新合同与对象存储旧合同归档至对象存储 `print-verify/work|done|failed/`；本地旧合同移入 `oldContracts/done|failed/`。规则核对 + 白名单过滤 + **核心字段 AI 终验**后写台账与批量截图固化。
 - 误报治理（差异白名单）：`ignore_rules` 表（`GET/POST/PATCH/DELETE /api/v1/ignore-rules`）在不改动 `/api/v1/pdf-compare` 核心算法的前提下，支持全局/模板前缀绑定的字段级豁免与页码+归一化区域容差豁免，命中后标为 `exempted`（前端折叠留存审计，不计入 `FAIL`/阻断指标）。
@@ -68,9 +68,9 @@ start.bat
 
 共用：`MODEL_BASE_URL`（须以 `/api/domain/call/` 结尾）、`MODEL_TOKEN_URL`、`MODEL_APP_ID`、`MODEL_CLIENT_KEY`、`MODEL_CLIENT_SEC`。默认回落：`MODEL_DOMAIN`、`MODEL_VERSION`。
 
-文本复核统一走 `model_scene.review_matrix`。手动对比与批量槽位生成后端 `coreChecks`，子进程经仅绑定回环地址的鉴权通道交给 API 进程发送。手动终验使用 `compareTaskId` 读取已持久化任务。定时与恢复复用批量处理链路。API 进程统一持有 Token 生命周期、并发槽、限流及 HTTP 重试。
+文本复核统一走 `model_scene.review_matrix`。手动对比与批量槽位生成后端 `coreChecks`，子进程经仅绑定回环地址的鉴权通道交给 API 进程发送。手动终验使用 `compareTaskId` 读取已持久化任务。定时与恢复复用批量处理链路。API 进程统一持有 Token 生命周期、并发槽、限流、HTTP 重试和熔断。独立 API 副本分别计配额。响应须回显当前调用的随机矩阵引用和完整字段状态，建议进入只读审计记录。
 
-逐页 AI 核对、页图识别、差异原文分诊及缺字段远程补抽已暂停。原有页级路由返回待复核或未验证。核心矩阵结构、文本场景发布和响应校验见 `docs/ai-base-scene-prompts.md`。
+逐页 AI 核对、页图识别、差异原文分诊及缺字段远程补抽已暂停。原有页级路由返回待复核或未验证。核心矩阵结构、文本场景发布和响应校验见 [AI 基座文本契约](ai-base-scene-prompts.md)。真实服务的通过标准与回滚见 [内网验收交接清单](INTRANET_ACCEPTANCE_1.0.0.md)。
 
 ## 批量验证
 

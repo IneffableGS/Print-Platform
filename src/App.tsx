@@ -9,7 +9,6 @@ import {
   mergeVisionOcrIntoPageElements,
   pageHasReliableVectorText,
 } from './utils/pageElements';
-import { contractRecognizer } from './config/newContractRecognizer';
 import { recognizePdfPageLocally } from './utils/localOcr';
 import {
   AuthSession,
@@ -191,7 +190,6 @@ export default function App() {
   const [selectedDiffId, setSelectedDiffId] = useState<string | null>(null);
 
   // Backend health / Chinese Domestic Vision OCR failover capability
-  const [visionConfigured, setVisionConfigured] = useState<boolean>(false);
   const [modelPlatformConfigured, setModelPlatformConfigured] =
     useState<boolean>(false);
   const [modelPlatformModel, setModelPlatformModel] =
@@ -457,7 +455,6 @@ export default function App() {
     if (!authSession) return;
     apiJson<{
       data?: {
-        visionConfigured?: boolean;
         modelPlatformConfigured?: boolean;
         modelPlatformModel?: string;
         providers?: DomesticVisionProviderInfo[];
@@ -465,9 +462,6 @@ export default function App() {
     }>('/api/v1/pdf/vision-health')
       .then(({ data }) => {
         const health = data?.data;
-        if (typeof health?.visionConfigured === 'boolean') {
-          setVisionConfigured(health.visionConfigured);
-        }
         if (typeof health?.modelPlatformConfigured === 'boolean') {
           setModelPlatformConfigured(health.modelPlatformConfigured);
         }
@@ -834,52 +828,6 @@ export default function App() {
   const handleUploadOldPdf = (file: File) => ingestPdf('old', file);
   const handleUploadNewPdf = (file: File) => ingestPdf('new', file);
 
-  // Recognize a single PDF page via rendered page image (never upload the PDF file).
-  const callBackendRecognizePage = async (
-    doc: UploadedPdfDoc,
-    pageNumber: number,
-    engine?: 'model_scene'
-  ): Promise<VisionPageRecognitionResult> => {
-    const { renderPdfPageToBase64Image } = await import('./utils/pdfBrowser');
-    const pageObj = doc.pages.find((p) => p.pageNumber === pageNumber);
-    const { base64, mimeType } = await renderPdfPageToBase64Image(
-      doc.arrayBuffer,
-      pageNumber
-    );
-
-    const { response, data } = await apiJson<{
-      data?: { result?: VisionPageRecognitionResult };
-      error?: { message?: string; isQuotaExhausted?: boolean };
-    }>('/api/v1/pdf/page-recognitions', {
-      method: 'POST',
-      headers: jsonHeaders(),
-      body: JSON.stringify({
-        pageNumber,
-        imageBase64: base64,
-        mimeType,
-        vectorTextHint: pageObj?.elements?.fullText || pageObj?.fullText || '',
-        sectionHint: pageObj?.elements?.sectionName || '',
-        ...(engine ? { engine } : {}),
-      }),
-    });
-
-    if (!response.ok || !data?.data?.result) {
-      const err = new Error(data?.error?.message || `第 ${pageNumber} 页 AI 识别失败`) as Error & {
-        isQuotaExhausted?: boolean;
-      };
-      err.isQuotaExhausted = Boolean(data?.error?.isQuotaExhausted);
-      throw err;
-    }
-    const resObj = data.data.result;
-    if (resObj.modelUsed) {
-      const tag = resObj.providerUsed
-        ? `${resObj.providerUsed} (${resObj.modelUsed})`
-        : resObj.modelUsed;
-      setUsedVisionModels((prev) => (prev.includes(tag) ? prev : [...prev, tag]));
-    }
-    return resObj;
-  };
-
   const handleRecognizeSinglePage = async (pageNumber: number) => {
     setOcrError(null);
     const targets: Array<{ side: 'old' | 'new'; doc: UploadedPdfDoc }> = [];
@@ -895,57 +843,15 @@ export default function App() {
       active: true,
       current: 0,
       total: targets.length,
-      label: visionConfigured ? `AI 页图识别第 ${pageNumber} 页` : `本地 OCR 识别第 ${pageNumber} 页`,
+      label: `本地 OCR 识别第 ${pageNumber} 页`,
     });
 
     try {
       for (let i = 0; i < targets.length; i++) {
         const t = targets[i];
-        let ocrRes: VisionPageRecognitionResult;
-        const pageEl = t.doc.pages.find((p) => p.pageNumber === pageNumber)?.elements;
-        const recognizer = contractRecognizer(t.side);
-        if (visionConfigured && recognizer === 'model_scene') {
-          setOcrInProgress((st) => ({
-            ...st,
-            label: `AI 基座识别${t.side === 'old' ? '基准' : '对比'}文档第 ${pageNumber} 页（页图）`,
-          }));
-          ocrRes = await callBackendRecognizePage(t.doc, pageNumber, 'model_scene');
-        } else if (pageHasReliableVectorText(pageEl)) {
-          ocrRes = await recognizePdfPageLocally(t.doc, pageNumber, (statusText) =>
-            setOcrInProgress((st) => ({
-              ...st,
-              label: `第 ${pageNumber} 页: ${statusText}`,
-            }))
-          );
-        } else if (visionConfigured) {
-          try {
-            ocrRes = await callBackendRecognizePage(
-              t.doc,
-              pageNumber,
-              modelPlatformConfigured ? 'model_scene' : undefined
-            );
-          } catch (remoteErr) {
-            // If backend vision is unconfigured/quota-unavailable, fallback smoothly to local OCR
-            const msg = remoteErr instanceof Error ? remoteErr.message : '';
-            if (msg.includes('未配置') || (remoteErr as { isQuotaExhausted?: boolean })?.isQuotaExhausted) {
-              ocrRes = await recognizePdfPageLocally(t.doc, pageNumber, (statusText) =>
-                setOcrInProgress((st) => ({
-                  ...st,
-                  label: `第 ${pageNumber} 页: ${statusText}`,
-                }))
-              );
-            } else {
-              throw remoteErr;
-            }
-          }
-        } else {
-          ocrRes = await recognizePdfPageLocally(t.doc, pageNumber, (statusText) =>
-            setOcrInProgress((st) => ({
-              ...st,
-              label: `第 ${pageNumber} 页: ${statusText}`,
-            }))
-          );
-        }
+        const ocrRes = await recognizePdfPageLocally(t.doc, pageNumber, (statusText) =>
+          setOcrInProgress((st) => ({ ...st, label: `第 ${pageNumber} 页: ${statusText}` }))
+        );
 
         if (ocrRes.modelUsed) {
           const tag = ocrRes.providerUsed
@@ -967,7 +873,7 @@ export default function App() {
       }
     } catch (err) {
       setOcrError(
-        err instanceof Error ? err.message : '页面 OCR / 视觉识别请求失败'
+        err instanceof Error ? err.message : '页面本地 OCR 识别失败'
       );
     } finally {
       setOcrInProgress({ active: false, current: 0, total: 0, label: '' });
@@ -997,7 +903,6 @@ export default function App() {
     if (queue.length === 0) return;
 
     const batchTotal = queue.length;
-    const BATCH_SIZE = 4;
     let completedCount = 0;
     const failedPages: string[] = [];
     const dedupResultsByImage = new Map<string, VisionPageRecognitionResult>();
@@ -1006,17 +911,17 @@ export default function App() {
       active: true,
       current: 0,
       total: batchTotal,
-      label: visionConfigured ? '正在提交全页 AI 识别' : '正在启动内置本地 OCR 全页识别',
+      label: '正在启动内置本地 OCR 全页识别',
     });
 
     try {
       const { renderPdfPageToBase64Image } = await import('./utils/pdfBrowser');
 
-      // 确定性优先：对已有可靠矢量文字的页面跳过远程 VLM，直接复用原生结构化提取结果
+      // 复用可靠的原生文字层，仅为缺失或乱码的页面运行本地 OCR。
       for (let index = queue.length - 1; index >= 0; index -= 1) {
         const item = queue[index];
         const pageEl = item.doc.pages.find((p) => p.pageNumber === item.pageNumber)?.elements;
-        if (contractRecognizer(item.side) !== 'model_scene' && pageHasReliableVectorText(pageEl)) {
+        if (pageHasReliableVectorText(pageEl)) {
           const vectorRes = await recognizePdfPageLocally(item.doc, item.pageNumber);
           if (item.side === 'old') {
             setOldPdf((prev) =>
@@ -1036,328 +941,81 @@ export default function App() {
         return;
       }
 
-      const remoteItems = queue.filter(
-        (item) =>
-          visionConfigured && contractRecognizer(item.side) !== 'legacy'
-      );
-      if (remoteItems.length > 0) {
-        for (let index = queue.length - 1; index >= 0; index -= 1) {
-          if (
-            visionConfigured && contractRecognizer(queue[index].side) !== 'legacy'
-          ) {
-            queue.splice(index, 1);
-          }
-        }
-        for (const item of remoteItems) {
-          try {
-            setOcrInProgress({
-              active: true,
-              current: completedCount,
-              total: batchTotal,
-              label: `AI 基座识别${item.side === 'old' ? '基准' : '对比'}文档第 ${item.pageNumber} 页（页图）`,
-            });
-            const ocrRes = await callBackendRecognizePage(
-              item.doc,
-              item.pageNumber,
-              'model_scene'
-            );
-            if (ocrRes.modelUsed) {
-              const tag = ocrRes.providerUsed
-                ? `${ocrRes.providerUsed} (${ocrRes.modelUsed})`
-                : ocrRes.modelUsed;
-              setUsedVisionModels((prev) => (prev.includes(tag) ? prev : [...prev, tag]));
-            }
-            if (item.side === 'old') {
-              setOldPdf((prev) =>
-                prev ? applyVisionResultToDoc(prev, item.pageNumber, ocrRes) : prev
-              );
-            } else {
-              setNewPdf((prev) =>
-                prev ? applyVisionResultToDoc(prev, item.pageNumber, ocrRes) : prev
-              );
-            }
-            completedCount += 1;
-            setOcrInProgress((st) => ({ ...st, current: completedCount }));
-          } catch (remoteErr) {
-            failedPages.push(`${item.side === 'old' ? '旧' : '新'}第${item.pageNumber}页`);
-            if (failedPages.length === 1) {
-              setOcrError(remoteErr instanceof Error ? remoteErr.message : String(remoteErr));
-            }
-          }
-        }
-        if (queue.length === 0) {
-          if (failedPages.length > 0) {
-            setOcrError(
-              `已完成 ${completedCount}/${batchTotal} 页识别；以下页面未完成：${failedPages.join('、')}`
-            );
-          }
-          return;
-        }
-      }
+      for (const item of queue) {
+        try {
+          setOcrInProgress({
+            active: true,
+            current: completedCount,
+            total: batchTotal,
+            label: `本地 OCR 识别 ${item.side === 'old' ? '旧' : '新'}P.${item.pageNumber}`,
+          });
 
-      if (!visionConfigured) {
-        for (const item of queue) {
-          try {
-            setOcrInProgress({
-              active: true,
-              current: completedCount,
-              total: batchTotal,
-              label: `本地 OCR 识别 ${item.side === 'old' ? '旧' : '新'}P.${item.pageNumber}`,
-            });
-
-            const { base64 } = await renderPdfPageToBase64Image(
-              item.doc.arrayBuffer,
-              item.pageNumber
-            );
-            let ocrRes = dedupResultsByImage.get(base64);
-            if (ocrRes) {
-              ocrRes = { ...ocrRes, pageNumber: item.pageNumber };
-            } else {
-              ocrRes = await recognizePdfPageLocally(
-                item.doc,
-                item.pageNumber,
-                (statusText) =>
-                  setOcrInProgress({
-                    active: true,
-                    current: completedCount,
-                    total: batchTotal,
-                    label: `${item.side === 'old' ? '旧' : '新'}P.${item.pageNumber}: ${statusText}`,
-                  })
-              );
-              dedupResultsByImage.set(base64, ocrRes);
-            }
-
-            if (ocrRes.modelUsed) {
-              const tag = ocrRes.providerUsed
-                ? `${ocrRes.providerUsed} (${ocrRes.modelUsed})`
-                : ocrRes.modelUsed;
-              setUsedVisionModels((prev) =>
-                prev.includes(tag) ? prev : [...prev, tag]
-              );
-            }
-
-            if (item.side === 'old') {
-              setOldPdf((prev) =>
-                prev
-                  ? applyVisionResultToDoc(prev, item.pageNumber, ocrRes!)
-                  : prev
-              );
-            } else {
-              setNewPdf((prev) =>
-                prev
-                  ? applyVisionResultToDoc(prev, item.pageNumber, ocrRes!)
-                  : prev
-              );
-            }
-            completedCount += 1;
-            setOcrInProgress((st) => ({ ...st, current: completedCount }));
-          } catch (localErr) {
-            failedPages.push(
-              `${item.side === 'old' ? '旧' : '新'}第${item.pageNumber}页`
-            );
-            if (failedPages.length === 1) {
-              setOcrError(
-                localErr instanceof Error ? localErr.message : String(localErr)
-              );
-            }
-          }
-        }
-
-        if (failedPages.length > 0) {
-          setOcrError(
-            `已完成 ${completedCount}/${batchTotal} 页本地 OCR 识别；以下页面未完成：${failedPages.join('、')}`
-          );
-        }
-        return;
-      }
-
-      for (let start = 0; start < queue.length; start += BATCH_SIZE) {
-        const chunk = queue.slice(start, start + BATCH_SIZE);
-        const batchLabel = chunk
-          .map((c) => `${c.side === 'old' ? '旧' : '新'}P.${c.pageNumber}`)
-          .join(' / ');
-
-        setOcrInProgress({
-          active: true,
-          current: completedCount,
-          total: batchTotal,
-          label: `正在批量识别 (${batchLabel})`,
-        });
-
-        // 1. Render chunk pages & reuse identical image renders (e.g. identical Old/New static pages)
-        const renderedChunk: Array<{
-          side: 'old' | 'new';
-          pageNumber: number;
-          doc: UploadedPdfDoc;
-          base64: string;
-          mimeType: string;
-          vectorTextHint: string;
-          sectionHint: string;
-        }> = [];
-
-        for (const item of chunk) {
-          const pageObj = item.doc.pages.find(
-            (p) => p.pageNumber === item.pageNumber
-          );
-          const { base64, mimeType } = await renderPdfPageToBase64Image(
+          const { base64 } = await renderPdfPageToBase64Image(
             item.doc.arrayBuffer,
             item.pageNumber
           );
-          const cached = dedupResultsByImage.get(base64);
-          if (cached) {
-            const aligned: VisionPageRecognitionResult = {
-              ...cached,
-              pageNumber: item.pageNumber,
-            };
-            if (item.side === 'old') {
-              setOldPdf((prev) =>
-                prev ? applyVisionResultToDoc(prev, item.pageNumber, aligned) : prev
-              );
-            } else {
-              setNewPdf((prev) =>
-                prev ? applyVisionResultToDoc(prev, item.pageNumber, aligned) : prev
-              );
-            }
-            completedCount += 1;
+          let ocrRes = dedupResultsByImage.get(base64);
+          if (ocrRes) {
+            ocrRes = { ...ocrRes, pageNumber: item.pageNumber };
           } else {
-            renderedChunk.push({
-              side: item.side,
-              pageNumber: item.pageNumber,
-              doc: item.doc,
-              base64,
-              mimeType,
-              vectorTextHint:
-                pageObj?.elements?.fullText || pageObj?.fullText || '',
-              sectionHint: pageObj?.elements?.sectionName || '',
-            });
-          }
-        }
-
-        if (renderedChunk.length === 0) {
-          setOcrInProgress((st) => ({ ...st, current: completedCount }));
-          continue;
-        }
-
-        // 2. Call multi-page batch endpoint (up to 6 pages per Gemini call)
-        try {
-          const { response, data } = await apiJson<{
-            data?: {
-              results?: VisionPageRecognitionResult[];
-              modelUsed?: string;
-              providerUsed?: string;
-            };
-            error?: { message?: string; isQuotaExhausted?: boolean };
-          }>('/api/v1/pdf/page-recognition-batches', {
-            method: 'POST',
-            headers: jsonHeaders(),
-            body: JSON.stringify({
-              pages: renderedChunk.map((r) => ({
-                pageNumber: r.pageNumber,
-                imageBase64: r.base64,
-                mimeType: r.mimeType,
-                vectorTextHint: r.vectorTextHint,
-                sectionHint: r.sectionHint,
-              })),
-            }),
-          });
-
-          if (!response.ok || !Array.isArray(data?.data?.results)) {
-            const err = new Error(
-              data?.error?.message || '批量 AI 视觉识别请求失败'
-            ) as Error & { isQuotaExhausted?: boolean };
-            err.isQuotaExhausted = Boolean(data?.error?.isQuotaExhausted);
-            throw err;
+            ocrRes = await recognizePdfPageLocally(
+              item.doc,
+              item.pageNumber,
+              (statusText) =>
+                setOcrInProgress({
+                  active: true,
+                  current: completedCount,
+                  total: batchTotal,
+                  label: `${item.side === 'old' ? '旧' : '新'}P.${item.pageNumber}: ${statusText}`,
+                })
+            );
+            dedupResultsByImage.set(base64, ocrRes);
           }
 
-          const results = data.data.results;
-          if (data.data?.modelUsed) {
-            const tag = data.data.providerUsed
-              ? `${data.data.providerUsed} (${data.data.modelUsed})`
-              : String(data.data.modelUsed);
+          if (ocrRes.modelUsed) {
+            const tag = ocrRes.providerUsed
+              ? `${ocrRes.providerUsed} (${ocrRes.modelUsed})`
+              : ocrRes.modelUsed;
             setUsedVisionModels((prev) =>
               prev.includes(tag) ? prev : [...prev, tag]
             );
           }
-          for (let idx = 0; idx < renderedChunk.length; idx++) {
-            const item = renderedChunk[idx];
-            const resObj =
-              results.find((r) => r.pageNumber === item.pageNumber) ||
-              results[idx];
-            if (!resObj) {
-              failedPages.push(
-                `${item.side === 'old' ? '旧' : '新'}第${item.pageNumber}页`
-              );
-              continue;
-            }
-            dedupResultsByImage.set(item.base64, resObj);
-            if (item.side === 'old') {
-              setOldPdf((prev) =>
-                prev
-                  ? applyVisionResultToDoc(prev, item.pageNumber, resObj)
-                  : prev
-              );
-            } else {
-              setNewPdf((prev) =>
-                prev
-                  ? applyVisionResultToDoc(prev, item.pageNumber, resObj)
-                  : prev
-              );
-            }
-            completedCount += 1;
+
+          if (item.side === 'old') {
+            setOldPdf((prev) =>
+              prev
+                ? applyVisionResultToDoc(prev, item.pageNumber, ocrRes!)
+                : prev
+            );
+          } else {
+            setNewPdf((prev) =>
+              prev
+                ? applyVisionResultToDoc(prev, item.pageNumber, ocrRes!)
+                : prev
+            );
           }
+          completedCount += 1;
           setOcrInProgress((st) => ({ ...st, current: completedCount }));
-        } catch (batchErr) {
-          const isQuota = Boolean(
-            (batchErr as { isQuotaExhausted?: boolean })?.isQuotaExhausted
+        } catch (localErr) {
+          failedPages.push(
+            `${item.side === 'old' ? '旧' : '新'}第${item.pageNumber}页`
           );
-          if (isQuota) {
-            throw batchErr;
-          }
-          // Non-quota batch glitch: gracefully isolate per page so remaining pages still succeed
-          for (const item of renderedChunk) {
-            try {
-              const singleRes = await callBackendRecognizePage(
-                item.doc,
-                item.pageNumber
-              );
-              dedupResultsByImage.set(item.base64, singleRes);
-              if (item.side === 'old') {
-                setOldPdf((prev) =>
-                  prev
-                    ? applyVisionResultToDoc(prev, item.pageNumber, singleRes)
-                    : prev
-                );
-              } else {
-                setNewPdf((prev) =>
-                  prev
-                    ? applyVisionResultToDoc(prev, item.pageNumber, singleRes)
-                    : prev
-                );
-              }
-              completedCount += 1;
-              setOcrInProgress((st) => ({ ...st, current: completedCount }));
-            } catch (singleErr) {
-              if (
-                (singleErr as { isQuotaExhausted?: boolean })?.isQuotaExhausted
-              ) {
-                throw singleErr;
-              }
-              failedPages.push(
-                `${item.side === 'old' ? '旧' : '新'}第${item.pageNumber}页`
-              );
-            }
+          if (failedPages.length === 1) {
+            setOcrError(
+              localErr instanceof Error ? localErr.message : String(localErr)
+            );
           }
         }
       }
 
       if (failedPages.length > 0) {
         setOcrError(
-          `已完成 ${completedCount}/${batchTotal} 页识别；以下页面未完成，可点击「本页 AI 全要素深度识别」单独重试：${failedPages.join('、')}`
+          `已完成 ${completedCount}/${batchTotal} 页本地 OCR 识别；以下页面未完成：${failedPages.join('、')}`
         );
       }
     } catch (err) {
       const msg =
-        err instanceof Error ? err.message : '批量 AI 视觉识别中途发生异常';
+        err instanceof Error ? err.message : '批量本地 OCR 识别中途发生异常';
       setOcrError(
         completedCount > 0
           ? `已成功识别 ${completedCount}/${batchTotal} 页，后续暂停：${msg}`
@@ -1368,135 +1026,63 @@ export default function App() {
     }
   };
 
-  const runAiPageAuditWithElements = async (
+  const runLocalPageAuditWithElements = (
     pageNumber: number,
     oldEl: PageComparableElements,
     newEl: PageComparableElements
   ) => {
-    if (!visionConfigured) {
-      const cmp = comparePageElements(pageNumber, oldEl, newEl, parsedData);
-      const hasBlocker = cmp.diffs.some((d) => d.severity === 'blocker');
-      const verdict = hasBlocker ? 'CRITICAL_DIFF' : 'NEEDS_REVIEW';
-      setAiAuditMap((prev) => ({
-        ...prev,
-        [pageNumber]: {
-          loading: false,
-          result: {
-            pageNumber,
-            verdict,
-            summary:
-              cmp.diffCount === 0
-                ? `本地规则预审完成：第 ${pageNumber} 页（${cmp.sectionName}）共比对 ${cmp.comparableCount} 个结构化要素。整页图像待复核。`
-                : `本地规则预审发现第 ${pageNumber} 页（${cmp.sectionName}）存在 ${cmp.diffCount} 项要素级差异，请重点核查目标文档对应内容。`,
-            keyFindings:
-              cmp.diffs.length > 0
-                ? cmp.diffs
-                    .slice(0, 8)
-                    .map(
-                      (d) =>
-                        `[${d.category}] ${d.elementLabel}：基准「${d.oldValue}」vs 目标「${d.newValue}」`
-                    )
-                : [
-                    `已核对键值对 ${Math.max(oldEl.keyValues.length, newEl.keyValues.length)} 项、表格 ${Math.max(oldEl.tables.length, newEl.tables.length)} 张，未发现异常。`,
-                  ],
-            templateFixSuggestion:
-              cmp.diffs.length > 0
-                ? `核对目标文档第 ${pageNumber} 页（${cmp.sectionName}）涉及差异内容的排版、数据映射或导出配置。`
-                : '页图 AI 能力已关闭，未覆盖的图像要素待复核。',
-            providerUsed: '本地规则预审引擎',
-            modelUsed: 'Rule Audit',
-          },
-        },
-      }));
-      setLiveAiTimeline((prev) => [
-        ...prev,
-        {
-          id: `tl-local-page-audit-${pageNumber}-${Date.now()}`,
-          timestamp: new Date().toISOString(),
-          stage: 'page_audit',
-          stageLabel: `第 ${pageNumber} 页规则预审`,
-          role: 'deterministic_engine',
-          engine: 'browser_rule_audit',
+    const cmp = comparePageElements(pageNumber, oldEl, newEl, parsedData);
+    const hasBlocker = cmp.diffs.some((d) => d.severity === 'blocker');
+    const verdict = hasBlocker ? 'CRITICAL_DIFF' : 'NEEDS_REVIEW';
+    setAiAuditMap((prev) => ({
+      ...prev,
+      [pageNumber]: {
+        loading: false,
+        result: {
+          pageNumber,
           verdict,
           summary:
             cmp.diffCount === 0
-              ? `第 ${pageNumber} 页本地规则预审完成（共 ${cmp.comparableCount} 项结构化要素，页图待复核）`
-              : `第 ${pageNumber} 页本地规则预审发现 ${cmp.diffCount} 项要素差异，页图待复核`,
-          adopted: true,
-          adoptionReason: '页级 AI 复核已暂停，由前端规则执行结构化要素预审',
+              ? `本地规则预审完成：第 ${pageNumber} 页（${cmp.sectionName}）共比对 ${cmp.comparableCount} 个结构化要素。整页图像待复核。`
+              : `本地规则预审发现第 ${pageNumber} 页（${cmp.sectionName}）存在 ${cmp.diffCount} 项要素级差异，请重点核查目标文档对应内容。`,
+          keyFindings:
+            cmp.diffs.length > 0
+              ? cmp.diffs
+                  .slice(0, 8)
+                  .map(
+                    (d) =>
+                      `[${d.category}] ${d.elementLabel}：基准「${d.oldValue}」vs 目标「${d.newValue}」`
+                  )
+              : [
+                  `已核对键值对 ${Math.max(oldEl.keyValues.length, newEl.keyValues.length)} 项、表格 ${Math.max(oldEl.tables.length, newEl.tables.length)} 张，未发现异常。`,
+                ],
+          templateFixSuggestion:
+            cmp.diffs.length > 0
+              ? `核对目标文档第 ${pageNumber} 页（${cmp.sectionName}）涉及差异内容的排版、数据映射或导出配置。`
+              : '页图 AI 能力已关闭，未覆盖的图像要素待复核。',
+          providerUsed: '本地规则预审引擎',
+          modelUsed: 'Rule Audit',
         },
-      ]);
-      return;
-    }
-
-    setAiAuditMap((prev) => ({
-      ...prev,
-      [pageNumber]: { loading: true },
+      },
     }));
-
-    try {
-      const { response, data } = await apiJson<{
-        data?: {
-          aiAudit?: AiPageAuditState['result'];
-          aiTrace?: AiInvocationRecord;
-          aiTimeline?: AiTimelineEvent[];
-        };
-        error?: { message?: string };
-      }>('/api/v1/pdf/page-comparisons', {
-        method: 'POST',
-        headers: jsonHeaders(),
-        body: JSON.stringify({
-          pageNumber,
-          oldElements: oldEl,
-          newElements: newEl,
-          engine: modelPlatformConfigured ? 'model_scene' : undefined,
-          xmlSummary: {
-            contNo: parsedData.lcCont.contNo,
-            prtNo: parsedData.lcCont.prtNo,
-            appntName: parsedData.lcCont.appntName,
-            insuredName: parsedData.lcInsured.insuredName,
-            riskName: parsedData.lcPol.riskName,
-            amnt: parsedData.lcPol.amnt,
-            prem: parsedData.lcPol.prem,
-          },
-          useAiAudit: true,
-        }),
-      });
-      const auditPayload = data?.data;
-      if (!response.ok || !auditPayload) {
-        throw new Error(data?.error?.message || 'AI 语义核对失败');
-      }
-      setAiAuditMap((prev) => ({
-        ...prev,
-        [pageNumber]: { loading: false, result: auditPayload.aiAudit },
-      }));
-      if (auditPayload.aiTrace) {
-        const trace = auditPayload.aiTrace;
-        setLiveAiInvocations((prev) =>
-          prev.some((c) => c.traceId === trace.traceId) ? prev : [trace, ...prev]
-        );
-      }
-      if (Array.isArray(auditPayload.aiTimeline) && auditPayload.aiTimeline.length > 0) {
-        const nextEvents = auditPayload.aiTimeline;
-        setLiveAiTimeline((prev) => [...prev, ...nextEvents]);
-      }
-      if (auditPayload.aiAudit?.modelUsed) {
-        const tag = auditPayload.aiAudit.providerUsed
-          ? `${auditPayload.aiAudit.providerUsed} (${auditPayload.aiAudit.modelUsed})`
-          : String(auditPayload.aiAudit.modelUsed);
-        setUsedVisionModels((prev) =>
-          prev.includes(tag) ? prev : [...prev, tag]
-        );
-      }
-    } catch (err) {
-      setAiAuditMap((prev) => ({
-        ...prev,
-        [pageNumber]: {
-          loading: false,
-          error: err instanceof Error ? err.message : 'AI 语义核对失败',
-        },
-      }));
-    }
+    setLiveAiTimeline((prev) => [
+      ...prev,
+      {
+        id: `tl-local-page-audit-${pageNumber}-${Date.now()}`,
+        timestamp: new Date().toISOString(),
+        stage: 'page_audit',
+        stageLabel: `第 ${pageNumber} 页规则预审`,
+        role: 'deterministic_engine',
+        engine: 'browser_rule_audit',
+        verdict,
+        summary:
+          cmp.diffCount === 0
+            ? `第 ${pageNumber} 页本地规则预审完成（共 ${cmp.comparableCount} 项结构化要素，页图待复核）`
+            : `第 ${pageNumber} 页本地规则预审发现 ${cmp.diffCount} 项要素差异，页图待复核`,
+        adopted: true,
+        adoptionReason: '页级 AI 复核已暂停，由前端规则执行结构化要素预审',
+      },
+    ]);
   };
 
   const handleVerifySinglePage = async (pageNumber: number) => {
@@ -1507,7 +1093,7 @@ export default function App() {
     const oldEl = oldPdfRef.current?.pages.find((p) => p.pageNumber === pageNumber)?.elements;
     const newEl = newPdfRef.current?.pages.find((p) => p.pageNumber === pageNumber)?.elements;
     if (!oldEl || !newEl) return;
-    await runAiPageAuditWithElements(pageNumber, oldEl, newEl);
+    runLocalPageAuditWithElements(pageNumber, oldEl, newEl);
     setVerifySettled(true);
   };
 
@@ -1545,7 +1131,7 @@ export default function App() {
           label: `正在语义核对第 ${page} 页`,
         });
         if (oldEl && newEl) {
-          await runAiPageAuditWithElements(page, oldEl, newEl);
+          runLocalPageAuditWithElements(page, oldEl, newEl);
         }
       }
       setVerifySettled(true);
@@ -2285,7 +1871,6 @@ export default function App() {
                   engineError={engineError}
                   engineElapsedSec={engineElapsedSec}
                   engineProgressText={engineProgressText}
-                  visionConfigured={visionConfigured}
                   modelPlatformConfigured={modelPlatformConfigured}
                   modelPlatformModel={modelPlatformModel}
                   visionProviders={visionProviders}

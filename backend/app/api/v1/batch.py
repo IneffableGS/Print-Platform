@@ -7,6 +7,7 @@ import time as time_mod
 
 from fastapi import APIRouter, Body, Depends, Header, Query, Request, Response
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.api.deps import get_operator, get_session, require_admin_access
@@ -428,21 +429,24 @@ def batch_run(
         expire_on_commit=False,
     )
     run_async = bool(payload.get("async", False)) if isinstance(payload, dict) else False
-    job = run_batch(
-        session,
-        storage,
-        settings,
-        trigger="MANUAL",
-        prefix=prefix,
-        session_factory=factory,
-        actor=operator,
-        idempotency_key=(idempotency_key or "").strip() or None,
-        wait_for_completion=not run_async,
-        oracle_provider=oracle_provider,
-        pub_email_provider=pub_email_provider,
-        policy_nos=policy_nos,
-        force=force,
-    )
+    try:
+        job = run_batch(
+            session,
+            storage,
+            settings,
+            trigger="MANUAL",
+            prefix=prefix,
+            session_factory=factory,
+            actor=operator,
+            idempotency_key=(idempotency_key or "").strip() or None,
+            wait_for_completion=not run_async,
+            oracle_provider=oracle_provider,
+            pub_email_provider=pub_email_provider,
+            policy_nos=policy_nos,
+            force=force,
+        )
+    except SQLAlchemyError as exc:
+        raise ApiError(503, "batch_persistence_failed", "数据库暂时无法保存跑批任务，请稍后重试") from exc
     record_audit_log(
         session,
         operator=operator,

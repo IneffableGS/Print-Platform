@@ -657,7 +657,7 @@ def build_parser() -> argparse.ArgumentParser:
     diagnose.add_argument("--root", type=Path)
     diagnose.add_argument("--env-file", type=Path)
     selection = diagnose.add_mutually_exclusive_group()
-    selection.add_argument("--check", action="append", choices=("local", "service", "qingcloud", "oracle", "mysql", "policy"))
+    selection.add_argument("--check", action="append", choices=("local", "service", "ai", "qingcloud", "oracle", "mysql", "policy"))
     selection.add_argument("--all", action="store_true", help="检查本机、服务和内网依赖")
     diagnose.add_argument("--api-url", help="服务地址，例如 http://127.0.0.1:8011")
     diagnose.add_argument("--date", help="扫描日期 YYYY-MM-DD，默认使用批量时区的今天")

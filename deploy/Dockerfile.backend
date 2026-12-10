@@ -17,6 +17,7 @@ COPY backend/alembic.ini ./alembic.ini
 COPY backend/alembic ./alembic
 COPY backend/vendor ./vendor
 COPY scripts/doctor.py /app/doctor.py
+COPY scripts/doctor_diagnose.py /app/doctor_diagnose.py
 COPY deploy/docker-entrypoint.sh /entrypoint.sh
 
 RUN if [ "$USE_OFFLINE_WHEELS" = "1" ] && [ -d /app/vendor/wheels ]; then \

@@ -20,10 +20,9 @@ load_env_file() {
     case "$line" in
       export\ *) line="${line#export }" ;;
     esac
-    case "$line" in
-      [A-Za-z_]*=*)
-        key="${line%%=*}"
-        val="${line#*=}"
+    if [[ "$line" =~ ^([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=[[:space:]]*(.*)$ ]]; then
+        key="${BASH_REMATCH[1]}"
+        val="${BASH_REMATCH[2]}"
         if [ "${#val}" -ge 2 ]; then
           if [ "${val#\"}" != "$val" ] && [ "${val%\"}" != "$val" ]; then
             val="${val#\"}"
@@ -36,8 +35,7 @@ load_env_file() {
         if [ -z "${!key+x}" ]; then
           export "$key=$val"
         fi
-        ;;
-    esac
+    fi
   done < "$file"
 }
 
@@ -282,7 +280,7 @@ echo
 mkdir -p "$ROOT/.data/diagnostics"
 : > "$ROOT/.data/diagnostics/server.log"
 set +e
-(cd "$ROOT/backend" && "$VENV_PY" -m uvicorn app.main:app --host "$HOST_ADDRESS" --port "$PORT") 2>&1 \
+(cd "$ROOT/backend" && "$VENV_PY" -m uvicorn app.main:app --host "$HOST_ADDRESS" --port "$PORT" --workers 1) 2>&1 \
   | tee -a "$ROOT/.data/diagnostics/server.log"
 SERVER_CODE=${PIPESTATUS[0]}
 set -e

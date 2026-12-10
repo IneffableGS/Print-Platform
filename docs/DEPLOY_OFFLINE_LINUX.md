@@ -6,7 +6,7 @@
 >
 > | 阶段 | 执行位置 | 网络要求 | 说明 |
 > |---|---|---|---|
-> | 阶段 A：准备与构建 | 开发机 / 联网打包机 | **【需联网准备】**（若离线依赖已就绪则可离线构建） | 构建前端 `dist/`、校验 92 个 Linux wheel / Python 3.11.18 运行时 / PaddleOCR 模型 / `libgomp.so.1`（或执行 `build_offline_bundle.py`） |
+> | 阶段 A：准备与构建 | 开发机 / 联网打包机 | **【需联网准备】**（离线素材齐备后可离线构建） | 构建前端 `dist/`，用 `build_offline_bundle.py` 校验 Linux wheels、Python 3.11.18、OCR 模型和 `libgomp.so.1` |
 > | 阶段 B：项目 tar 打包、FileZilla 上传与解压 | 开发机 → 目标 Linux 服务器 | **【仅内网/离线介质传输】** | 将整个项目 `ContractIntelligenceVerificationSystem` 压缩为 `ContractIntelligenceVerificationSystem.tar`，通过 FileZilla（SFTP 二进制模式）上传至 `/home/ruiapp/`，并直接解压至根目录 `/civs`（无额外嵌套目录） |
 > | 阶段 C：安装、配置、建库、启动、验收、运维 | 目标 Linux 服务器 | **【完全离线】** | 全程不访问 PyPI、npm、GitHub、CDN 或任何外网地址 |
 
@@ -57,7 +57,7 @@ print-platform-offline/
 │   ├── alembic/ & alembic.ini     # Alembic 迁移脚本
 │   ├── pyproject.toml             # 依赖清单（含 scipy、pymupdf、opencv-python-headless 等）
 │   └── vendor/
-│       ├── wheels/                # 92 个 Linux x86_64 (cp311) 全量离线 wheel（含核心/批量/Oracle/S3/PaddleOCR 全栈）
+│       ├── wheels/                # Linux x86_64 (cp311) 离线 wheel，实际数量见 RELEASE.json
 │       ├── paddleocr/             # PP-OCRv4 det / rec / cls 离线模型 + ppocr_keys_v1.txt（运行时不联网下载）
 │       └── syslibs/x86_64/        # 自带 libgomp.so.1（最小化服务器缺失时后端自动预加载，无需 root）
 ├── vendor/
@@ -69,6 +69,7 @@ print-platform-offline/
 │   └── DEPLOY_OFFLINE_LINUX.md    # 本部署手册
 ├── scripts/
 │   ├── doctor.py                  # 启动前/后离线环境诊断脚本（输出脱敏报告）
+│   ├── doctor_diagnose.py          # 本机、应用、AI 与内网集成分组探针
 │   ├── ocr_smoke_test.py          # OCR 冒烟测试（屏蔽用户缓存与网络，验证仅靠包内模型识别）
 │   └── migrate_sqlite_to_mysql.py # 历史 SQLite 数据幂等迁入 MySQL 工具
 ├── deploy/
@@ -97,7 +98,7 @@ print-platform-offline/
 在仓库根目录确认以下目录/文件存在且完整：
 - `node_modules/`（如缺失需在准备机联网执行 `npm ci`）
 - `offline_wheels/python-3.11.18-linux-x86_64.tar.gz`（Linux x86_64 standalone Python 3.11.18）
-- `backend/vendor/wheels/*.whl`（Linux x86_64 `cp311` 全量 92 个 wheel，覆盖核心 + `[dev,mysql,s3,oracle,batch,pdf]` + `deploy/ocr-requirements-linux.txt`）
+- `backend/vendor/wheels/*.whl`（Linux x86_64 `cp311`，覆盖核心、`[dev,mysql,s3,oracle,batch,pdf]` 和 OCR 两份固定依赖清单）
 - `backend/vendor/paddleocr/{det,rec,cls}/inference.pd{model,iparams}` 与 `ppocr_keys_v1.txt`
 - `backend/vendor/syslibs/x86_64/libgomp.so.1`
 
@@ -138,103 +139,21 @@ docker load -i print-platform-images.tar
 
 ---
 
-## 四、阶段 B：将项目压缩为 `ContractIntelligenceVerificationSystem.tar`、FileZilla 上传并解压至 `/civs`
+## 四、阶段 B：上传并校验离线包
 
-本阶段从**将整个项目 `ContractIntelligenceVerificationSystem` 压缩为 `ContractIntelligenceVerificationSystem.tar` 并通过 FileZilla 上传至无网 Linux 服务器 `/home/ruiapp/` 目录**开始，最终直接解压到服务器根目录 `/civs`（保证 `/civs/` 下直接是 `start.sh`、`backend/`、`dist/` 等文件，**不再多套一层目录**）。
-
-### 1. 【开发机】将项目压缩为 `ContractIntelligenceVerificationSystem.tar`
-
-压缩前请确认项目根目录已包含最新构建产物 `dist/` 以及离线依赖（`offline_wheels/python-3.11.18-linux-x86_64.tar.gz`、`backend/vendor/wheels/*.whl`、`backend/vendor/paddleocr/`、`backend/vendor/syslibs/x86_64/libgomp.so.1`）。
-
-为减小传输体积并避免把 Windows 本机开发产物带入 Linux，**建议打包时排除** `node_modules`、`backend/.venv`、`.data`、`dist-offline`、`.git`、`__pycache__` 与本机 `.env`：
-
-```powershell
-# 1) 进入项目上级目录（示例项目位于 D:\ContractIntelligenceVerificationSystem，则先进入 D:\）
-cd D:\
-
-# 2) 将整个项目打包为 D:\ContractIntelligenceVerificationSystem.tar（排除 Windows 本机缓存与虚拟环境）
-#    -c 创建归档，-f 指定输出文件名；此命令会在压缩包内保留一层 ContractIntelligenceVerificationSystem/ 顶层目录
-tar --exclude="ContractIntelligenceVerificationSystem/node_modules" `
-    --exclude="ContractIntelligenceVerificationSystem/backend/.venv" `
-    --exclude="ContractIntelligenceVerificationSystem/.data" `
-    --exclude="ContractIntelligenceVerificationSystem/dist-offline" `
-    --exclude="ContractIntelligenceVerificationSystem/.git" `
-    --exclude="ContractIntelligenceVerificationSystem/__pycache__" `
-    --exclude="ContractIntelligenceVerificationSystem/.env" `
-    -cf ContractIntelligenceVerificationSystem.tar ContractIntelligenceVerificationSystem
-
-# 3) （可选）计算本地 SHA256 哈希，便于上传后在 Linux 端核对文件未损坏
-Get-FileHash D:\ContractIntelligenceVerificationSystem.tar -Algorithm SHA256
-```
-
-> **提示**：如果你是在项目目录内部（`D:\ContractIntelligenceVerificationSystem\`）全选文件打包，压缩包内可能没有外层目录。下文第 3 步会先用 `tar -tf` 查看包内路径，再决定解压时是否加 `--strip-components=1`，确保无论哪种打法都不会在 `/civs` 下多出一层目录。
-
-### 2. 【开发机】通过 FileZilla 上传至服务器 `/home/ruiapp/` 目录
-
-1. 打开 FileZilla，新建站点或快速连接目标无网 Linux 服务器：
-   - **协议**：选择 **SFTP - SSH File Transfer Protocol**（端口通常为 `22`）；
-   - **登录信息**：填写内网服务器 IP、用户名与密码/密钥。
-2. 在 FileZilla 菜单栏确认 **传输 → 传输类型 → 二进制（Binary）**，防止压缩包或 `.sh` 脚本因文本模式转换损坏。
-3. 将本地的 `ContractIntelligenceVerificationSystem.tar` 拖拽上传至服务器 **`/home/ruiapp/`** 目录（即最终路径为 `/home/ruiapp/ContractIntelligenceVerificationSystem.tar`）。
-
-### 3. 【完全离线·目标服务器】切换 `root`、环境预检与 tar 包结构确认
-
-> **执行用户**：`root`
+将 `print-platform-linux-x86_64-offline.tar.gz` 和同名 `.sha256` 文件上传到目标机。使用新目录进行首装或验收。已有生产实例按第九节备份和升级。
 
 ```bash
-# 1) 切换到 root 用户
-su - root
-
-# 2) 检查服务器硬件与系统基线（必须为 x86_64、AVX > 0、glibc >= 2.27）
-uname -m                               # 应输出 x86_64
-grep -c -w avx /proc/cpuinfo || true   # 应大于 0（PaddleOCR 强依赖 AVX）
-ldd --version | head -n 1              # 应 >= 2.27（CentOS 7 为 2.17，不满足）
-
-# 3) 确认压缩包已完整上传至 /home/ruiapp/，并可与开发机 Get-FileHash 输出的 SHA256 核对
-ls -lh /home/ruiapp/ContractIntelligenceVerificationSystem.tar
-sha256sum /home/ruiapp/ContractIntelligenceVerificationSystem.tar
-
-# 4) 查看压缩包前 10 条路径，判断是否多包了一层项目目录（非常关键）
-tar -tf /home/ruiapp/ContractIntelligenceVerificationSystem.tar | head -n 10
+cd /home/ruiapp
+sha256sum -c print-platform-linux-x86_64-offline.tar.gz.sha256
+install -d /civs
+tar -xzf print-platform-linux-x86_64-offline.tar.gz -C /civs --strip-components=1
+cd /civs
+sha256sum --check --strict --quiet SHA256SUMS
+cat RELEASE.json
 ```
 
-根据第 4 步 `tar -tf` 的输出，对照下表选择下一步的解压命令：
-- **情况 A（常见）**：输出路径前缀带有一层目录，例如 `ContractIntelligenceVerificationSystem/start.sh`、`ContractIntelligenceVerificationSystem/backend/...` → 解压时**必须**加 `--strip-components=1`，把外层目录剥掉，直接铺进 `/civs/`。
-- **情况 B**：输出路径直接是 `start.sh`、`backend/...`（或 `./start.sh`、`./backend/...`），没有项目外层目录 → 解压时**不要**加 `--strip-components=1`，直接解压到 `/civs/` 即可。
-
-### 4. 【完全离线·目标服务器】创建 `/civs`、解压（不嵌套）并修正脚本格式与权限
-
-> **执行用户**：`root`
-
-```bash
-# 1) 在根目录 / 下创建目标项目目录 /civs
-mkdir -p /civs
-
-# 2) 解压到 /civs（二选一，按第 3 步 tar -tf 的判断结果执行）
-#    【情况 A】包内带有一层外层目录（如 ContractIntelligenceVerificationSystem/start.sh）—— 剥掉第 1 层目录直接落入 /civs：
-tar -xf /home/ruiapp/ContractIntelligenceVerificationSystem.tar -C /civs --strip-components=1
-#    【情况 B】包内本身无外层目录（直接就是 start.sh / backend/）—— 请注释上面一行，改用下面这行：
-# tar -xf /home/ruiapp/ContractIntelligenceVerificationSystem.tar -C /civs
-
-# 3) 验证目录结构：确认 /civs 下直接就是核心文件，没有多嵌套一层目录
-ls -la /civs/start.sh /civs/deploy/offline-install.sh /civs/dist/index.html
-
-# 4) 清理可能从 Windows 带入的虚拟环境与本机 .env（避免干扰 Linux 离线安装）
-rm -rf /civs/backend/.venv /civs/.env
-
-# 5) 关键：Windows 打包的 .sh 脚本可能是 CRLF 换行或无执行权限，统一转为 Unix LF 并赋予执行权
-sed -i 's/\r$//' /civs/start.sh /civs/deploy/*.sh
-chmod +x /civs/start.sh /civs/deploy/*.sh
-```
-
-> **命令参数与输出说明**：
-> - `-x` 表示解包，`-f` 指定 tar 文件路径，`-C /civs` 指定解压目标根目录为 `/civs`。
-> - `--strip-components=1` 表示剥离归档路径中的第 1 层目录，从而保证不会出现 `/civs/ContractIntelligenceVerificationSystem/...` 的二次嵌套；第 3 步 `ls -la` 若能直接看到三个文件即说明平铺成功。
-> - 若在 Windows 用自带 `bsdtar` 打包，Linux `GNU tar` 解压时可能打印 `tar: Ignoring unknown extended header keyword 'SCHILY.fflags'`，这是 Windows/BSD 文件标志扩展头提示，**完全无害**（可忽略，或在 Linux 端加 `--warning=no-unknown-keyword` 屏蔽，或在 Windows 打包时加 `--format=ustar`）。
-> - `deploy/offline-install.sh` 会自动兼容 `/civs/offline_wheels/`（含 `python-3.11.18-linux-x86_64.tar.gz`）和 `/civs/backend/vendor/wheels/`，无需手动调整目录。
-> - 解压验证无误后，如需清理安装包可按需执行 `rm -f /home/ruiapp/ContractIntelligenceVerificationSystem.tar`。
-
----
+包内包含应用、静态站点、Linux Python、离线 wheels、OCR 模型和运维脚本。部署环境的 `.env`、本地数据与真实保单文件由所在环境单独管理。
 
 ## 五、阶段 C：完全离线安装依赖与环境配置（目标服务器）
 
@@ -251,7 +170,7 @@ cd /civs
 1. 校验 `dist/`（前端、7 套字体、PDF.js、Tesseract）与 SQL 脚本完整性；
 2. 解压内置 `Python 3.11.18` 至 `/civs/vendor/python/`，并校验 `glibc >= 2.27`；
 3. 创建隔离虚拟环境 `/civs/backend/.venv`；
-4. 离线安装全部核心/批量/MySQL/S3/Oracle/PDF 依赖，随后调用 `deploy/install-ocr-offline.sh` 按 `deploy/ocr-requirements-linux.txt` 安装 PaddleOCR 离线栈并执行 `scripts/ocr_smoke_test.py`（屏蔽用户缓存与网络，验证仅靠包内 `backend/vendor/paddleocr` 模型识别成功）；
+4. 离线安装核心、批量、MySQL、S3、Oracle 和 PDF 依赖。随后按固定清单安装两套 OCR 引擎并执行限时推理冒烟。支持 AVX 时优先验证 PaddleOCR，无 AVX 或 PaddleOCR 冒烟失败时验证 RapidOCR。两套引擎均使用包内模型。
 5. 若尚无 `.env`，自动从 `.env.example` 生成并写入 `OFFLINE_MODE=1`、`SKIP_BUILD=1`，最后校验全部核心模块导入并运行 `scripts/doctor.py post`。
 
 > **注意事项**：
@@ -585,11 +504,27 @@ curl -fsS http://127.0.0.1:8011/api/v1/batch/health; echo
 
 # 3) 独立复验 PaddleOCR 离线推理（屏蔽 HOME/网络；关闭会 SIGILL 的 IR 融合）
 cd /civs
-FLAGS_use_mkldnn=0 FLAGS_enable_mkldnn=0 FLAGS_enable_ir_optim=0 PADDLE_OCR_DISABLE_MKLDNN=1 \
+OCR_ENGINE_PREFERENCE=paddleocr FLAGS_use_mkldnn=0 FLAGS_enable_mkldnn=0 FLAGS_enable_ir_optim=0 PADDLE_OCR_DISABLE_MKLDNN=1 \
   backend/.venv/bin/python scripts/ocr_smoke_test.py --root /civs
 ```
 
-### 3. 浏览器端抽检（内网终端浏览器）
+### 3. 内网集成验收
+
+交接、逐项通过标准、证据与回滚按 [1.0.0+5a0f05a5e338 内网验收清单](INTRANET_ACCEPTANCE_1.0.0.md) 执行。该清单随源码分支交接，既有离线包可继续按其 SHA-256 独立校验。
+
+按已授权的内网配置执行。服务、青云、Oracle、MySQL 与 AI 分组均独立报告。选择实际使用的跑批数据源；Oracle 模式也需要主库 MySQL。
+
+```bash
+cd /civs
+backend/.venv/bin/python scripts/doctor.py diagnose --check service --api-url http://127.0.0.1:8011
+backend/.venv/bin/python scripts/doctor.py diagnose --check qingcloud --check oracle --check mysql --env-file .env
+backend/.venv/bin/python scripts/doctor.py diagnose --check ai --env-file .env
+backend/.venv/bin/python scripts/doctor.py diagnose --check policy --policy-file /secure/policy-number.txt --env-file .env
+```
+
+发布和配置 `MODEL_DOMAIN_AUDIT` 与 `MODEL_VERSION_AUDIT` 对应的文本场景后再执行 AI 检查。该检查发送一条合成金额矩阵。上线验收记录需包含授权样本的手动比对、手动跑批、定时执行和失败续跑记录，以及数据库、平台 Token 与配额验证。
+
+### 4. 浏览器端抽检（内网终端浏览器）
 
 1. 访问 `http://<服务器IP>:8011`（或 Nginx 入口），使用 `.env` 中的管理员账号登录；
 2. 打开浏览器开发者工具 **Network** 面板刷新页面，确认无指向公网域名的请求，所有 `/fonts/*`、`/pdfjs/*`、`assets/*` 状态为 `200`；
@@ -672,10 +607,10 @@ sudo systemctl start civs
 |---|---|---|
 | **关闭 SSH 终端后服务自动停止**（即使已执行 `cp` 复制 `.service` 文件） | 仅复制配置文件不会让系统加载或启动后台服务；实际运行的仍是当前 SSH 终端里用 `./start.sh` 启动的前台进程，SSH 断开后前台进程会被系统终止 | 按顺序切换为 `systemd` 托管：<br>1. 停止残留前台进程：`pkill -f "uvicorn app.main:app" \|\| true`，并用 `ss -ltnp \| grep 8011` 确认端口已释放；<br>2. 核对 `/etc/systemd/system/civs.service` 中 `User/Group` 为 `root` 且路径均为 `/civs`；<br>3. 重载并启动：`sudo systemctl daemon-reload && sudo systemctl enable --now civs`；<br>4. 执行 `sudo systemctl status civs --no-pager`，确认状态为 **`active (running)`** 后即可安全关闭 SSH |
 | `tar` 解压提示 `ignoring unknown extended header keyword 'SCHILY.fflags'` | Windows `bsdtar` 打包带入了 BSD 文件标志扩展头，Linux `GNU tar` 不识别并自动跳过 | **无任何影响**，可安全忽略；若想消除提示，可在 Linux 解压时加 `--warning=no-unknown-keyword` |
-| `offline-install.sh` 报 `PaddleOCR ...失败` 且出现 `Illegal instruction` / `SIGILL` / `SelfAttentionFusePass` | PaddleOCR 2.10 写死 `switch_ir_optim(True)`；部分麒麟/VM CPU 在 IR 融合时非法指令；**SIGILL 直接杀进程**，旧脚本“先默认再降级”跑不到第二步 | 使用已修复的 `deploy/install-ocr-offline.sh`（首次冒烟即关 MKLDNN/IR）；或手动：`FLAGS_use_mkldnn=0 FLAGS_enable_mkldnn=0 FLAGS_enable_ir_optim=0 PADDLE_OCR_DISABLE_MKLDNN=1 backend/.venv/bin/python scripts/ocr_smoke_test.py --root /civs`；确认 `ocr_qr.py` 含 `_apply_paddle_cpu_safety_env` / `_install_paddle_cpu_safety_patch` |
+| `offline-install.sh` 报 `PaddleOCR ...失败` 且出现 `Illegal instruction` / `SIGILL` / `SelfAttentionFusePass` | 部分麒麟或虚拟机 CPU 在 PaddleOCR 的 IR 融合阶段触发非法指令 | 使用第八节的 PaddleOCR 复验命令。安装脚本在独立进程内关闭 MKLDNN 和 IR 图优化，失败后验证 RapidOCR。 |
 | `offline-install.sh` 报 `PaddleOCR 离线栈安装或冒烟测试失败`（无 SIGILL） | 常见原因：CPU 无 AVX、缺少/损坏 `backend/vendor/paddleocr` 模型、wheel 版本不匹配、或系统缺 `libgomp.so.1` 且未触发预加载 | 执行带安全环境变量的 `ocr_smoke_test.py` 查看 `[ocr-smoke] FAIL ...`；若确无 AVX，可在 `.env` 配置 `OCR_ENGINE_PREFERENCE=rapidocr` 回退至 RapidOCR |
 | `offline-install.sh` 报 `当前系统 glibc 为 2.17，低于离线包最低要求 2.27` | 服务器为 CentOS 7 等旧发行版，`scipy-1.17.1` 需要 `manylinux_2_27` | 更换至 `glibc >= 2.27` 的 Linux（Rocky/RHEL 8+、Kylin V10 SP2+、openEuler 20.03+、Ubuntu 18.04+、Debian 10+） |
-| OCR 冒烟失败或提示 `Your machine doesn't support AVX` | PaddlePaddle 2.6.2 要求 CPU 支持 AVX | 运行 `grep -c -w avx /proc/cpuinfo`；虚拟机需在宿主机开启 AVX 直通。若确无 AVX，后端会自动降级，扫描页无法产出 `verified` 结论 |
+| PaddleOCR 冒烟失败或提示缺少 AVX | PaddlePaddle 2.6.2 要求 CPU 支持 AVX | 运行 `grep -c -w avx /proc/cpuinfo`。安装程序会对无 AVX 的环境验证 RapidOCR；目标机启用 AVX 后可用 PaddleOCR 检查命令单独复验。两套引擎均未通过时，安装退出并记录错误。 |
 | 报错 `libgomp.so.1: cannot open shared object file` | 最小化系统未装 `libgomp` 且包内文件丢失或权限不可读 | 确认 `/civs/backend/vendor/syslibs/x86_64/libgomp.so.1` 存在且可读；检查 `latest.txt` 中 `doctor.py` 对 `libgomp` 的输出 |
 | 报错 `libGL.so.1` 或 `libglib-2.0.so.0` 缺失 | 个别极简镜像缺少基础 glib | 本包使用 `opencv-python-headless`，一般不需 OpenGL/X11；如提示缺 `glib2`，通过内网 yum/apt 源安装 `glib2` / `libglib2.0-0` |
 | `/api/v1/health` 返回 `503 database_unavailable` | MySQL 未启动、网络不通、账号密码或库名错误 | 检查 `.env` 中 `DATABASE_URL`，执行 `mysql -h <host> -P 3306 -u <user> -p -e "SELECT 1"` 验证连通性；临时单机排障可切 SQLite |

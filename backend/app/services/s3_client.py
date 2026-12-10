@@ -191,14 +191,17 @@ class FakeS3Storage:
         self.prefix = _normalize_prefix(prefix) or "pdf-verify/"
         self._configured = configured
         self.objects: dict[str, bytes] = {}
+        self._modified: dict[str, str] = {}
         self._lock = threading.RLock()
 
     def configured(self) -> bool:
         return self._configured
 
-    def put(self, key: str, data: bytes) -> None:
+    def put(self, key: str, data: bytes, *, last_modified: datetime | None = None) -> None:
         with self._lock:
-            self.objects[key.lstrip("/")] = data
+            key = key.lstrip("/")
+            self.objects[key] = data
+            self._modified[key] = last_modified.isoformat() if last_modified else ""
 
     def exists(self, key: str) -> bool:
         with self._lock:
@@ -229,15 +232,15 @@ class FakeS3Storage:
         base = _normalize_prefix(prefix)
         out: list[S3ObjectMeta] = []
         with self._lock:
-            items = list(self.objects.items())
-        for key, data in sorted(items):
+            items = [(key, data, self._modified.get(key, "")) for key, data in self.objects.items()]
+        for key, data, modified in sorted(items):
             if not base or key.startswith(base):
                 out.append(
                     S3ObjectMeta(
                         key=key,
                         etag=hashlib.md5(data).hexdigest(),
                         size=len(data),
-                        last_modified="",
+                        last_modified=modified,
                     )
                 )
         return out
@@ -309,6 +312,7 @@ class FakeS3Storage:
             if src not in self.objects:
                 raise FileNotFoundError(src)
             self.objects[dst] = self.objects.pop(src)
+            self._modified[dst] = self._modified.pop(src, "")
 
     def move_dir(self, src_dir_key: str, dst_dir_key: str) -> None:
         src = src_dir_key if src_dir_key.endswith("/") else f"{src_dir_key}/"
@@ -319,7 +323,9 @@ class FakeS3Storage:
                 raise FileNotFoundError(src)
             for key, value in moving.items():
                 suffix = key[len(src) :]
-                self.objects[f"{dst}{suffix}"] = value
+                new_key = f"{dst}{suffix}"
+                self.objects[new_key] = value
+                self._modified[new_key] = self._modified.pop(key, "")
                 del self.objects[key]
 
 
@@ -1064,13 +1070,17 @@ def collect_qingcloud_date_pdfs(
                 modified = datetime.fromisoformat(obj.last_modified.replace("Z", "+00:00"))
                 if modified > cutoff:
                     continue
+                modified_local = modified.astimezone(cutoff.tzinfo)
+                relative_key = obj.key.removeprefix(parse_root)
+                if not re.match(r"\d{4}/", relative_key) and modified_local.year != int(eff_yyyy):
+                    continue
             if date_layout == "year_month_hour":
                 hour_dir, _, remainder = obj.key[len(scan_prefix):].partition("/")
                 if not re.fullmatch(r"[01]\d|2[0-3]", hour_dir) or not remainder:
                     continue
                 if not obj.last_modified:
                     raise ValueError("按月/小时保存的青云对象缺少 LastModified，无法确定所属日期")
-                if modified.astimezone(cutoff.tzinfo).strftime("%Y/%m/%d") != full_date:
+                if modified_local.strftime("%Y/%m/%d") != full_date:
                     continue
                 parsed = replace(parsed, yyyy=eff_yyyy, mm=eff_mm, dd=eff_dd, hh=hour_dir)
             if "/".join(parsed.date_parts) != full_date or full_date > cutoff.strftime("%Y/%m/%d"):

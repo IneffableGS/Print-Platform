@@ -197,9 +197,9 @@ def test_pipeline_persists_finding_and_events(tmp_path, monkeypatch):
     engine = _engine(tmp_path)
     settings = _settings(tmp_path)
     old = Path(settings.old_contract_dir)
-    (old / "PN1.pdf").write_bytes(b"%PDF-old")
+    (old / "PN1.pdf").write_bytes(_make_pdf_bytes(["ContNo: PN1", "Amnt: 100"]))
     fake = FakeS3Storage(prefix="print-verify/")
-    fake.put("ppf/new/2026/11/18/09/PN1.pdf", b"%PDF-new")
+    fake.put("ppf/new/2026/11/18/09/PN1.pdf", _make_pdf_bytes(["ContNo: PN1", "Amnt: 200"]))
 
     def payload(**kwargs):
         from app.services.batch_verify import build_verification_payload_from_files

@@ -2,7 +2,7 @@
 
 面向各类 PDF（后续可扩展图片与其他格式文档）的通用双版比对 Web 工作台：对 **基准文档** 与 **目标文档** 执行高精度、低资源、可审计、Fail-Closed 的双版本差异检测，支持「自动识别 / 通用文档 / 电子保单 / 产品说明书」策略插件，精准定位差异并归档验证记录。
 
-默认主库为 **MySQL 8.0+（`DATABASE_URL=mysql+pymysql://...`）**，应用启动自动幂等建表；无 MySQL 的本地离线调试环境可显式指定 SQLite（`DATABASE_URL=sqlite+pysqlite:///../.data/print_platform.db`），API 与构建后的前端静态页由同一进程托管。
+默认主库为 **MySQL 8.0+（`DATABASE_URL=mysql+pymysql://...`）**，默认启动校验已部署的 MySQL 架构，显式开启 `DATABASE_AUTO_MIGRATE` 时才自动迁移；无 MySQL 的本地离线调试环境可显式指定 SQLite（`DATABASE_URL=sqlite+pysqlite:///../.data/print_platform.db`），API 与构建后的前端静态页由同一进程托管。
 
 ## Linux 服务器
 
@@ -103,9 +103,9 @@ Vite 在 `http://127.0.0.1:3000`，并把 `/api` 转到 `8011`。
 
 ## AI 基座（可选）
 
-视觉识别与语义对比可接私有化 AI 基座。密钥只放在 API 进程环境变量里，见 `.env.example`。
+私有化 AI 基座接收后端脱敏的核心矩阵文本，并返回只读建议。页级预审使用矢量文字及本地 OCR，差异和终验由确定性引擎裁决。配置见 `.env.example`，场景发布见 [文本契约](docs/ai-base-scene-prompts.md)。
 
-不配置时：有文字层的页直接用矢量文字；纯图片页走浏览器内 Tesseract。AI 基座不参与新旧 PDF 的文本差异判定。
+离线安装和内网验收分别见 [部署手册](docs/DEPLOY_OFFLINE_LINUX.md) 与 [内网交接清单](docs/INTRANET_ACCEPTANCE_1.0.0.md)。
 
 ## 打印服务商与打印平台 PDF 差异（Engine v3.0）
 

@@ -3,6 +3,10 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import multiprocessing
+import os
+from pathlib import Path
+import subprocess
+import sys
 import threading
 import time
 from zoneinfo import ZoneInfo
@@ -88,6 +92,8 @@ def scene_server(monkeypatch):
                 result = state["last_result"]
             state["last_result"] = result
             content = json.dumps(result)
+            if behavior == "duplicate_json_key":
+                content = '{"matrixRef":"wrong-ref", ' + content[1:]
             if behavior == "fenced":
                 content = chr(96) * 3 + "json\n" + content + "\n" + chr(96) * 3
             response = {"code": 1, "requestId": "fixture-request", "data": {"content": content}}
@@ -119,6 +125,8 @@ def scene_server(monkeypatch):
         model_scene.clear_token_cache()
         monkeypatch.setattr(model_scene, "_RATE_INTERVAL_SECONDS", 0.005)
         monkeypatch.setattr(model_scene, "_NEXT_REQUEST_AT", 0.0)
+        monkeypatch.setattr(model_scene, "_CIRCUIT_FAILURES", 0)
+        monkeypatch.setattr(model_scene, "_CIRCUIT_OPEN_UNTIL", 0.0)
         yield state, events
         server.shutdown()
         thread.join()
@@ -176,7 +184,7 @@ def test_simultaneous_final_and_matrix_review_share_refresh(scene_server):
     assert {assert_matrix_http(e)["checks"][0]["newPdfValue"] for e in business(events)} == {"2400.00", "3000.00"}
 
 
-@pytest.mark.parametrize("behavior", ["wrong_ref", "wrong_key", "missing_field", "duplicate", "wrong_status", "missing_verdict"])
+@pytest.mark.parametrize("behavior", ["wrong_ref", "wrong_key", "missing_field", "duplicate", "wrong_status", "missing_verdict", "duplicate_json_key"])
 def test_invalid_result_is_rejected_at_http_boundary(scene_server, behavior):
     state, events = scene_server
     state["behavior"] = behavior
@@ -196,6 +204,74 @@ def test_invalid_matrix_input_stops_before_auth(scene_server, value):
         model_scene.review_matrix(matrix(value), stage="matrix_review")
     assert caught.value.error_code == "invalid_matrix"
     assert events == []
+
+
+def test_policy_identifiers_are_masked_before_the_http_request(scene_server):
+    _, events = scene_server
+    checks = model_scene.MatrixInput.from_core_checks("policy_contract", [
+        {"fieldKey": "AppntIDNo", "oldPdfValue": "PRIVATE-ID-OLD", "newPdfValue": "PRIVATE-ID-NEW", "status": "BOTH_DIFF"},
+        {"fieldKey": "BnfNames", "oldPdfValue": "PRIVATE-PERSON", "newPdfValue": "PRIVATE-PERSON", "status": "OLD_PLATFORM_DIFF"},
+        {"fieldKey": "AppntBankAccNo", "oldPdfValue": "", "newPdfValue": "PRIVATE-ACCOUNT", "status": "NEW_PLATFORM_ERR"},
+    ])
+    model_scene.review_matrix(checks, stage="final_verify")
+    request = assert_matrix_http(business(events)[0])
+    assert "PRIVATE-" not in json.dumps(request)
+    id_no, beneficiaries, account = request["checks"]
+    assert id_no["oldPdfValue"] != id_no["newPdfValue"]
+    assert beneficiaries["oldPdfValue"] == beneficiaries["newPdfValue"]
+    assert account["oldPdfValue"] == "" and account["newPdfValue"]
+
+
+def test_distinct_policy_numbers_block_all_matrix_rows_before_auth(scene_server):
+    _, events = scene_server
+    checks = MatrixInput("policy_contract", (
+        MatrixRow("ContNo", "POL000001", "POL000002", "BOTH_DIFF"),
+        MatrixRow("Amnt", "100", "200", "NEW_PLATFORM_ERR"),
+    ))
+    with pytest.raises(model_scene.ModelSceneError) as caught:
+        model_scene.review_matrix(checks, stage="matrix_review")
+    assert caught.value.error_code == "invalid_matrix"
+    assert not events
+
+
+def test_circuit_stops_new_calls_after_exhausted_transient_failures(scene_server, monkeypatch):
+    state, events = scene_server
+    state["behavior"] = "500"
+    for _ in range(3):
+        with pytest.raises(model_scene.ModelSceneError) as caught:
+            model_scene.review_matrix(matrix(), stage="matrix_review", max_retries=0)
+        assert caught.value.error_code == "http_500"
+    with pytest.raises(model_scene.ModelSceneError) as caught:
+        model_scene.review_matrix(matrix(), stage="matrix_review")
+    assert caught.value.error_code == "circuit_open"
+    assert len(business(events)) == 3
+    monkeypatch.setattr(model_scene, "_CIRCUIT_OPEN_UNTIL", time.monotonic() - 1)
+    state["behavior"] = "ok"
+    model_scene.review_matrix(matrix(), stage="matrix_review")
+    assert len(business(events)) == 4
+
+
+def test_doctor_ai_uses_fixture_env_and_same_http_contract(scene_server, tmp_path):
+    _, events = scene_server
+    endpoint = os.environ["MODEL_BASE_URL"]
+    token = os.environ["MODEL_TOKEN_URL"]
+    env_file = tmp_path / "matrix.env"
+    env_file.write_text(
+        f"MODEL_BASE_URL={endpoint}\nMODEL_TOKEN_URL={token}\n"
+        "MODEL_DOMAIN_AUDIT=matrix-text\nMODEL_VERSION_AUDIT=1.0\nMODEL_APP_ID=fixture-app\n"
+        "MODEL_CLIENT_KEY=doctor-key\nMODEL_CLIENT_SEC=doctor-secret\n", encoding="utf-8",
+    )
+    completed = subprocess.run(
+        [sys.executable, str(Path(__file__).resolve().parents[2] / "scripts" / "doctor.py"),
+         "diagnose", "--check", "ai", "--env-file", str(env_file)],
+        env={key: value for key, value in os.environ.items() if not key.startswith("MODEL_")},
+        capture_output=True, encoding="utf-8", timeout=20,
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    report = completed.stdout
+    assert "PASS ai.auth" in report and "PASS ai.contract" in report and "PASS ai.input-budget" in report
+    assert "doctor-secret" not in report and "mock-token-" not in report
+    assert_matrix_http(business(events)[0])
 
 
 def test_input_budget_rejects_entire_request_before_auth(scene_server, monkeypatch):

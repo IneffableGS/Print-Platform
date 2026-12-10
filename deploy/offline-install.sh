@@ -5,6 +5,11 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+export PIP_NO_INDEX=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_CONFIG_FILE=/dev/null
+
+if [ -f "$ROOT/SHA256SUMS" ]; then
+  sha256sum --check --strict --quiet SHA256SUMS
+fi
 
 echo "==> [1/5] 校验离线包目录结构与核心静态资源"
 for req in \
@@ -57,8 +62,8 @@ else
   exit 1
 fi
 
-"$PYTHON_BIN" -c "import sys; assert sys.version_info >= (3, 11), sys.version" \
-  || { echo "错误：需要 Python 3.11+，当前为 $("$PYTHON_BIN" --version 2>&1)"; exit 1; }
+"$PYTHON_BIN" -c "import platform, sys; assert sys.version_info[:2] == (3, 11) and platform.system() == 'Linux' and platform.machine() == 'x86_64'" \
+  || { echo "错误：此离线包需要 Linux x86_64 和 Python 3.11"; exit 1; }
 "$PYTHON_BIN" -c "
 import platform, sys
 lib, ver = platform.libc_ver()
@@ -89,7 +94,8 @@ fi
 echo "==> [4/5] 离线安装后端依赖（--no-index --no-build-isolation, extras=${EXTRAS}）"
 (
   cd "$ROOT/backend"
-  "$VENV_PY" -m pip install --no-index --no-build-isolation --find-links "$WHEEL_DIR" -e ".[${EXTRAS}]"
+  "$VENV_PY" -m pip install --no-index --no-compile --find-links "$WHEEL_DIR" 'setuptools>=68' wheel
+  "$VENV_PY" -m pip install --no-index --no-compile --no-build-isolation --find-links "$WHEEL_DIR" -e ".[${EXTRAS}]"
 )
 
 echo "    安装 PaddleOCR 离线栈并执行 OCR 冒烟测试 ..."

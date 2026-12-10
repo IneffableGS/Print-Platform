@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 from pathlib import Path
 
+import pymupdf
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
@@ -51,7 +52,10 @@ def test_process_pairs_local_old_with_qingcloud_new(tmp_path: Path):
     old_dir = tmp_path / "old-contracts"
     old_dir.mkdir()
     old_pdf = old_dir / "PN1.pdf"
-    old_pdf.write_bytes(b"%PDF-old")
+    with pymupdf.open() as document:
+        document.new_page().insert_text((60, 72), "Synthetic policy PN1 for the S3 pairing integration test.")
+        source_pdf = document.tobytes()
+    old_pdf.write_bytes(source_pdf)
     settings = Settings(
         database_url="sqlite+pysqlite:///:memory:",
         s3_prefix="pdf-verify/",
@@ -59,7 +63,7 @@ def test_process_pairs_local_old_with_qingcloud_new(tmp_path: Path):
         old_contract_dir=str(old_dir),
     )
     fake = FakeS3Storage(prefix="pdf-verify/")
-    fake.put("ppf/new/2026/11/18/09/PN1.pdf", b"%PDF-new")
+    fake.put("ppf/new/2026/11/18/09/PN1.pdf", source_pdf)
     bundle = PolicyBundle(
         yyyy="2026",
         mm="11",
@@ -87,7 +91,7 @@ def test_process_pairs_local_old_with_qingcloud_new(tmp_path: Path):
         assert item.xml_key == ""
         # Source PDFs on both Linux and QingCloud S3 remain untouched in their original locations!
         assert old_pdf.exists()
-        assert old_pdf.read_bytes() == b"%PDF-old"
+        assert old_pdf.read_bytes() == source_pdf
         assert item.old_pdf_key == str(old_pdf)
         assert item.new_pdf_key == "ppf/new/2026/11/18/09/PN1.pdf"
         assert fake.exists("ppf/new/2026/11/18/09/PN1.pdf")

@@ -21,10 +21,11 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 from typing import Any, Iterator, Literal
 
 from app.prompts import render
-from app.services.ai_matrix import MatrixInput
+from app.services.ai_matrix import MatrixInput, PRIVATE_POLICY_FIELDS
 
 SceneTask = Literal["recognize", "audit"]
 
@@ -38,6 +39,9 @@ _REQUEST_SLOTS = threading.BoundedSemaphore(2)
 _RATE_LOCK = threading.Lock()
 _NEXT_REQUEST_AT = 0.0
 _RATE_INTERVAL_SECONDS = 0.2
+_CIRCUIT_FAILURES = 0
+_CIRCUIT_OPEN_UNTIL = 0.0
+_CIRCUIT_COOLDOWN_SECONDS = 30
 _MAX_RESPONSE_BYTES = 512 * 1024
 _GATEWAY_LOCK = threading.Lock()
 _gateway_server = None
@@ -49,7 +53,6 @@ _MIN_CONTENT_LIMIT = 4000
 _MAX_CONTENT_LIMIT = 48000
 
 _TASK_ENV = {
-    "recognize": ("MODEL_DOMAIN_RECOGNIZE", "MODEL_VERSION_RECOGNIZE"),
     "audit": ("MODEL_DOMAIN_AUDIT", "MODEL_VERSION_AUDIT"),
 }
 
@@ -299,12 +302,12 @@ def configured() -> bool:
     required = (
         "MODEL_BASE_URL",
         "MODEL_TOKEN_URL",
-        "MODEL_VERSION",
         "MODEL_APP_ID",
         "MODEL_CLIENT_KEY",
         "MODEL_CLIENT_SEC",
     )
-    return all(_env(name) for name in required) and bool(scene_config("audit")["domain"])
+    scene = scene_config("audit")
+    return all(_env(name) for name in required) and bool(scene["domain"] and scene["version"])
 
 
 def _content_limit() -> int:
@@ -327,6 +330,8 @@ def platform_label() -> str:
 
 
 def scene_config(task: SceneTask) -> dict[str, str]:
+    if task == "recognize":
+        return {"task": task, "label": _TASK_LABEL[task], "domain": "", "version": "", "domainEnv": "", "versionEnv": ""}
     domain_key, version_key = _TASK_ENV[task]
     domain = _env(domain_key) or _env("MODEL_DOMAIN")
     version = _env(version_key) or _env("MODEL_VERSION")
@@ -405,6 +410,28 @@ def _call_url(domain: str) -> str:
     return base + domain.lstrip("/")
 
 
+def audit_configuration() -> dict[str, str | int]:
+    """Validate local text-scene configuration before transmitting credentials."""
+    if not configured():
+        raise ModelSceneError("AI 基座文本场景未配置", error_code="unconfigured")
+    scene = scene_config("audit")
+    try:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", scene["domain"]):
+            raise ValueError
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", scene["version"]):
+            raise ValueError
+        for raw in (_env("MODEL_BASE_URL"), _env("MODEL_TOKEN_URL")):
+            url = urlsplit(raw)
+            if url.scheme not in {"http", "https"} or not url.hostname or url.username is not None or url.query or url.fragment:
+                raise ValueError
+            _ = url.port
+    except ValueError as exc:
+        raise ModelSceneError("AI 基座地址、场景编号或版本无效", error_code="invalid_scene_config") from exc
+    _user_info(_env("MODEL_APP_ID"))
+    limit = _content_limit()
+    return {"version": scene["version"], "maxChars": limit, "maxUtf8Bytes": limit * 3}
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args: Any, **kwargs: Any) -> None:
         return None
@@ -425,6 +452,8 @@ def _reserve_request(deadline: float) -> None:
     while True:
         with _RATE_LOCK:
             now = time.monotonic()
+            if now < _CIRCUIT_OPEN_UNTIL:
+                raise ModelSceneError("AI 基座暂时熔断", error_code="circuit_open")
             delay = _NEXT_REQUEST_AT - now
             if delay <= 0:
                 _remaining(deadline)
@@ -433,6 +462,19 @@ def _reserve_request(deadline: float) -> None:
         if delay >= _remaining(deadline):
             raise ModelSceneError("AI 基座限流等待超出时间预算", error_code="rate_limited")
         time.sleep(delay)
+
+
+def _record_transport_outcome(error: ModelSceneError | None, attempts: int) -> None:
+    global _CIRCUIT_FAILURES, _CIRCUIT_OPEN_UNTIL
+    with _RATE_LOCK:
+        if error is None:
+            _CIRCUIT_FAILURES = 0
+            _CIRCUIT_OPEN_UNTIL = 0.0
+        elif error.http_status != 429 and (error.retryable or (attempts and error.error_code == "timeout")):
+            _CIRCUIT_FAILURES += 1
+            if _CIRCUIT_FAILURES >= 3:
+                _CIRCUIT_OPEN_UNTIL = time.monotonic() + _CIRCUIT_COOLDOWN_SECONDS
+                _CIRCUIT_FAILURES = 0
 
 
 def _post_json(
@@ -503,7 +545,7 @@ def _post_json(
     try:
         if len(raw) > _MAX_RESPONSE_BYTES:
             raise ModelSceneError("AI 基座响应超出大小限制", http_status, error_code="response_too_large")
-        payload = json.loads(raw)
+        payload = json.loads(raw, object_pairs_hook=_unique_json_object)
     except (ValueError, RecursionError) as exc:
         raise ModelSceneError("AI 基座返回无效 JSON", http_status, error_code="invalid_json") from exc
     if not isinstance(payload, dict):
@@ -611,10 +653,24 @@ def _matrix_params(matrix: MatrixInput, matrix_ref: str) -> list[dict[str, str]]
 
 
 def _matrix_payload(matrix: MatrixInput) -> dict[str, Any]:
-    return {
-        "documentType": matrix.document_type,
-        "checks": [asdict(row) for row in matrix.rows],
-    }
+    checks = []
+    for row in matrix.rows:
+        exported = asdict(row)
+        if matrix.document_type == "policy_contract" and row.fieldKey in PRIVATE_POLICY_FIELDS:
+            exported["oldPdfValue"] = "[已脱敏 A]" if row.oldPdfValue else ""
+            exported["newPdfValue"] = (
+                ("[已脱敏 A]" if not row.oldPdfValue or row.oldPdfValue == row.newPdfValue else "[已脱敏 B]")
+                if row.newPdfValue else ""
+            )
+        checks.append(exported)
+    return {"documentType": matrix.document_type, "checks": checks}
+
+
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate JSON keys")
+    return result
 
 
 def matrix_prompt(matrix: MatrixInput, matrix_ref: str, max_rows: int, max_chars: int) -> tuple[str, str]:
@@ -635,9 +691,9 @@ def _validate_output(content: Any, matrix: MatrixInput, matrix_ref: str) -> dict
             if not fenced:
                 raise ValueError
             text = fenced[1]
-        result = json.loads(text)
+        result = json.loads(text, object_pairs_hook=_unique_json_object)
         if isinstance(result, dict) and "verdict" not in result and isinstance(result.get("articleRefineContent"), str):
-            result = json.loads(result["articleRefineContent"])
+            result = json.loads(result["articleRefineContent"], object_pairs_hook=_unique_json_object)
         if not isinstance(result, dict) or set(result) != {"matrixRef", "verdict", "summary", "fieldFindings"}:
             raise ValueError
         if result["matrixRef"] != matrix_ref:
@@ -785,11 +841,9 @@ def _review_locally(
     acquired = False
     attempts_token = _HTTP_ATTEMPTS.set(0)
     try:
-        if not configured():
-            raise ModelSceneError("AI 基座文本场景未配置", error_code="unconfigured")
+        audit_configuration()
         matrix_ref = secrets.token_hex(12)
         _, article = matrix_prompt(matrix, matrix_ref, max_rows, max_chars)
-        _user_info(_env("MODEL_APP_ID"))
         prompt_hash = hashlib.sha256(article.encode("utf-8")).hexdigest()[:16]
         if not _REQUEST_SLOTS.acquire(timeout=_remaining(deadline)):
             raise ModelSceneError("等待 AI 基座并发槽超时", error_code="timeout")
@@ -820,6 +874,8 @@ def _review_locally(
         attempts = _HTTP_ATTEMPTS.get()
         _HTTP_ATTEMPTS.reset(attempts_token)
         if acquired:
+            if error is not None or trace_status == "succeeded":
+                _record_transport_outcome(error, attempts)
             _REQUEST_SLOTS.release()
         record_ai_event(
             stage=stage, status=trace_status,

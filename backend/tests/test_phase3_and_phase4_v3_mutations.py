@@ -19,6 +19,23 @@ from app.services.pdf_compare.llm_triage import (
     is_eligible_for_semantic_fold,
 )
 from app.services.doc_policies.policy_contract import extract_policy_core_checks
+from app.services.pdf_compare.tables import _from_finder
+
+
+def test_native_table_retry_keeps_neural_layout_disabled():
+    from types import SimpleNamespace
+
+    class Page:
+        def find_tables(self, *, strategy, use_layout=True, paths=None):
+            assert use_layout is False
+            if paths is not None:
+                raise TypeError("native paths option not accepted")
+            self.retried = True
+            return SimpleNamespace(tables=[])
+
+    page = Page()
+    assert _from_finder(page, "lines", raw_drawings=[]) == []
+    assert page.retried
 
 
 def test_m01_char_level_bbox_pinpoints_single_changed_digit():

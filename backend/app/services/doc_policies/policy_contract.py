@@ -1647,6 +1647,11 @@ class PolicyContractPolicy(BaseDocumentPolicy):
             if kw in sample
         )
         score = min(1.0, 0.28 * strong_hits + 0.10 * medium_hits)
+        # Printed field identifiers are also used in policy exports with English labels.
+        if re.search(r"(?im)^\s*(?:ContNo|PolicyNo)\s*[:：]\s*\w", sample) and re.search(
+            r"(?im)^\s*(?:AppntName|InsuredName|Amnt|RiskName)\s*[:：]\s*\S", sample,
+        ):
+            score = max(score, 0.65)
         if "产品说明书" in sample:
             concrete_contract_hits = sum(
                 1

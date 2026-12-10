@@ -100,7 +100,7 @@ def run_batch_llm_assist(
 ) -> dict[str, Any]:
     """Review changed core fields as a read-only supplement to the detector."""
     from app.services import model_scene
-    from app.services.ai_matrix import FIELD_KEYS, MatrixInput
+    from app.services.ai_matrix import FIELD_KEYS, MatrixInput, different_policy_numbers
 
     cfg = normalize_llm_assist_config(config)
     matrix = MatrixInput.from_core_checks(policy_id, [
@@ -115,6 +115,12 @@ def run_batch_llm_assist(
         if not cfg["enabled"] or task_override is False:
             status = "disabled_by_setting" if not cfg["enabled"] else "disabled_by_task"
             reason = "已关闭核心矩阵 AI 辅助"
+        elif policy_id == "policy_contract" and any(
+            row.get("fieldKey") == "ContNo" and different_policy_numbers(row.get("oldPdfValue"), row.get("newPdfValue"))
+            for row in (core_checks or [])
+        ):
+            status = "degraded_error"
+            reason = "基准和目标保单号不同，停止发送矩阵"
         elif not matrix.rows or policy_id not in FIELD_KEYS:
             status = "skipped_no_complex_diffs"
             reason = "无可供 AI 复核的核心矩阵差异"

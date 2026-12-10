@@ -49,7 +49,11 @@ def test_repository_has_only_the_audited_ai_transport():
         ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=root
     ).decode().split("\0")
     gateway = "backend/app/services/model_scene.py"
-    producers = {"backend/app/services/final_verify.py", "backend/app/services/pdf_compare/llm_triage.py"}
+    producers = {
+        "backend/app/services/final_verify.py",
+        "backend/app/services/pdf_compare/llm_triage.py",
+        "scripts/doctor_diagnose.py",
+    }
     scene_callers = set()
     other_http_clients = {
         "backend/app/services/pdf_downloader.py",
@@ -74,6 +78,10 @@ def test_repository_has_only_the_audited_ai_transport():
         if ".test." in name:
             continue
         source = path.read_text(encoding="utf-8-sig")
+        if parts[0] == "src":
+            assert not re.search(r"/api/v1/pdf/(?:page-recognitions|page-recognition-batches|page-comparisons|page-audits)\b", source), (
+                f"Frontend still calls a retired page AI route: {name}"
+            )
         if name not in {gateway, "scripts/doctor.py"}:
             assert not pattern.search(source), f"未经审计的 AI 调用配置或 SDK: {name}"
         if path.suffix != ".py":

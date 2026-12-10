@@ -3,6 +3,7 @@
 # 用法：deploy/install-ocr-offline.sh <venv-python> <wheel-dir> [project-root]
 # 退出码：0 = 可用；非 0 = 失败（调用方自行决定是否中止）。
 set -uo pipefail
+export PIP_NO_INDEX=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_CONFIG_FILE=/dev/null
 
 VENV_PY="${1:?用法: install-ocr-offline.sh <venv-python> <wheel-dir> [project-root]}"
 WHEEL_DIR="${2:?缺少 wheel 目录}"
@@ -31,13 +32,15 @@ if [ ! -f "$BUNDLED_GOMP" ] && command -v ldconfig >/dev/null 2>&1 && ! ldconfig
   echo "[ocr] 离线包缺少 $BUNDLED_GOMP 且系统无 libgomp.so.1，paddle 将无法加载"
   exit 15
 fi
-# CPU 必须支持 AVX（x86_64 服务器基本都满足；部分老虚拟化环境需在宿主机开启 AVX 直通）。
+PADDLE_SUPPORTED=1
+# PaddlePaddle 2.6.2 需要 AVX。无 AVX 时直接验收现有的 RapidOCR 兜底。
 if [ -r /proc/cpuinfo ] && ! grep -qm1 -w avx /proc/cpuinfo; then
-  echo "[ocr] 警告：当前 CPU 未报告 AVX 指令集，paddlepaddle 2.6.2 可能无法导入。"
+  PADDLE_SUPPORTED=0
+  echo "[ocr] 当前 CPU 未报告 AVX，跳过 PaddleOCR 推理，验证 RapidOCR 兜底。"
 fi
 
 echo "[ocr] 离线安装 PaddleOCR 运行栈（--no-index --no-deps，固定版本清单 $REQ）"
-if ! "$VENV_PY" -m pip install --no-index --no-deps --find-links "$WHEEL_DIR" -r "$REQ"; then
+if ! "$VENV_PY" -m pip install --no-index --no-deps --no-compile --find-links "$WHEEL_DIR" -r "$REQ"; then
   echo "[ocr] pip 安装失败"
   exit 13
 fi
@@ -46,7 +49,7 @@ RAPID_REQ="$ROOT/deploy/rapidocr-requirements-linux.txt"
 HAS_RAPID_WHEELS=0
 if [ -f "$RAPID_REQ" ] && compgen -G "$WHEEL_DIR/rapidocr_onnxruntime*.whl" > /dev/null && compgen -G "$WHEEL_DIR/onnxruntime*.whl" > /dev/null; then
   echo "[ocr] 离线安装 RapidOCR (ONNXRuntime) 兜底引擎（--no-index --no-deps）"
-  if "$VENV_PY" -m pip install --no-index --no-deps --find-links "$WHEEL_DIR" -r "$RAPID_REQ"; then
+  if "$VENV_PY" -m pip install --no-index --no-deps --no-compile --find-links "$WHEEL_DIR" -r "$RAPID_REQ"; then
     HAS_RAPID_WHEELS=1
   else
     echo "[ocr] 警告：RapidOCR 离线 wheel 安装失败，继续检测 PaddleOCR"
@@ -60,14 +63,15 @@ rm -f "$OCR_HINT_FILE"
 # 麒麟等虚拟机在 PaddleOCR 写死的 switch_ir_optim(True) -> SelfAttentionFusePass 上会收到 SIGILL。
 # 安全开关必须出现在第一次启动里；SIGILL 会杀死进程，不能等 Python 捕获后再重试。
 SAFE_PADDLE_ENV=(
+  OCR_ENGINE_PREFERENCE=paddleocr
   FLAGS_use_mkldnn=0
   FLAGS_enable_mkldnn=0
   FLAGS_enable_ir_optim=0
   PADDLE_OCR_DISABLE_MKLDNN=1
 )
 
-echo "[ocr] 运行 OCR 冒烟测试（屏蔽用户缓存与网络，关闭会触发 SIGILL 的 IR 融合）"
-if env "${SAFE_PADDLE_ENV[@]}" "$VENV_PY" "$SMOKE" --root "$ROOT"; then
+if [ "$PADDLE_SUPPORTED" = 1 ] &&
+  timeout --kill-after=10s 300s env "${SAFE_PADDLE_ENV[@]}" "$VENV_PY" "$SMOKE" --root "$ROOT"; then
   cat > "$OCR_HINT_FILE" <<'EOF'
 FLAGS_use_mkldnn=0
 FLAGS_enable_mkldnn=0
@@ -78,21 +82,9 @@ EOF
   exit 0
 fi
 
-echo "[ocr] PaddleOCR 安全模式冒烟失败，再试一次并保留诊断..."
-if env "${SAFE_PADDLE_ENV[@]}" "$VENV_PY" "$SMOKE" --root "$ROOT"; then
-  cat > "$OCR_HINT_FILE" <<'EOF'
-FLAGS_use_mkldnn=0
-FLAGS_enable_mkldnn=0
-FLAGS_enable_ir_optim=0
-PADDLE_OCR_DISABLE_MKLDNN=1
-EOF
-  echo "[ocr] PaddleOCR 二次冒烟通过，已记录运行时参数至 $OCR_HINT_FILE"
-  exit 0
-fi
-
 if [ "$HAS_RAPID_WHEELS" = "1" ]; then
-  echo "[ocr] PaddleOCR 在当前 CPU 上不可用（触发 SIGILL/缺少 AVX），切换验证 RapidOCR (ONNXRuntime)..."
-  if OCR_ENGINE_PREFERENCE=rapidocr "$VENV_PY" "$SMOKE" --root "$ROOT" --allow-rapidocr; then
+  echo "[ocr] 验证 RapidOCR（ONNXRuntime）离线推理..."
+  if timeout --kill-after=10s 300s env OCR_ENGINE_PREFERENCE=rapidocr "$VENV_PY" "$SMOKE" --root "$ROOT" --allow-rapidocr; then
     cat > "$OCR_HINT_FILE" <<'EOF'
 OCR_ENGINE_PREFERENCE=rapidocr
 EOF

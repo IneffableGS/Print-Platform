@@ -10,6 +10,8 @@
 
 ---
 
+本版 AI 集成以 [Matrix-Only 审计](docs/ai-matrix-audit.md) 为准。应用、内网依赖和真实保单的验收门槛见 [内网验收交接清单](docs/INTRANET_ACCEPTANCE_1.0.0.md)。
+
 ## 1. 项目概述
 
 ### 1.1 定位与核心目标

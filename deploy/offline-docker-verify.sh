@@ -25,21 +25,46 @@ docker image inspect "$IMAGE" >/dev/null 2>&1 || {
 }
 
 # --platform linux/amd64：离线包是 x86_64，在 ARM 主机上通过 QEMU 仿真运行，需 amd64 基础镜像
-docker run --rm --platform linux/amd64 --network none \
+docker run --rm --pull never --platform linux/amd64 --network none \
+  --tmpfs /opt/print-platform:exec,size=4g \
   -v "$BUNDLE_ABS:/pkg/bundle.tar.gz:ro" \
   "$IMAGE" bash -euo pipefail -c '
     mkdir -p /opt/print-platform
     tar -xzf /pkg/bundle.tar.gz -C /opt/print-platform --strip-components=1
     cd /opt/print-platform
     # 断言容器确实无网
-    if (exec 3<>/dev/tcp/1.1.1.1/53) 2>/dev/null; then echo "容器仍可联网，验证无效"; exit 2; fi
+    test "$(ls /sys/class/net)" = lo
     ./deploy/offline-install.sh
     export DATABASE_URL="sqlite+pysqlite:////opt/print-platform/.data/print_platform.db"
+    export BATCH_SCHEDULE_ENABLED=false FILE_RETENTION_DAYS=0
+    export MODEL_DISABLE_BUILTIN=1 MODEL_DOMAIN= MODEL_DOMAIN_AUDIT=
     OFFLINE_MODE=1 SKIP_BUILD=1 HOST_ADDRESS=127.0.0.1 PORT=8011 ./start.sh >/tmp/server.log 2>&1 &
     for i in $(seq 1 60); do
       backend/.venv/bin/python -c "import urllib.request;urllib.request.urlopen(\"http://127.0.0.1:8011/api/v1/health\",timeout=2)" 2>/dev/null && break
       sleep 2
     done
     ./deploy/offline-verify.sh http://127.0.0.1:8011 || { tail -n 80 /tmp/server.log; exit 1; }
+    backend/.venv/bin/python - <<PY
+import httpx
+import pymupdf
+
+def pdf(amount):
+    with pymupdf.open() as document:
+        document.new_page().insert_text((60, 72), f"Insurance test payment: {amount}.00")
+        return document.tobytes()
+
+with httpx.Client(base_url="http://127.0.0.1:8011", trust_env=False, timeout=120) as client:
+    initial = client.post("/api/v1/pdf-compare/tasks", data={"documentType": "generic_doc", "llmEnabled": "false"},
+                          files={"old_pdf": ("base.pdf", pdf(100)), "new_pdf": ("target.pdf", pdf(200))})
+    initial.raise_for_status()
+    task = initial.json()["data"]["task"]
+    assert task["verdictCode"] == "HAS_DIFFERENCES" and task["summary"]["coverage"]["text"] == "verified", task
+    assert any(diff["diffType"] == "numeric" for diff in task["diffs"]), task
+    terminal = client.post("/api/v1/pdf/final-verifications", json={"compareTaskId": task["id"]})
+    terminal.raise_for_status()
+    result = terminal.json()["data"]["finalVerify"]
+    assert result["verdict"] == "FAIL" and not result["aiUsed"], result
+print("[PASS] PDF upload, numeric difference and persisted final verification")
+PY
   '
 echo "OFFLINE_DOCKER_VERIFY_PASSED"

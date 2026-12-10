@@ -14,6 +14,8 @@ from app.services.doc_policies import (
     PolicyDiffContext,
     resolve_policy,
 )
+from app.services.pdf_compare.char_bbox import attach_char_level_bboxes
+from app.services.pdf_compare.diff_cards import build_diff_cards_and_tiers
 from app.services.pdf_compare.evidence import EvidenceLedger
 from app.services.pdf_compare.extract import (
     PdfReadError,
@@ -28,6 +30,7 @@ from app.services.pdf_compare.fusion import (
     dedupe_and_cluster_structural_diffs,
 )
 from app.services.pdf_compare.graphics import diff_graphics
+from app.services.pdf_compare.layout_health import run_layout_health_audit
 from app.services.pdf_compare.llm_triage import DEFAULT_LLM_ASSIST_CONFIG, run_batch_llm_assist
 from app.services.pdf_compare.match import match_pages
 from app.services.pdf_compare.objects import inspect_pdf_objects
@@ -916,6 +919,8 @@ def compare_pdf_bytes(
         pdf_objects_summary: dict[str, Any] = {}
         qr_diffs: list[dict[str, Any]] = []
         ledger = EvidenceLedger()
+        feature_flags = resolve_feature_flags()
+        layout_health: dict[str, Any] | None = None
 
         qr_uninspected: list[dict[str, Any]] = []
         table_uninspected: list[dict[str, Any]] = []
@@ -1046,6 +1051,10 @@ def compare_pdf_bytes(
                 diffs.extend(qr_diffs)
                 diffs.extend(obj_diffs)
                 ledger.record(diffs)
+                if feature_flags.layout_health:
+                    layout_diffs, layout_health = run_layout_health_audit(old_doc["pages"], new_doc["pages"], pairs, diffs)
+                    ledger.record(layout_diffs)
+                    diffs.extend(layout_diffs)
                 diffs = dedupe_and_cluster_structural_diffs(
                     diffs,
                     old_pages=old_doc["pages"],
@@ -1104,6 +1113,11 @@ def compare_pdf_bytes(
 
         for index, diff in enumerate(diffs, start=1):
             diff["id"] = f"DIFF-{index:04d}"
+        if feature_flags.char_bbox:
+            attach_char_level_bboxes(
+                diffs, old_doc["pages"], new_doc["pages"], old_session=old_session, new_session=new_session,
+            )
+        diff_cards, noise_tiers = build_diff_cards_and_tiers(diffs)
 
         coverage = _coverage(
             old_doc,
@@ -1296,6 +1310,7 @@ def compare_pdf_bytes(
                 "diffCount": len(diffs),
                 "highRiskCount": high_risk,
                 "reviewCount": review_count,
+                "noiseTiers": noise_tiers,
                 "coverage": coverage,
                 "detectionConfidence": det_summary,
                 "alignmentConfidence": align_summary,
@@ -1323,6 +1338,7 @@ def compare_pdf_bytes(
             },
             "pageMatches": pairs,
             "diffs": diffs,
+            "diffCards": diff_cards,
             "rawEvidences": ledger.export_raw_evidences(),
             "evidenceRelations": ledger.export_edges(),
             "unresolvedConflicts": unresolved_conflicts,
@@ -1334,6 +1350,8 @@ def compare_pdf_bytes(
             "limitations": list(LIMITATIONS),
             "error": "",
         }
+        if layout_health is not None:
+            result["layoutHealth"] = layout_health
         if include_core_checks:
             result["coreChecks"] = core_checks
             if core_checks_meta:

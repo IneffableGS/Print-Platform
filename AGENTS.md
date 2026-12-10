@@ -40,6 +40,13 @@
 4. **Frozen ground truth immutability**: Never modify frozen files under `backend/tests/ground_truth/baseline/` or fit/tune parameters on `blind_test`. Keep `oldContracts` / real policy files strictly read-only and out of Git.
 5. **Windows RapidOCR memory and worker recycling**: Preserve the CPU arena initialization hook for the existing Windows RapidOCR ONNX path and restore the library options factory after construction. Read the actual worker working set on Windows and honor `COMPARE_WORKER_RSS_RECYCLE_MB`. Include worker rotation and reinitialization in performance measurements.
 
+## Matrix-Only AI and release verification
+
+1. Route scene requests and explicit AI diagnostics through `model_scene.review_matrix()`. Use the authoritative backend core matrix, keep sensitive field masking and policy identity checks, and validate the response reference, field set and statuses. Page OCR stays local. Keep the retired page-AI routes as compatibility endpoints with unverified responses.
+2. Share Token refresh, concurrent slots, rate limiting, retries and circuit state within one API process. Comparison workers and batch slots share that state through the owning process. Account for independent API replicas separately during capacity and acceptance checks.
+3. Keep `OFFLINE_READY` as a record of offline verification. Record internal service, native target and real-policy acceptance only when their own checks run. Use [the intranet acceptance checklist](docs/INTRANET_ACCEPTANCE_1.0.0.md) for this release, and store authorized evidence outside Git.
+4. Preserve the `ai-studio-import` asset exclusions. Leave `public/fonts` out of new changes on that branch and keep deployment archives, credentials and real-policy evidence out of Git.
+
 ## PDF performance verification
 
 1. Compare the same authorized, hashed real PDFs with the same hardware budget, recognition configuration, and task entry point. On Windows, include the API and its worker tree in the Job Object, and verify membership, CPU affinity, and memory limits. For the 4-core, 8-GiB and 30-second objective, retain at least three complete consecutive runs per version and require each timed run to meet the target.

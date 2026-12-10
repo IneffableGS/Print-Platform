@@ -423,7 +423,7 @@ $prevErrorAction = $ErrorActionPreference
 try {
   # uvicorn 将 INFO 日志输出到 stderr；在 PowerShell 5.1 + 2>&1 下需临时切为 Continue，避免把 stderr 当作终止异常
   $ErrorActionPreference = "Continue"
-  & $venvPython -m uvicorn app.main:app --host $HostAddress --port $Port 2>&1 | Tee-Object -FilePath $serverLog -Append
+  & $venvPython -m uvicorn app.main:app --host $HostAddress --port $Port --workers 1 2>&1 | Tee-Object -FilePath $serverLog -Append
   $serverCode = $LASTEXITCODE
   if ($serverCode -ne 0) {
     $ErrorActionPreference = $prevErrorAction

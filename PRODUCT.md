@@ -22,7 +22,7 @@ web
 
 ## Operating Context
 
-默认主库为 MySQL（`DATABASE_URL=mysql+pymysql://...`，utf8mb4，应用启动自动幂等建库建表）；无 MySQL 的离线调试环境仍可显式配置本地 SQLite（`.data/print_platform.db`，并提供 `scripts/migrate_sqlite_to_mysql.py` 幂等迁入 MySQL）。交互式单文档双 PDF 比对默认运行于独立 `spawn` 子进程（`COMPARE_USE_SUBPROCESS=True`，默认 300 秒超时强杀、支持取消任务立即终止子进程，并强制单文件 300 页上限防 OOM）；Nginx 反向代理与后端文件大小/超时上限对齐（`100MB` / `360s`）。批量跑批采用「按槽位独立的单 Worker 子进程池 + 跨任务全局并发信号量」，单份文档超时或崩溃仅强杀对应槽位子进程 PID，不波及同批次其他健康文档；子进程内自动按并发度分配 PaddleOCR 线程数（`PADDLE_OCR_CPU_THREADS`），避免与 `OMP_NUM_THREADS=1` 冲突。开发时 Vite 在 `127.0.0.1:3000`，API 在 `127.0.0.1:8011`。单机启动由 API 进程托管构建后的页面。
+默认主库为 MySQL（`DATABASE_URL=mysql+pymysql://...`，utf8mb4，生产默认启动校验已部署的架构）；无 MySQL 的离线调试环境仍可显式配置本地 SQLite（`.data/print_platform.db`，并提供 `scripts/migrate_sqlite_to_mysql.py` 幂等迁入 MySQL）。交互式单文档双 PDF 比对默认运行于独立 `spawn` 子进程（`COMPARE_USE_SUBPROCESS=True`，默认 300 秒超时强杀、支持取消任务立即终止子进程，并强制单文件 300 页上限防 OOM）；Nginx 反向代理与后端文件大小/超时上限对齐（`100MB` / `360s`）。批量跑批采用「按槽位独立的单 Worker 子进程池 + 跨任务全局并发信号量」，单份文档超时或崩溃仅强杀对应槽位子进程 PID，不波及同批次其他健康文档；子进程内自动按并发度分配 PaddleOCR 线程数（`PADDLE_OCR_CPU_THREADS`），避免与 `OMP_NUM_THREADS=1` 冲突。开发时 Vite 在 `127.0.0.1:3000`，API 在 `127.0.0.1:8011`。单机启动由 API 进程托管构建后的页面。
 
 两种手工工作状态必须保持可区分：
 
@@ -34,6 +34,8 @@ web
 未上传 PDF 时工作台为空态，不默认载入样例，也不展示双屏样例预览。
 
 ## Capabilities and Constraints
+
+- AI 辅助使用后端脱敏的核心矩阵文本提供复核建议，确定性引擎负责差异和终验。图片页识别与逐页预审在本地完成。离线就绪及真实内网验收分别记录。 [内网验收交接清单](docs/INTRANET_ACCEPTANCE_1.0.0.md)
 
 - 页面是单一工作台。未登录只能停留在 `/login`，登录成功后进入 `/` 对比验证页面。登录后主导航展示：`/` 对比验证、`/batch-jobs` 批量任务、`/verification-records` 验收台账（`/analytics` 作为兼容别名直达验收台账并自动展开深度分析区；旧 `/contracts` 合同文件入口重定向到验收台账「归档文件」视图）、`/settings` 设置、`/roadmap` 更新日志。`/guides` 实施指南页面代码保留，但不在菜单中展示。
 - 「路线图」按日时间轴展示系统历次开发变更与后续迭代规划，通过 `/api/v1/roadmap-entries` 持久化至数据库（并写入 `audit_logs`），支持按状态、分类、日期与关键字检索，在线新增/编辑/删除记录及导出 Markdown 日志。

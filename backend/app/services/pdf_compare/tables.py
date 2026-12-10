@@ -445,11 +445,12 @@ def _from_finder(
 ) -> list[dict[str, Any]]:
     try:
         supported = _supported_find_tables_kwargs(page)
-        kwargs: dict[str, Any] = {"strategy": strategy}
+        native_kwargs: dict[str, Any] = {"strategy": strategy}
         # Explicitly disable PyMuPDF 1.27+/2.x ONNX neural layout model (`use_layout=False`)
         # to enforce Engine v3.0 zero-neural-model invariant and eliminate ~250-300ms/page overhead.
         if "use_layout" in supported:
-            kwargs["use_layout"] = False
+            native_kwargs["use_layout"] = False
+        kwargs = dict(native_kwargs)
         if strategy == "lines" and raw_drawings is not None and "paths" in supported:
             kwargs["paths"] = raw_drawings
         if clip is not None and rot_mat is None and "clip" in supported:
@@ -457,7 +458,9 @@ def _from_finder(
         try:
             found = page.find_tables(**kwargs)
         except TypeError:
-            found = page.find_tables(strategy=strategy)
+            if kwargs == native_kwargs:
+                raise
+            found = page.find_tables(**native_kwargs)
     except Exception:
         return []
     tables: list[dict[str, Any]] = []

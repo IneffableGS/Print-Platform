@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 
-GROUPS = ("local", "service", "qingcloud", "oracle", "mysql", "policy")
+GROUPS = ("local", "service", "ai", "qingcloud", "oracle", "mysql", "policy")
 VERDICTS = ("PASS", "FAIL", "REVIEW_REQUIRED", "INCOMPLETE")
 POLICY_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}")
 
@@ -56,6 +56,61 @@ def _load_settings(env_file):
     from app.core.config import Settings
 
     return Settings(_env_file=env_file)
+
+
+def _ai(report, root, env_file):
+    from dotenv import dotenv_values
+
+    from app.services import model_scene
+    from app.services.ai_matrix import MatrixInput, MatrixRow
+
+    files = [env_file] if env_file else [root / ".env", root / "backend" / ".env"]
+    added = set()
+    try:
+        for path in files:
+            if not path.is_file():
+                continue
+            for name, value in dotenv_values(path, encoding="utf-8-sig", interpolate=False).items():
+                if name.startswith("MODEL_") and value is not None and name not in os.environ:
+                    os.environ[name] = value
+                    added.add(name)
+        try:
+            config = model_scene.audit_configuration()
+        except model_scene.ModelSceneError as exc:
+            report.emit("FAIL", "ai.config", exc.error_code)
+            return
+        report.emit("PASS", "ai.scene", f"text audit version={config['version']}")
+        matrix = MatrixInput("policy_contract", (MatrixRow("Amnt", "100.00", "200.00", "NEW_PLATFORM_ERR"),))
+        oversized = MatrixInput("policy_contract", (
+            MatrixRow("Amnt", "预算" * int(config["maxChars"]), "200.00", "NEW_PLATFORM_ERR"),
+        ))
+        try:
+            model_scene.matrix_prompt(oversized, "0" * 24, 1, int(config["maxChars"]))
+        except model_scene.ModelSceneError as exc:
+            if exc.error_code != "input_budget_exceeded":
+                report.emit("FAIL", "ai.input-budget", exc.error_code)
+                return
+        else:
+            report.emit("FAIL", "ai.input-budget", "oversized matrix was accepted")
+            return
+        report.emit("PASS", "ai.input-budget", f"local chars={config['maxChars']} utf8Bytes={config['maxUtf8Bytes']}; oversized prompt rejected")
+        model_scene.clear_token_cache()
+        with model_scene.capture_ai_traces() as traces:
+            try:
+                model_scene.review_matrix(matrix, stage="matrix_review", max_retries=0)
+            except model_scene.ModelSceneError as exc:
+                scene_attempted = bool(traces and traces[-1].get("requestAttempts"))
+                authenticated = scene_attempted and not exc.auth_expired and exc.error_code not in {"token_rejected", "missing_token"}
+                report.emit("PASS" if authenticated else "FAIL", "ai.auth",
+                            "Token obtained" if authenticated else exc.error_code)
+                report.emit("FAIL" if scene_attempted else "SKIP", "ai.contract", exc.error_code)
+                return
+        report.emit("PASS", "ai.auth", "Token obtained and accepted")
+        report.emit("PASS", "ai.contract", "synthetic matrix response matched matrixRef, fields and statuses")
+    finally:
+        model_scene.clear_token_cache()
+        for name in added:
+            os.environ.pop(name, None)
 
 
 def _module_import(name):
@@ -579,6 +634,7 @@ def run(args: argparse.Namespace, *, core_imports: tuple[str, ...]) -> int:
         operations = {
             "local": lambda: _local(report, root, settings, core_imports),
             "service": lambda: _service(report, settings, args.api_url),
+            "ai": lambda: _ai(report, root, args.env_file),
             "qingcloud": lambda: _qingcloud(report, storage(), settings, args, scan),
             "oracle": lambda: _oracle(report, provider(), settings, policy_no, lookup),
             "mysql": lambda: _mysql(report, settings),

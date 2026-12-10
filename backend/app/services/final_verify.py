@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.services import model_scene
-from app.services.ai_matrix import FIELD_KEYS, MatrixInput
+from app.services.ai_matrix import FIELD_KEYS, STATUSES, MatrixInput, different_policy_numbers
 from app.services.pdf_compare.llm_triage import normalize_llm_assist_config
 from app.services.pdf_compare.verdict_contract import is_coverage_complete_for_pass, to_standard_verdict
 
@@ -85,6 +85,22 @@ def _rule_final(checks: list[dict[str, Any]], focus: list[str]) -> dict[str, Any
     }
 
 
+def _has_complete_matrix(checks: list[dict[str, Any]], document_type: str) -> bool:
+    allowed = FIELD_KEYS.get(document_type, frozenset())
+    required = allowed - {"RiderSchedule"} if document_type == "policy_contract" else allowed
+    keys = set()
+    for row in checks:
+        if not isinstance(row, dict) or not all(
+            isinstance(row.get(key), str) for key in ("fieldKey", "oldPdfValue", "newPdfValue", "status")
+        ):
+            return False
+        key = row["fieldKey"]
+        if key in keys or key not in allowed or row["status"] not in STATUSES:
+            return False
+        keys.add(key)
+    return bool(required and required <= keys)
+
+
 def final_verify_with_ai(
     *,
     checks_snapshot: list[dict[str, Any]],
@@ -112,25 +128,39 @@ def final_verify_with_ai(
     coverage = summary.get("coverage") or {}
     regions = (summary.get("coverageCompleteness") or {}).get("uninspectedRegions") or []
     covered = comparison is not None and is_coverage_complete_for_pass(coverage, regions)
+    engine_checks = (comparison or {}).get("coreChecks") or []
     engine_verdict = to_standard_verdict((comparison or {}).get("verdictCode") or (comparison or {}).get("verdict"))
     if not covered or engine_verdict in {"INCOMPLETE", "REVIEW_REQUIRED"}:
         if res["verdict"] == "PASS":
             res["verdict"] = "PENDING_RETEST"
             res["summary"] = "未确认后端双侧核验完整，待复测"
+    if res["verdict"] == "PASS" and not _has_complete_matrix(engine_checks, document_type):
+        res["verdict"] = "PENDING_RETEST"
+        res["summary"] = "后端核心矩阵字段缺失或无效，待复测"
     if (confirmed_difference and engine_verdict == "FAIL") or coverage.get("integrity") == "failed":
         res["verdict"] = "FAIL"
         res["summary"] = "规则终验：后端比对已确认实质差异或完整性错误"
     res["uninspectedRegions"] = regions
     exempted_fields = {c.get("fieldKey") for c in checks if c.get("exempted")}
+    identity_conflict = document_type == "policy_contract" and any(
+        isinstance(c, dict) and c.get("fieldKey") == "ContNo"
+        and different_policy_numbers(c.get("oldPdfValue"), c.get("newPdfValue"))
+        for c in engine_checks
+    )
+    if identity_conflict:
+        res["verdict"] = "FAIL"
+        res["summary"] = "规则终验：基准和目标保单号不同"
     changed = [
-        c for c in ((comparison or {}).get("coreChecks") or [])
+        c for c in engine_checks
         if isinstance(c, dict) and c.get("status") != "MATCH" and c.get("fieldKey") not in exempted_fields
     ]
     candidate: dict[str, Any] = {}
     reason = "无可供 AI 终验的后端核心矩阵差异"
     ai_error = ""
     with model_scene.capture_ai_traces() as traces:
-        if comparison is not None and changed and llm_enabled and model_scene.configured():
+        if identity_conflict:
+            reason = "基准和目标保单号不同，停止发送矩阵"
+        elif comparison is not None and changed and llm_enabled and model_scene.configured():
             try:
                 matrix = MatrixInput.from_core_checks(comparison.get("documentType") or "generic_doc", changed)
                 candidate = model_scene.review_matrix(

@@ -46,6 +46,7 @@ def health(request: Request) -> JSONResponse:
             },
         )
 
+    scheduler = batch_scheduler_state(request)
     return JSONResponse(
         status_code=200,
         content={
@@ -55,7 +56,8 @@ def health(request: Request) -> JSONResponse:
                 "version": settings.service_version,
                 "database": "up",
                 "databaseDialect": engine.dialect.name,
-                "batchScheduler": batch_scheduler_state(request),
+                **({"batchScheduler": scheduler}
+                   if scheduler["scheduleEnabled"] or scheduler["lastFailureCode"] else {}),
             }
         },
     )

@@ -44,6 +44,9 @@ _SQLITE_COLUMNS: list[tuple[str, str, str]] = [
     ("batch_jobs", "idempotency_key", "VARCHAR(128)"),
     ("workbench_settings", "llm_assist_json", "JSON NOT NULL DEFAULT '{}'"),
     ("workbench_settings", "schedule_interval_minutes", "INTEGER NOT NULL DEFAULT 60"),
+    ("workbench_settings", "old_source_mode", "VARCHAR(32) NOT NULL DEFAULT 'LOCAL_DIR'"),
+    ("workbench_settings", "old_scan_prefix", "VARCHAR(300) NOT NULL DEFAULT ''"),
+    ("workbench_settings", "file_retention_days", "INTEGER NOT NULL DEFAULT 7"),
 ]
 
 _MYSQL_COLUMNS: list[tuple[str, str, str]] = [
@@ -74,6 +77,9 @@ _MYSQL_COLUMNS: list[tuple[str, str, str]] = [
     ("batch_jobs", "idempotency_key", "VARCHAR(128) NULL"),
     ("workbench_settings", "llm_assist_json", "JSON NOT NULL"),
     ("workbench_settings", "schedule_interval_minutes", "INT NOT NULL DEFAULT 60"),
+    ("workbench_settings", "old_source_mode", "VARCHAR(32) NOT NULL DEFAULT 'LOCAL_DIR'"),
+    ("workbench_settings", "old_scan_prefix", "VARCHAR(300) NOT NULL DEFAULT ''"),
+    ("workbench_settings", "file_retention_days", "INT NOT NULL DEFAULT 7"),
 ]
 
 REQUIRED_INDEXES: tuple[tuple[str, str, str], ...] = (
