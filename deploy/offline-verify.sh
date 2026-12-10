@@ -2,7 +2,7 @@
 # 离线部署验证脚本：校验 Python 依赖、健康接口、零外网引用、自托管字体与离线 OCR/PDF 资源
 set -euo pipefail
 
-BASE_URL="${1:-http://127.0.0.1:8001}"
+BASE_URL="${1:-http://127.0.0.1:8011}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VENV_PY="$ROOT/backend/.venv/bin/python"
 if [ ! -x "$VENV_PY" ]; then

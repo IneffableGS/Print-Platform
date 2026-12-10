@@ -35,11 +35,11 @@ docker run --rm --platform linux/amd64 --network none \
     if (exec 3<>/dev/tcp/1.1.1.1/53) 2>/dev/null; then echo "容器仍可联网，验证无效"; exit 2; fi
     ./deploy/offline-install.sh
     export DATABASE_URL="sqlite+pysqlite:////opt/print-platform/.data/print_platform.db"
-    OFFLINE_MODE=1 SKIP_BUILD=1 HOST_ADDRESS=127.0.0.1 PORT=8001 ./start.sh >/tmp/server.log 2>&1 &
+    OFFLINE_MODE=1 SKIP_BUILD=1 HOST_ADDRESS=127.0.0.1 PORT=8011 ./start.sh >/tmp/server.log 2>&1 &
     for i in $(seq 1 60); do
-      backend/.venv/bin/python -c "import urllib.request;urllib.request.urlopen(\"http://127.0.0.1:8001/api/v1/health\",timeout=2)" 2>/dev/null && break
+      backend/.venv/bin/python -c "import urllib.request;urllib.request.urlopen(\"http://127.0.0.1:8011/api/v1/health\",timeout=2)" 2>/dev/null && break
       sleep 2
     done
-    ./deploy/offline-verify.sh http://127.0.0.1:8001 || { tail -n 80 /tmp/server.log; exit 1; }
+    ./deploy/offline-verify.sh http://127.0.0.1:8011 || { tail -n 80 /tmp/server.log; exit 1; }
   '
 echo "OFFLINE_DOCKER_VERIFY_PASSED"

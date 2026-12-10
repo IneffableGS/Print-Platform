@@ -45,6 +45,7 @@ DEFAULT_ALERTS: dict[str, Any] = {
     "smtpFrom": "",
     "recipients": [],
     "pairingWaitingThreshold": 10,
+    "attachSourceJson": False,
     "events": {
         "batchJobErrors": True,
         "batchBlocker": True,
@@ -102,6 +103,7 @@ def public_alerts(row: WorkbenchSettingsRow) -> dict[str, Any]:
         "smtpPasswordSet": bool(str(raw.get("smtpPassword") or "").strip()),
         "recipients": [str(item) for item in (raw.get("recipients") or []) if str(item).strip()],
         "pairingWaitingThreshold": threshold,
+        "attachSourceJson": bool(raw.get("attachSourceJson", False)),
         "events": {
             "batchJobErrors": True,
             "batchBlocker": True,
@@ -122,6 +124,7 @@ def record_alert_result(
     category: str | None = None,
     job_id: str | None = None,
     subject: str | None = None,
+    attachment: dict[str, Any] | None = None,
 ) -> None:
     raw = _alerts_raw(row)
     result: dict[str, Any] = {
@@ -138,6 +141,8 @@ def record_alert_result(
         result["jobId"] = str(job_id)[:200]
     if subject:
         result["subject"] = str(subject)[:300]
+    if isinstance(attachment, dict):
+        result["attachment"] = attachment
     raw["lastResult"] = result
     # 保留 alertState（若调用方已写入）
     if "alertState" not in raw or not isinstance(raw.get("alertState"), dict):
@@ -195,6 +200,8 @@ def _normalize_alerts_update(existing: dict[str, Any], payload: dict) -> dict[st
         if threshold < 1 or threshold > 1000:
             raise ApiError(400, "validation_error", "待配对积压阈值须在 1–1000")
         next_cfg["pairingWaitingThreshold"] = threshold
+    if "attachSourceJson" in payload:
+        next_cfg["attachSourceJson"] = bool(payload.get("attachSourceJson"))
     # 重要事件由系统固定识别，不允许关闭
     next_cfg["events"] = dict(DEFAULT_ALERTS["events"])
     if "alertState" not in next_cfg or not isinstance(next_cfg.get("alertState"), dict):

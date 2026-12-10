@@ -98,6 +98,7 @@ class OraclePolicyLookupResult:
     valid_url_count: int = 0
     distinct_urls: tuple[str, ...] = field(default_factory=tuple)
     selected_rowid: str = ""
+    selected_order_value: str = ""
     duplicate_resolved: bool = False
     warning: str = ""
 
@@ -178,6 +179,7 @@ def resolve_duplicate_records(
         valid_url_count=len(valid),
         distinct_urls=tuple(distinct_ordered),
         selected_rowid=selected.row_id,
+        selected_order_value=selected.order_value,
         duplicate_resolved=duplicate_resolved,
         warning=warning,
     )
@@ -225,12 +227,14 @@ class OracleDBPolicyProvider:
 
         dsn = resolve_oracle_dsn(self.settings)
         timeout = max(1, int(self.settings.oracle_connect_timeout_seconds or 10))
-        return oracledb.connect(
+        connection = oracledb.connect(
             user=self.settings.oracle_user,
             password=self.settings.oracle_password,
             dsn=dsn,
             tcp_connect_timeout=timeout,
         )
+        connection.call_timeout = max(1, self.settings.oracle_query_timeout_seconds) * 1000
+        return connection
 
     def _build_lookup_sql(self, bind_names: list[str]) -> str:
         placeholders = ", ".join(f":{name}" for name in bind_names)
@@ -272,8 +276,7 @@ class OracleDBPolicyProvider:
             cursor = conn.cursor()
             cursor.execute("SELECT 1 FROM DUAL")
             cursor.fetchone()
-            cursor.execute(f"SELECT COUNT(1) FROM {self._schema}.{self._table} WHERE 1=0")
-            cursor.fetchone()
+            cursor.execute(self._build_lookup_sql(["policy"]), {"policy": None})
             elapsed_ms = max(0, int((time.monotonic() - started) * 1000))
             return {
                 "ok": True,

@@ -1,26 +1,30 @@
-"""Private AI model platform client (瑞博士场景接口).
-
-Protocol per handbook:
-1) POST getToken with clientKey / clientSec / autoFlush
-2) POST /api/domain/call/{domainCode} with token + appId headers
-
-Workbench AI uses two scenes only:
-- recognize  → 页图结构化识别
-- audit      → 纯文本裁定（页级核对 / 终验 / 可选措辞复核）
-
-「本页核对」「全部页核对」由本系统编排 recognize + audit，不再单独建合包场景。
-"""
+"""Single HTTP boundary for AI base authentication and core matrix audit."""
 
 from __future__ import annotations
 
+from collections import deque
+from contextlib import contextmanager
+import contextvars
+from dataclasses import asdict
+from datetime import datetime, timezone
+import hashlib
+from http.client import HTTPException
 import json
+import math
 import logging
+import multiprocessing
+from multiprocessing.managers import BaseManager
 import os
+import re
+import secrets
 import threading
 import time
 import urllib.error
 import urllib.request
-from typing import Any, Literal
+from typing import Any, Iterator, Literal
+
+from app.prompts import render
+from app.services.ai_matrix import MatrixInput
 
 SceneTask = Literal["recognize", "audit"]
 
@@ -29,6 +33,15 @@ logger = logging.getLogger(__name__)
 _TOKEN: str | None = None
 _TOKEN_EXPIRES_AT: float | None = None
 _TOKEN_LOCK = threading.Lock()
+_TOKEN_GENERATION = 0
+_REQUEST_SLOTS = threading.BoundedSemaphore(2)
+_RATE_LOCK = threading.Lock()
+_NEXT_REQUEST_AT = 0.0
+_RATE_INTERVAL_SECONDS = 0.2
+_MAX_RESPONSE_BYTES = 512 * 1024
+_GATEWAY_LOCK = threading.Lock()
+_gateway_server = None
+_worker_gateway: tuple[tuple[str, int], bytes] | None = None
 _DEFAULT_TOKEN_TTL_SECONDS = 86400
 # 平台侧历史默认约 9999；可用 MODEL_ARTICLE_LIMIT 提高（建议 12000–32000）
 _DEFAULT_CONTENT_LIMIT = 16000
@@ -45,6 +58,194 @@ _TASK_LABEL = {
     "audit": "文本裁定",
 }
 
+_STAGE_LABELS = {
+    "matrix_review": "核心矩阵 AI 复核",
+    "diff_triage": "差异语义分诊",
+    "fallback_extract": "缺失核心字段补抽",
+    "semantic_verify": "单条语义核验",
+    "page_recognize": "页图视觉识别",
+    "page_audit": "逐页AI语义核对",
+    "final_verify": "终验AI裁决",
+    "model_scene_call": "AI基座通用调用",
+}
+
+_TRACE_BUFFER_VAR: contextvars.ContextVar[list[dict[str, Any]] | None] = contextvars.ContextVar(
+    "model_scene_trace_buffer",
+    default=None,
+)
+_HTTP_ATTEMPTS: contextvars.ContextVar[int] = contextvars.ContextVar("ai_http_attempts", default=0)
+_RECENT_LOCK = threading.Lock()
+_RECENT_INVOCATIONS: deque[dict[str, Any]] = deque(maxlen=500)
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _new_trace_id() -> str:
+    return f"ai-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{secrets.token_hex(4)}"
+
+
+def _stage_label(stage: str, task: str) -> str:
+    if stage in _STAGE_LABELS:
+        return _STAGE_LABELS[stage]
+    return _TASK_LABEL.get(task, stage or "AI基座调用")
+
+
+def _extract_token_usage(payload: dict[str, Any]) -> dict[str, Any]:
+    """Parse token usage honestly from response payload; never fabricate counts."""
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+    usage = None
+    for candidate in (data.get("usage"), payload.get("usage"), data.get("tokenUsage"), payload.get("tokenUsage")):
+        if isinstance(candidate, dict):
+            usage = candidate
+            break
+    if not isinstance(usage, dict):
+        return {
+            "promptTokens": None,
+            "completionTokens": None,
+            "totalTokens": None,
+            "supported": False,
+            "note": "当前模型平台接口未返回 Token 用量统计",
+        }
+
+    def _pick_int(*keys: str) -> int | None:
+        for key in keys:
+            val = usage.get(key)
+            if type(val) is int and val >= 0:
+                return val
+            if type(val) is float and val >= 0 and val.is_integer():
+                return int(val)
+            if isinstance(val, str) and re.fullmatch(r"[0-9]{1,18}", val.strip()):
+                return int(val.strip())
+        return None
+
+    prompt_tokens = _pick_int("prompt_tokens", "promptTokens", "input_tokens", "inputTokens")
+    completion_tokens = _pick_int("completion_tokens", "completionTokens", "output_tokens", "outputTokens")
+    total_tokens = _pick_int("total_tokens", "totalTokens")
+    if total_tokens is None and prompt_tokens is not None and completion_tokens is not None:
+        total_tokens = prompt_tokens + completion_tokens
+    supported = any(v is not None for v in (prompt_tokens, completion_tokens, total_tokens))
+    return {
+        "promptTokens": prompt_tokens,
+        "completionTokens": completion_tokens,
+        "totalTokens": total_tokens,
+        "supported": supported,
+        "note": "" if supported else "模型平台返回 usage 对象但未包含有效计数字段",
+    }
+
+
+def _extract_request_id(payload: dict[str, Any]) -> str:
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+    for container in (payload, data):
+        for key in ("requestId", "request_id", "traceId", "trace_id", "callId", "id"):
+            val = container.get(key)
+            if isinstance(val, str) and re.fullmatch(r"[a-zA-Z0-9_.:-]{1,120}", val.strip()):
+                return _redact(val.strip())
+    return ""
+
+
+def _record_trace(record: dict[str, Any]) -> dict[str, Any]:
+    buf = _TRACE_BUFFER_VAR.get()
+    if buf is not None:
+        buf.append(record)
+    with _RECENT_LOCK:
+        _RECENT_INVOCATIONS.append(dict(record))
+    return record
+
+
+def record_ai_event(
+    *,
+    stage: str,
+    scene_task: SceneTask = "audit",
+    status: str,
+    input_summary: str = "",
+    output_summary: str = "",
+    recognition_result: str = "",
+    verdict_conclusion: str = "",
+    error_code: str = "",
+    error_message: str = "",
+    elapsed_ms: float = 0.0,
+    adopted: bool | None = None,
+    adoption_reason: str = "",
+    prompt_hash: str = "",
+    model: str | None = None,
+    request_id: str = "",
+    http_status: int | None = None,
+    token_usage: dict[str, Any] | None = None,
+    retry_count: int = 0,
+    request_attempts: int = 0,
+) -> dict[str, Any]:
+    """Record a non-HTTP AI lifecycle event (e.g., degraded_unconfigured, skipped, cached)."""
+    now = _utc_now_iso()
+    scene = scene_config(scene_task) if scene_task in _TASK_ENV else {"domain": "", "version": ""}
+    record = {
+        "traceId": _new_trace_id(),
+        "requestId": request_id,
+        "stage": stage or "model_scene_call",
+        "stageLabel": _stage_label(stage, scene_task),
+        "sceneTask": scene_task,
+        "provider": "AI 基座平台",
+        "model": model if model is not None else model_name(),
+        "domainCode": scene.get("domain") or "",
+        "sceneVersion": scene.get("version") or "",
+        "startedAt": now,
+        "finishedAt": now,
+        "elapsedMs": round(max(0.0, float(elapsed_ms)), 2),
+        "httpStatus": http_status,
+        "status": status,
+        "retryCount": retry_count,
+        "requestAttempts": request_attempts,
+        "tokenUsage": token_usage or {
+            "promptTokens": None,
+            "completionTokens": None,
+            "totalTokens": None,
+            "supported": False,
+            "note": "本次未发起远程场景请求" if not request_attempts else "当前模型平台接口未返回 Token 用量统计",
+        },
+        "inputSummary": _redact(input_summary)[:240],
+        "outputSummary": _redact(output_summary)[:320],
+        "recognitionResult": recognition_result[:240],
+        "verdictConclusion": verdict_conclusion[:240],
+        "errorCode": error_code[:64],
+        "errorMessage": _redact(error_message)[:320],
+        "promptHash": prompt_hash[:64],
+        "adopted": adopted,
+        "adoptionReason": adoption_reason[:240],
+    }
+    return _record_trace(record)
+
+
+@contextmanager
+def capture_ai_traces() -> Iterator[list[dict[str, Any]]]:
+    """Capture all AI invocation traces emitted within the current execution context."""
+    parent = _TRACE_BUFFER_VAR.get()
+    local_buf: list[dict[str, Any]] = []
+    token = _TRACE_BUFFER_VAR.set(local_buf)
+    try:
+        yield local_buf
+    finally:
+        _TRACE_BUFFER_VAR.reset(token)
+        if parent is not None and local_buf:
+            parent.extend(local_buf)
+
+
+def list_recent_ai_invocations(
+    *,
+    limit: int = 100,
+    stage: str | None = None,
+    status: str | None = None,
+) -> list[dict[str, Any]]:
+    safe_limit = max(1, min(500, int(limit or 100)))
+    with _RECENT_LOCK:
+        items = list(_RECENT_INVOCATIONS)
+    items.reverse()
+    if stage:
+        items = [it for it in items if it.get("stage") == stage]
+    if status:
+        items = [it for it in items if it.get("status") == status]
+    return items[:safe_limit]
+
 
 class ModelSceneError(RuntimeError):
     def __init__(
@@ -53,11 +254,13 @@ class ModelSceneError(RuntimeError):
         http_status: int | None = None,
         retryable: bool = False,
         auth_expired: bool = False,
+        error_code: str = "",
     ):
         super().__init__(message)
         self.http_status = http_status
         self.retryable = retryable
         self.auth_expired = auth_expired or http_status in {401, 403}
+        self.error_code = error_code or (f"http_{http_status}" if http_status else "model_scene_error")
 
 
 def clear_token_cache() -> None:
@@ -67,20 +270,10 @@ def clear_token_cache() -> None:
         _TOKEN_EXPIRES_AT = None
 
 
-def _invalidate_token(failed_token: str) -> None:
-    """Only invalidate the cached token if another thread has not already refreshed it."""
-    global _TOKEN, _TOKEN_EXPIRES_AT
-    with _TOKEN_LOCK:
-        if _TOKEN == failed_token:
-            _TOKEN = None
-            _TOKEN_EXPIRES_AT = None
-
-
 # 仅保留非敏感默认参数。内网基座地址与凭证必须通过环境变量 / .env 注入，禁止硬编码在源码中。
 _BUILTIN = {
     "MODEL_VERSION": "1.0",
     "MODEL_NAME": "GLM-5.3-Flash",
-    "MODEL_IMAGE_PARAM": "pageImage",
 }
 
 
@@ -101,14 +294,8 @@ def _env(name: str) -> str:
     return _BUILTIN.get(name, "")
 
 
-def _has_any_domain() -> bool:
-    if _env("MODEL_DOMAIN"):
-        return True
-    return any(_env(domain_key) for domain_key, _version_key in _TASK_ENV.values())
-
-
 def configured() -> bool:
-    """凭证与入口齐全，且至少一个场景 domain（总 DOMAIN 或分场景 DOMAIN_*）已配置。"""
+    """凭证与入口齐全，且文本裁定场景已配置。"""
     required = (
         "MODEL_BASE_URL",
         "MODEL_TOKEN_URL",
@@ -117,7 +304,7 @@ def configured() -> bool:
         "MODEL_CLIENT_KEY",
         "MODEL_CLIENT_SEC",
     )
-    return all(_env(name) for name in required) and _has_any_domain()
+    return all(_env(name) for name in required) and bool(scene_config("audit")["domain"])
 
 
 def _content_limit() -> int:
@@ -129,35 +316,6 @@ def _content_limit() -> int:
     except ValueError:
         return _DEFAULT_CONTENT_LIMIT
     return max(_MIN_CONTENT_LIMIT, min(_MAX_CONTENT_LIMIT, value))
-
-
-def _clip_article(article: str, limit: int | None = None) -> str:
-    """截断过长正文：保留头部指令与尾部上下文，避免静默砍掉 JSON 尾部关键字段。"""
-    cap = limit if limit is not None else _content_limit()
-    if len(article) <= cap:
-        return article
-    marker = "\n\n【注意：上下文过长，中间已截断】\n\n"
-    budget = max(64, cap - len(marker))
-    head = int(budget * 0.72)
-    tail = budget - head
-    clipped = article[:head] + marker + article[-tail:]
-    logger.warning(
-        "articleContent truncated from %s to %s chars (limit=%s)",
-        len(article),
-        len(clipped),
-        cap,
-    )
-    return clipped
-
-
-def _image_param_key() -> str | None:
-    """Return image promptParams key. Explicit empty MODEL_IMAGE_PARAM disables images."""
-    if "MODEL_IMAGE_PARAM" in os.environ:
-        value = os.environ.get("MODEL_IMAGE_PARAM", "").strip()
-        return value or None
-    if builtin_disabled():
-        return None
-    return _BUILTIN.get("MODEL_IMAGE_PARAM") or "pageImage"
 
 
 def model_name() -> str:
@@ -191,6 +349,7 @@ def status() -> dict[str, Any]:
         "version": _env("MODEL_VERSION"),
         "name": "AI 基座平台",
         "scenes": scenes,
+        "imageEnabled": False,
     }
 
 
@@ -231,9 +390,11 @@ def _user_info(app_id: str) -> dict[str, Any]:
     try:
         parsed = json.loads(raw)
     except json.JSONDecodeError as exc:
-        raise ModelSceneError("MODEL_USER_INFO 不是合法 JSON") from exc
-    if not isinstance(parsed, dict):
-        raise ModelSceneError("MODEL_USER_INFO 必须是 JSON 对象")
+        raise ModelSceneError("MODEL_USER_INFO 不是合法 JSON", error_code="invalid_user_info") from exc
+    if (not isinstance(parsed, dict) or set(parsed) != {"userId", "appId", "businessId", "orgId", "channelId"}
+            or parsed["appId"] != app_id
+            or any(type(parsed[k]) is not int or parsed[k] < 1 for k in parsed if k != "appId")):
+        raise ModelSceneError("MODEL_USER_INFO 的身份字段无效", error_code="invalid_user_info")
     return parsed
 
 
@@ -244,32 +405,110 @@ def _call_url(domain: str) -> str:
     return base + domain.lstrip("/")
 
 
-def _post(url: str, body: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
-    request = urllib.request.Request(
-        url,
-        data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
-        headers={"Content-Type": "application/json", **headers},
-        method="POST",
-    )
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+_HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+
+
+def _remaining(deadline: float) -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise ModelSceneError("AI 基座请求超出时间预算", error_code="timeout")
+    return remaining
+
+
+def _reserve_request(deadline: float) -> None:
+    global _NEXT_REQUEST_AT
+    while True:
+        with _RATE_LOCK:
+            now = time.monotonic()
+            delay = _NEXT_REQUEST_AT - now
+            if delay <= 0:
+                _remaining(deadline)
+                _NEXT_REQUEST_AT = now + _RATE_INTERVAL_SECONDS
+                return
+        if delay >= _remaining(deadline):
+            raise ModelSceneError("AI 基座限流等待超出时间预算", error_code="rate_limited")
+        time.sleep(delay)
+
+
+def _post_json(
+    *, deadline: float, matrix: MatrixInput | None = None, token: str | None = None,
+    matrix_ref: str | None = None,
+) -> tuple[dict[str, Any], int]:
+    """Build the only two allowed envelopes immediately before serializing each attempt."""
+    app_id = _env("MODEL_APP_ID")
+    if matrix is None and token is None and matrix_ref is None:
+        url = _env("MODEL_TOKEN_URL")
+        body = {"clientKey": _env("MODEL_CLIENT_KEY"), "clientSec": _env("MODEL_CLIENT_SEC"), "autoFlush": True}
+        headers = {}
+    elif type(matrix) is MatrixInput and token and matrix_ref:
+        scene = scene_config("audit")
+        url = _call_url(scene["domain"])
+        body = {
+            "domainCode": scene["domain"], "version": scene["version"] or "1.0",
+            "promptParams": _matrix_params(matrix, matrix_ref), "userInfo": _user_info(app_id),
+        }
+        headers = {"token": token, "appId": app_id}
+    else:
+        raise ModelSceneError("仅允许核心矩阵文本进入 AI 基座", error_code="matrix_required")
+
+    _reserve_request(deadline)
     try:
-        with urllib.request.urlopen(request, timeout=_timeout_seconds()) as response:
-            raw = response.read().decode("utf-8")
+        request = urllib.request.Request(
+            url, data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json", **headers}, method="POST",
+        )
+        timeout = _remaining(deadline)
+        if matrix is not None:
+            _HTTP_ATTEMPTS.set(_HTTP_ATTEMPTS.get() + 1)
+        with _HTTP.open(request, timeout=timeout) as response:
+            http_status = response.status
+            chunks = bytearray()
+            while len(chunks) <= _MAX_RESPONSE_BYTES:
+                _remaining(deadline)
+                chunk = response.read1(min(65536, _MAX_RESPONSE_BYTES + 1 - len(chunks)))
+                if not chunk:
+                    break
+                chunks.extend(chunk)
+            raw = bytes(chunks)
+        _remaining(deadline)
     except urllib.error.HTTPError as exc:
-        detail = _redact(exc.read().decode("utf-8", errors="replace"))
-        status = exc.code
-        retryable = status in {401, 403, 429} or status >= 500
-        raise ModelSceneError(f"HTTP {status}: {detail}", status, retryable) from exc
+        status_code = exc.code
+        if status_code == 429:
+            global _NEXT_REQUEST_AT
+            retry_after = (exc.headers.get("Retry-After") or "").strip() if exc.headers else ""
+            try:
+                delay = max(1, min(120, int(retry_after)))
+            except ValueError:
+                delay = 1
+            with _RATE_LOCK:
+                _NEXT_REQUEST_AT = max(_NEXT_REQUEST_AT, time.monotonic() + delay)
+        exc.close()
+        raise ModelSceneError(f"AI 基座 HTTP {status_code}", status_code,
+                              retryable=(status_code == 429 or status_code >= 500)) from exc
     except TimeoutError as exc:
-        raise ModelSceneError(f"模型平台请求超时（{_timeout_seconds()}s）", None, True) from exc
+        raise ModelSceneError("AI 基座请求超时", error_code="timeout") from exc
     except urllib.error.URLError as exc:
-        raise ModelSceneError(f"模型平台网络错误：{_redact(str(exc.reason))}", None, True) from exc
+        if isinstance(exc.reason, TimeoutError):
+            raise ModelSceneError("AI 基座请求超时", error_code="timeout") from exc
+        raise ModelSceneError("AI 基座网络连接失败", retryable=True, error_code="network_error") from exc
+    except HTTPException as exc:
+        raise ModelSceneError("AI 基座 HTTP 响应不完整", retryable=True, error_code="transport_error") from exc
+    except (ValueError, OSError) as exc:
+        raise ModelSceneError("AI 基座传输失败", error_code="transport_error") from exc
     try:
+        if len(raw) > _MAX_RESPONSE_BYTES:
+            raise ModelSceneError("AI 基座响应超出大小限制", http_status, error_code="response_too_large")
         payload = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise ModelSceneError("模型平台返回的不是 JSON", None, True) from exc
+    except (ValueError, RecursionError) as exc:
+        raise ModelSceneError("AI 基座返回无效 JSON", http_status, error_code="invalid_json") from exc
     if not isinstance(payload, dict):
-        raise ModelSceneError("模型平台返回的不是 JSON 对象", None, True)
-    return payload
+        raise ModelSceneError("AI 基座返回的不是 JSON 对象", http_status, error_code="invalid_json")
+    return payload, http_status
 
 
 def _compute_expires_at(data: dict[str, Any]) -> float:
@@ -277,17 +516,15 @@ def _compute_expires_at(data: dict[str, Any]) -> float:
     ttl_seconds = float(_DEFAULT_TOKEN_TTL_SECONDS)
     for key in ("ttl", "expiresIn", "expires_in", "expire"):
         raw = data.get(key)
-        if isinstance(raw, (int, float)) and raw > 0:
-            ttl_seconds = float(raw)
+        if type(raw) not in (str, int, float):
+            continue
+        try:
+            parsed = float(raw)
+        except (ValueError, OverflowError):
+            continue
+        if math.isfinite(parsed) and parsed > 0:
+            ttl_seconds = parsed
             break
-        if isinstance(raw, str) and raw.strip():
-            try:
-                parsed = float(raw.strip())
-                if parsed > 0:
-                    ttl_seconds = parsed
-                    break
-            except ValueError:
-                pass
     buffer_seconds = (
         min(1800.0, max(60.0, ttl_seconds * 0.1))
         if ttl_seconds > 120.0
@@ -296,23 +533,18 @@ def _compute_expires_at(data: dict[str, Any]) -> float:
     return time.monotonic() + max(1.0, ttl_seconds - buffer_seconds)
 
 
-def _fetch_token() -> str:
-    global _TOKEN, _TOKEN_EXPIRES_AT
-    payload = _post(
-        _env("MODEL_TOKEN_URL"),
-        {
-            "clientKey": _env("MODEL_CLIENT_KEY"),
-            "clientSec": _env("MODEL_CLIENT_SEC"),
-            "autoFlush": True,
-        },
-        {},
-    )
+def _fetch_token(deadline: float) -> str:
+    global _TOKEN, _TOKEN_EXPIRES_AT, _TOKEN_GENERATION
+    payload, status_code = _post_json(deadline=deadline)
+    if payload.get("code") not in (1, "1", None) or isinstance(payload.get("code"), bool):
+        raise ModelSceneError("AI 基座获取 Token 失败", status_code, error_code="token_rejected")
     data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
     token = data.get("token")
-    if not isinstance(token, str) or not token.strip():
-        raise ModelSceneError("模型平台未返回 data.token", None, True)
+    if not isinstance(token, str) or not re.fullmatch(r"[!-~]{1,8192}", token.strip()):
+        raise ModelSceneError("模型平台未返回 data.token", None, True, error_code="missing_token")
     _TOKEN = token.strip()
     _TOKEN_EXPIRES_AT = _compute_expires_at(data)
+    _TOKEN_GENERATION += 1
     return _TOKEN
 
 
@@ -324,15 +556,23 @@ def _token_usable() -> bool:
     return time.monotonic() < _TOKEN_EXPIRES_AT
 
 
-def _ensure_token() -> str:
-    with _TOKEN_LOCK:
+def _ensure_token(deadline: float, failed_generation: int | None = None) -> tuple[str, int]:
+    global _TOKEN, _TOKEN_EXPIRES_AT
+    if not _TOKEN_LOCK.acquire(timeout=_remaining(deadline)):
+        raise ModelSceneError("等待 AI Token 超时", error_code="timeout")
+    try:
+        if failed_generation == _TOKEN_GENERATION:
+            _TOKEN = None
+            _TOKEN_EXPIRES_AT = None
         if _token_usable() and _TOKEN is not None:
-            return _TOKEN
-        return _fetch_token()
+            return _TOKEN, _TOKEN_GENERATION
+        return _fetch_token(deadline), _TOKEN_GENERATION
+    finally:
+        _TOKEN_LOCK.release()
 
 
 def _is_auth_error_payload(code: Any, message: str) -> bool:
-    if code in {401, 403, "401", "403", -401}:
+    if code in (401, 403, "401", "403", -401):
         return True
     lowered = message.lower()
     if "token" in lowered and any(
@@ -342,112 +582,257 @@ def _is_auth_error_payload(code: Any, message: str) -> bool:
     return any(kw in message for kw in ("鉴权失败", "未登录", "登录已过期", "认证失败"))
 
 
-def prompt_params(
-    system_instruction: str,
-    user_parts: list[dict[str, Any]],
-    task: SceneTask = "recognize",
-    title: str | None = None,
-) -> list[dict[str, str]]:
-    """Build promptParams; keys must match scene template {paramname}.
+def complete(*args: Any, **kwargs: Any) -> str:
+    """Reject legacy free-form calls, including page images."""
+    raise ModelSceneError("仅允许核心矩阵文本进入 AI 基座", error_code="matrix_required")
 
-    ``title`` is the short label substituted into ``{title}``. When omitted, the
-    first line of the article is used so older callers keep working.
-    """
-    texts: list[str] = []
-    images: list[str] = []
-    for part in user_parts:
-        if part.get("type") == "text" and part.get("text"):
-            texts.append(str(part["text"]))
-        image = part.get("image_url") if part.get("type") == "image_url" else None
-        url = image.get("url") if isinstance(image, dict) else None
-        if isinstance(url, str) and url:
-            images.append(url)
-    article = "\n".join(piece for piece in [system_instruction, *texts] if piece).strip()
-    title_value = (title or "").strip()
-    if not title_value:
-        title_value = next(
-            (line.strip() for line in article.splitlines() if line.strip()),
-            "保险合同页面",
-        )
-    params = [
-        {"key": "taskType", "value": task},
-        {"key": "title", "value": title_value[:80]},
-        {"key": "articleContent", "value": _clip_article(article)},
-        {
-            "key": "articleRefineContentLength",
-            "value": _env("MODEL_CONTENT_LENGTH") or "8000",
-        },
+
+def _matrix_params(matrix: MatrixInput, matrix_ref: str) -> list[dict[str, str]]:
+    try:
+        matrix.validate()
+    except (ValueError, TypeError) as exc:
+        raise ModelSceneError("AI 核心矩阵输入校验失败", error_code="invalid_matrix") from exc
+    if not re.fullmatch(r"[a-f0-9]{24}", matrix_ref):
+        raise ModelSceneError("核心矩阵请求关联无效", error_code="invalid_matrix_ref")
+    payload = _matrix_payload(matrix) | {"matrixRef": matrix_ref}
+    prompt = render("final_verify", payload=json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
+    article = prompt.body
+    if len(article) > _content_limit() or len(article.encode("utf-8")) > _content_limit() * 3:
+        raise ModelSceneError("核心矩阵提示词超出模型输入预算", error_code="input_budget_exceeded")
+    output_limit = _env("MODEL_CONTENT_LENGTH") or "8000"
+    if not output_limit.isascii() or not output_limit.isdecimal() or len(output_limit) > 5 or not 0 < int(output_limit) <= 32000:
+        raise ModelSceneError("AI 基座输出预算配置无效", error_code="invalid_output_budget")
+    return [
+        {"key": "taskType", "value": "audit"},
+        {"key": "title", "value": prompt.title},
+        {"key": "articleContent", "value": article},
+        {"key": "articleRefineContentLength", "value": output_limit},
     ]
-    # Audit scene is text-only; skip images unless explicitly allowed.
-    image_key = _image_param_key()
-    if task != "audit" and image_key:
-        for index, image in enumerate(images):
-            key = image_key if index == 0 else f"{image_key}{index + 1}"
-            params.append({"key": key, "value": image})
-    return params
 
 
-def _invoke(token: str, params: list[dict[str, str]], task: SceneTask) -> str:
-    app_id = _env("MODEL_APP_ID")
-    scene = scene_config(task)
-    domain = scene["domain"]
-    if not domain:
-        raise ModelSceneError(f"场景 {task} 未配置 domainCode")
-    payload = _post(
-        _call_url(domain),
-        {
-            "domainCode": domain,
-            "version": scene["version"] or "1.0",
-            "promptParams": params,
-            "userInfo": _user_info(app_id),
-        },
-        {"token": token, "appId": app_id},
-    )
+def _matrix_payload(matrix: MatrixInput) -> dict[str, Any]:
+    return {
+        "documentType": matrix.document_type,
+        "checks": [asdict(row) for row in matrix.rows],
+    }
+
+
+def matrix_prompt(matrix: MatrixInput, matrix_ref: str, max_rows: int, max_chars: int) -> tuple[str, str]:
+    params = _matrix_params(matrix, matrix_ref)
+    title, article = params[1]["value"], params[2]["value"]
+    if len(matrix.rows) > max_rows or len(article) > max_chars:
+        raise ModelSceneError("核心矩阵超出任务输入预算", error_code="input_budget_exceeded")
+    return title, article
+
+
+def _validate_output(content: Any, matrix: MatrixInput, matrix_ref: str) -> dict[str, Any]:
+    try:
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError
+        text = content.strip()
+        if text.startswith("```"):
+            fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.I | re.S)
+            if not fenced:
+                raise ValueError
+            text = fenced[1]
+        result = json.loads(text)
+        if isinstance(result, dict) and "verdict" not in result and isinstance(result.get("articleRefineContent"), str):
+            result = json.loads(result["articleRefineContent"])
+        if not isinstance(result, dict) or set(result) != {"matrixRef", "verdict", "summary", "fieldFindings"}:
+            raise ValueError
+        if result["matrixRef"] != matrix_ref:
+            raise ValueError
+        if result["verdict"] not in ("PASS", "FAIL", "PENDING_RETEST"):
+            raise ValueError
+        if not isinstance(result["summary"], str) or not result["summary"].strip():
+            raise ValueError
+        expected = {row.fieldKey: row.status for row in matrix.rows}
+        findings = result["fieldFindings"]
+        if not isinstance(findings, list) or len(findings) != len(expected):
+            raise ValueError
+        for finding in findings:
+            if not isinstance(finding, dict) or set(finding) != {"fieldKey", "result", "note"}:
+                raise ValueError
+            field = finding["fieldKey"]
+            if not isinstance(field, str) or field not in expected or finding["result"] != expected.pop(field):
+                raise ValueError
+            if not isinstance(finding["note"], str):
+                raise ValueError
+        return result
+    except (ValueError, RecursionError) as exc:
+        raise ModelSceneError("AI 返回的字段、状态或请求关联校验失败", error_code="invalid_scene_response") from exc
+
+
+def _invoke(token: str, matrix: MatrixInput, matrix_ref: str, deadline: float) -> tuple[dict[str, Any], dict[str, Any]]:
+    payload, http_status = _post_json(deadline=deadline, matrix=matrix, matrix_ref=matrix_ref, token=token)
     code = payload.get("code")
-    if code not in {1, "1"}:
-        message = str(payload.get("message") or "模型平台业务失败")
-        auth_expired = _is_auth_error_payload(code, message)
-        # 仅鉴权类业务失败可重试；参数/场景错误不盲重试
+    if code not in (1, "1") or isinstance(code, bool):
+        message = payload.get("message")
+        auth_expired = _is_auth_error_payload(code, message if isinstance(message, str) else "")
         raise ModelSceneError(
-            f"模型平台业务失败：{_redact(message)}",
-            None,
-            auth_expired,
-            auth_expired=auth_expired,
+            "AI 基座场景鉴权失效" if auth_expired else "AI 基座场景业务失败",
+            http_status, auth_expired=auth_expired,
+            error_code="auth_expired" if auth_expired else "scene_rejected",
         )
     data = payload.get("data")
     content = data.get("content") if isinstance(data, dict) else None
-    if not isinstance(content, str) or not content.strip():
-        # 偶发空 content 允许重试一次
-        raise ModelSceneError("模型平台响应缺少 data.content", None, True)
-    return content
-
-
-def complete(
-    system_instruction: str,
-    user_parts: list[dict[str, Any]],
-    task: SceneTask = "recognize",
-    title: str | None = None,
-) -> str:
-    if not configured():
-        raise ModelSceneError("私有化模型平台未配置")
-    if task not in _TASK_ENV:
-        raise ModelSceneError(f"未知场景任务：{task}")
-    params = prompt_params(system_instruction, user_parts, task, title=title)
-    token = _ensure_token()
     try:
-        return _invoke(token, params, task)
-    except ModelSceneError as first:
-        if first.auth_expired:
-            _invalidate_token(token)
-            token = _ensure_token()
-            return _invoke(token, params, task)
-        if not first.retryable:
-            raise
-        try:
-            token = _ensure_token()
-            return _invoke(token, params, task)
-        except ModelSceneError as second:
-            if second.auth_expired:
-                _invalidate_token(token)
-                return _invoke(_ensure_token(), params, task)
-            raise
+        result = _validate_output(content, matrix, matrix_ref)
+    except ModelSceneError as exc:
+        exc.http_status = http_status
+        exc.response_meta = {"requestId": _extract_request_id(payload), "tokenUsage": _extract_token_usage(payload)}
+        raise
+    return result, {
+        "requestId": _extract_request_id(payload),
+        "httpStatus": http_status,
+        "tokenUsage": _extract_token_usage(payload),
+    }
+
+
+def review_matrix(
+    matrix: MatrixInput, *, stage: Literal["matrix_review", "final_verify"],
+    timeout_seconds: float | None = None, max_retries: int = 1,
+    max_rows: int = 50, max_chars: int = _MAX_CONTENT_LIMIT,
+) -> dict[str, Any]:
+    """Run the same contract and request budget for every business entry."""
+    if stage not in ("matrix_review", "final_verify") or type(matrix) is not MatrixInput:
+        raise ModelSceneError("仅允许核心矩阵文本进入 AI 基座", error_code="matrix_required")
+    if _worker_gateway is not None:
+        return _call_gateway(matrix, stage, timeout_seconds, max_retries, max_rows, max_chars)
+    if multiprocessing.parent_process() is not None:
+        raise ModelSceneError("AI 请求未接入所属 API 进程", error_code="gateway_unavailable")
+    return _review_locally(matrix, stage, timeout_seconds, max_retries, max_rows, max_chars)
+
+
+class _Gateway:
+    def review(self, matrix: MatrixInput, stage: str, deadline: float, max_retries: int,
+               max_rows: int, max_chars: int) -> tuple:
+        result = None
+        error = None
+        with capture_ai_traces() as traces:
+            try:
+                if stage not in ("matrix_review", "final_verify") or type(matrix) is not MatrixInput:
+                    raise ModelSceneError("仅允许核心矩阵文本进入 AI 基座", error_code="matrix_required")
+                result = _review_locally(matrix, stage, _remaining(deadline), max_retries, max_rows, max_chars)
+            except ModelSceneError as exc:
+                error = (str(exc), exc.http_status, False, False, exc.error_code)
+        return result, error, traces
+
+
+_gateway = _Gateway()
+
+
+class _GatewayManager(BaseManager):
+    pass
+
+
+_GatewayManager.register("gateway", callable=lambda: _gateway, exposed=("review",))
+
+
+def gateway_for_worker() -> tuple[tuple[str, int], bytes] | None:
+    """Use the API process's HTTP state while keeping PDF workers killable."""
+    global _gateway_server
+    if not configured():
+        return None
+    with _GATEWAY_LOCK:
+        if _gateway_server is None:
+            authkey = secrets.token_bytes(32)
+            server = _GatewayManager(address=("127.0.0.1", 0), authkey=authkey).get_server()
+            # Run the manager server in this process so workers and API handlers use the same token and limiters.
+            threading.Thread(target=server.serve_forever, name="ai-matrix-gateway", daemon=True).start()
+            _gateway_server = (server.address, authkey)
+        return _gateway_server
+
+
+def use_worker_gateway(connection: tuple[tuple[str, int], bytes] | None) -> None:
+    global _worker_gateway
+    _worker_gateway = connection
+
+
+def _call_gateway(matrix: MatrixInput, stage: str, timeout_seconds: float | None, max_retries: int,
+                  max_rows: int, max_chars: int) -> dict[str, Any]:
+    assert _worker_gateway is not None
+    address, authkey = _worker_gateway
+    deadline = time.monotonic() + min(float(_timeout_seconds()), timeout_seconds or float("inf"))
+    try:
+        manager = _GatewayManager(address=address, authkey=authkey)
+        manager.connect()
+        result, error, traces = manager.gateway().review(matrix, stage, deadline, max_retries, max_rows, max_chars)
+    except (EOFError, OSError, multiprocessing.AuthenticationError) as exc:
+        raise ModelSceneError("AI 网关连接失败", error_code="gateway_unavailable") from exc
+    buffer = _TRACE_BUFFER_VAR.get()
+    if buffer is not None:
+        buffer.extend(traces)
+    if error:
+        raise ModelSceneError(*error)
+    return result
+
+
+def _review_locally(
+    matrix: MatrixInput, stage: str, timeout_seconds: float | None, max_retries: int,
+    max_rows: int, max_chars: int,
+) -> dict[str, Any]:
+    started = time.monotonic()
+    deadline = started + min(float(_timeout_seconds()), timeout_seconds or float("inf"))
+    retry_count = 0
+    transient_retries = 0
+    refreshed = False
+    trace_status = "failed"
+    meta: dict[str, Any] = {}
+    error: ModelSceneError | None = None
+    result: dict[str, Any] = {}
+    prompt_hash = ""
+    acquired = False
+    attempts_token = _HTTP_ATTEMPTS.set(0)
+    try:
+        if not configured():
+            raise ModelSceneError("AI 基座文本场景未配置", error_code="unconfigured")
+        matrix_ref = secrets.token_hex(12)
+        _, article = matrix_prompt(matrix, matrix_ref, max_rows, max_chars)
+        _user_info(_env("MODEL_APP_ID"))
+        prompt_hash = hashlib.sha256(article.encode("utf-8")).hexdigest()[:16]
+        if not _REQUEST_SLOTS.acquire(timeout=_remaining(deadline)):
+            raise ModelSceneError("等待 AI 基座并发槽超时", error_code="timeout")
+        acquired = True
+        token, generation = _ensure_token(deadline)
+        while True:
+            try:
+                result, meta = _invoke(token, matrix, matrix_ref, deadline)
+                trace_status = "succeeded"
+                return result
+            except ModelSceneError as exc:
+                if exc.auth_expired and not refreshed:
+                    refreshed = True
+                    retry_count += 1
+                    token, generation = _ensure_token(deadline, failed_generation=generation)
+                elif not exc.auth_expired and exc.retryable and transient_retries < min(2, max(0, max_retries)):
+                    transient_retries += 1
+                    retry_count += 1
+                    token, generation = _ensure_token(deadline)
+                else:
+                    raise
+    except ModelSceneError as exc:
+        error = exc
+        meta = getattr(exc, "response_meta", {})
+        trace_status = "timeout" if exc.error_code == "timeout" else "failed"
+        raise
+    finally:
+        attempts = _HTTP_ATTEMPTS.get()
+        _HTTP_ATTEMPTS.reset(attempts_token)
+        if acquired:
+            _REQUEST_SLOTS.release()
+        record_ai_event(
+            stage=stage, status=trace_status,
+            input_summary=f"核心矩阵 {len(matrix.rows) if isinstance(matrix.rows, tuple) else 0} 项",
+            elapsed_ms=(time.monotonic() - started) * 1000,
+            error_code=error.error_code if error else "",
+            error_message=str(error) if error else "",
+            prompt_hash=prompt_hash,
+            verdict_conclusion=str(result.get("verdict") or ""),
+            adopted=False, adoption_reason="AI 仅提供核心字段复核建议",
+            request_id=meta.get("requestId", ""),
+            http_status=meta.get("httpStatus") if error is None else error.http_status,
+            token_usage=meta.get("tokenUsage"),
+            retry_count=retry_count,
+            request_attempts=attempts,
+        )

@@ -128,5 +128,5 @@ print('ALL_REQUIRED_PYTHON_MODULES_OK')
 echo
 echo "离线安装完成！后续启动方式："
 echo "  1. 编辑 $ROOT/.env（配置 DATABASE_URL 等环境变量）"
-echo "  2. 执行 OFFLINE_MODE=1 SKIP_BUILD=1 HOST_ADDRESS=0.0.0.0 PORT=8001 ./start.sh"
-echo "  3. 运行 ./deploy/offline-verify.sh http://127.0.0.1:8001 验证服务与字体/离线资源"
+echo "  2. 执行 OFFLINE_MODE=1 SKIP_BUILD=1 HOST_ADDRESS=0.0.0.0 PORT=8011 ./start.sh"
+echo "  3. 运行 ./deploy/offline-verify.sh http://127.0.0.1:8011 验证服务与字体/离线资源"

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from zoneinfo import ZoneInfo
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import os
@@ -314,10 +315,11 @@ def test_qingcloud_oracle_e2e_api_healing_and_resume(tmp_path: Path, monkeypatch
     old_pdf_3 = _make_pdf_bytes(["PolicyNo: P202611003", "ContNo: P202611003", "Amnt: 80000.00"])
 
     fake_s3 = FakeS3Storage(prefix="pdf-verify/")
-    fake_s3.put("pdf/old/2026/12/01/P202611001.pdf", old_pdf_1)
-    fake_s3.put("pdf/old/2026/12/02/P202611001.pdf", old_pdf_1)  # duplicate in S3
-    fake_s3.put("pdf/old/P202611002.pdf", old_pdf_2)  # initially missing in Oracle -> WAITING_PAIR
-    fake_s3.put("pdf/old/P202611003.pdf", old_pdf_3)  # download fails first, succeeds on resume
+    day_prefix = datetime.now(ZoneInfo("Asia/Shanghai")).strftime("ppf/new/%Y/%m/%d/00")
+    fake_s3.put(f"{day_prefix}/a/P202611001.pdf", old_pdf_1)
+    fake_s3.put(f"{day_prefix}/b/P202611001.pdf", old_pdf_1)  # duplicate in S3
+    fake_s3.put(f"{day_prefix}/P202611002.pdf", old_pdf_2)  # initially missing in Oracle -> WAITING_PAIR
+    fake_s3.put(f"{day_prefix}/P202611003.pdf", old_pdf_3)  # download fails first, succeeds on resume
 
     fake_oracle = FakeOraclePolicyProvider()
     fake_oracle.add_record("P202611001", "https://edor.example.com/old-url.pdf", row_id="R1")
@@ -329,8 +331,10 @@ def test_qingcloud_oracle_e2e_api_healing_and_resume(tmp_path: Path, monkeypatch
     fake_oracle.add_record("P202611003", "https://edor.example.com/P202611003.pdf", row_id="R3")
 
     download_fail_p3 = True
+    target_downloads: list[str] = []
 
     def fake_download(url: str, dest_path: Path, **_kwargs):
+        target_downloads.append(url)
         if "P202611003" in url and download_fail_p3:
             raise PdfDownloadError(
                 "下载失败（HTTP 503）",
@@ -396,8 +400,9 @@ def test_qingcloud_oracle_e2e_api_healing_and_resume(tmp_path: Path, monkeypatch
         assert it1["downloadHttpStatus"] == 200
         assert "topsecret" not in it1["newPdfUrl"]
         assert Path(it1["newPdfLocalPath"]).is_file()
-        assert fake_s3.exists("pdf/old/2026/12/02/P202611001.pdf")  # old PDF untouched
-        assert fake_s3.exists("pdf-verify/2026/12/02/P202611001/result.json")
+        assert fake_s3.exists(f"{day_prefix}/b/P202611001.pdf")  # old PDF untouched
+        result_day = "/".join(day_prefix.split("/")[2:5])
+        assert fake_s3.exists(f"pdf-verify/{result_day}/P202611001/result.json")
 
         it2 = by_pol1["P202611002"]
         assert it2["status"] == "SKIPPED"
@@ -428,11 +433,14 @@ def test_qingcloud_oracle_e2e_api_healing_and_resume(tmp_path: Path, monkeypatch
 
         # Now add P202611002 in Oracle -> Run 2 skips unchanged P202611001 & P202611003, heals P202611002
         fake_oracle.add_record("P202611002", "https://edor.example.com/P202611002.pdf")
+        target_downloads.clear()
         r2 = client.post("/api/v1/batch/jobs", json={})
         assert r2.status_code == 200, r2.text
         job2 = r2.json()["data"]["job"]
         assert job2["status"] == "COMPLETED"
         assert job2["configJson"]["unchangedSkippedCount"] == 2
+        assert fake_oracle.lookup_calls[-1] == ["P202611001", "P202611002", "P202611003"]
+        assert target_downloads == ["https://edor.example.com/P202611002.pdf"]
         assert [it["policyNo"] for it in job2["items"]] == ["P202611002"]
         assert job2["items"][0]["status"] == "SUCCESS"
 
@@ -452,6 +460,20 @@ def test_qingcloud_oracle_e2e_api_healing_and_resume(tmp_path: Path, monkeypatch
         assert job3["totalItems"] == 1
         assert job3["items"][0]["policyNo"] == "P202611001"
         assert job3["items"][0]["status"] == "SUCCESS"
+
+        # A replacement under the same QingCloud key, or a new Oracle row at the
+        # same URL, must invalidate the exact previously verified pair.
+        fake_s3.put(f"{day_prefix}/b/P202611001.pdf", new_pdf_1)
+        fake_oracle.add_record("P202611003", "https://edor.example.com/P202611003.pdf", row_id="R4")
+        target_downloads.clear()
+        r4 = client.post("/api/v1/batch/jobs", json={})
+        assert r4.status_code == 200, r4.text
+        job4 = r4.json()["data"]["job"]
+        assert job4["configJson"]["unchangedSkippedCount"] == 1
+        assert {it["policyNo"]: it["status"] for it in job4["items"]} == {
+            "P202611001": "SUCCESS", "P202611003": "SUCCESS",
+        }
+        assert len(target_downloads) == 2
 
 
 def test_batch_run_returns_503_when_oracle_not_configured(tmp_path: Path):
@@ -497,7 +519,8 @@ def test_process_pool_worker_downloads_via_http_and_compares(tmp_path: Path):
         factory = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
 
         storage = DiskS3Storage(tmp_path / "disk_s3", prefix="pdf-verify/", configured=True)
-        storage.put("pdf/old/P777001.pdf", pdf_old)
+        day_prefix = datetime.now(ZoneInfo("Asia/Shanghai")).strftime("ppf/new/%Y/%m/%d/00")
+        storage.put(f"{day_prefix}/P777001.pdf", pdf_old)
 
         oracle = FakeOraclePolicyProvider()
         oracle.add_record("P777001", f"http://127.0.0.1:{port}/P777001.pdf")

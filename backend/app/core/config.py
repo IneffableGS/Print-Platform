@@ -1,12 +1,14 @@
 from pathlib import Path
 import sys
 
+from typing import Literal
+
 from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
-_DEFAULT_MYSQL_URL = "mysql+pymysql://root:root@127.0.0.1:3306/print_platform?charset=utf8mb4"
-_ENV_FILE = None if "pytest" in sys.modules else str(_REPO_ROOT / ".env")
+_DEFAULT_MYSQL_URL = "mysql+pymysql://verify@10.0.141.83:3306/ppf?charset=utf8mb4"
+_ENV_FILE = None if "pytest" in sys.modules else (_REPO_ROOT / "backend" / ".env", _REPO_ROOT / ".env")
 
 
 class Settings(BaseSettings):
@@ -18,9 +20,11 @@ class Settings(BaseSettings):
 
     # 默认使用 MySQL（可通过 DATABASE_URL 覆盖；单测在 conftest.py 中注入内存 SQLite）。
     database_url: str = _DEFAULT_MYSQL_URL
+    database_auto_migrate: bool = False
     service_name: str = "policy-print-diff-workbench"
     service_version: str = "1.0.0"
     database_connect_timeout_seconds: int = 5
+    database_io_timeout_seconds: int = 30
     database_pool_size: int = 10
     database_max_overflow: int = 20
     database_pool_recycle_seconds: int = 1800
@@ -30,24 +34,29 @@ class Settings(BaseSettings):
     pdf_compare_dir: str = str(_REPO_ROOT / ".data" / "pdf-compare")
     # 缺陷局部截图独立固化目录（严禁纳入 TTL 自动清理）
     evidence_dir: str = str(_REPO_ROOT / ".data" / "evidence")
-    bootstrap_admin_username: str = "17018690"
-    bootstrap_admin_password: str = "123"
+    bootstrap_admin_username: str = "linbowen"
+    bootstrap_admin_password: str = ""
     host: str = "127.0.0.1"
-    port: int = 8001
+    port: int = 8011
 
     # S3（兼容 AWS / MinIO）
     s3_endpoint_url: str = ""
     s3_region: str = "cn-north-1"
     s3_access_key_id: str = ""
     s3_secret_access_key: str = ""
-    s3_bucket: str = ""
+    s3_bucket: str = "dispatchdiffservice"
     # 比对结果在青云对象存储的输出目录前缀（仅写入 result.json / error.json，不移动源 PDF）
     s3_prefix: str = "pdf-verify/"
     s3_force_path_style: bool = True
+    s3_connect_timeout_seconds: float = 10.0
+    s3_read_timeout_seconds: float = 30.0
+    s3_max_attempts: int = 3
+    s3_ca_bundle: str = ""
     # 新合同在青云对象存储根前缀（支持 pdf/ 扁平、按日或按小时子目录，只读不移动）。
     s3_new_pdf_root: str = "pdf/"
     # 青云电子保单按日扫描根前缀（每次任务按当前日期扫描 {root}{mm}/{dd}/ 下所有子文件夹，只读不移动）。
     s3_qingcloud_scan_root: str = "ppf/new/"
+    s3_qingcloud_date_layout: Literal["day", "year_month_hour"] = "day"
     # 旧合同青云前缀（双端对象存储模式；可通过环境变量 OLD_S3_PREFIX 覆盖，只读不移动）。
     s3_old_pdf_root: str = "pdf/old/"
     old_s3_prefix: str = Field(
@@ -70,8 +79,8 @@ class Settings(BaseSettings):
     compare_worker_rss_recycle_mb: int = 2048
     compare_task_timeout_seconds: int = 480
     compare_max_pages: int = 300
-    # OCR 推理引擎偏好：paddleocr（默认）或 rapidocr/onnx（4核纯 CPU 推荐，内存更低、推理更快）
-    ocr_engine_preference: str = "paddleocr"
+    # OCR 推理引擎偏好：rapidocr/onnx（4核纯 CPU 默认，内存更低、推理更快）或 paddleocr
+    ocr_engine_preference: str = "rapidocr"
 
     # Engine v3.0 特性与灰度回滚开关（逐项可通过环境变量安全启停）
     pdf_compare_skip_native_dhash: bool = True
@@ -88,10 +97,10 @@ class Settings(BaseSettings):
 
     # Batch verification
     # 批量管道模式：
-    # - qingcloud_mysql（默认）：扫描青云 ppf/new/mm/dd/ + 持久化去重缓存 + 查询 MySQL pub_email_send.EDOR_URL 下载打印商回传 PDF 比对
-    # - qingcloud_oracle（兼容旧模式）：青云旧件 + Oracle PUBDATA.PUB_EMAIL_SEND.EDOR_URL
+    # - qingcloud_oracle（默认）：青云当日回传件 + Oracle PUBDATA.PUB_EMAIL_SEND.EDOR_URL
+    # - qingcloud_mysql：扫描青云 ppf/new/mm/dd/，从 MySQL pub_email_send 查 EDOR_URL
     # - legacy_s3_local（兼容旧模式）：青云新件 + 本地/青云旧件
-    batch_pipeline_mode: str = "qingcloud_mysql"
+    batch_pipeline_mode: Literal["qingcloud_oracle", "qingcloud_mysql", "legacy_s3_local"] = "qingcloud_oracle"
     s3_upload_result_json: bool = True
     batch_schedule_enabled: bool = False
     batch_cron: str = "0 8 * * *"
@@ -124,13 +133,13 @@ class Settings(BaseSettings):
     pub_email_connect_timeout_seconds: int = 10
     pub_email_query_batch_size: int = 500
 
-    # Oracle 数据库配置（兼容旧 qingcloud_oracle 模式；账号密码必须从环境变量注入）
+    # Oracle 来源配置，密码从环境变量注入。
     oracle_dsn: str = ""
     oracle_host: str = "10.0.15.115"
     oracle_port: int = 1521
     oracle_service_name: str = "dev4"
     oracle_sid: str = ""
-    oracle_user: str = ""
+    oracle_user: str = "developer"
     oracle_password: str = ""
     oracle_schema: str = "PUBDATA"
     oracle_table: str = "PUB_EMAIL_SEND"
@@ -139,6 +148,7 @@ class Settings(BaseSettings):
     oracle_order_by_column: str = ""
     oracle_duplicate_strategy: str = "latest"
     oracle_connect_timeout_seconds: int = 10
+    oracle_query_timeout_seconds: int = 30
     oracle_query_batch_size: int = 500
 
     # 电子保单本地落盘目录（青云下载缓存与打印商回传 PDF 下载目录）

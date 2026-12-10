@@ -187,7 +187,7 @@ def test_controlled_llm_semantic_fold_redlines_and_cache():
     assert benign_copy["llmSemanticHint"]["cached"] is True
 
 
-def test_fault_injection_corrupted_pdf_and_crashing_llm_are_fail_closed():
+def test_fault_injection_corrupted_pdf_and_generic_without_core_matrix_fail_closed():
     # 1. Corrupted PDF bytes -> INDETERMINATE (never CONSISTENT)
     res_bad = compare_pdf_bytes(
         b"NOT-A-PDF-STREAM",
@@ -229,4 +229,4 @@ def test_fault_injection_corrupted_pdf_and_crashing_llm_are_fail_closed():
         llm_client=_CrashingLlmClient(),
     )
     assert res_llm_err["verdictCode"] == "HAS_DIFFERENCES"
-    assert res_llm_err["llmAssist"]["status"] in {"degraded_timeout", "degraded_error"}
+    assert res_llm_err["llmAssist"]["status"] == "skipped_no_complex_diffs"

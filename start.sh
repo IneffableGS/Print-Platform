@@ -10,7 +10,10 @@ load_env_file() {
   [ -f "$file" ] || return 0
   local line key val
   while IFS= read -r line || [ -n "$line" ]; do
+    # Windows 编辑的 .env 常带 CRLF；残留 \r 会让引号剥离失败（如 PORT='"8011"\r'）。
+    line="${line%$'\r'}"
     line="${line#"${line%%[![:space:]]*}"}"
+    line="${line%"${line##*[![:space:]]}"}"
     case "$line" in
       ""|\#*) continue ;;
     esac
@@ -43,7 +46,7 @@ load_env_file "$ROOT/.env"
 load_env_file "$ROOT/backend/.env"
 
 HOST_ADDRESS="${HOST_ADDRESS:-127.0.0.1}"
-PORT="${PORT:-8001}"
+PORT="${PORT:-8011}"
 SKIP_BUILD="${SKIP_BUILD:-0}"
 OFFLINE_MODE="${OFFLINE_MODE:-0}"
 CHECK_ONLY=0

@@ -33,7 +33,7 @@ export interface AiPageAuditState {
   error?: string;
   result?: {
     pageNumber: number;
-    verdict: 'CONSISTENT' | 'MINOR_DIFF' | 'CRITICAL_DIFF';
+    verdict: 'CONSISTENT' | 'MINOR_DIFF' | 'CRITICAL_DIFF' | 'NEEDS_REVIEW';
     summary: string;
     keyFindings: string[];
     templateFixSuggestion: string;
@@ -51,8 +51,6 @@ interface PageElementsInspectorProps {
   comparison: PageComparisonSummary;
   parsedXml: ParsedXmlDataset;
   visionConfigured: boolean;
-  modelPlatformConfigured: boolean;
-  modelPlatformModel: string;
   visionProviders: DomesticVisionProviderInfo[];
   ocrInProgress: {
     active: boolean;
@@ -169,8 +167,6 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
   newElements,
   comparison,
   visionConfigured,
-  modelPlatformConfigured,
-  modelPlatformModel,
   visionProviders: _visionProviders,
   ocrInProgress,
   ocrError,
@@ -336,9 +332,7 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
             title={
               totalUploadedPages === 0
                 ? '请先上传合同 PDF'
-                : modelPlatformConfigured
-                  ? `对第 ${currentPage} 页执行识别与语义核对（${modelPlatformModel}）`
-                  : `对第 ${currentPage} 页执行识别与规则核对`
+                : `识别第 ${currentPage} 页的要素并生成规则预审`
             }
           >
             {aiAudit?.loading ? (
@@ -357,9 +351,7 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
             title={
               totalUploadedPages === 0
                 ? '请先上传合同 PDF'
-                : modelPlatformConfigured
-                  ? '对全部合同页依次执行识别与语义核对'
-                  : '对全部合同页依次执行识别与核对'
+                : '识别全部页面的要素并生成规则预审'
             }
           >
             {ocrInProgress.active ? (
@@ -398,7 +390,7 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2 wb-card-title text-ink-900">
               <Sparkles className="w-4 h-4 text-brand-600" />
-              <span>AI 第 <span className="wb-num">{currentPage}</span> 页语义对比审查报告</span>
+              <span>第 <span className="wb-num">{currentPage}</span> 页语义对比审查报告</span>
               {aiAudit.result.modelUsed && (
                 <span className="wb-badge wb-badge-brand wb-data">
                   {aiAudit.result.providerUsed} / {aiAudit.result.modelUsed}
@@ -409,12 +401,12 @@ export const PageElementsInspector: React.FC<PageElementsInspectorProps> = ({
               className={`wb-badge wb-num font-semibold ${
                 aiAudit.result.verdict === 'CONSISTENT'
                   ? 'wb-badge-success'
-                  : aiAudit.result.verdict === 'MINOR_DIFF'
+                  : ['MINOR_DIFF', 'NEEDS_REVIEW'].includes(aiAudit.result.verdict)
                   ? 'wb-badge-warning'
                   : 'wb-badge-danger'
               }`}
             >
-              {aiAudit.result.verdict}
+              {aiAudit.result.verdict === 'NEEDS_REVIEW' ? '待复核' : aiAudit.result.verdict}
             </span>
           </div>
           <p className="wb-body text-[14px] text-ink-800">{aiAudit.result.summary}</p>

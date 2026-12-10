@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.models.pdf_compare import PdfCompareTaskRow
+from app.services import model_scene
 from app.services.pdf_compare.engine import compare_pdf_bytes
 from app.services.records import ApiError
 
@@ -76,6 +77,32 @@ _ACTIVE_PROCS: dict[str, Any] = {}
 def _current_rss_mb() -> float:
     """Best-effort current resident set size in MiB without external dependencies."""
     try:
+        if sys.platform == "win32":
+            import ctypes
+            from ctypes import wintypes
+
+            class ProcessMemoryCounters(ctypes.Structure):
+                _fields_ = [
+                    ("cb", wintypes.DWORD),
+                    ("PageFaultCount", wintypes.DWORD),
+                    ("PeakWorkingSetSize", ctypes.c_size_t),
+                    ("WorkingSetSize", ctypes.c_size_t),
+                    ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                    ("PagefileUsage", ctypes.c_size_t),
+                    ("PeakPagefileUsage", ctypes.c_size_t),
+                ]
+
+            counters = ProcessMemoryCounters()
+            counters.cb = ctypes.sizeof(counters)
+            # The Windows pseudo-handle -1 always denotes the current process.
+            if ctypes.windll.kernel32.K32GetProcessMemoryInfo(
+                wintypes.HANDLE(-1), ctypes.byref(counters), counters.cb
+            ):
+                return counters.WorkingSetSize / (1024.0 * 1024.0)
+            return 0.0
         if sys.platform.startswith("linux"):
             statm = Path("/proc/self/statm").read_text(encoding="ascii").split()
             if len(statm) >= 2:
@@ -152,6 +179,7 @@ def _execute_compare_job_files(
         heatmap_dir=Path(heatmap_dir_str),
         document_type=document_type,
         include_core_checks=True,
+        save_heatmaps_only_on_diff=True,
         llm_assist_config=llm_cfg,
         llm_enabled=llm_enabled,
         progress_callback=_write_progress,
@@ -173,8 +201,10 @@ def _compare_pdf_subprocess_entry(
     err_txt_path_str: str,
     progress_json_path_str: str,
     ocr_engine_preference: str = "",
+    ai_gateway: Any = None,
 ) -> None:
     """One-shot isolated OS child process for interactive single-document PDF comparison."""
+    model_scene.use_worker_gateway(ai_gateway)
     try:
         pref = str(ocr_engine_preference or "").strip()
         if pref:
@@ -203,8 +233,9 @@ def _compare_pdf_subprocess_entry(
         raise
 
 
-def _warm_compare_worker_loop(conn: Any) -> None:
+def _warm_compare_worker_loop(conn: Any, ai_gateway: Any = None) -> None:
     """Persistent isolated spawn worker reusing PaddleOCR/RapidOCR models across tasks."""
+    model_scene.use_worker_gateway(ai_gateway)
     try:
         while True:
             try:
@@ -295,7 +326,7 @@ class _WarmCompareSlot:
         parent_conn, child_conn = mp_ctx.Pipe(duplex=True)
         proc = mp_ctx.Process(
             target=_warm_compare_worker_loop,
-            args=(child_conn,),
+            args=(child_conn, model_scene.gateway_for_worker()),
             daemon=True,
             name=f"pdf-compare-worker-{self.slot_id}",
         )
@@ -638,6 +669,7 @@ def _run_compare_isolated(
             str(err_txt_path),
             str(progress_json_path),
             str(getattr(settings, "ocr_engine_preference", "") or "").strip(),
+            model_scene.gateway_for_worker(),
         ),
         daemon=True,
     )
@@ -867,7 +899,39 @@ def _public(row: PdfCompareTaskRow) -> dict:
     payload["verdict"] = row.verdict or payload.get("verdict") or "无法判定"
     payload["createdAt"] = row.created_at.isoformat()
     payload["finishedAt"] = row.finished_at.isoformat() if row.finished_at else None
-    payload["reviews"] = row.reviews_json or {}
+    reviews = row.reviews_json or {}
+    payload["reviews"] = reviews
+    if isinstance(payload.get("aiObservability"), dict):
+        obs = dict(payload["aiObservability"])
+        base_timeline = list(obs.get("timeline") or [])
+        manual_entries = []
+        for diff_id, rev in reviews.items():
+            if not isinstance(rev, dict):
+                continue
+            r_status = str(rev.get("status") or "unreviewed")
+            if r_status == "unreviewed":
+                continue
+            status_label = "人工确认差异有效" if r_status == "confirmed" else "人工判定忽略/误报"
+            manual_entries.append(
+                {
+                    "id": f"tl-manual-{diff_id}-{rev.get('updatedAt') or ''}",
+                    "timestamp": str(rev.get("updatedAt") or ""),
+                    "stage": "manual_review",
+                    "stageLabel": "人工复核确认",
+                    "role": "manual_confirmation",
+                    "engine": "human_reviewer",
+                    "verdict": r_status.upper(),
+                    "summary": f"{diff_id}：{status_label}" + (f"（{rev.get('note')}）" if rev.get("note") else ""),
+                    "adopted": True,
+                    "adoptionReason": f"人工复核状态更新为 {r_status}",
+                    "traceId": "",
+                    "diffId": diff_id,
+                }
+            )
+        if manual_entries:
+            manual_entries.sort(key=lambda item: str(item.get("timestamp") or ""))
+            obs["timeline"] = base_timeline + manual_entries
+        payload["aiObservability"] = obs
     if row.error_message and not payload.get("error"):
         payload["error"] = row.error_message
     if row.status in {"queued", "running"} and row.old_path:

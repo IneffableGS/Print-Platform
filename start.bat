@@ -19,7 +19,7 @@ echo [Print-Platform] failed with exit code %ERR%.
 echo Diagnostic report:
 echo   .data\diagnostics\latest.txt
 echo Please copy that file. Common causes:
-echo   - Port 8001 already in use ^(script now auto-stops old uvicorn; retry start.bat^)
+echo   - Port 8011 already in use ^(script now auto-stops old uvicorn; retry start.bat^)
 echo   - Python 3.11+ installed from python.org ^(Add to PATH^)
 echo   - Node.js 22+ installed, or an existing dist\ folder
 echo   - Delete backend\.venv if copied from another PC, then rerun

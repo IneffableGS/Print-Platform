@@ -510,7 +510,6 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
   const [syncScrollOn, setSyncScrollOn] = useState(true);
   const [viewMode, setViewMode] = useState<'side' | 'reflow' | 'heatmap'>('side');
   const [llmDrawerOpen, setLlmDrawerOpen] = useState(false);
-  const [highlightOn, setHighlightOn] = useState(true);
   const [diffKind, setDiffKind] = useState<'all' | ChangeKind>('all');
   const [diffQuery, setDiffQuery] = useState('');
   const [focusSide, setFocusSide] = useState<'old' | 'new' | null>(null);
@@ -933,7 +932,7 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
             zoom={zoom}
             label={side === 'old' ? '基准文档' : '目标文档'}
             highlights={highlightsFor(side, page)}
-            highlightsVisible={highlightOn && viewMode === 'side'}
+            highlightsVisible={viewMode === 'side'}
             pulseKey={pulseNonce}
             onHighlight={(id) => {
               onSelectDiff(id);
@@ -1358,125 +1357,115 @@ export const RealPdfDualViewer: React.FC<RealPdfDualViewerProps> = ({
             ||
           </div>
           <aside className="wb-bench-list" aria-label="差异清单">
-            {comparisonCompleted ? (
-              <>
-                <div className="wb-bench-list-head">
-                  <input
-                    type="search"
-                    value={diffQuery}
-                    onChange={(e) => setDiffQuery(e.target.value)}
-                    placeholder="搜索差异"
-                    aria-label="搜索差异"
-                    className="wb-input h-9 w-full px-3 text-[13.5px]"
-                  />
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <GlassRadioGroup
-                      ariaLabel="差异分类"
-                      value={diffKind}
-                      onChange={(val) => setDiffKind(val)}
-                      options={[
-                        { value: 'all', label: '全部' },
-                        { value: 'text', label: '文本' },
-                        { value: 'table', label: '表格' },
-                        { value: 'seal', label: '印章' },
-                      ]}
-                    />
-                    <GlassSwitch
-                      label="高亮差异"
-                      checked={highlightOn}
-                      title="在左右 PDF 画布上显示/隐藏语义差异定位框"
-                      onChange={setHighlightOn}
-                    />
-                  </div>
-                </div>
-                <div ref={listRef} className="wb-bench-list-body">
-                  {visibleCards.length === 0 ? (
-                    <p className="px-3 py-8 text-center wb-meta">
-                      {changeCards.length === 0
-                        ? '当前没有可列出的语义差异。'
-                        : '没有符合当前搜索或分类的差异。'}
-                    </p>
-                  ) : (
-                    visibleCards.map((card) => {
-                      const selected =
-                        card.id === pulseId || (card.engineId != null && card.engineId === selectedDiffId);
-                      const collapsed = card.exempted && !openExempted[card.id];
-                      if (collapsed) {
-                        return (
+            <div className="wb-bench-list-head">
+              <input
+                type="search"
+                value={diffQuery}
+                onChange={(e) => setDiffQuery(e.target.value)}
+                placeholder="搜索差异"
+                aria-label="搜索差异"
+                className="wb-input h-9 w-full px-3 text-[13.5px]"
+              />
+              <GlassRadioGroup
+                ariaLabel="差异分类"
+                value={diffKind}
+                onChange={(val) => setDiffKind(val)}
+                options={[
+                  { value: 'all', label: '全部' },
+                  { value: 'text', label: '文本' },
+                  { value: 'table', label: '表格' },
+                  { value: 'seal', label: '印章' },
+                ]}
+              />
+            </div>
+            <div ref={listRef} className="wb-bench-list-body">
+              {!comparisonCompleted ? (
+                <p className="px-3 py-8 text-center wb-meta">比对完成后显示差异清单。</p>
+              ) : visibleCards.length === 0 ? (
+                <p className="px-3 py-8 text-center wb-meta">
+                  {changeCards.length === 0
+                    ? '当前没有可列出的语义差异。'
+                    : '没有符合当前搜索或分类的差异。'}
+                </p>
+              ) : (
+                visibleCards.map((card) => {
+                  const selected =
+                    card.id === pulseId || (card.engineId != null && card.engineId === selectedDiffId);
+                  const collapsed = card.exempted && !openExempted[card.id];
+                  if (collapsed) {
+                    return (
+                      <button
+                        key={card.id}
+                        type="button"
+                        data-diff-id={card.engineId || card.id}
+                        className="wb-diff-card is-exempted"
+                        onClick={() => {
+                          setOpenExempted((prev) => ({ ...prev, [card.id]: true }));
+                          focusCard(card);
+                        }}
+                      >
+                        <span className="wb-badge">已豁免</span>
+                        <span className="wb-meta">
+                          {card.typeLabel} · P.{card.page}
+                          {card.exemptNote ? ` · ${card.exemptNote}` : ''}
+                        </span>
+                      </button>
+                    );
+                  }
+                  return (
+                    <div
+                      key={card.id}
+                      role="button"
+                      tabIndex={0}
+                      data-diff-id={card.engineId || card.id}
+                      className={`wb-diff-card ${selected ? 'is-selected' : ''} ${card.exempted ? 'is-exempted' : ''}`}
+                      onClick={() => focusCard(card)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault();
+                          focusCard(card);
+                        }
+                      }}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className={card.severityClass}>{card.severityLabel}</span>
+                          {card.informational && <span className="wb-badge">提示项</span>}
+                          <span className="wb-badge">{card.typeLabel}</span>
+                          <span className="wb-num text-[12.5px] text-ink-600">P.{card.page}</span>
+                        </div>
+                        {card.exempted && (
                           <button
-                            key={card.id}
                             type="button"
-                            data-diff-id={card.engineId || card.id}
-                            className="wb-diff-card is-exempted"
-                            onClick={() => {
-                              setOpenExempted((prev) => ({ ...prev, [card.id]: true }));
-                              focusCard(card);
+                            className="wb-btn-ghost h-7 px-2 text-[12.5px]"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setOpenExempted((prev) => ({ ...prev, [card.id]: false }));
                             }}
                           >
-                            <span className="wb-badge">已豁免</span>
-                            <span className="wb-meta">
-                              {card.typeLabel} · P.{card.page}
-                              {card.exemptNote ? ` · ${card.exemptNote}` : ''}
-                            </span>
+                            收起
                           </button>
-                        );
-                      }
-                      return (
-                        <div
-                          key={card.id}
-                          role="button"
-                          tabIndex={0}
-                          data-diff-id={card.engineId || card.id}
-                          className={`wb-diff-card ${selected ? 'is-selected' : ''} ${card.exempted ? 'is-exempted' : ''}`}
-                          onClick={() => focusCard(card)}
-                          onKeyDown={(event) => {
-                            if (event.key === 'Enter' || event.key === ' ') {
-                              event.preventDefault();
-                              focusCard(card);
-                            }
-                          }}
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className={card.severityClass}>{card.severityLabel}</span>
-                              {card.informational && <span className="wb-badge">提示项</span>}
-                              <span className="wb-badge">{card.typeLabel}</span>
-                              <span className="wb-num text-[12.5px] text-ink-600">P.{card.page}</span>
-                            </div>
-                            {card.exempted && (
-                              <button
-                                type="button"
-                                className="wb-btn-ghost h-7 px-2 text-[12.5px]"
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  setOpenExempted((prev) => ({ ...prev, [card.id]: false }));
-                                }}
-                              >
-                                收起
-                              </button>
-                            )}
-                          </div>
-                          <div className="space-y-1.5">
-                            <div className="wb-diff-block">
-                              <span className="wb-meta block">基准</span>
-                              <p className="wb-data text-ink-900 break-all">{card.oldText || '（无对应内容）'}</p>
-                            </div>
-                            <div className="wb-diff-block">
-                              <span className="wb-meta block">目标</span>
-                              <p className="wb-data text-ink-900 break-all">{card.newText || '（无对应内容）'}</p>
-                            </div>
-                          </div>
-                          {card.aiHint && <p className="wb-meta text-ink-700">AI 核验建议：{card.aiHint}</p>}
-                          {card.exempted ? (
-                            <p className="wb-meta">已标记 exempted{card.exemptNote ? ` · ${card.exemptNote}` : ''}</p>
-                          ) : null}
+                        )}
+                      </div>
+                      <div className="space-y-1.5">
+                        <div className="wb-diff-block">
+                          <span className="wb-meta block">基准</span>
+                          <p className="wb-data text-ink-900 break-all">{card.oldText || '（无对应内容）'}</p>
                         </div>
-                      );
-                    })
-                  )}
-                </div>
-              </>
-            ) : null}
+                        <div className="wb-diff-block">
+                          <span className="wb-meta block">目标</span>
+                          <p className="wb-data text-ink-900 break-all">{card.newText || '（无对应内容）'}</p>
+                        </div>
+                      </div>
+                      {card.aiHint && <p className="wb-meta text-ink-700">AI 核验建议：{card.aiHint}</p>}
+                      {card.exempted ? (
+                        <p className="wb-meta">已标记 exempted{card.exemptNote ? ` · ${card.exemptNote}` : ''}</p>
+                      ) : null}
+                    </div>
+                  );
+                })
+              )}
+            </div>
           </aside>
         </div>
       </section>

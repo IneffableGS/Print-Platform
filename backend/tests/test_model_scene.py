@@ -1,465 +1,427 @@
-import io
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
-import urllib.error
+import multiprocessing
+import threading
+import time
+from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
+import pymupdf
+import pytest
 
 from app.core.config import Settings
 from app.main import create_app
-from app.services import model_scene, vision
-from tests.support import auth_headers
+from app.models.batch import BatchJobRow
+from app.services import model_scene
+from app.services.ai_matrix import MatrixInput, MatrixRow
+from app.services.s3_client import DiskS3Storage
+from sqlalchemy import select
 
 
-def _configure(monkeypatch):
-    monkeypatch.setenv("MODEL_BASE_URL", "http://10.0.131.90/api/domain/call")
-    monkeypatch.setenv("MODEL_TOKEN_URL", "http://10.0.131.90/api/getToken")
-    monkeypatch.setenv("MODEL_DOMAIN", "scene-print")
-    monkeypatch.setenv("MODEL_VERSION", "1.3")
-    monkeypatch.setenv("MODEL_APP_ID", "print-platform")
-    monkeypatch.setenv("MODEL_CLIENT_KEY", "client-key")
-    monkeypatch.setenv("MODEL_CLIENT_SEC", "client-secret")
-    monkeypatch.setenv("MODEL_IMAGE_PARAM", "pageImage")
-    for key in (
-        "DASHSCOPE_API_KEY",
-        "ZHIPU_API_KEY",
-        "DOUBAO_API_KEY",
-        "SILICONFLOW_API_KEY",
-        "CUSTOM_VISION_BASE_URL",
-        "MODEL_DOMAIN_RECOGNIZE",
-        "MODEL_DOMAIN_AUDIT",
-        "MODEL_ARTICLE_LIMIT",
-        "MODEL_DISABLE_BUILTIN",
-    ):
-        monkeypatch.delenv(key, raising=False)
-    model_scene.clear_token_cache()
-    vision._CACHE.clear()
+def matrix(value="2400.00"):
+    return MatrixInput("policy_contract", (MatrixRow("Amnt", "1200.00", value, "NEW_PLATFORM_ERR"),))
 
 
-class _Body:
-    def __init__(self, payload: dict):
-        self.payload = payload
+@pytest.fixture
+def scene_server(monkeypatch):
+    events = []
+    state = {"behavior": "ok", "tokens": 0, "last_result": None}
+    lock = threading.Lock()
 
-    def __enter__(self):
-        return self
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
 
-    def __exit__(self, *_args):
-        return False
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            with lock:
+                events.append((self.path, self.headers.get("token"), self.headers.get("appId"), body))
+            if self.path == "/api/getToken":
+                with lock:
+                    state["tokens"] += 1
+                    token = f"mock-token-{state['tokens']}"
+                self.send_json({"code": 1, "data": {"token": token, "ttl": 600}})
+                return
+            params = {p["key"]: p["value"] for p in body["promptParams"]}
+            payload = json.loads(params["articleContent"].rsplit("\n", 1)[-1])
+            behavior = state["behavior"]
+            if behavior == "401" and self.headers.get("token") == "mock-token-1":
+                if state.get("stale_token_barrier") is not None:
+                    state["stale_token_barrier"].wait(timeout=10)
+                self.send_json({}, 401)
+                return
+            if behavior == "business-401" and self.headers.get("token") == "mock-token-1":
+                self.send_json({"code": 401, "message": "token expired"})
+                return
+            if behavior == "429":
+                state["behavior"] = "ok"
+                self.send_json({}, 429)
+                return
+            if behavior == "500":
+                self.send_json({}, 500)
+                return
+            if behavior == "redirect":
+                self.send_json({}, 307)
+                return
+            if behavior == "rejected":
+                self.send_json({"code": -1, "message": "document contents should not be logged"})
+                return
+            fields = [{"fieldKey": row["fieldKey"], "result": row["status"], "note": ""}
+                      for row in payload["checks"]]
+            result = {"matrixRef": payload["matrixRef"], "verdict": "PASS", "summary": "模拟建议",
+                      "fieldFindings": fields}
+            if behavior == "wrong_ref":
+                result["matrixRef"] = "wrong-ref"
+            if behavior == "wrong_key":
+                fields[0]["fieldKey"] = "ContNo"
+            if behavior == "missing_field":
+                fields.pop()
+            if behavior == "wrong_status":
+                fields[0]["result"] = "MATCH"
+            if behavior == "duplicate":
+                fields.append(fields[0])
+            if behavior == "missing_verdict":
+                del result["verdict"]
+            if behavior == "replay":
+                result = state["last_result"]
+            state["last_result"] = result
+            content = json.dumps(result)
+            if behavior == "fenced":
+                content = chr(96) * 3 + "json\n" + content + "\n" + chr(96) * 3
+            response = {"code": 1, "requestId": "fixture-request", "data": {"content": content}}
+            if behavior == "invalid_usage":
+                response["data"]["usage"] = {"prompt_tokens": float("inf"), "total_tokens": "²", "output_tokens": -1}
+            self.send_json(response)
 
-    def read(self):
-        return json.dumps(self.payload).encode()
+        def send_json(self, data, status=200):
+            raw = json.dumps(data).encode()
+            self.send_response(status)
+            if status == 307:
+                self.send_header("Location", "/unexpected")
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base = f"http://127.0.0.1:{server.server_port}"
+        for name, value in {
+            "BASE_URL": f"{base}/api/domain/call/", "TOKEN_URL": f"{base}/api/getToken",
+            "APP_ID": "fixture-app", "CLIENT_KEY": "fixture-key", "CLIENT_SEC": "fixture-secret",
+            "DOMAIN_AUDIT": "matrix-text", "DOMAIN": "", "VERSION": "1.0", "IMAGE_PARAM": "",
+            "USER_INFO": "", "ARTICLE_LIMIT": "16000",
+        }.items():
+            monkeypatch.setenv(f"MODEL_{name}", value)
+        model_scene.clear_token_cache()
+        monkeypatch.setattr(model_scene, "_RATE_INTERVAL_SECONDS", 0.005)
+        monkeypatch.setattr(model_scene, "_NEXT_REQUEST_AT", 0.0)
+        yield state, events
+        server.shutdown()
+        thread.join()
+        model_scene.clear_token_cache()
 
 
-def test_domain_call_refreshes_token_after_401_and_reads_fenced_json(monkeypatch):
-    _configure(monkeypatch)
-    calls: list[tuple[str, dict, dict]] = []
-    tokens = iter(["expired-token", "fresh-token"])
-
-    def fake_urlopen(request, timeout=0):
-        body = json.loads(request.data.decode())
-        headers = {key.lower(): value for key, value in request.headers.items()}
-        calls.append((request.full_url, body, headers))
-        if request.full_url.endswith("/getToken"):
-            return _Body({"data": {"token": next(tokens)}})
-        if headers.get("token") == "expired-token":
-            raise urllib.error.HTTPError(
-                request.full_url, 401, "auth", hdrs=None, fp=io.BytesIO(b"denied")
-            )
-        assert headers.get("token") == "fresh-token"
-        assert headers.get("appid") == "print-platform"
-        assert request.full_url.endswith("/api/domain/call/scene-print")
-        assert body["domainCode"] == "scene-print"
-        assert body["version"] == "1.3"
-        assert body["userInfo"]["appId"] == "print-platform"
-        content_param = next(item for item in body["promptParams"] if item["key"] == "articleContent")
-        assert "第 3 页" in content_param["value"]
-        image_param = next(item for item in body["promptParams"] if item["key"] == "pageImage")
-        assert image_param["value"].startswith("data:image/jpeg;base64,")
-        return _Body(
-            {
-                "code": 1,
-                "message": "success",
-                "data": {
-                    "role": "ASSISTANT",
-                    "content": '```json\n{"sectionName":"保险单明细","fullText":"内成亦"}\n```',
-                },
-            }
-        )
-
-    monkeypatch.setattr(model_scene.urllib.request, "urlopen", fake_urlopen)
-    raw = model_scene.complete(
-        "识别保险合同",
-        [
-            {"type": "text", "text": "请识别第 3 页"},
-            {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,QUJD"}},
-        ],
-    )
-    assert "保险单明细" in raw
-    assert calls[0][0].endswith("/getToken")
-    assert calls[0][1]["clientSec"] == "client-secret"
-    assert calls[0][1]["autoFlush"] is True
-    assert len(calls) == 4
+def business(events):
+    return [event for event in events if event[0] == "/api/domain/call/matrix-text"]
 
 
-def test_business_failure_does_not_blind_retry(monkeypatch):
-    _configure(monkeypatch)
-    monkeypatch.setattr(model_scene, "_TOKEN", "cached-token")
-    monkeypatch.setattr(model_scene, "_TOKEN_EXPIRES_AT", None)
-    attempts = {"n": 0}
+def assert_matrix_http(event):
+    path, token, app_id, body = event
+    assert path == "/api/domain/call/matrix-text"
+    assert token.startswith("mock-token-")
+    assert app_id == "fixture-app"
+    assert set(body) == {"domainCode", "version", "promptParams", "userInfo"}
+    assert body["domainCode"] == "matrix-text"
+    assert body["version"] == "1.0"
+    assert body["userInfo"] == {"userId": 1, "appId": "fixture-app", "businessId": 1, "orgId": 1, "channelId": 1}
+    assert len(body["promptParams"]) == 4
+    params = {p["key"]: p["value"] for p in body["promptParams"]}
+    assert set(params) == {"taskType", "title", "articleContent", "articleRefineContentLength"}
+    assert params["taskType"] == "audit"
+    assert "NON_MATRIX_MARKER" not in json.dumps(body)
+    parsed = json.loads(params["articleContent"].rsplit("\n", 1)[-1])
+    assert set(parsed) == {"documentType", "checks", "matrixRef"}
+    for row in parsed["checks"]:
+        assert set(row) == {"fieldKey", "oldPdfValue", "newPdfValue", "status"}
+    return parsed
 
-    def fake_urlopen(request, timeout=0):
-        attempts["n"] += 1
-        return _Body({"code": 0, "message": "scene down", "data": {}})
 
-    monkeypatch.setattr(model_scene.urllib.request, "urlopen", fake_urlopen)
+@pytest.mark.parametrize("behavior", ["401", "business-401"])
+def test_token_refresh_and_same_serialized_matrix(scene_server, behavior):
+    state, events = scene_server
+    state["behavior"] = behavior
+    with model_scene.capture_ai_traces() as traces:
+        assert model_scene.review_matrix(matrix(), stage="matrix_review")["verdict"] == "PASS"
+    assert state["tokens"] == 2
+    first, second = business(events)
+    assert first[3] == second[3]
+    assert assert_matrix_http(first)["checks"][0]["newPdfValue"] == "2400.00"
+    assert traces[0]["retryCount"] == 1
+    assert traces[0]["requestId"] == "fixture-request"
+    assert traces[0]["tokenUsage"]["totalTokens"] is None
+
+
+def test_simultaneous_final_and_matrix_review_share_refresh(scene_server):
+    state, events = scene_server
+    state["behavior"] = "401"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(model_scene.review_matrix, matrix(), stage="matrix_review")
+        second = pool.submit(model_scene.review_matrix, matrix("3000.00"), stage="final_verify")
+        assert first.result()["verdict"] == second.result()["verdict"] == "PASS"
+    assert state["tokens"] == 2
+    assert {assert_matrix_http(e)["checks"][0]["newPdfValue"] for e in business(events)} == {"2400.00", "3000.00"}
+
+
+@pytest.mark.parametrize("behavior", ["wrong_ref", "wrong_key", "missing_field", "duplicate", "wrong_status", "missing_verdict"])
+def test_invalid_result_is_rejected_at_http_boundary(scene_server, behavior):
+    state, events = scene_server
+    state["behavior"] = behavior
+    with model_scene.capture_ai_traces() as traces:
+        with pytest.raises(model_scene.ModelSceneError) as caught:
+            model_scene.review_matrix(matrix(), stage="matrix_review")
+    assert caught.value.error_code == "invalid_scene_response"
+    assert len(business(events)) == 1
+    assert traces[0]["status"] == "failed"
+
+
+@pytest.mark.parametrize("value", ["data:image/png;base64,Zm9v", "https://fixture.invalid/image.png",
+                                   "iVBORw0KGgoAAAA", {"image": "nested"}, None])
+def test_invalid_matrix_input_stops_before_auth(scene_server, value):
+    state, events = scene_server
+    with pytest.raises(model_scene.ModelSceneError) as caught:
+        model_scene.review_matrix(matrix(value), stage="matrix_review")
+    assert caught.value.error_code == "invalid_matrix"
+    assert events == []
+
+
+def test_input_budget_rejects_entire_request_before_auth(scene_server, monkeypatch):
+    _, events = scene_server
+    monkeypatch.setenv("MODEL_ARTICLE_LIMIT", "4000")
+    with pytest.raises(model_scene.ModelSceneError) as caught:
+        model_scene.review_matrix(matrix("额度说明" * 1500), stage="final_verify")
+    assert caught.value.error_code == "input_budget_exceeded"
+    assert not events
+
+
+@pytest.mark.parametrize("behavior", ["rejected", "redirect"])
+def test_non_retryable_failures_and_redirects(scene_server, behavior):
+    state, events = scene_server
+    state["behavior"] = behavior
+    with pytest.raises(model_scene.ModelSceneError, match="AI 基座"):
+        model_scene.review_matrix(matrix(), stage="final_verify")
+    assert len(events) == 2
+    assert "document contents" not in model_scene.list_recent_ai_invocations(limit=1)[0]["errorMessage"]
+
+
+def test_shared_rate_limit_and_retry_preserve_matrix(scene_server):
+    state, events = scene_server
+    state["behavior"] = "429"
+    start = time.monotonic()
+    assert model_scene.review_matrix(matrix(), stage="final_verify")["verdict"] == "PASS"
+    assert time.monotonic() - start >= 1
+    first, second = business(events)
+    assert first[3] == second[3]
+
+
+def test_text_still_available_without_vision(scene_server):
+    from app.services.vision import vision_health
+
+    assert vision_health()["modelPlatformConfigured"]
+    assert not vision_health()["visionConfigured"]
+    state, _ = scene_server
+    state["behavior"] = "fenced"
+    assert model_scene.review_matrix(matrix(), stage="final_verify")["verdict"] == "PASS"
+
+
+def test_invalid_optional_usage_is_not_counted_or_allowed_to_break_verification(scene_server):
+    state, _ = scene_server
+    state["behavior"] = "invalid_usage"
+    with model_scene.capture_ai_traces() as traces:
+        assert model_scene.review_matrix(matrix(), stage="final_verify")["verdict"] == "PASS"
+    assert not traces[0]["tokenUsage"]["supported"]
+    assert traces[0]["tokenUsage"]["totalTokens"] is None
+
+
+def test_identical_matrix_does_not_allow_replay_of_other_call(scene_server):
+    state, events = scene_server
+    model_scene.review_matrix(matrix(), stage="matrix_review")
+    state["behavior"] = "replay"
+    with pytest.raises(model_scene.ModelSceneError, match="请求关联"):
+        model_scene.review_matrix(matrix(), stage="final_verify")
+    first, second = map(assert_matrix_http, business(events))
+    assert first["checks"] == second["checks"]
+    assert first["matrixRef"] != second["matrixRef"]
+
+
+def _matrix_review_worker(connection, gateway):
+    with connection:
+        model_scene.use_worker_gateway(gateway)
+        connection.send(model_scene.review_matrix(matrix(), stage="matrix_review", timeout_seconds=20))
+
+
+def test_spawn_worker_and_api_final_verify_share_token_refresh(scene_server):
+    state, events = scene_server
+    state["behavior"] = "401"
+    state["stale_token_barrier"] = threading.Barrier(2)
+    ctx = multiprocessing.get_context("spawn")
+    receiver, sender = ctx.Pipe(duplex=False)
+    process = ctx.Process(target=_matrix_review_worker, args=(sender, model_scene.gateway_for_worker()))
+    process.start()
+    sender.close()
     try:
-        model_scene.complete("识别", [{"type": "text", "text": "正文"}])
-    except model_scene.ModelSceneError as exc:
-        assert "scene down" in str(exc)
-        assert "client-secret" not in str(exc)
-        assert exc.retryable is False
-    else:
-        raise AssertionError("expected ModelSceneError")
-    assert attempts["n"] == 1
+        result = model_scene.review_matrix(matrix(), stage="final_verify", timeout_seconds=20)
+        assert result["verdict"] == "PASS"
+        assert receiver.poll(10)
+        assert receiver.recv()["verdict"] == "PASS"
+        attempts = business(events)
+        assert [event[1] for event in attempts].count("mock-token-1") == 2
+        assert [event[1] for event in attempts].count("mock-token-2") == 2
+        assert state["tokens"] == 2
+        assert len({assert_matrix_http(event)["matrixRef"] for event in attempts}) == 2
+    finally:
+        receiver.close()
+        process.join(5)
+        if process.is_alive():
+            process.kill()
+            process.join()
 
 
-def test_configured_accepts_scene_domain_without_global_domain(monkeypatch):
-    for key in (
-        "MODEL_BASE_URL",
-        "MODEL_TOKEN_URL",
-        "MODEL_DOMAIN",
-        "MODEL_DOMAIN_RECOGNIZE",
-        "MODEL_VERSION",
-        "MODEL_APP_ID",
-        "MODEL_CLIENT_KEY",
-        "MODEL_CLIENT_SEC",
-    ):
-        monkeypatch.delenv(key, raising=False)
-    monkeypatch.setenv("MODEL_BASE_URL", "http://10.0.131.90/api/domain/call/")
-    monkeypatch.setenv("MODEL_TOKEN_URL", "http://10.0.131.90/api/getToken")
-    monkeypatch.setenv("MODEL_VERSION", "1.0")
-    monkeypatch.setenv("MODEL_APP_ID", "print-platform")
-    monkeypatch.setenv("MODEL_CLIENT_KEY", "client-key")
-    monkeypatch.setenv("MODEL_CLIENT_SEC", "client-secret")
-    monkeypatch.setenv("MODEL_DOMAIN_RECOGNIZE", "scene-recognize")
-    model_scene.clear_token_cache()
-    assert model_scene.configured() is True
-    assert model_scene.scene_config("recognize")["domain"] == "scene-recognize"
-    assert model_scene.scene_config("audit")["domain"] == ""
+def test_product_manual_uses_its_own_field_allowlist(scene_server):
+    _, events = scene_server
+    row = MatrixRow("EligibilityCondition", "18至60周岁", "18至70周岁", "NEW_PLATFORM_ERR")
+    model_scene.review_matrix(MatrixInput("product_manual", (row,)), stage="matrix_review")
+    assert assert_matrix_http(business(events)[0])["checks"] == [vars(row)]
+    with pytest.raises(model_scene.ModelSceneError):
+        model_scene.review_matrix(MatrixInput("policy_contract", (row,)), stage="matrix_review")
+    assert len(business(events)) == 1
 
 
-def test_empty_image_param_disables_images(monkeypatch):
-    _configure(monkeypatch)
-    monkeypatch.setenv("MODEL_IMAGE_PARAM", "")
-    params = model_scene.prompt_params(
-        "识别",
-        [
-            {"type": "text", "text": "正文"},
-            {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,QUJD"}},
-        ],
-        task="recognize",
+def pdf(amount, marker):
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        for y, line in enumerate(("电子保单", "保险合同编号：TEST000001", "投保人姓名：张三", "被保险人姓名：李四", f"基本保险金额：{amount}.00元", marker), 1):
+            page.insert_text((72, 70 + y * 30), line, fontname="china-s")
+        return doc.tobytes()
+
+
+def app_for_matrix(tmp_path, **overrides):
+    values = dict(
+        database_url=f"sqlite+pysqlite:///{tmp_path / 'matrix-test.db'}",
+        compare_worker_prewarm=False,
+        pdf_compare_dir=str(tmp_path / "compare"),
+        batch_tmp_dir=str(tmp_path / "batch"),
+        batch_schedule_enabled=False,
+        file_retention_days=0,
     )
-    assert not any(item["key"].startswith("pageImage") for item in params)
+    return create_app(Settings(**(values | overrides)))
 
 
-def test_clip_article_keeps_head_and_tail(monkeypatch):
-    monkeypatch.delenv("MODEL_ARTICLE_LIMIT", raising=False)
-    long_text = "HEAD-" + ("X" * 20000) + "-TAIL-END"
-    clipped = model_scene._clip_article(long_text, limit=4000)
-    assert clipped.startswith("HEAD-")
-    assert clipped.endswith("-TAIL-END")
-    assert "中间已截断" in clipped
-    assert len(clipped) <= 4000
+@pytest.mark.parametrize("is_async", [False, True])
+def test_manual_compare_and_saved_task_final_verify_send_only_engine_row(scene_server, tmp_path, is_async):
+    _, events = scene_server
+    app = app_for_matrix(tmp_path, compare_use_subprocess=True, compare_worker_reuse=is_async)
+    old, new = pdf("1200", "NON_MATRIX_MARKER_OLD"), pdf("2400", "NON_MATRIX_MARKER_NEW")
+    with TestClient(app) as client:
+        path = "/api/v1/pdf-compare/tasks" + ("?async=true" if is_async else "")
+        response = client.post(path, files={"old_pdf": ("old.pdf", old), "new_pdf": ("new.pdf", new)},
+                               data={"documentType": "policy_contract", "llmEnabled": "true"})
+        assert response.status_code == (202 if is_async else 201), response.text
+        task = response.json()["data"]["task"]
+        deadline = time.monotonic() + 30
+        while task["status"] in {"queued", "running"} and time.monotonic() < deadline:
+            time.sleep(0.1)
+            task = client.get(f"/api/v1/pdf-compare/tasks/{task['id']}").json()["data"]["task"]
+        assert task["status"] == "succeeded", task.get("error")
+        assert task["llmAssist"]["status"] == "completed", (task["llmAssist"], [(c["fieldKey"], c["status"], c["oldPdfValue"], c["newPdfValue"]) for c in task["coreChecks"]])
+        count = len(business(events))
+        final = client.post("/api/v1/pdf/final-verifications", json={
+            "compareTaskId": task["id"], "documentType": "generic_doc",
+            "checksSnapshot": [{"fieldKey": "Amnt", "newPdfValue": "NON_MATRIX_MARKER"}],
+            "notes": "NON_MATRIX_MARKER",
+        })
+        assert final.status_code == 200, final.text
+        result = final.json()["data"]["finalVerify"]
+        assert result["verdict"] == "FAIL" and result["aiSuggestedVerdict"] == "PASS"
+        assert len(business(events)) == count + 1
+        for event in business(events):
+            parsed = assert_matrix_http(event)
+            allowed = [{k: c[k] for k in ("fieldKey", "oldPdfValue", "newPdfValue", "status")}
+                       for c in task["coreChecks"]]
+            assert parsed["checks"] and all(row in allowed for row in parsed["checks"])
+        assert [event[0] for event in events].count("/api/getToken") == 1
 
 
-def test_recognize_page_uses_private_model_platform(monkeypatch):
-    _configure(monkeypatch)
-    monkeypatch.setenv("MODEL_NAME", "GLM-5.3-Flash")
-    seen_image = {"ok": False}
-
-    def fake_urlopen(request, timeout=0):
-        if request.full_url.endswith("/getToken"):
-            return _Body({"data": {"token": "platform-token"}})
-        body = json.loads(request.data.decode())
-        image_param = next(item for item in body["promptParams"] if item["key"] == "pageImage")
-        assert image_param["value"].startswith("data:image/")
-        seen_image["ok"] = True
-        return _Body(
-            {
-                "code": 1,
-                "message": "success",
-                "data": {
-                    "content": json.dumps(
-                        {"articleRefineContent": "合同编号 2026509234063588", "refineTitle": "保险单"}
-                    )
-                },
-            }
-        )
-
-    monkeypatch.setattr(model_scene.urllib.request, "urlopen", fake_urlopen)
-    with TestClient(create_app(Settings())) as client:
-        response = client.post(
-            "/api/v1/pdf/recognize-page",
-            headers=auth_headers(client, client.app),
-            json={
-                "pageNumber": 5,
-                "imageBase64": "cGFnZQ==",
-                "sectionHint": "保险单明细",
-                "engine": "model_scene",
-            },
-        )
-    assert response.status_code == 200
-    result = response.json()["data"]["result"]
-    assert seen_image["ok"] is True
-    assert result["sectionName"] == "保险单"
-    assert "2026509234063588" in result["fullText"]
-    assert result["providerUsed"] == "AI 基座平台"
-    assert result["modelUsed"] == "GLM-5.3-Flash"
-    assert "client-secret" not in response.text
+def prepare_batch(tmp_path, **overrides):
+    old_dir = tmp_path / "old"
+    old_dir.mkdir()
+    (old_dir / "TEST000001.pdf").write_bytes(pdf("1200", "NON_MATRIX_MARKER_OLD"))
+    storage = DiskS3Storage(tmp_path / "s3", prefix="pdf-verify/")
+    now = datetime.now(ZoneInfo("Asia/Shanghai"))
+    prefix = f"ppf/new/{now:%Y/%m/%d}/"
+    key = prefix + "00/TEST000001.pdf"
+    app = app_for_matrix(
+        tmp_path, batch_pipeline_mode="legacy_s3_local", s3_prefix="pdf-verify/",
+        s3_new_pdf_root="ppf/new/", old_contract_dir=str(old_dir),
+        batch_executor_mode="process", batch_concurrency=1, **overrides,
+    )
+    app.state.s3_storage = storage
+    return app, storage, prefix, key
 
 
-def test_recognize_page_fails_without_grok_fallback(monkeypatch):
-    _configure(monkeypatch)
-    monkeypatch.setenv("MODEL_NAME", "GLM-5.3-Flash")
-    vision._CACHE.clear()
-
-    def fake_scene(request, timeout=0):
-        if request.full_url.endswith("/getToken"):
-            return _Body({"data": {"token": "platform-token"}})
-        return _Body({"code": 0, "message": "scene cannot see image", "data": {}})
-
-    monkeypatch.setattr(model_scene.urllib.request, "urlopen", fake_scene)
-    with TestClient(create_app(Settings())) as client:
-        response = client.post(
-            "/api/v1/pdf/recognize-page",
-            headers=auth_headers(client, client.app),
-            json={"pageNumber": 2, "imageBase64": "cGFnZQ==", "engine": "model_scene"},
-        )
-    assert response.status_code == 502
-    assert "scene cannot see image" in response.json()["error"]["message"]
-
-
-def test_compare_page_uses_ai_base_platform(monkeypatch):
-    _configure(monkeypatch)
-    monkeypatch.setenv("MODEL_NAME", "GLM-5.3-Flash")
-
-    def fake_urlopen(request, timeout=0):
-        if request.full_url.endswith("/getToken"):
-            return _Body({"data": {"token": "platform-token"}})
-        body = json.loads(request.data.decode())
-        content_param = next(item for item in body["promptParams"] if item["key"] == "articleContent")
-        assert "语义核对" in content_param["value"] or "第 5 页" in content_param["value"]
-        assert not any(item["key"].startswith("pageImage") for item in body["promptParams"])
-        return _Body(
-            {
-                "code": 1,
-                "message": "success",
-                "data": {
-                    "content": json.dumps(
-                        {
-                            "pageNumber": 5,
-                            "verdict": "CRITICAL_DIFF",
-                            "summary": "新旧版关键字段不一致",
-                            "keyFindings": ["保单号不同"],
-                            "templateFixSuggestion": "核对 XPath",
-                        },
-                        ensure_ascii=False,
-                    )
-                },
-            }
-        )
-
-    monkeypatch.setattr(model_scene.urllib.request, "urlopen", fake_urlopen)
-    with TestClient(create_app(Settings())) as client:
-        response = client.post(
-            "/api/v1/pdf/compare-page",
-            headers=auth_headers(client, client.app),
-            json={
-                "pageNumber": 5,
-                "engine": "model_scene",
-                "useAiAudit": True,
-                "oldElements": {"fullText": "夏龙燕", "keyValues": []},
-                "newElements": {"fullText": "内成亦", "keyValues": []},
-            },
-        )
-    assert response.status_code == 200
-    audit = response.json()["data"]["aiAudit"]
-    assert audit["providerUsed"] == "AI 基座平台"
-    assert audit["modelUsed"] == "GLM-5.3-Flash"
-    assert audit["verdict"] == "CRITICAL_DIFF"
-    assert audit["summary"] == "新旧版关键字段不一致"
-    assert "client-secret" not in response.text
+def test_manual_batch_and_failed_item_resume_use_same_http_boundary(scene_server, tmp_path):
+    _, events = scene_server
+    app, storage, prefix, key = prepare_batch(tmp_path)
+    storage.put(key, b"%PDF-invalid document")
+    with TestClient(app) as client:
+        failed = client.post("/api/v1/batch/run", json={"prefix": prefix})
+        assert failed.status_code == 200, failed.text
+        job = failed.json()["data"]["job"]
+        assert job["items"][0]["status"] == "FAILED", job
+        assert not events
+        storage.put(key, pdf("2400", "NON_MATRIX_MARKER_NEW"))
+        resumed = client.post(f"/api/v1/batch/jobs/{job['id']}/resume", json={})
+        assert resumed.status_code == 200, resumed.text
+        assert resumed.json()["data"]["job"]["items"][0]["status"] == "SUCCESS"
+        for event in business(events):
+            assert any(row["fieldKey"] == "Amnt" for row in assert_matrix_http(event)["checks"])
+        assert len(business(events)) >= 1
+        storage.put(key, pdf("3600", "NON_MATRIX_MARKER_NEW"))
+        count = len(business(events))
+        normal = client.post("/api/v1/batch/run", json={"prefix": prefix, "force": True})
+        assert normal.status_code == 200, normal.text
+        assert normal.json()["data"]["job"]["items"][0]["status"] == "SUCCESS"
+        assert len(business(events)) > count
+        for event in business(events)[count:]:
+            assert any("3600" in row["newPdfValue"] for row in assert_matrix_http(event)["checks"])
+        assert [event[0] for event in events].count("/api/getToken") == 1
 
 
-def test_vision_health_reports_model_platform(monkeypatch):
-    _configure(monkeypatch)
-    monkeypatch.setenv("MODEL_NAME", "GLM-5.3-Flash")
-    monkeypatch.setenv("MODEL_DOMAIN_RECOGNIZE", "scene-recognize")
-    monkeypatch.setenv("MODEL_DOMAIN_AUDIT", "scene-audit")
-    with TestClient(create_app(Settings())) as client:
-        response = client.get("/api/v1/pdf/vision-health")
-    body = response.json()["data"]
-    assert body["modelPlatformConfigured"] is True
-    assert body["modelPlatformModel"] == "GLM-5.3-Flash"
-    assert body["modelPlatformName"] == "AI 基座平台"
-    assert body["visionConfigured"] is True
-    assert body["recognizePrefer"] == "model_scene"
-    assert body["recognizeFallback"] == "none"
-    assert body["sceneButtons"]["recognize"] == "页图识别"
-    assert body["sceneButtons"]["audit"] == "文本裁定"
-    assert "one_click" not in body["sceneButtons"]
-    assert body["scenes"]["recognize"]["domain"] == "scene-recognize"
-    assert body["scenes"]["audit"]["domain"] == "scene-audit"
-    assert "one_click" not in body["scenes"]
-    assert body["orchestration"]["allPagesVerify"] == ["recognize", "audit"]
-    assert "grokConfigured" not in body
+def test_two_truncated_pdfs_cannot_bypass_batch_parse(scene_server, tmp_path):
+    _, events = scene_server
+    app, storage, prefix, key = prepare_batch(tmp_path)
+    (tmp_path / "old/TEST000001.pdf").write_bytes(b"%PDF-1.4 old")
+    storage.put(key, b"%PDF-1.4 new")
+    with TestClient(app) as client:
+        response = client.post("/api/v1/batch/run", json={"prefix": prefix})
+        assert response.status_code == 200, response.text
+        item = response.json()["data"]["job"]["items"][0]
+        assert item["status"] == "FAILED", item
+    assert not events
 
 
-def test_two_scene_domains_and_page_verify_chains_recognize_then_audit(monkeypatch):
-    _configure(monkeypatch)
-    monkeypatch.setenv("MODEL_DOMAIN_RECOGNIZE", "scene-recognize")
-    monkeypatch.setenv("MODEL_DOMAIN_AUDIT", "scene-audit")
-    monkeypatch.setenv("MODEL_VERSION_RECOGNIZE", "1.0")
-    monkeypatch.setenv("MODEL_VERSION_AUDIT", "1.0")
-    seen: list[str] = []
-
-    def fake_urlopen(request, timeout=0):
-        if request.full_url.endswith("/getToken"):
-            return _Body({"data": {"token": "platform-token", "ttl": 86400}})
-        body = json.loads(request.data.decode())
-        seen.append(body["domainCode"])
-        assert body["domainCode"] in {"scene-recognize", "scene-audit"}
-        task = next(p["value"] for p in body["promptParams"] if p["key"] == "taskType")
-        if body["domainCode"] == "scene-recognize":
-            assert task == "recognize"
-            assert any(p["key"] == "pageImage" for p in body["promptParams"])
-            return _Body(
-                {
-                    "code": 1,
-                    "data": {
-                        "content": json.dumps(
-                            {"sectionName": "封面", "fullText": "识别结果"},
-                            ensure_ascii=False,
-                        )
-                    },
-                }
-            )
-        assert task == "audit"
-        assert not any(p["key"].startswith("pageImage") for p in body["promptParams"])
-        return _Body(
-            {
-                "code": 1,
-                "data": {
-                    "content": json.dumps(
-                        {
-                            "pageNumber": 1,
-                            "verdict": "MINOR_DIFF",
-                            "summary": "措辞差异",
-                            "keyFindings": ["用词不同"],
-                            "templateFixSuggestion": "",
-                        },
-                        ensure_ascii=False,
-                    )
-                },
-            }
-        )
-
-    monkeypatch.setattr(model_scene.urllib.request, "urlopen", fake_urlopen)
-    with TestClient(create_app(Settings())) as client:
-        headers = auth_headers(client, client.app)
-        r1 = client.post(
-            "/api/v1/pdf/recognize-page",
-            headers=headers,
-            json={"pageNumber": 1, "imageBase64": "YQ==", "engine": "model_scene"},
-        )
-        r2 = client.post(
-            "/api/v1/pdf/compare-page",
-            headers=headers,
-            json={
-                "pageNumber": 1,
-                "useAiAudit": True,
-                "engine": "model_scene",
-                "oldElements": {"fullText": "旧", "keyValues": []},
-                "newElements": {"fullText": "新", "keyValues": []},
-            },
-        )
-        r3 = client.post(
-            "/api/v1/pdf/one-click-page",
-            headers=headers,
-            json={
-                "pageNumber": 1,
-                "oldImageBase64": "YQ==",
-                "newImageBase64": "Yg==",
-                "engine": "model_scene",
-            },
-        )
-    assert r1.status_code == 200
-    assert r2.status_code == 200
-    assert r3.status_code == 200
-    assert r3.json()["data"]["aiAudit"]["verdict"] == "MINOR_DIFF"
-    assert r3.json()["data"]["sceneTask"] == "recognize+audit"
-    assert r3.json()["data"]["oldResult"]["fullText"] == "识别结果"
-    assert r3.json()["data"]["newResult"]["fullText"] == "识别结果"
-    # recognize-page + compare-page + one-click-page：
-    # 旧图与 recognize-page 同页同图会命中缓存，因此只再调一次 recognize（新图）+ audit
-    assert seen == [
-        "scene-recognize",
-        "scene-audit",
-        "scene-recognize",
-        "scene-audit",
-    ]
-
-def test_scene_is_unconfigured_without_credentials(monkeypatch):
-    for key in (
-        "MODEL_BASE_URL",
-        "MODEL_TOKEN_URL",
-        "MODEL_DOMAIN",
-        "MODEL_VERSION",
-        "MODEL_APP_ID",
-        "MODEL_CLIENT_KEY",
-        "MODEL_CLIENT_SEC",
-    ):
-        monkeypatch.delenv(key, raising=False)
-    assert model_scene.configured() is False
-
-
-def test_proactive_ttl_expiry_refreshes_token_before_domain_call(monkeypatch):
-    _configure(monkeypatch)
-    monkeypatch.setattr(model_scene, "_TOKEN", "stale-token")
-    monkeypatch.setattr(model_scene, "_TOKEN_EXPIRES_AT", 10.0)
-    monkeypatch.setattr(model_scene.time, "monotonic", lambda: 25.0)
-    seen: list[tuple[str, str | None]] = []
-
-    def fake_urlopen(request, timeout=0):
-        headers = {key.lower(): value for key, value in request.headers.items()}
-        seen.append((request.full_url, headers.get("token")))
-        if request.full_url.endswith("/getToken"):
-            return _Body({"data": {"token": "renewed-token", "ttl": 86400}})
-        assert headers.get("token") == "renewed-token"
-        return _Body({"code": 1, "message": "success", "data": {"content": "{}"}})
-
-    monkeypatch.setattr(model_scene.urllib.request, "urlopen", fake_urlopen)
-    assert model_scene.complete("识别", [{"type": "text", "text": "正文"}]) == "{}"
-    assert seen[0][0].endswith("/getToken")
-    assert seen[1][0].endswith("/api/domain/call/scene-print")
-    assert seen[1][1] == "renewed-token"
-
-
-def test_http_200_token_expired_business_code_clears_cache_and_refreshes(monkeypatch):
-    _configure(monkeypatch)
-    tokens = iter(["old-24h-token", "fresh-24h-token"])
-    calls: list[tuple[str, str | None]] = []
-
-    def fake_urlopen(request, timeout=0):
-        headers = {key.lower(): value for key, value in request.headers.items()}
-        calls.append((request.full_url, headers.get("token")))
-        if request.full_url.endswith("/getToken"):
-            return _Body({"data": {"token": next(tokens), "ttl": 86400}})
-        if headers.get("token") == "old-24h-token":
-            return _Body({"code": 0, "message": "token已过期，请重新获取", "data": {}})
-        assert headers.get("token") == "fresh-24h-token"
-        return _Body({"code": 1, "message": "success", "data": {"content": '{"ok":true}'}})
-
-    monkeypatch.setattr(model_scene.urllib.request, "urlopen", fake_urlopen)
-    out = model_scene.complete("识别", [{"type": "text", "text": "正文"}])
-    assert out == '{"ok":true}'
-    assert [u.endswith("/getToken") for u, _ in calls] == [True, False, True, False]
+def test_scheduled_batch_callback_uses_same_http_boundary(scene_server, tmp_path):
+    _, events = scene_server
+    app, storage, _, key = prepare_batch(tmp_path, batch_schedule_enabled=True)
+    storage.put(key, pdf("2400", "NON_MATRIX_MARKER_NEW"))
+    with TestClient(app):
+        app.state.batch_scheduler.get_job("batch-daily").func()
+        with app.state.session_factory() as session:
+            job = session.scalar(select(BatchJobRow).where(BatchJobRow.trigger == "SCHEDULE"))
+            assert job is not None and job.status == "COMPLETED"
+        assert business(events)
+        for event in business(events):
+            assert any(row["fieldKey"] == "Amnt" for row in assert_matrix_http(event)["checks"])

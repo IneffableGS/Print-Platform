@@ -154,7 +154,7 @@ class SemanticDiffAccuracyTests(unittest.TestCase):
         ]
         new_pages = [
             {"pageNumber": 5, "rawText": "保险合同编号：8808128327101488"},
-            {"pageNumber": 6, "rawText": "险种名称 瑞众福临门 交费频率 年交"},
+            {"pageNumber": 6, "rawText": "险种名称 瑞众福临门\n交费频率：年交\n生存保险金受益人\n别的字段\n陈小八"},
         ]
         raw_diffs = [
             # 1. Pure semantic equivalent -> dropped

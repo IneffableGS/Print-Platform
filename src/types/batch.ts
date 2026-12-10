@@ -258,3 +258,24 @@ export interface BatchJobReport {
   policies: BatchReportPolicyItem[];
 }
 
+export type BatchEmailAttachmentStatus = 'ready' | 'missing' | 'job_mismatch' | 'error';
+
+export interface BatchEmailAttachmentSummary {
+  jobId: string;
+  jobName: string;
+  jobMatched: boolean;
+  filename: string;
+  mimeType: string;
+  contentType: string;
+  encoding: string;
+  sizeBytes: number;
+  sha256: string;
+  taskCount: number;
+  comparedTaskCount: number;
+  status: BatchEmailAttachmentStatus;
+  statusLabel: string;
+  errorMessage: string;
+  generatedAt: string | null;
+  sourceScope: string;
+  attachSourceJsonEnabled?: boolean;
+}

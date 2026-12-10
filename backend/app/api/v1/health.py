@@ -1,5 +1,7 @@
 import logging
+from datetime import timezone
 
+from apscheduler.schedulers.base import STATE_RUNNING
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
@@ -7,6 +9,21 @@ from sqlalchemy.exc import SQLAlchemyError
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+
+def batch_scheduler_state(request: Request) -> dict:
+    state = request.app.state
+    scheduler = getattr(state, "batch_scheduler", None)
+    running = scheduler is not None and scheduler.state == STATE_RUNNING
+    job = scheduler.get_job("batch-daily") if running else None
+    next_run = getattr(job, "next_run_time", None)
+    return {
+        "scheduleEnabled": getattr(state, "batch_schedule_enabled", False),
+        "schedulerRunning": running and job is not None,
+        "nextScheduledAt": next_run.astimezone(timezone.utc).isoformat() if next_run else None,
+        "lastScheduledAt": getattr(state, "last_scheduled_at", None),
+        "lastFailureCode": getattr(state, "last_batch_schedule_failure_code", None),
+    }
 
 
 @router.get("/health")
@@ -38,6 +55,7 @@ def health(request: Request) -> JSONResponse:
                 "version": settings.service_version,
                 "database": "up",
                 "databaseDialect": engine.dialect.name,
+                "batchScheduler": batch_scheduler_state(request),
             }
         },
     )

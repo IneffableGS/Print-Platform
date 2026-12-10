@@ -222,7 +222,7 @@ export async function recognizePdfPageLocally(
   } catch (err) {
     const rawMsg = err instanceof Error ? err.message : String(err);
     throw new Error(
-      `本地离线 OCR 识别失败（请确认 /tesseract/ 离线资源完整，或在 API 进程配置私有化模型平台 MODEL_CLIENT_KEY / MODEL_BASE_URL）：${rawMsg}`
+      `本地离线 OCR 识别失败，请确认 /tesseract/ 离线资源完整：${rawMsg}`
     );
   } finally {
     progressCallback = null;

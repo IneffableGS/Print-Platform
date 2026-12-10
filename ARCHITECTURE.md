@@ -1,10 +1,11 @@
 # Print-Platform — 当前技术架构（ARCHITECTURE）
 
 > **文档基线**：本正文保留仓库 `HEAD = 084e0c8` 静态架构基线快照；最新产品边界与演进状态请同时参阅 [PRODUCT.md](file:///d:/Print-Platform/PRODUCT.md)、[ROADMAP.md](file:///d:/Print-Platform/ROADMAP.md) 及 [AGENTS.md](file:///d:/Print-Platform/AGENTS.md)。  
-> **2026-12-02 ~ 2026-12-07 增量落地摘要（最新引擎 `engine-v3.0`）**：
+> **2026-12-02 ~ 2026-12-09 增量落地摘要（最新引擎 `engine-v3.0`）**：
 > - **v2.0 底座封板（2026-12-02）与五大短板补漏（2026-12-06）**：① 全局 DP 对齐、双通道安全配准、不可变 `DifferenceEvidence`、三维可信度与严格 Fail-Closed 四态裁定；② `objects.py` 零渲染 PDF 对象检查及零第三方依赖国密 SM2/SM3 密码学验签、多 `SignerInfo` 与防阴影攻击校验；③ `/SMask` 透明合成、OCR 表格重建、矢量二维码/勾选框/红蓝印章；④ 单文档 `spawn` 子进程隔离、批量按槽位单 Worker 进程池、`coreChecks` 后端单源化、`scipy>=1.11` 显式声明及 `gt-v1.0.0` 三层评测体系。
 > - **Engine v3.0 五层轻量化高精度演进（Phase 0–4 已落地，Phase 5 真实生产压测待执行）**：收敛为自底向上单向依赖的五层能力架构（**L5 资源与运行时基础层 → L4 原生 PDF 确定性检测层 → L3 逻辑文档理解层 → L2 确定性风险裁决层 → L1 差异解释与审计层**），新增 `feature_flags.py`、`chrome_stripper.py`、`logical_doc.py`、`logical_flow.py`、`vector_table.py`、`char_bbox.py`、`layout_health.py`、`diff_cards.py`；实现零模型多页高频聚类剥离页眉/页脚/边栏、章节锚点跨页逻辑流、`get_drawings()` 矢量拓扑/斑马纹建表与表头单位强检、矢量印章 150 DPI 局部 ROI、`seqno` 矢量遮挡、双视觉模式（`native_roi_fast` 默认 / `strict_full_raster` 回滚）、按需 `rawdict` 字符级精确框、排版健康度体检（重叠/截断/样式退化）、同句修订卡片（`diffCards[]`）+ 五级低噪分层（`noiseTier`）与受控内网 LLM 语义折叠缓存；80 页合成原生保单基准耗时由 `124.4s` 降至 `16.6s`（-86.7%），全页光栅化由 `480` 次降至 `0` 次，峰值 RSS `164.2 MB`。规划详文见 [2026-12-07-insurance-pdf-diff-engine-v3-plan.md](file:///d:/Print-Platform/docs/superpowers/plans/2026-12-07-insurance-pdf-diff-engine-v3-plan.md)。
 > - **真实大文档精准降噪、超时根治与异步实时进度（2026-12-07 增量加固）**：① `graphics.py` 对 ≥45% 面积大图与扁平光栅 vs 密集矢量轮廓页延迟至渲染像素空间局部定位并去重堆叠重复 `XRef`，局部图像差异转为可读中文描述；`RealPdfDualViewer.tsx` / `pdfCompareHelpers.ts` 对 >50% 面积或整页技术类差异默认不铺半透明红底（仅选中时细虚线外框）；② `visual.py` 落地全局仿射 + 非白边内容边界对齐、分块模糊 NCC + 字符级子窗口防漏报护栏、灰度 SSIM、下采样 `findTransformECC`（`max_side<=640`），并与 `compare_visual` 共享 96 DPI `registration_cache` 消除重复配准（真实 66p vs 68p 视觉阶段由 `84.70s` 降至 `27.05s`）；③ `ocr_qr.py` 修复 `import paddleocr` 注入 `OMP_NUM_THREADS=1` 节流缺陷并将 200 DPI OCR 页二维码扫描降采样至 150 DPI；④ `pdf_compare_store.py` / `App.tsx` 切换为异步入队（`?async=true`）+ 1.2s 轮询实时进度/OCR 页数 + 切换/卸载自动 `/cancel` 强杀旧子进程，单文档超时与 Nginx 对齐为 `480s / 540s` 并透传真实失败原因（保持 Fail-Closed 语义）。
+> - **AI 调用可观测性、批量邮件源 JSON 附件与全页性能深度治理（2026-12-09 增量落地）**：① 补齐全链路真实 AI 调用追踪（`model_scene.py`、`final_verify.py`、`vision.py`、`llm_triage.py`、`semantic.py`、`engine.py`、`GET /api/v1/pdf-compare/ai-invocations`），前端新增默认折叠独立展开的 `ComparisonJsonPanel` 与 `AiObservabilityPanel`；② 批量任务邮件推送新增 `attachSourceJson` 开关、`GET /api/v1/batch/jobs/{job_id}/email-attachment-summary` 与 `POST /api/v1/batch/jobs/{job_id}/email-notifications`，附带后端完整源 JSON 并在发送前强校验 `ready` 状态与任务 ID 一致性；③ 针对本地部署每页耗时过长与超时问题，显式向 `pymupdf.table.find_tables` 传入 `use_layout=False` 消除隐式 ONNX 布局推理、重构矢量线段单次提取与拓扑优先建表、实施有界分块并行视觉比对与 `uint8` 饱和差分、为 `DocumentSession` 补充实例锁及全局 `_PDFIUM_LOCK` 修复 `pypdfium2` 并发崩溃、修复 RapidOCR 误跑 `cls` 模型并启用交互模式按差异落盘热力图（40 页密集表合同 `31.43s → 4.56s`，70 页合同 `8.20s`）。
 > **阅读约定**：严格区分 **已实现**、**部分实现**、**仅有接口/默认未启用**、**尚未实现** 与 **遗留兼容未启用**，不将规划设计写成既成事实。演进规划见 [ROADMAP.md](file:///d:/Print-Platform/ROADMAP.md)，前端视觉规范见 [DESIGN.md](file:///d:/Print-Platform/DESIGN.md)。
 
 ---
@@ -60,7 +61,7 @@
 
 ## 3. 整体架构
 
-系统采用**前后端分离、API 进程单机一体化托管**架构：开发期 Vite（`127.0.0.1:3000`）代理 `/api` 至 FastAPI（`127.0.0.1:8001`）；生产单机模式由 FastAPI 托管 `dist/` 静态资源，或通过 Nginx 容器反向代理。
+系统采用**前后端分离、API 进程单机一体化托管**架构：开发期 Vite（`127.0.0.1:3000`）代理 `/api` 至 FastAPI（`127.0.0.1:8011`）；生产单机模式由 FastAPI 托管 `dist/` 静态资源，或通过 Nginx 容器反向代理。
 
 ```mermaid
 flowchart TD
@@ -186,6 +187,7 @@ flowchart TD
 3. **跑批 `ProcessPoolExecutor` 子进程硬隔离**：因 PyMuPDF、OpenCV 与 CPU 版 PaddleOCR 存在 C++ 内存池长期驻留及极端异常文件挂死风险，采用 `spawn` 子进程池配合 `max_tasks_per_child=8` 与 `os.kill` 超时强杀，确保单份坏合同不拖垮整批任务。
 4. **全离线可交付打包**：通过 `offline_wheels/`、`backend/vendor/wheels/` 与 `backend/vendor/paddleocr/` 实现无外网环境下的 Python 依赖与 OCR 模型零下载启动，并通过 `scripts/doctor.py` 输出脱敏启动诊断。
 5. **MySQL 主库 + SQLite 敏捷双模**：生产默认面向 MySQL 8.0+，同时保留 `sqlite+pysqlite` 支持本地零依赖调试与秒级内存单测，配合 `ensure_schema()` 幂等启动建表及 `migrate_sqlite_to_mysql.py` 迁移脚本。
+6. **Windows 单文档 OCR 内存与运行时边界**：旧版 RapidOCR 的 ONNX Runtime 会话启用 CPU 内存池，构造后恢复库的会话选项工厂。工作进程通过 Windows 原生工作集读数执行 `COMPARE_WORKER_RSS_RECYCLE_MB` 回收。HTTP 终态计时覆盖上传、排队、子进程执行、持久化和结果读取，`stageTimingsMs` 覆盖引擎内部阶段。Job Object 约束的 4 核、8 GiB 验收包含回收和重启开销。
 
 ---
 

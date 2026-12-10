@@ -398,6 +398,103 @@ def test_skip_unchanged_hybrid_ocr_skips_identical_images_but_runs_changed_and_p
     assert qr_calls["n"] >= 1  # QR check still ran (deduped via sha256)
 
 
+def test_near_fullpage_hybrid_reuses_sha_cache_across_repeated_bitmaps(monkeypatch) -> None:
+    """Hybrid pages whose uncovered image covers >=75% must escalate to one full-page OCR
+    and reuse SHA-256 results for later pages with the same embedded bitmap — including when
+    the xref is marked repeatedBg and soft-mask siblings / native chrome text are present.
+    """
+    ocr_calls = {"n": 0}
+    render_calls = {"n": 0}
+
+    class _FakeSession:
+        def __init__(self) -> None:
+            self.doc = object()
+
+        def render_page(self, _pno: int, _dpi: int, cache: bool = False) -> np.ndarray:
+            render_calls["n"] += 1
+            return np.full((200, 200, 3), 245, dtype=np.uint8)
+
+        def render_clip(self, _pno: int, clip_bbox: list[float], _dpi: int):
+            render_calls["n"] += 1
+            return np.full((200, 200, 3), 245, dtype=np.uint8), (float(clip_bbox[0]), float(clip_bbox[1]))
+
+        def close(self) -> None:
+            pass
+
+    def _fake_ocr(img, dpi=OCR_RENDER_DPI, *, offset_pt=(0.0, 0.0), ocr_cache=None, error_out=None):
+        ocr_calls["n"] += 1
+        return [
+            {
+                "text": f"SCAN-{ocr_calls['n']}",
+                "norm": f"SCAN-{ocr_calls['n']}",
+                "bbox": [offset_pt[0] + 10.0, offset_pt[1] + 10.0, offset_pt[0] + 120.0, offset_pt[1] + 40.0],
+                "font": "",
+                "size": 0,
+                "score": 0.97,
+                "method": "paddleocr",
+                "source": "ocr",
+            }
+        ]
+
+    monkeypatch.setenv("PDF_COMPARE_QR_ROI_ONLY", "1")
+    monkeypatch.setenv("PDF_COMPARE_SKIP_UNCHANGED_HYBRID_OCR", "0")
+    monkeypatch.setattr("app.services.pdf_compare.ocr_qr._ocr_image", _fake_ocr)
+    monkeypatch.setattr("app.services.pdf_compare.ocr_qr._decode_qr", lambda *a, **k: [])
+
+    def _mk_page(pno: int) -> dict[str, Any]:
+        return {
+            "pageNumber": pno,
+            "width": 700.0,
+            "height": 500.0,
+            "textExtractable": True,
+            "needsHybridOcr": True,
+            "garbledNativeText": False,
+            "charCount": 10,
+            "drawingCount": 1,
+            "repeatedBgXrefs": [100],  # content xref incorrectly classified as template bg
+            "blocks": [{"bbox": [12.0, 200.0, 24.0, 260.0], "text": "侧栏"}],
+            "drawings": [{"bbox": [6.0, 280.0, 30.0, 280.0], "fill": "", "stroke": "0,0,0", "type": "s"}],
+            "tables": [],
+            "images": [
+                {
+                    "xref": 100,
+                    "sha256": "shared-scan-sha",
+                    "bbox": [0.0, 0.0, 700.0, 500.0],
+                    "maskOnly": False,
+                },
+                {
+                    "xref": 200,
+                    "sha256": "",
+                    "bbox": [-2.0, 0.0, 698.0, 500.0],
+                    "maskOnly": True,
+                },
+            ],
+            # >=75% coverage => _merge_uncovered_boxes returns [] and escalates to full-page OCR
+            "uncoveredImageBoxes": [[0.0, 0.0, 700.0, 500.0]],
+        }
+
+    old_pages = [_mk_page(1), _mk_page(2), _mk_page(3)]
+    new_pages = [_mk_page(1), _mk_page(2), _mk_page(3)]
+    old_sess, new_sess = _FakeSession(), _FakeSession()
+    _, ocr_state, _ = apply_ocr_and_qr(
+        b"",
+        b"",
+        old_pages,
+        new_pages,
+        old_session=old_sess,
+        new_session=new_sess,
+        policy_id="general",
+    )
+    assert ocr_state == "verified"
+    assert ocr_calls["n"] == 1, f"expected 1 OCR for shared SHA, got {ocr_calls['n']}"
+    # One real render for the first unique SHA; a 1-ahead prefetch may render the next page
+    # before the SHA cache is populated, then that future is cancelled on cache hit.
+    assert 1 <= render_calls["n"] <= 2, f"expected 1-2 renders, got {render_calls['n']}"
+    reused = sum(1 for p in old_pages + new_pages if p.get("ocrCacheReused"))
+    assert reused == 5
+    assert any("SCAN-1" in str(p.get("rawText") or "") for p in old_pages + new_pages)
+
+
 def test_ocr_engine_preference_rapidocr_and_4c8g_auto_concurrency(monkeypatch) -> None:
     calls = {"rapid": 0, "paddle": 0}
 

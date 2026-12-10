@@ -16,6 +16,33 @@ from app.services.pdf_compare.normalize import (
 logger = logging.getLogger(__name__)
 
 _NUM_TOKEN = re.compile(r"(?<!\d)\d+(?:,\d{3})*(?:\.\d+)?(?!\d)")
+_NEGATION_MARKERS = (
+    "不承担",
+    "不给付",
+    "不予",
+    "不负责",
+    "不得",
+    "不应",
+    "未承担",
+    "免责",
+)
+
+
+def _has_protected_semantic_change(old_text: str, new_text: str) -> bool:
+    """Block semantic folding when polarity, numbers, or identifiers actually changed."""
+    old = old_text or ""
+    new = new_text or ""
+    if _NUM_TOKEN.findall(old) != _NUM_TOKEN.findall(new):
+        return True
+    for marker in _NEGATION_MARKERS:
+        if (marker in old) != (marker in new):
+            return True
+    # "不X" dropped or inserted next to a responsibility verb, e.g. 不承担 -> 承担
+    old_polarity = len(re.findall(r"不(?=承担|给付|予赔|负责|赔偿)", old))
+    new_polarity = len(re.findall(r"不(?=承担|给付|予赔|负责|赔偿)", new))
+    return old_polarity != new_polarity
+
+
 _PROTECTED_TYPES = {"numeric", "table_data", "qr", "page_structure"}
 _RELOCATABLE_KV_RE = re.compile(r"^\s*([\u4e00-\u9fff]{2,10})\s*[：:]\s*([^\s，。；;]{1,24})\s*$")
 _OCR_PUNCT_ONLY_STRIP_RE = re.compile(r"[^\u4e00-\u9fffA-Za-z0-9]+")
@@ -27,47 +54,6 @@ class SemanticVerifier(Protocol):
 
     def verify_diff(self, diff: dict[str, Any]) -> dict[str, Any]:
         ...
-
-
-class ModelSceneSemanticVerifier:
-    name = "GLM-5.3-Flash"
-
-    def verify_diff(self, diff: dict[str, Any]) -> dict[str, Any]:
-        from app.services import model_scene
-
-        if not model_scene.configured():
-            return {}
-        payload = {
-            "diffType": diff.get("diffType"),
-            "oldPage": diff.get("oldPage"),
-            "newPage": diff.get("newPage"),
-            "oldText": str(diff.get("oldText") or "")[:600],
-            "newText": str(diff.get("newText") or "")[:600],
-        }
-        from app.prompts import render
-        from app.services.vision import _parse_json
-
-        rendered = render(
-            "semantic_diff",
-            payload=json.dumps(payload, ensure_ascii=False),
-        )
-        try:
-            raw = model_scene.complete(
-                "",
-                [{"type": "text", "text": rendered.body}],
-                task="audit",
-                title=rendered.title,
-            )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("semantic verify call failed: %s", exc)
-            return {}
-        try:
-            parsed = _parse_json(raw)
-            if isinstance(parsed, dict):
-                return parsed
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("semantic verify parse failed: %s", exc)
-        return {}
 
 
 def apply_calibrated_confidence(
@@ -362,7 +348,9 @@ def run_semantic_verification(
     max_calls: int = 6,
 ) -> None:
     """Optionally attach grounded semanticOverlay without mutating deterministic facts."""
-    engine = verifier or ModelSceneSemanticVerifier()
+    if verifier is None:
+        return
+    engine = verifier
     calls = 0
     for diff in diffs:
         if calls >= max_calls:
@@ -372,6 +360,8 @@ def run_semantic_verification(
         old_text = str(diff.get("oldText") or "")
         new_text = str(diff.get("newText") or "")
         if diff.get("diffType") in _PROTECTED_TYPES or tokens_differ(old_text, new_text):
+            continue
+        if _has_protected_semantic_change(old_text, new_text):
             continue
         calls += 1
         try:
@@ -403,16 +393,19 @@ def run_semantic_verification(
             ev["suggestedEquivalent"] = True
 
 
-def _nearby_pages_text(pages_map: dict[int, dict[str, Any]], center_page: int | None, radius: int = 2) -> str:
+def _has_nearby_field_pair(
+    pages: dict[int, dict[str, Any]], center_page: int | None, label: str, value: str
+) -> bool:
     if center_page is None:
-        return ""
-    parts: list[str] = []
-    for pno in range(max(1, int(center_page) - radius), int(center_page) + radius + 1):
-        pg = pages_map.get(pno)
-        if not pg:
-            continue
-        parts.append(str(pg.get("normText") or normalize_text(str(pg.get("rawText") or ""))))
-    return "\n".join(parts)
+        return False
+    for pno in range(max(1, int(center_page) - 1), int(center_page) + 2):
+        page = pages.get(pno) or {}
+        source = str(page.get("lineText") or page.get("rawText") or page.get("normText") or "")
+        for line in source.splitlines():
+            match = _RELOCATABLE_KV_RE.fullmatch(line)
+            if match and normalize_text(match.group(1)) == label and normalize_text(match.group(2)) == value:
+                return True
+    return False
 
 
 def refine_semantic_diffs(
@@ -435,6 +428,9 @@ def refine_semantic_diffs(
             return None
         pg = page_map[int(pno)]
         return (float(pg.get("width") or 0.0), float(pg.get("height") or 0.0))
+
+    def _pdf_bbox(box: dict[str, float] | None) -> list[float] | None:
+        return [box[key] for key in ("x0", "y0", "x1", "y1")] if box else None
 
     def _edit_dist_le_1(a: str, b: str) -> bool:
         if a == b:
@@ -509,11 +505,11 @@ def refine_semantic_diffs(
             old_sz = _page_size(old_map, diff.get("oldPage"))
             new_sz = _page_size(new_map, diff.get("newPage"))
             old_is_margin = bool(old_text) and (
-                is_margin_sidebar_text(old_text)
+                is_margin_sidebar_text(old_text, page_size=old_sz, bbox=_pdf_bbox(diff.get("oldBBoxPdf")))
                 or is_outer_margin_ribbon(old_text, diff.get("oldBBoxPdf"), old_sz)
             )
             new_is_margin = bool(new_text) and (
-                is_margin_sidebar_text(new_text)
+                is_margin_sidebar_text(new_text, page_size=new_sz, bbox=_pdf_bbox(diff.get("newBBoxPdf")))
                 or is_outer_margin_ribbon(new_text, diff.get("newBBoxPdf"), new_sz)
             )
             if (old_is_margin and (not new_text or new_is_margin)) or (new_is_margin and not old_text):
@@ -533,11 +529,11 @@ def refine_semantic_diffs(
                 if m:
                     lbl_norm = normalize_text(m.group(1))
                     val_norm = normalize_text(m.group(2))
-                    if old_text and not new_text:
-                        opp_text = _nearby_pages_text(new_map, diff.get("newPage") or diff.get("oldPage"), radius=2)
+                    if old_text:
+                        opposite, target_page = new_map, diff.get("newPage") or diff.get("oldPage")
                     else:
-                        opp_text = _nearby_pages_text(old_map, diff.get("oldPage") or diff.get("newPage"), radius=2)
-                    if lbl_norm and val_norm and (lbl_norm in opp_text) and (val_norm in opp_text):
+                        opposite, target_page = old_map, diff.get("oldPage") or diff.get("newPage")
+                    if lbl_norm and val_norm and _has_nearby_field_pair(opposite, target_page, lbl_norm, val_norm):
                         diff["diffType"] = "layout"
                         diff["risk"] = "low"
                         diff["needsReview"] = False

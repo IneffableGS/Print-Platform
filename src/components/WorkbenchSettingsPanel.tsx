@@ -11,9 +11,11 @@ import {
   X,
 } from 'lucide-react';
 import { IgnoreRule, IgnoreRuleType } from '../types/contract';
+import { BatchEmailAttachmentSummary, BatchJob } from '../types/batch';
 import { apiJson } from '../utils/api';
 import { CORE_FIELD_OPTIONS, defaultCoreFieldKeys } from '../utils/coreFields';
 import { AuditLogsModal } from './AuditLogsModal';
+import { BatchEmailAttachmentSummaryCard } from './BatchEmailAttachmentSummaryCard';
 import { GlassRadioGroup } from './GlassRadioGroup';
 import { CtaArrowButton } from './CtaArrowButton';
 
@@ -32,6 +34,13 @@ export interface AlertLastResult {
   category?: string;
   jobId?: string;
   subject?: string;
+  attachment?: {
+    filename?: string;
+    sizeBytes?: number;
+    jobId?: string;
+    status?: string;
+    errorMessage?: string;
+  } | null;
 }
 
 export interface AlertSettings {
@@ -43,6 +52,7 @@ export interface AlertSettings {
   smtpPasswordSet: boolean;
   recipients: string[];
   pairingWaitingThreshold: number;
+  attachSourceJson: boolean;
   events: AlertEvents;
   lastResult: AlertLastResult | null;
 }
@@ -95,6 +105,7 @@ interface SettingsSnapshot {
   smtpUsername: string;
   recipients: string[];
   pairingWaitingThreshold: number;
+  attachSourceJson: boolean;
   llmEnabled: boolean;
   llmTimeoutSeconds: number;
   llmMaxBatchSize: number;
@@ -108,7 +119,7 @@ const DEFAULT_LLM_ASSIST: LlmAssistSettings = {
   timeoutSeconds: 8,
   maxRetries: 1,
   tokenBudget: 6000,
-  allowFallbackExtract: true,
+  allowFallbackExtract: false,
   allowExternalModel: false,
 };
 
@@ -121,6 +132,7 @@ const DEFAULT_ALERTS: AlertSettings = {
   smtpPasswordSet: false,
   recipients: [],
   pairingWaitingThreshold: 10,
+  attachSourceJson: false,
   events: {
     batchJobErrors: true,
     batchBlocker: true,
@@ -248,6 +260,7 @@ function makeDefaultSnapshot(): SettingsSnapshot {
     smtpUsername: '',
     recipients: [],
     pairingWaitingThreshold: 10,
+    attachSourceJson: false,
     llmEnabled: DEFAULT_LLM_ASSIST.enabled,
     llmTimeoutSeconds: DEFAULT_LLM_ASSIST.timeoutSeconds,
     llmMaxBatchSize: DEFAULT_LLM_ASSIST.maxBatchSize,
@@ -303,6 +316,17 @@ export function WorkbenchSettingsPanel({
   const [error, setError] = useState<string | null>(null);
   const [savedNote, setSavedNote] = useState('');
   const [savedSnapshot, setSavedSnapshot] = useState<SettingsSnapshot>(() => makeDefaultSnapshot());
+
+  // Pre-send batch JSON attachment preview state (active only when alerts.attachSourceJson is ON)
+  const [recentBatchJobs, setRecentBatchJobs] = useState<BatchJob[]>([]);
+  const [previewJobId, setPreviewJobId] = useState<string | null>(null);
+  const [attachmentSummary, setAttachmentSummary] = useState<BatchEmailAttachmentSummary | null>(null);
+  const [attachmentLoading, setAttachmentLoading] = useState(false);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const [batchMailSending, setBatchMailSending] = useState(false);
+  const [batchMailNote, setBatchMailNote] = useState<string | null>(null);
+  const [batchMailError, setBatchMailError] = useState<string | null>(null);
+  const attachmentReqSeqRef = useRef(0);
 
   const fieldOptionMap = useMemo(() => {
     const map = new Map(CORE_FIELD_OPTIONS.map((opt) => [opt.fieldKey, opt]));
@@ -365,6 +389,7 @@ export function WorkbenchSettingsPanel({
           smtpUsername: mergedAlerts.smtpUsername,
           recipients: [...mergedAlerts.recipients],
           pairingWaitingThreshold: mergedAlerts.pairingWaitingThreshold,
+          attachSourceJson: Boolean(mergedAlerts.attachSourceJson),
           llmEnabled: mergedLlm.enabled,
           llmTimeoutSeconds: mergedLlm.timeoutSeconds,
           llmMaxBatchSize: mergedLlm.maxBatchSize,
@@ -389,6 +414,118 @@ export function WorkbenchSettingsPanel({
     };
   }, [onAdminTokenStatus]);
 
+  const loadAttachmentSummary = useCallback(async (jobId: string) => {
+    const seq = ++attachmentReqSeqRef.current;
+    setAttachmentLoading(true);
+    setAttachmentError(null);
+    setBatchMailNote(null);
+    setBatchMailError(null);
+    try {
+      const { response, data } = await apiJson<{
+        data?: { summary?: BatchEmailAttachmentSummary };
+        error?: { message?: string };
+      }>(`/api/v1/batch/jobs/${encodeURIComponent(jobId)}/email-attachment-summary`);
+      if (seq !== attachmentReqSeqRef.current) return;
+      if (!response.ok || !data?.data?.summary) {
+        setAttachmentSummary(null);
+        setAttachmentError(data?.error?.message || '读取源 JSON 附件摘要失败');
+        return;
+      }
+      setAttachmentSummary(data.data.summary);
+    } catch (err) {
+      if (seq !== attachmentReqSeqRef.current) return;
+      setAttachmentSummary(null);
+      setAttachmentError(err instanceof Error ? err.message : '读取源 JSON 附件摘要失败');
+    } finally {
+      if (seq === attachmentReqSeqRef.current) {
+        setAttachmentLoading(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!alerts.attachSourceJson) {
+      setAttachmentSummary(null);
+      setAttachmentError(null);
+      setBatchMailNote(null);
+      setBatchMailError(null);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const { response, data } = await apiJson<{
+          data?: { jobs?: BatchJob[] };
+        }>('/api/v1/batch/jobs?limit=10&sortBy=createdAt&sortOrder=desc');
+        if (cancelled) return;
+        const list = response.ok && Array.isArray(data?.data?.jobs) ? data.data.jobs : [];
+        setRecentBatchJobs(list);
+        if (list.length > 0) {
+          const targetId =
+            previewJobId && list.some((item) => item.id === previewJobId)
+              ? previewJobId
+              : list[0].id;
+          setPreviewJobId(targetId);
+          void loadAttachmentSummary(targetId);
+        } else {
+          setPreviewJobId(null);
+          setAttachmentSummary(null);
+        }
+      } catch {
+        if (!cancelled) {
+          setRecentBatchJobs([]);
+          setPreviewJobId(null);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [alerts.attachSourceJson, loadAttachmentSummary, previewJobId]);
+
+  const sendBatchEmailWithAttachment = async () => {
+    if (!previewJobId || batchMailSending) return;
+    setBatchMailSending(true);
+    setBatchMailNote(null);
+    setBatchMailError(null);
+    try {
+      const { response, data } = await apiJson<{
+        data?: {
+          ok?: boolean;
+          attachedSourceJson?: boolean;
+          attachment?: { filename?: string };
+          alerts?: AlertSettings;
+        };
+        error?: { message?: string };
+      }>(`/api/v1/batch/jobs/${encodeURIComponent(previewJobId)}/email-notifications`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ attachSourceJson: alerts.attachSourceJson }),
+      });
+      if (data?.data?.alerts) {
+        setAlerts((prev) => ({
+          ...DEFAULT_ALERTS,
+          ...data.data!.alerts,
+          attachSourceJson: prev.attachSourceJson,
+          events: { ...DEFAULT_ALERTS.events, ...data.data!.alerts!.events },
+        }));
+      }
+      if (!response.ok || !data?.data?.ok) {
+        setBatchMailError(data?.error?.message || '批量任务邮件推送失败');
+        return;
+      }
+      setBatchMailNote(
+        data.data.attachedSourceJson && data.data.attachment?.filename
+          ? `已成功发送批量任务 ${previewJobId} 邮件并附带完整源 JSON（${data.data.attachment.filename}）。`
+          : `已成功发送批量任务 ${previewJobId} 邮件。`
+      );
+    } catch (err) {
+      setBatchMailError(err instanceof Error ? err.message : '批量任务邮件推送失败');
+    } finally {
+      setBatchMailSending(false);
+    }
+  };
+
   const dirtyCount = useMemo(() => {
     let n = 0;
     if (!sameSortedStrings(focusFields, savedSnapshot.focusFields)) n += 1;
@@ -405,6 +542,7 @@ export function WorkbenchSettingsPanel({
     if (alerts.smtpUsername !== savedSnapshot.smtpUsername) n += 1;
     if (!sameSortedStrings(alerts.recipients, savedSnapshot.recipients)) n += 1;
     if (alerts.pairingWaitingThreshold !== savedSnapshot.pairingWaitingThreshold) n += 1;
+    if (Boolean(alerts.attachSourceJson) !== savedSnapshot.attachSourceJson) n += 1;
     if (llmAssist.enabled !== savedSnapshot.llmEnabled) n += 1;
     if (llmAssist.timeoutSeconds !== savedSnapshot.llmTimeoutSeconds) n += 1;
     if (llmAssist.maxBatchSize !== savedSnapshot.llmMaxBatchSize) n += 1;
@@ -442,6 +580,7 @@ export function WorkbenchSettingsPanel({
       smtpUsername: savedSnapshot.smtpUsername,
       recipients: [...savedSnapshot.recipients],
       pairingWaitingThreshold: savedSnapshot.pairingWaitingThreshold,
+      attachSourceJson: savedSnapshot.attachSourceJson,
     }));
     setLlmAssist((prev) => ({
       ...prev,
@@ -525,6 +664,7 @@ export function WorkbenchSettingsPanel({
         smtpUsername: alerts.smtpUsername,
         recipients: alerts.recipients,
         pairingWaitingThreshold: alerts.pairingWaitingThreshold,
+        attachSourceJson: Boolean(alerts.attachSourceJson),
       };
       if (smtpPassword.trim()) {
         alertsPayload.smtpPassword = smtpPassword;
@@ -586,6 +726,7 @@ export function WorkbenchSettingsPanel({
         smtpUsername: mergedAlerts.smtpUsername,
         recipients: [...mergedAlerts.recipients],
         pairingWaitingThreshold: mergedAlerts.pairingWaitingThreshold,
+        attachSourceJson: Boolean(mergedAlerts.attachSourceJson),
         llmEnabled: mergedLlm.enabled,
         llmTimeoutSeconds: mergedLlm.timeoutSeconds,
         llmMaxBatchSize: mergedLlm.maxBatchSize,
@@ -1312,6 +1453,9 @@ export function WorkbenchSettingsPanel({
             <span className="wb-badge wb-num">
               收件人 {alerts.recipients.length} 人
             </span>
+            {alerts.attachSourceJson && (
+              <span className="wb-badge wb-badge-brand">附带源 JSON</span>
+            )}
             {alerts.lastResult && (
               <span
                 className={`wb-badge ${
@@ -1355,6 +1499,17 @@ export function WorkbenchSettingsPanel({
                 options={[
                   { value: 'ON', label: 'STARTTLS 开' },
                   { value: 'OFF', label: 'STARTTLS 关' },
+                ]}
+              />
+              <GlassRadioGroup
+                ariaLabel="批量对比邮件附带完整源 JSON 开关"
+                value={alerts.attachSourceJson ? 'ON' : 'OFF'}
+                onChange={(val) =>
+                  setAlerts((prev) => ({ ...prev, attachSourceJson: val === 'ON' }))
+                }
+                options={[
+                  { value: 'ON', label: '源 JSON 附件：开启' },
+                  { value: 'OFF', label: '源 JSON 附件：关闭' },
                 ]}
               />
             </div>
@@ -1532,6 +1687,33 @@ export function WorkbenchSettingsPanel({
               </ul>
             </div>
 
+            {alerts.attachSourceJson && (
+              <BatchEmailAttachmentSummaryCard
+                attachSourceJson={alerts.attachSourceJson}
+                expectedJobId={previewJobId}
+                summary={attachmentSummary}
+                loading={attachmentLoading}
+                error={attachmentError}
+                jobs={recentBatchJobs}
+                onSelectJobId={(jobId) => {
+                  setPreviewJobId(jobId);
+                  void loadAttachmentSummary(jobId);
+                }}
+                onRefresh={() => {
+                  if (previewJobId) void loadAttachmentSummary(previewJobId);
+                }}
+                onSendBatchEmail={previewJobId ? () => void sendBatchEmailWithAttachment() : undefined}
+                sending={batchMailSending}
+                sendNote={batchMailNote}
+                sendError={batchMailError}
+                disableSendReason={
+                  alerts.recipients.length === 0
+                    ? '请先添加至少 1 位值班收件人并保存配置后再推送批量邮件'
+                    : null
+                }
+              />
+            )}
+
             {alerts.lastResult && (
               <p
                 className={`wb-data text-[13px] font-medium ${
@@ -1543,6 +1725,9 @@ export function WorkbenchSettingsPanel({
                 {alerts.lastResult.category ? ` · ${alerts.lastResult.category}` : ''}
                 {' · '}
                 {alerts.lastResult.message}
+                {alerts.lastResult.attachment?.filename
+                  ? ` · 附件 ${alerts.lastResult.attachment.filename}`
+                  : ''}
                 {alerts.lastResult.jobId ? ` · ${alerts.lastResult.jobId}` : ''}
                 {alerts.lastResult.at ? ` · ${alerts.lastResult.at}` : ''}
               </p>
@@ -1624,7 +1809,7 @@ export function WorkbenchSettingsPanel({
             />
           </label>
           <label className="space-y-1.5 block">
-            <span className="wb-meta block">最大输入差异数（1–50）</span>
+            <span className="wb-meta block">核心矩阵行数上限（1–50）</span>
             <input
               type="number"
               min={1}
@@ -1640,21 +1825,16 @@ export function WorkbenchSettingsPanel({
             />
           </label>
           <label className="space-y-1.5 block">
-            <span className="wb-meta block">允许文本块兜底抽取</span>
+            <span className="wb-meta block">缺失字段补抽</span>
             <button
               type="button"
               role="switch"
               aria-checked={llmAssist.allowFallbackExtract}
-              onClick={() =>
-                setLlmAssist((prev) => ({
-                  ...prev,
-                  allowFallbackExtract: !prev.allowFallbackExtract,
-                }))
-              }
+              disabled
               className={`wb-switch ${llmAssist.allowFallbackExtract ? 'is-on' : ''}`}
             >
               <span className="wb-switch-knob" aria-hidden="true" />
-              <span>{llmAssist.allowFallbackExtract ? '允许兜底' : '禁用兜底'}</span>
+              <span>已暂停</span>
             </button>
           </label>
         </div>

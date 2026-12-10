@@ -110,6 +110,58 @@ def _span_payload(span: dict[str, Any], rot_mat: Any = None) -> dict[str, Any]:
     }
 
 
+def _collapse_pseudo_bold_spans(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Drop a second identical stroke offset by <=2.5pt and mark the survivor bold."""
+    for blk in blocks:
+        spans = list(blk.get("spans") or [])
+        if len(spans) < 2:
+            continue
+        kept: list[dict[str, Any]] = []
+        for span in spans:
+            text = str(span.get("text") or "")
+            bbox = span.get("bbox") or [0.0, 0.0, 0.0, 0.0]
+            absorbed = False
+            for prev in kept:
+                prev_text = str(prev.get("text") or "")
+                prev_box = prev.get("bbox") or [0.0, 0.0, 0.0, 0.0]
+                if (
+                    text.strip()
+                    and text.strip() == prev_text.strip()
+                    and abs(float(bbox[0]) - float(prev_box[0])) <= 2.5
+                    and abs(float(bbox[1]) - float(prev_box[1])) <= 2.5
+                ):
+                    prev["flags"] = int(prev.get("flags") or 0) | 16
+                    prev["bold"] = True
+                    absorbed = True
+                    break
+            if not absorbed:
+                kept.append(span)
+        if len(kept) != len(spans):
+            blk["spans"] = kept
+            blk["text"] = "".join(str(span.get("text") or "") for span in kept)
+            blk["norm"] = normalize_text(blk["text"])
+            blk["bbox"] = _union_bbox([tuple(span["bbox"]) for span in kept if span.get("bbox")]) or blk.get("bbox")
+    merged: list[dict[str, Any]] = []
+    for blk in blocks:
+        text = str(blk.get("text") or "")
+        bbox = blk.get("bbox") or [0.0, 0.0, 0.0, 0.0]
+        if merged:
+            prev = merged[-1]
+            prev_box = prev.get("bbox") or [0.0, 0.0, 0.0, 0.0]
+            if (
+                text.strip()
+                and normalize_text(text) == normalize_text(str(prev.get("text") or ""))
+                and abs(float(bbox[0]) - float(prev_box[0])) <= 2.5
+                and abs(float(bbox[1]) - float(prev_box[1])) <= 2.5
+            ):
+                spans = prev.get("spans") or []
+                if spans:
+                    spans[0]["flags"] = int(spans[0].get("flags") or 0) | 16
+                continue
+        merged.append(blk)
+    return merged
+
+
 def _clauses_from_block(block_text: str, spans: list[dict[str, Any]], block_bbox: list[float]) -> list[dict[str, Any]]:
     """按句读切分，并把字符区间映回 span，保留原始文字、坐标与 PUA 归一化证据。"""
     pieces: list[tuple[int, int, dict[str, Any]]] = []
@@ -198,14 +250,21 @@ def _uncovered_image_stats(
         bbox = item.get("bbox")
         if not bbox or len(bbox) < 4:
             continue
-        xref = int(item.get("xref") or 0)
-        if xref and xref in bg_xrefs:
+        # Soft masks are compositing helpers, never OCR content sources.
+        if item.get("maskOnly"):
             continue
+        xref = int(item.get("xref") or 0)
         w = max(0.0, float(bbox[2]) - float(bbox[0]))
         h = max(0.0, float(bbox[3]) - float(bbox[1]))
         if w < 12.0 or h < 12.0:
             continue
         area = w * h
+        if xref and xref in bg_xrefs:
+            # Repeated xrefs are usually letterhead/watermark on text-rich pages.
+            # Near-full-page repeated bitmaps on low-text pages are scanned content and must
+            # remain OCR candidates (SHA-256 cache will collapse duplicates later).
+            if area < 0.70 * page_area or char_count >= 40:
+                continue
         if _box_covered_by_blocks(bbox, blocks):
             continue
         covered_ys = [
@@ -684,6 +743,28 @@ def _block_in_regions(bbox: list[float], regions: list[dict[str, Any]]) -> bool:
     return False
 
 
+def _detect_garbled_font_regions(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Flag spans whose ToUnicode/CMap output collapsed into replacement characters."""
+    regions: list[dict[str, Any]] = []
+    for block in blocks or []:
+        spans = block.get("spans") or []
+        if not spans and block.get("text"):
+            spans = [block]
+        for span in spans:
+            text = str(span.get("text") or "")
+            if "\ufffd" not in text:
+                continue
+            regions.append(
+                {
+                    "font": str(span.get("font") or ""),
+                    "text": text,
+                    "bbox": span.get("bbox"),
+                    "hasReplacementChar": True,
+                }
+            )
+    return regions
+
+
 def _is_eligible_prose_block(
     block: dict[str, Any],
     *,
@@ -870,11 +951,14 @@ def extract_page(
         error = f"第 {page_number} 页文字提取失败：{type(exc).__name__}"
 
     drawings: list[dict[str, Any]] = []
+    raw_drawings: list[dict[str, Any]] = []
     images: list[dict[str, Any]] = []
     try:
-        drawings = extract_drawings(page, rot_mat=rot_mat)
+        raw_drawings = page.get_drawings() or []
+        drawings = extract_drawings(page, rot_mat=rot_mat, raw_drawings=raw_drawings)
         drawing_count = len(drawings)
     except Exception:
+        raw_drawings = []
         drawing_count = 0
         error = error or f"第 {page_number} 页矢量枚举失败"
     try:
@@ -936,6 +1020,7 @@ def extract_page(
             blk_entry["puaMappings"] = block_pua
         blocks.append(blk_entry)
 
+    blocks = _collapse_pseudo_bold_spans(blocks)
     blocks, column_count = order_blocks_reading(blocks, page_width, page_height)
     raw_text = "\n".join(block["text"] for block in blocks)
     compact_len = len(re.sub(r"\s+", "", raw_text))
@@ -961,6 +1046,8 @@ def extract_page(
             blocks,
             rot_mat=rot_mat,
             page_height=page_height,
+            drawing_count=drawing_count,
+            raw_drawings=raw_drawings,
         )
         blocks = _merge_wrapped_prose_blocks(
             blocks,
@@ -1224,12 +1311,13 @@ def extract_document(data: bytes, *, session: DocumentSession | None = None) -> 
             )
             for index, page in enumerate(doc)
         ]
-        supplement_pdfplumber(data, pages)
+        updated_pages = supplement_pdfplumber(data, pages)
         for idx, p in enumerate(pages):
             prev_has_table = idx > 0 and bool(pages[idx - 1].get("tables") or pages[idx - 1].get("singleRowTableRegions"))
             for reg in p.get("singleRowTableRegions") or []:
                 reg["precededByTable"] = prev_has_table
-            refresh_page_features(p)
+            if int(p["pageNumber"]) in updated_pages or not p.get("pageFeatures"):
+                refresh_page_features(p)
         enrich_document_graphics(data, pages)
         meta = doc.metadata or {}
         version = str(meta.get("format") or "")

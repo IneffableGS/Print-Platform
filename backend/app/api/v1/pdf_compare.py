@@ -127,12 +127,32 @@ def read_compare_report(task_id: str, session: Session = Depends(get_session)) -
                 "diffs": task.get("diffs") or [],
                 "coreChecks": task.get("coreChecks") or [],
                 "llmAssist": task.get("llmAssist"),
+                "aiObservability": task.get("aiObservability"),
+                "stageTimingsMs": task.get("stageTimingsMs"),
                 "visualPages": task.get("visualPages") or [],
                 "summary": summary,
                 "coverage": summary.get("coverage") or {},
                 "reviews": task.get("reviews") or {},
                 "limitations": task.get("limitations") or [],
             }
+        }
+    }
+
+
+@router.get("/ai-invocations")
+def read_ai_invocations(
+    limit: int = Query(default=100, ge=1, le=500),
+    stage: str | None = Query(default=None),
+    status: str | None = Query(default=None),
+) -> dict:
+    from app.services import model_scene
+
+    items = model_scene.list_recent_ai_invocations(limit=limit, stage=stage, status=status)
+    return {
+        "data": {
+            "platform": model_scene.status(),
+            "invocations": items,
+            "total": len(items),
         }
     }
 

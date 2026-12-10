@@ -11,6 +11,7 @@ Extracts tables directly from PyMuPDF `page.get_drawings()` primitives + text sp
 
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 from typing import Any
 
 from app.services.pdf_compare.normalize import normalize_text
@@ -72,16 +73,19 @@ def _merge_collinear(
 def _extract_raw_segments_and_bands(
     page: Any,
     rot_mat: Any = None,
+    *,
+    raw_drawings: list[dict[str, Any]] | None = None,
 ) -> tuple[list[tuple[float, float, float]], list[tuple[float, float, float]], list[dict[str, Any]]]:
     """Extract horizontal segments (y, x0, x1), vertical segments (x, y0, y1), and shaded fill bands."""
     h_segs: list[tuple[float, float, float]] = []
     v_segs: list[tuple[float, float, float]] = []
     fill_bands: list[dict[str, Any]] = []
 
-    try:
-        raw_drawings = page.get_drawings() or []
-    except Exception:
-        return h_segs, v_segs, fill_bands
+    if raw_drawings is None:
+        try:
+            raw_drawings = page.get_drawings() or []
+        except Exception:
+            return h_segs, v_segs, fill_bands
 
     for d in raw_drawings:
         has_stroke = d.get("color") is not None
@@ -127,22 +131,116 @@ def _extract_raw_segments_and_bands(
     return _merge_collinear(h_segs), _merge_collinear(v_segs), fill_bands
 
 
-def _has_h_edge(h_segs: list[tuple[float, float, float]], y: float, x0: float, x1: float) -> bool:
+def extract_page_segments_and_bands(
+    page: Any,
+    rot_mat: Any = None,
+    *,
+    raw_drawings: list[dict[str, Any]] | None = None,
+) -> tuple[list[tuple[float, float, float]], list[tuple[float, float, float]], list[dict[str, Any]]]:
+    """Public single-pass segment & fill-band extractor reused by tables.py and vector_table.py."""
+    return _extract_raw_segments_and_bands(page, rot_mat=rot_mat, raw_drawings=raw_drawings)
+
+
+def _count_distinct_coords(coords: list[float], min_gap: float = 10.0) -> int:
+    if not coords:
+        return 0
+    s = sorted(coords)
+    cnt = 1
+    last = s[0]
+    for c in s[1:]:
+        if c - last >= min_gap:
+            cnt += 1
+            last = c
+    return cnt
+
+
+def has_line_table_candidates(
+    h_segs: list[tuple[float, float, float]],
+    v_segs: list[tuple[float, float, float]],
+    *,
+    tol: float = 3.0,
+) -> tuple[bool, bool]:
+    """Fast O((H+V) log V) pre-check returning (has_grid_candidate, has_single_row_candidate).
+
+    PyMuPDF `find_tables(strategy='lines')` (default snap/intersection tolerance = 3pt) requires
+    intersecting horizontal & vertical rules forming enclosed cells (>=2 distinct h-lines and
+    >=3 distinct column v-lines >=10pt apart for a 1-row continuation, >=3 distinct h-lines and
+    >=3 distinct column v-lines for a >=2x2 bordered table).
+    """
+    if len(h_segs) < 2 or len(v_segs) < 3:
+        return False, False
+    v_sorted = sorted(v_segs, key=lambda s: s[0])
+    v_xs = [s[0] for s in v_sorted]
+    h_hit_ys: list[float] = []
+    v_hit_xs: list[float] = []
+    for hy, hx0, hx1 in h_segs:
+        lo = bisect_left(v_xs, hx0 - tol)
+        hi = bisect_right(v_xs, hx1 + tol)
+        inter_xs: list[float] = []
+        for vi in range(lo, hi):
+            vx, vy0, vy1 = v_sorted[vi]
+            if vy0 - tol <= hy <= vy1 + tol:
+                inter_xs.append(vx)
+        if _count_distinct_coords(inter_xs, min_gap=10.0) >= 2:
+            h_hit_ys.append(hy)
+            v_hit_xs.extend(inter_xs)
+    distinct_h = _count_distinct_coords(h_hit_ys, min_gap=6.0)
+    distinct_v = _count_distinct_coords(v_hit_xs, min_gap=10.0)
+    has_single_row = distinct_h >= 2 and distinct_v >= 3
+    has_grid = distinct_h >= 3 and distinct_v >= 3
+    return has_grid, has_single_row
+
+
+def _has_h_edge(
+    h_segs: list[tuple[float, float, float]],
+    y: float,
+    x0: float,
+    x1: float,
+    *,
+    h_ys: list[float] | None = None,
+) -> bool:
     span = max(1.0, x1 - x0)
     covered = 0.0
+    tol = _AXIS_TOL + 1.0
+    if h_ys is not None:
+        lo = bisect_left(h_ys, y - tol)
+        hi = bisect_right(h_ys, y + tol)
+        for idx in range(lo, hi):
+            _hy, hx0, hx1 = h_segs[idx]
+            ov = min(hx1, x1) - max(hx0, x0)
+            if ov > 0:
+                covered += ov
+        return covered / span >= 0.65
     for hy, hx0, hx1 in h_segs:
-        if abs(hy - y) <= _AXIS_TOL + 1.0:
+        if abs(hy - y) <= tol:
             ov = min(hx1, x1) - max(hx0, x0)
             if ov > 0:
                 covered += ov
     return covered / span >= 0.65
 
 
-def _has_v_edge(v_segs: list[tuple[float, float, float]], x: float, y0: float, y1: float) -> bool:
+def _has_v_edge(
+    v_segs: list[tuple[float, float, float]],
+    x: float,
+    y0: float,
+    y1: float,
+    *,
+    v_xs: list[float] | None = None,
+) -> bool:
     span = max(1.0, y1 - y0)
     covered = 0.0
+    tol = _AXIS_TOL + 1.0
+    if v_xs is not None:
+        lo = bisect_left(v_xs, x - tol)
+        hi = bisect_right(v_xs, x + tol)
+        for idx in range(lo, hi):
+            _vx, vy0, vy1 = v_segs[idx]
+            ov = min(vy1, y1) - max(vy0, y0)
+            if ov > 0:
+                covered += ov
+        return covered / span >= 0.65
     for vx, vy0, vy1 in v_segs:
-        if abs(vx - x) <= _AXIS_TOL + 1.0:
+        if abs(vx - x) <= tol:
             ov = min(vy1, y1) - max(vy0, y0)
             if ov > 0:
                 covered += ov
@@ -164,12 +262,13 @@ def _cluster_grid_components(
     h_segs: list[tuple[float, float, float]],
     v_segs: list[tuple[float, float, float]],
 ) -> list[tuple[list[tuple[float, float, float]], list[tuple[float, float, float]]]]:
-    """Split page segments into connected table bounding components."""
+    """Split page segments into connected table bounding components in O((H + V) log V)."""
     if len(h_segs) < 3 or len(v_segs) < 2:
         return []
-    # Build bounding boxes for every segment and connect intersecting/near-touching segments
     n_h = len(h_segs)
-    n_v = len(v_segs)
+    v_sorted = sorted(v_segs, key=lambda s: s[0])
+    v_xs = [s[0] for s in v_sorted]
+    n_v = len(v_sorted)
     total = n_h + n_v
     parent = list(range(total))
 
@@ -186,15 +285,18 @@ def _cluster_grid_components(
 
     tol = 4.0
     for hi, (hy, hx0, hx1) in enumerate(h_segs):
-        for vi, (vx, vy0, vy1) in enumerate(v_segs):
-            if (hx0 - tol <= vx <= hx1 + tol) and (vy0 - tol <= hy <= vy1 + tol):
+        lo = bisect_left(v_xs, hx0 - tol)
+        hi_v = bisect_right(v_xs, hx1 + tol)
+        for vi in range(lo, hi_v):
+            _vx, vy0, vy1 = v_sorted[vi]
+            if vy0 - tol <= hy <= vy1 + tol:
                 _union(hi, n_h + vi)
 
     comp_h: dict[int, list[tuple[float, float, float]]] = {}
     comp_v: dict[int, list[tuple[float, float, float]]] = {}
     for hi, seg in enumerate(h_segs):
         comp_h.setdefault(_find(hi), []).append(seg)
-    for vi, seg in enumerate(v_segs):
+    for vi, seg in enumerate(v_sorted):
         comp_v.setdefault(_find(n_h + vi), []).append(seg)
 
     out: list[tuple[list[tuple[float, float, float]], list[tuple[float, float, float]]]] = []
@@ -206,15 +308,41 @@ def _cluster_grid_components(
     return out
 
 
+def _find_band_index(coords: list[float], val: float, count: int, tol: float = 1.5) -> int:
+    """Exact first-match band lookup matching `next((i for i in range(count) if coords[i]-tol <= val <= coords[i+1]+tol), -1)`."""
+    idx = bisect_right(coords, val + tol) - 1
+    start = max(0, idx - 2)
+    end = min(count, idx + 2)
+    for i in range(start, end):
+        if coords[i] - tol <= val <= coords[i + 1] + tol:
+            return i
+    return -1
+
+
 def extract_vector_topology_tables(
     page: Any,
     blocks: list[dict[str, Any]],
     rot_mat: Any = None,
+    *,
+    raw_drawings: list[dict[str, Any]] | None = None,
+    precomputed_segments: tuple[
+        list[tuple[float, float, float]],
+        list[tuple[float, float, float]],
+        list[dict[str, Any]],
+    ] | None = None,
+    component_boxes_out: list[list[float]] | None = None,
 ) -> list[dict[str, Any]]:
     """Build exact-topology tables from native PDF drawings with Union-Find rowspan/colspan & text conservation."""
     from app.services.pdf_compare.tables import _as_table
 
-    h_segs, v_segs, fill_bands = _extract_raw_segments_and_bands(page, rot_mat=rot_mat)
+    if precomputed_segments is not None:
+        h_segs, v_segs, fill_bands = precomputed_segments
+    else:
+        h_segs, v_segs, fill_bands = _extract_raw_segments_and_bands(
+            page,
+            rot_mat=rot_mat,
+            raw_drawings=raw_drawings,
+        )
     all_spans = _spans_from_blocks(blocks)
     if not all_spans:
         return []
@@ -232,6 +360,16 @@ def extract_vector_topology_tables(
         if n_rows < 2 or n_cols < 2 or n_rows > 120 or n_cols > 24:
             continue
 
+        tbl_bbox = [xs[0], ys[0], xs[-1], ys[-1]]
+        if component_boxes_out is not None:
+            component_boxes_out.append(tbl_bbox)
+
+        # Pre-sort component segments once for O(log S) edge lookups across all cells
+        hs_sorted = sorted(hs, key=lambda s: s[0])
+        hs_ys = [s[0] for s in hs_sorted]
+        vs_sorted = sorted(vs, key=lambda s: s[0])
+        vs_xs = [s[0] for s in vs_sorted]
+
         # Union-Find on atomic grid cells (r, c) for missing interior borders -> exact rowspan/colspan
         parent = list(range(n_rows * n_cols))
 
@@ -247,28 +385,35 @@ def extract_vector_topology_tables(
                 parent[max(ra, rb)] = min(ra, rb)
 
         for r in range(n_rows):
+            y_r = ys[r]
+            y_r1 = ys[r + 1]
+            row_off = r * n_cols
             for c in range(n_cols):
-                idx = r * n_cols + c
-                if c + 1 < n_cols and not _has_v_edge(vs, xs[c + 1], ys[r], ys[r + 1]):
-                    _uf_union(idx, r * n_cols + (c + 1))
-                if r + 1 < n_rows and not _has_h_edge(hs, ys[r + 1], xs[c], xs[c + 1]):
-                    _uf_union(idx, (r + 1) * n_cols + c)
+                idx = row_off + c
+                if c + 1 < n_cols and not _has_v_edge(vs_sorted, xs[c + 1], y_r, y_r1, v_xs=vs_xs):
+                    _uf_union(idx, row_off + (c + 1))
+                if r + 1 < n_rows and not _has_h_edge(hs_sorted, y_r1, xs[c], xs[c + 1], h_ys=hs_ys):
+                    _uf_union(idx, row_off + n_cols + c)
 
         # Compute bounding box for each merged logical cell
         merged_bounds: dict[int, list[int]] = {}
         for r in range(n_rows):
+            row_off = r * n_cols
             for c in range(n_cols):
-                root = _uf_find(r * n_cols + c)
+                root = _uf_find(row_off + c)
                 if root not in merged_bounds:
                     merged_bounds[root] = [r, c, r, c]
                 else:
                     b = merged_bounds[root]
-                    b[0] = min(b[0], r)
-                    b[1] = min(b[1], c)
-                    b[2] = max(b[2], r)
-                    b[3] = max(b[3], c)
+                    if r < b[0]:
+                        b[0] = r
+                    if c < b[1]:
+                        b[1] = c
+                    if r > b[2]:
+                        b[2] = r
+                    if c > b[3]:
+                        b[3] = c
 
-        tbl_bbox = [xs[0], ys[0], xs[-1], ys[-1]]
         inside_spans = [
             sp
             for sp in all_spans
@@ -278,14 +423,14 @@ def extract_vector_topology_tables(
         if not inside_spans:
             continue
 
-        # Assign spans into their merged logical cells
+        # Assign spans into their merged logical cells using O(log R + log C) bisect
         cell_spans: dict[int, list[dict[str, Any]]] = {}
         captured_count = 0
         for sp in inside_spans:
             cx = (float(sp["bbox"][0]) + float(sp["bbox"][2])) * 0.5
             cy = (float(sp["bbox"][1]) + float(sp["bbox"][3])) * 0.5
-            r_hit = next((r for r in range(n_rows) if ys[r] - 1.5 <= cy <= ys[r + 1] + 1.5), -1)
-            c_hit = next((c for c in range(n_cols) if xs[c] - 1.5 <= cx <= xs[c + 1] + 1.5), -1)
+            r_hit = _find_band_index(ys, cy, n_rows)
+            c_hit = _find_band_index(xs, cx, n_cols)
             if r_hit >= 0 and c_hit >= 0:
                 root = _uf_find(r_hit * n_cols + c_hit)
                 cell_spans.setdefault(root, []).append(sp)
@@ -303,8 +448,9 @@ def extract_vector_topology_tables(
         for r in range(n_rows):
             row_vals: list[str | None] = []
             row_boxes: list[list[float] | None] = []
+            row_off = r * n_cols
             for c in range(n_cols):
-                root = _uf_find(r * n_cols + c)
+                root = _uf_find(row_off + c)
                 r0, c0, r1, c1 = merged_bounds[root]
                 txt = cell_texts.get(root, "")
                 # Propagate vertical rowspan text into all spanned body rows (every column, not only col 0!)

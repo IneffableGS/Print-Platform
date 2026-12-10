@@ -52,6 +52,14 @@ def resolve_mail_from(*, username: str, mail_from: str = "") -> str:
     raise ApiError(400, "validation_error", "SMTP 账号须为可用的发件邮箱")
 
 
+def _format_attachment_size(size_bytes: int) -> str:
+    if size_bytes < 1024:
+        return f"{size_bytes} B"
+    if size_bytes < 1024 * 1024:
+        return f"{size_bytes / 1024:.1f} KB"
+    return f"{size_bytes / (1024 * 1024):.2f} MB"
+
+
 def send_smtp_mail(
     *,
     host: str,
@@ -63,6 +71,7 @@ def send_smtp_mail(
     recipients: list[str],
     subject: str,
     body: str,
+    attachments: list[dict[str, Any]] | None = None,
 ) -> None:
     if not host.strip():
         raise ApiError(400, "validation_error", "请填写 SMTP 主机")
@@ -75,6 +84,34 @@ def send_smtp_mail(
     message["From"] = resolved_from
     message["To"] = ", ".join(recipients)
     message.set_content(body)
+
+    for att in attachments or []:
+        filename = str(att.get("filename") or "").strip()
+        if (
+            not filename
+            or "\r" in filename
+            or "\n" in filename
+            or "/" in filename
+            or "\\" in filename
+            or ".." in filename
+        ):
+            raise ApiError(400, "validation_error", f"附件文件名不合法：{filename!r}")
+        content = att.get("content")
+        if not isinstance(content, (bytes, bytearray)) or len(content) == 0:
+            raise ApiError(400, "validation_error", f"附件内容为空或损坏：{filename}")
+        maintype = str(att.get("maintype") or "application").strip() or "application"
+        subtype = str(att.get("subtype") or "json").strip() or "json"
+        charset = str(att.get("charset") or "utf-8").strip()
+        message.add_attachment(
+            bytes(content),
+            maintype=maintype,
+            subtype=subtype,
+            filename=filename,
+        )
+        if charset:
+            parts = message.get_payload()
+            if isinstance(parts, list) and parts:
+                parts[-1].set_param("charset", charset)
 
     raw = message.as_bytes()
     context = ssl.create_default_context()
@@ -153,6 +190,7 @@ def build_job_alert_message(
     waiting_pair: int = 0,
     consistent_policies: int | None = None,
     inconsistent_policies: int | None = None,
+    attachment_summary: dict[str, Any] | None = None,
 ) -> tuple[str, str]:
     tags: list[str] = []
     if include_errors:
@@ -182,6 +220,12 @@ def build_job_alert_message(
         if len(blocker_policies) > 20:
             listed += f"（另有 {len(blocker_policies) - 20} 份）"
         facts["核心字段不一致保单号"] = listed
+    if isinstance(attachment_summary, dict) and attachment_summary.get("status") == "ready":
+        facts["完整源 JSON 附件"] = (
+            f"{attachment_summary.get('filename')}（"
+            f"{_format_attachment_size(int(attachment_summary.get('sizeBytes') or 0))}，"
+            f"含 {int(attachment_summary.get('taskCount') or 0)} 项 PDF 比对任务）"
+        )
     actions = [
         "打开工作台「批量任务」查看批量处理报告 JSON 与执行明细",
         "必要时对失败/中断项执行「断点续跑 / 重试失败项」",
@@ -217,6 +261,7 @@ def _smtp_from_row(row: WorkbenchSettingsRow) -> dict[str, Any]:
         "smtpFrom": "",
         "recipients": [str(item) for item in (merged.get("recipients") or []) if str(item).strip()],
         "pairingWaitingThreshold": max(1, min(1000, threshold_int)),
+        "attachSourceJson": bool(merged.get("attachSourceJson", False)),
         "events": {
             "batchJobErrors": True,
             "batchBlocker": True,
@@ -265,6 +310,8 @@ def _dispatch_alert(
     event: str,
     job_id: str | None = None,
     commit: bool = False,
+    attachments: list[dict[str, Any]] | None = None,
+    attachment_meta: dict[str, Any] | None = None,
 ) -> bool:
     subject, body = build_alert_message(
         level=level,
@@ -276,17 +323,20 @@ def _dispatch_alert(
         job_id=job_id,
     )
     try:
-        send_smtp_mail(
-            host=cfg["smtpHost"],
-            port=cfg["smtpPort"],
-            use_tls=cfg["smtpUseTls"],
-            username=cfg["smtpUsername"],
-            password=cfg["smtpPassword"],
-            mail_from=resolve_mail_from(username=cfg["smtpUsername"]),
-            recipients=cfg["recipients"],
-            subject=subject,
-            body=body,
-        )
+        mail_kwargs: dict[str, Any] = {
+            "host": cfg["smtpHost"],
+            "port": cfg["smtpPort"],
+            "use_tls": cfg["smtpUseTls"],
+            "username": cfg["smtpUsername"],
+            "password": cfg["smtpPassword"],
+            "mail_from": resolve_mail_from(username=cfg["smtpUsername"]),
+            "recipients": cfg["recipients"],
+            "subject": subject,
+            "body": body,
+        }
+        if attachments:
+            mail_kwargs["attachments"] = attachments
+        send_smtp_mail(**mail_kwargs)
         record_alert_result(
             session,
             row,
@@ -297,23 +347,28 @@ def _dispatch_alert(
             category=category,
             job_id=job_id,
             subject=subject,
+            attachment=attachment_meta,
         )
         try:
             from app.services.audit_logs import record_audit_log
 
+            audit_detail: dict[str, Any] = {
+                "ok": True,
+                "level": level,
+                "category": category,
+                "event": event,
+                "subject": subject[:300],
+                "attachedSourceJson": bool(attachments),
+            }
+            if attachment_meta:
+                audit_detail["attachment"] = attachment_meta
             record_audit_log(
                 session,
                 operator="system-alert",
                 action="ALERT_EMAIL",
                 target_type="alert",
                 target_id=job_id or event,
-                detail={
-                    "ok": True,
-                    "level": level,
-                    "category": category,
-                    "event": event,
-                    "subject": subject[:300],
-                },
+                detail=audit_detail,
             )
         except Exception:  # noqa: BLE001
             logger.warning("alert audit log skipped", exc_info=True)
@@ -653,6 +708,109 @@ def _maybe_notify_pairing_backlog(
             session.flush()
 
 
+def _record_attachment_failure(
+    session: Session,
+    row: WorkbenchSettingsRow,
+    *,
+    job_id: str,
+    event: str,
+    level: str,
+    category: str,
+    status: str,
+    error_message: str,
+    operator: str = "system-alert",
+) -> dict[str, Any]:
+    err_meta = {
+        "jobId": job_id,
+        "jobMatched": status != "job_mismatch" and False,
+        "status": status,
+        "errorMessage": error_message[:500],
+    }
+    full_msg = f"源 JSON 附件校验失败，已中止邮件发送（任务 {job_id}）：{error_message}"
+    logger.error("batch email aborted: %s", full_msg)
+    try:
+        record_alert_result(
+            session,
+            row,
+            ok=False,
+            message=full_msg[:500],
+            event=event,
+            level=level,
+            category=category,
+            job_id=job_id,
+            attachment=err_meta,
+        )
+        try:
+            from app.services.audit_logs import record_audit_log
+
+            record_audit_log(
+                session,
+                operator=operator,
+                action="ALERT_EMAIL",
+                target_type="alert",
+                target_id=job_id,
+                detail={
+                    "ok": False,
+                    "level": level,
+                    "category": category,
+                    "event": event,
+                    "attachedSourceJson": True,
+                    "attachmentStatus": status,
+                    "attachmentError": error_message[:400],
+                },
+            )
+        except Exception:  # noqa: BLE001
+            logger.warning("attachment failure audit log skipped", exc_info=True)
+        session.flush()
+    except Exception:  # noqa: BLE001
+        logger.warning("record attachment failure skipped", exc_info=True)
+    return err_meta
+
+
+def _prepare_verified_json_attachment(
+    session: Session,
+    job: BatchJobRow,
+    *,
+    items: list[BatchJobItemRow] | None,
+    settings: Settings,
+    batch_report: dict[str, Any] | None,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    from app.services.batch_report import (
+        BatchSourceJsonError,
+        prepare_batch_email_json_attachment,
+    )
+
+    meta, raw_bytes = prepare_batch_email_json_attachment(
+        session,
+        job,
+        items=items,
+        settings=settings,
+        batch_report=batch_report,
+        persist=True,
+    )
+    if (
+        meta.get("status") != "ready"
+        or meta.get("jobMatched") is not True
+        or str(meta.get("jobId") or "") != job.id
+        or not raw_bytes
+    ):
+        raise BatchSourceJsonError(
+            "error",
+            job.id,
+            f"源 JSON 附件发送前校验未通过（status={meta.get('status')}，jobMatched={meta.get('jobMatched')}）",
+        )
+    smtp_attachments = [
+        {
+            "filename": meta["filename"],
+            "content": raw_bytes,
+            "maintype": "application",
+            "subtype": "json",
+            "charset": "utf-8",
+        }
+    ]
+    return meta, smtp_attachments
+
+
 def notify_batch_job_finished(
     session: Session,
     settings: Settings,
@@ -666,11 +824,21 @@ def notify_batch_job_finished(
     if not cfg["enabled"]:
         return
 
-    from app.services.batch_report import build_batch_report
+    from app.services.batch_report import BatchSourceJsonError, build_batch_report
 
-    report = batch_report or build_batch_report(session, job, items=items, settings=settings)
-    report_summary = report.get("summary") if isinstance(report.get("summary"), dict) else {}
-    report_policies = report.get("policies") if isinstance(report.get("policies"), list) else []
+    attach_source_json = bool(cfg.get("attachSourceJson", False))
+    report_build_error: Exception | None = None
+    if batch_report is not None:
+        report = batch_report
+    else:
+        try:
+            report = build_batch_report(session, job, items=items, settings=settings)
+        except Exception as exc:  # noqa: BLE001
+            report_build_error = exc
+            report = {}
+
+    report_summary = report.get("summary") if isinstance(report, dict) and isinstance(report.get("summary"), dict) else {}
+    report_policies = report.get("policies") if isinstance(report, dict) and isinstance(report.get("policies"), list) else []
 
     interrupted = int(getattr(job, "interrupted_items", 0) or 0)
     skipped = int(getattr(job, "skipped_items", 0) or 0)
@@ -698,6 +866,54 @@ def notify_batch_job_finished(
     job_key = _job_state_key(job.id)
 
     if include_errors or include_blockers:
+        attachment_meta: dict[str, Any] | None = None
+        smtp_attachments: list[dict[str, Any]] | None = None
+        if attach_source_json:
+            if report_build_error is not None:
+                _record_attachment_failure(
+                    session,
+                    row,
+                    job_id=job.id,
+                    event="batch_job",
+                    level="P1",
+                    category="批量任务告警",
+                    status="error",
+                    error_message=f"生成批量源 JSON 失败：{report_build_error}",
+                )
+                return
+            try:
+                attachment_meta, smtp_attachments = _prepare_verified_json_attachment(
+                    session,
+                    job,
+                    items=items,
+                    settings=settings,
+                    batch_report=report,
+                )
+            except BatchSourceJsonError as exc:
+                _record_attachment_failure(
+                    session,
+                    row,
+                    job_id=job.id,
+                    event="batch_job",
+                    level="P1",
+                    category="批量任务告警",
+                    status=exc.status,
+                    error_message=exc.message,
+                )
+                return
+            except Exception as exc:  # noqa: BLE001
+                _record_attachment_failure(
+                    session,
+                    row,
+                    job_id=job.id,
+                    event="batch_job",
+                    level="P1",
+                    category="批量任务告警",
+                    status="error",
+                    error_message=str(exc),
+                )
+                return
+
         subject, body = build_job_alert_message(
             job_id=job.id,
             status=str(job.status),
@@ -711,51 +927,65 @@ def notify_batch_job_finished(
             waiting_pair=waiting_pair,
             consistent_policies=consistent_count,
             inconsistent_policies=inconsistent_count,
+            attachment_summary=attachment_meta,
         )
         try:
-            send_smtp_mail(
-                host=cfg["smtpHost"],
-                port=cfg["smtpPort"],
-                use_tls=cfg["smtpUseTls"],
-                username=cfg["smtpUsername"],
-                password=cfg["smtpPassword"],
-                mail_from=resolve_mail_from(username=cfg["smtpUsername"]),
-                recipients=cfg["recipients"],
-                subject=subject,
-                body=body,
-            )
+            mail_kwargs: dict[str, Any] = {
+                "host": cfg["smtpHost"],
+                "port": cfg["smtpPort"],
+                "use_tls": cfg["smtpUseTls"],
+                "username": cfg["smtpUsername"],
+                "password": cfg["smtpPassword"],
+                "mail_from": resolve_mail_from(username=cfg["smtpUsername"]),
+                "recipients": cfg["recipients"],
+                "subject": subject,
+                "body": body,
+            }
+            if smtp_attachments:
+                mail_kwargs["attachments"] = smtp_attachments
+            send_smtp_mail(**mail_kwargs)
             kinds = []
             if include_errors:
                 kinds.append("errors")
             if include_blockers:
                 kinds.append("blocker")
+            msg_suffix = (
+                f"，已附带完整源 JSON（{attachment_meta['filename']}）"
+                if attachment_meta
+                else ""
+            )
             record_alert_result(
                 session,
                 row,
                 ok=True,
-                message=f"已发送批量告警（任务 {job.id}）",
+                message=f"已发送批量告警（任务 {job.id}{msg_suffix}）",
                 event="batch_job",
                 level="P1",
                 category="批量任务告警",
                 job_id=job.id,
                 subject=subject,
+                attachment=attachment_meta,
             )
             try:
                 from app.services.audit_logs import record_audit_log
 
+                audit_detail: dict[str, Any] = {
+                    "ok": True,
+                    "level": "P1",
+                    "event": "batch_job",
+                    "subject": subject[:300],
+                    "kinds": kinds,
+                    "attachedSourceJson": bool(smtp_attachments),
+                }
+                if attachment_meta:
+                    audit_detail["attachment"] = attachment_meta
                 record_audit_log(
                     session,
                     operator="system-alert",
                     action="ALERT_EMAIL",
                     target_type="alert",
                     target_id=job.id,
-                    detail={
-                        "ok": True,
-                        "level": "P1",
-                        "event": "batch_job",
-                        "subject": subject[:300],
-                        "kinds": kinds,
-                    },
+                    detail=audit_detail,
                 )
             except Exception:  # noqa: BLE001
                 pass
@@ -778,12 +1008,73 @@ def notify_batch_job_finished(
                     level="P1",
                     category="批量任务告警",
                     job_id=job.id,
+                    attachment=attachment_meta,
                 )
                 session.flush()
             except Exception:  # noqa: BLE001
                 pass
     elif job_key in state and not has_errors and not blocker_policies:
         # P3：先前对该任务开通过告警，本轮收尾已无失败/中断/核心字段不一致
+        attachment_meta = None
+        smtp_attachments = None
+        if attach_source_json:
+            if report_build_error is not None:
+                _record_attachment_failure(
+                    session,
+                    row,
+                    job_id=job.id,
+                    event="batch_job_resolved",
+                    level="P3",
+                    category="批量任务已恢复",
+                    status="error",
+                    error_message=f"生成批量源 JSON 失败：{report_build_error}",
+                )
+                return
+            try:
+                attachment_meta, smtp_attachments = _prepare_verified_json_attachment(
+                    session,
+                    job,
+                    items=items,
+                    settings=settings,
+                    batch_report=report,
+                )
+            except BatchSourceJsonError as exc:
+                _record_attachment_failure(
+                    session,
+                    row,
+                    job_id=job.id,
+                    event="batch_job_resolved",
+                    level="P3",
+                    category="批量任务已恢复",
+                    status=exc.status,
+                    error_message=exc.message,
+                )
+                return
+            except Exception as exc:  # noqa: BLE001
+                _record_attachment_failure(
+                    session,
+                    row,
+                    job_id=job.id,
+                    event="batch_job_resolved",
+                    level="P3",
+                    category="批量任务已恢复",
+                    status="error",
+                    error_message=str(exc),
+                )
+                return
+        facts = {
+            "任务 ID": job.id,
+            "状态": str(job.status),
+            "判定口径": "仅关注核心字段（核心字段全一致即判定保单一致）",
+            "成功 / 失败 / 中断 / 跳过": f"{success} / {failed} / {interrupted} / {skipped}",
+            "核心字段一致 / 不一致": f"{consistent_count} / {inconsistent_count}",
+        }
+        if attachment_meta:
+            facts["完整源 JSON 附件"] = (
+                f"{attachment_meta['filename']}（"
+                f"{_format_attachment_size(int(attachment_meta['sizeBytes']))}，"
+                f"含 {int(attachment_meta['taskCount'])} 项 PDF 比对任务）"
+            )
         sent = _dispatch_alert(
             session,
             row,
@@ -791,17 +1082,13 @@ def notify_batch_job_finished(
             level="P3",
             category="批量任务已恢复",
             summary="该任务先前告警条件已解除：当前无失败、中断与核心字段不一致保单。",
-            facts={
-                "任务 ID": job.id,
-                "状态": str(job.status),
-                "判定口径": "仅关注核心字段（核心字段全一致即判定保单一致）",
-                "成功 / 失败 / 中断 / 跳过": f"{success} / {failed} / {interrupted} / {skipped}",
-                "核心字段一致 / 不一致": f"{consistent_count} / {inconsistent_count}",
-            },
+            facts=facts,
             actions=["可在「批量任务」与「验收台账」复核本轮结果"],
             event="batch_job_resolved",
             job_id=job.id,
             commit=False,
+            attachments=smtp_attachments,
+            attachment_meta=attachment_meta,
         )
         if sent:
             state = _alert_state(row)
@@ -816,3 +1103,192 @@ def notify_batch_job_finished(
     # 定时开跑成功后，解除「定时未能启动」开告警
     if str(job.trigger or "").upper() == "SCHEDULE":
         notify_schedule_recovered(session, settings, job_id=job.id)
+
+
+def send_batch_job_email(
+    session: Session,
+    settings: Settings,
+    job: BatchJobRow,
+    *,
+    include_json_attachment: bool | None = None,
+    operator: str = "manual",
+    batch_report: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Send a batch comparison notification email with optional verified full source JSON attachment."""
+    from app.services.batch_report import BatchSourceJsonError, build_batch_report
+
+    row = ensure_settings(session, settings)
+    cfg = _smtp_from_row(row)
+    attach_enabled = (
+        bool(cfg.get("attachSourceJson", False))
+        if include_json_attachment is None
+        else bool(include_json_attachment)
+    )
+    items = list(
+        session.scalars(
+            select(BatchJobItemRow)
+            .where(BatchJobItemRow.job_id == job.id)
+            .order_by(BatchJobItemRow.policy_no)
+        ).all()
+    )
+
+    attachment_meta: dict[str, Any] | None = None
+    smtp_attachments: list[dict[str, Any]] | None = None
+    if attach_enabled:
+        try:
+            attachment_meta, smtp_attachments = _prepare_verified_json_attachment(
+                session,
+                job,
+                items=items,
+                settings=settings,
+                batch_report=batch_report,
+            )
+        except BatchSourceJsonError as exc:
+            _record_attachment_failure(
+                session,
+                row,
+                job_id=job.id,
+                event="batch_job_manual_push",
+                level="P1",
+                category="批量报告邮件推送",
+                status=exc.status,
+                error_message=exc.message,
+                operator=operator,
+            )
+            raise ApiError(400, "attachment_not_ready", f"源 JSON 附件校验失败，已阻止发送：{exc.message}") from exc
+        except Exception as exc:  # noqa: BLE001
+            _record_attachment_failure(
+                session,
+                row,
+                job_id=job.id,
+                event="batch_job_manual_push",
+                level="P1",
+                category="批量报告邮件推送",
+                status="error",
+                error_message=str(exc),
+                operator=operator,
+            )
+            raise ApiError(400, "attachment_not_ready", f"源 JSON 附件生成失败，已阻止发送：{exc}") from exc
+
+    resolved_report = batch_report if isinstance(batch_report, dict) and batch_report else build_batch_report(
+        session, job, items=items, settings=settings
+    )
+    report_summary = resolved_report.get("summary") if isinstance(resolved_report.get("summary"), dict) else {}
+    facts = {
+        "任务 ID": job.id,
+        "任务名称": job.name or job.id,
+        "任务状态": str(job.status),
+        "包含 PDF 比对任务数": str(int(report_summary.get("totalPolicies") or len(items))),
+        "已比对 / 核心一致 / 不一致": (
+            f"{int(report_summary.get('comparedPolicies') or 0)} / "
+            f"{int(report_summary.get('consistentPolicies') or 0)} / "
+            f"{int(report_summary.get('inconsistentPolicies') or 0)}"
+        ),
+        "失败 / 中断 / 跳过": (
+            f"{int(job.failed_items or 0)} / "
+            f"{int(getattr(job, 'interrupted_items', 0) or 0)} / "
+            f"{int(getattr(job, 'skipped_items', 0) or 0)}"
+        ),
+    }
+    if attachment_meta:
+        facts["完整源 JSON 附件"] = (
+            f"{attachment_meta['filename']}（"
+            f"{_format_attachment_size(int(attachment_meta['sizeBytes']))}，"
+            f"SHA-256 前8位 {str(attachment_meta.get('sha256') or '')[:8]}）"
+        )
+    subject, body = build_alert_message(
+        level="P3" if int(report_summary.get("inconsistentPolicies") or 0) == 0 and int(job.failed_items or 0) == 0 else "P1",
+        category="批量对比结果推送",
+        summary=(
+            f"批量对比任务 {job.id} 汇总推送"
+            + ("（已附带后端完整源 JSON 附件）。" if attachment_meta else "（未开启源 JSON 附件）。")
+        ),
+        facts=facts,
+        actions=["打开工作台「批量任务」查看详细对比记录与源 JSON 报告"],
+        event="batch_job_manual_push",
+        job_id=job.id,
+    )
+    try:
+        mail_kwargs: dict[str, Any] = {
+            "host": cfg["smtpHost"],
+            "port": cfg["smtpPort"],
+            "use_tls": cfg["smtpUseTls"],
+            "username": cfg["smtpUsername"],
+            "password": cfg["smtpPassword"],
+            "mail_from": resolve_mail_from(username=cfg["smtpUsername"]),
+            "recipients": cfg["recipients"],
+            "subject": subject,
+            "body": body,
+        }
+        if smtp_attachments:
+            mail_kwargs["attachments"] = smtp_attachments
+        send_smtp_mail(**mail_kwargs)
+        record_alert_result(
+            session,
+            row,
+            ok=True,
+            message=(
+                f"已推送批量任务邮件（{job.id}，附带 {attachment_meta['filename']}）"
+                if attachment_meta
+                else f"已推送批量任务邮件（{job.id}，不附带源 JSON）"
+            ),
+            event="batch_job_manual_push",
+            level="P3",
+            category="批量对比结果推送",
+            job_id=job.id,
+            subject=subject,
+            attachment=attachment_meta,
+        )
+        try:
+            from app.services.audit_logs import record_audit_log
+
+            audit_detail: dict[str, Any] = {
+                "ok": True,
+                "event": "batch_job_manual_push",
+                "subject": subject[:300],
+                "attachedSourceJson": bool(smtp_attachments),
+            }
+            if attachment_meta:
+                audit_detail["attachment"] = attachment_meta
+            record_audit_log(
+                session,
+                operator=operator,
+                action="ALERT_EMAIL",
+                target_type="alert",
+                target_id=job.id,
+                detail=audit_detail,
+            )
+        except Exception:  # noqa: BLE001
+            pass
+        session.flush()
+        return {
+            "ok": True,
+            "jobId": job.id,
+            "attachedSourceJson": bool(smtp_attachments),
+            "attachment": attachment_meta,
+            "alerts": public_alerts(row),
+        }
+    except ApiError as exc:
+        record_alert_result(
+            session,
+            row,
+            ok=False,
+            message=str(exc.message)[:500],
+            event="batch_job_manual_push",
+            job_id=job.id,
+            attachment=attachment_meta,
+        )
+        session.flush()
+        raise
+    except Exception as exc:  # noqa: BLE001
+        record_alert_result(
+            session,
+            row,
+            ok=False,
+            message=str(exc)[:500],
+            event="batch_job_manual_push",
+            job_id=job.id,
+            attachment=attachment_meta,
+        )
+        session.flush()
+        raise ApiError(502, "smtp_error", f"发送失败：{exc}") from exc

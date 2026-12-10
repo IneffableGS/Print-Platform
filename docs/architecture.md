@@ -15,7 +15,7 @@
 - 登录是默认入口：页面 `/login`，会话接口 `POST /api/v1/sessions`、`GET /api/v1/sessions/current`、`DELETE /api/v1/sessions/current`。未登录不能进入业务路由；接口 `401`（`admin_token_required` 除外）由前端清会话并回到 `/login`。`/auth/login` 与 `/auth/me` 仍是别名。顶部栏在登录后维护复核人姓名/工号（`localStorage` + 请求头 `X-Operator-Name`）。服务端 `ADMIN_ACCESS_TOKEN` 继续校验写/删/调参/白名单接口（`X-Admin-Token` / `Bearer`）。关键操作写入 `audit_logs`（`GET /api/v1/audit-logs`、`POST /api/v1/audit-logs`）；台账删除改为软删除（`deleted_at` / `deleted_by`），支持回收站查询与 `POST /api/v1/verification-records/{id}/restorations` 恢复。
 - 保单原件和识别用的页面图不入库；归档记录保存文件名与字段快照。视觉识别密钥、青云对象存储密钥与 `ADMIN_ACCESS_TOKEN` 仅从 FastAPI 环境变量读取。
 - 生产/单机模式：构建前端到 `dist/` 后，由 API 进程托管静态页与接口。
-- 开发模式：Vite 把 `/api` 转到 `http://127.0.0.1:8001`。
+- 开发模式：Vite 把 `/api` 转到 `http://127.0.0.1:8011`。
 
 ## 双版本 PDF 比对
 
@@ -58,7 +58,7 @@ start.bat
 ./start.sh
 ```
 
-- 打开 `http://127.0.0.1:8001`
+- 打开 `http://127.0.0.1:8011`
 - 健康检查：`GET /api/v1/health`
 - 接口文档：`/docs`
 
@@ -68,22 +68,9 @@ start.bat
 
 共用：`MODEL_BASE_URL`（须以 `/api/domain/call/` 结尾）、`MODEL_TOKEN_URL`、`MODEL_APP_ID`、`MODEL_CLIENT_KEY`、`MODEL_CLIENT_SEC`。默认回落：`MODEL_DOMAIN`、`MODEL_VERSION`。
 
-只保留两个场景（可分别覆盖 domain/version）：
+文本复核统一走 `model_scene.review_matrix`。手动对比与批量槽位生成后端 `coreChecks`，子进程经仅绑定回环地址的鉴权通道交给 API 进程发送。手动终验使用 `compareTaskId` 读取已持久化任务。定时与恢复复用批量处理链路。API 进程统一持有 Token 生命周期、并发槽、限流及 HTTP 重试。
 
-| 用途 | 场景 task | 环境变量 | 接口 |
-|---|---|---|---|
-| 页图识别 | `recognize` | `MODEL_DOMAIN_RECOGNIZE` / `MODEL_VERSION_RECOGNIZE` | `POST /api/v1/pdf/recognize-page` |
-| 文本裁定（页级核对 / 终验） | `audit` | `MODEL_DOMAIN_AUDIT` / `MODEL_VERSION_AUDIT` | `POST /api/v1/pdf/compare-page`、`POST /api/v1/pdf/final-verifications` |
-
-工作台「本页核对」「全部页核对」由本系统编排 `recognize` + `audit`，不再维护第三个合包场景。`POST /api/v1/pdf/one-click-page` 仅作兼容入口，内部同样串联这两个场景。
-
-- 识别：浏览器渲页图后传 `pageImage`（可用 `MODEL_IMAGE_PARAM` 改名），不上传 PDF 文件。
-- 语义核对 / 终验：只传结构化文本（`articleContent`），不传图。空的 `xmlSummary` 不送进模型。
-- 瑞博士场景提示词只保留占位符壳，文件在 `backend/app/prompts/scenes/`。任务说明保存在 `backend/app/prompts/tasks/`，调用时整段写入 `articleContent`。写法见 `docs/ai-base-scene-prompts.md`。
-- `promptParams` 的 key 必须与场景壳里的 `{paramname}` 一致；场景角色选「用户」。`title` 用短标题，不用角色句。
-- 失败直接返回错误，不回退外部大模型。页级核对拿不到合法 verdict 时返回错误，不把缺结论记成轻微差异。终验拿不到合法结论时降级规则。
-
-模型只通过 AI 基座调用 GLM-5.3-Flash。不调用公有云或其他外部大模型。必须通过环境变量配置 `MODEL_BASE_URL` / `MODEL_TOKEN_URL` / 凭证，以及 `MODEL_DOMAIN` 或分场景 `MODEL_DOMAIN_*`（源码不内置地址与密钥）。终验在基座不可用时降级为规则，不改走外部模型。
+逐页 AI 核对、页图识别、差异原文分诊及缺字段远程补抽已暂停。原有页级路由返回待复核或未验证。核心矩阵结构、文本场景发布和响应校验见 `docs/ai-base-scene-prompts.md`。
 
 ## 批量验证
 

@@ -50,7 +50,12 @@ import {
   normalizePath,
   tabFromPath,
 } from './workbenchRoutes';
-import { DocumentTypeOption, PdfCompareTask } from './types/pdfCompare';
+import {
+  AiInvocationRecord,
+  AiTimelineEvent,
+  DocumentTypeOption,
+  PdfCompareTask,
+} from './types/pdfCompare';
 import {
   filterSidebarEngineDiffs,
   mapEngineCoreChecksToThreeWay,
@@ -58,6 +63,8 @@ import {
   resolveCompareVerdictDisplay,
 } from './utils/pdfCompareHelpers';
 import { RealPdfDualViewer } from './components/RealPdfDualViewer';
+import { ComparisonJsonPanel } from './components/ComparisonJsonPanel';
+import { AiObservabilityPanel } from './components/AiObservabilityPanel';
 import { AiPageAuditState } from './components/PageElementsInspector';
 import { MethodologyGuide } from './components/MethodologyGuide';
 import { RoadmapPanel } from './components/RoadmapPanel';
@@ -256,6 +263,25 @@ export default function App() {
     at: string;
     summary: string;
   } | null>(null);
+  const [liveAiInvocations, setLiveAiInvocations] = useState<AiInvocationRecord[]>([]);
+  const [liveAiTimeline, setLiveAiTimeline] = useState<AiTimelineEvent[]>([]);
+  const [refreshingAiInvocations, setRefreshingAiInvocations] = useState<boolean>(false);
+
+  const fetchAiInvocations = useCallback(async () => {
+    setRefreshingAiInvocations(true);
+    try {
+      const { response, data } = await apiJson<{
+        data?: { items?: AiInvocationRecord[] };
+      }>('/api/v1/pdf-compare/ai-invocations?limit=50');
+      if (response.ok && Array.isArray(data?.data?.items)) {
+        setLiveAiInvocations(data.data.items);
+      }
+    } catch {
+      // keep existing real traces without fabricating data
+    } finally {
+      setRefreshingAiInvocations(false);
+    }
+  }, []);
 
   const oldPdfRef = useRef(oldPdf);
   const newPdfRef = useRef(newPdf);
@@ -332,6 +358,21 @@ export default function App() {
     }
     await fetchIgnoreRules();
     void fetchLatestAuditLog();
+    setLiveAiTimeline((prev) => [
+      ...prev,
+      {
+        id: `tl-manual-exempt-${Date.now()}-${draft.fieldKey || draft.name}`,
+        timestamp: new Date().toISOString(),
+        stage: 'manual_exempt',
+        stageLabel: '人工豁免确认',
+        role: 'manual_confirmation',
+        engine: `human_reviewer (${formatOperatorDisplay(operatorIdentity)})`,
+        verdict: 'EXEMPTED',
+        summary: `人工将「${draft.name}」加入白名单豁免（理由：${draft.reason || '已人工确认合理差异'}）`,
+        adopted: true,
+        adoptionReason: '人工白名单豁免生效，已写入规则库与操作审计日志',
+      },
+    ]);
   };
 
   const fetchVerificationRecords = async (scope: 'exclude' | 'only' = recordsScope) => {
@@ -653,6 +694,7 @@ export default function App() {
         setEngineError(task.statement || task.error || '后端比对失败，结论为无法判定');
       }
       void fetchLatestAuditLog();
+      void fetchAiInvocations();
     };
 
     const failRun = (message: string) => {
@@ -853,11 +895,7 @@ export default function App() {
       active: true,
       current: 0,
       total: targets.length,
-      label: modelPlatformConfigured
-        ? `AI 基座识别第 ${pageNumber} 页`
-        : visionConfigured
-          ? `AI 识别第 ${pageNumber} 页`
-          : `本地 OCR 识别第 ${pageNumber} 页`,
+      label: visionConfigured ? `AI 页图识别第 ${pageNumber} 页` : `本地 OCR 识别第 ${pageNumber} 页`,
     });
 
     try {
@@ -866,7 +904,7 @@ export default function App() {
         let ocrRes: VisionPageRecognitionResult;
         const pageEl = t.doc.pages.find((p) => p.pageNumber === pageNumber)?.elements;
         const recognizer = contractRecognizer(t.side);
-        if (recognizer === 'model_scene') {
+        if (visionConfigured && recognizer === 'model_scene') {
           setOcrInProgress((st) => ({
             ...st,
             label: `AI 基座识别${t.side === 'old' ? '基准' : '对比'}文档第 ${pageNumber} 页（页图）`,
@@ -879,7 +917,7 @@ export default function App() {
               label: `第 ${pageNumber} 页: ${statusText}`,
             }))
           );
-        } else if (visionConfigured || modelPlatformConfigured) {
+        } else if (visionConfigured) {
           try {
             ocrRes = await callBackendRecognizePage(
               t.doc,
@@ -968,11 +1006,7 @@ export default function App() {
       active: true,
       current: 0,
       total: batchTotal,
-      label: modelPlatformConfigured
-        ? '正在渲染全部文档页并提交 AI 基座识别'
-        : visionConfigured
-          ? '正在渲染全部文档页并打包提交 AI 识别'
-          : '正在启动内置本地 OCR 全页识别',
+      label: visionConfigured ? '正在提交全页 AI 识别' : '正在启动内置本地 OCR 全页识别',
     });
 
     try {
@@ -1004,14 +1038,12 @@ export default function App() {
 
       const remoteItems = queue.filter(
         (item) =>
-          contractRecognizer(item.side) === 'model_scene' ||
-          (contractRecognizer(item.side) === 'auto' && modelPlatformConfigured)
+          visionConfigured && contractRecognizer(item.side) !== 'legacy'
       );
       if (remoteItems.length > 0) {
         for (let index = queue.length - 1; index >= 0; index -= 1) {
           if (
-            contractRecognizer(queue[index].side) === 'model_scene' ||
-            (contractRecognizer(queue[index].side) === 'auto' && modelPlatformConfigured)
+            visionConfigured && contractRecognizer(queue[index].side) !== 'legacy'
           ) {
             queue.splice(index, 1);
           }
@@ -1341,14 +1373,10 @@ export default function App() {
     oldEl: PageComparableElements,
     newEl: PageComparableElements
   ) => {
-    if (!modelPlatformConfigured && !visionConfigured) {
+    if (!visionConfigured) {
       const cmp = comparePageElements(pageNumber, oldEl, newEl, parsedData);
       const hasBlocker = cmp.diffs.some((d) => d.severity === 'blocker');
-      const verdict: 'CONSISTENT' | 'MINOR_DIFF' | 'CRITICAL_DIFF' = hasBlocker
-        ? 'CRITICAL_DIFF'
-        : cmp.diffCount > 0
-          ? 'MINOR_DIFF'
-          : 'CONSISTENT';
+      const verdict = hasBlocker ? 'CRITICAL_DIFF' : 'NEEDS_REVIEW';
       setAiAuditMap((prev) => ({
         ...prev,
         [pageNumber]: {
@@ -1358,7 +1386,7 @@ export default function App() {
             verdict,
             summary:
               cmp.diffCount === 0
-                ? `本地规则预审完成：第 ${pageNumber} 页（${cmp.sectionName}）共比对 ${cmp.comparableCount} 个结构化要素，双版保持一致。`
+                ? `本地规则预审完成：第 ${pageNumber} 页（${cmp.sectionName}）共比对 ${cmp.comparableCount} 个结构化要素。整页图像待复核。`
                 : `本地规则预审发现第 ${pageNumber} 页（${cmp.sectionName}）存在 ${cmp.diffCount} 项要素级差异，请重点核查目标文档对应内容。`,
             keyFindings:
               cmp.diffs.length > 0
@@ -1374,12 +1402,30 @@ export default function App() {
             templateFixSuggestion:
               cmp.diffs.length > 0
                 ? `核对目标文档第 ${pageNumber} 页（${cmp.sectionName}）涉及差异内容的排版、数据映射或导出配置。`
-                : '本页规则预审通过；如含电子印章/二维码，建议配置 AI 基座平台进一步做语义复核。',
+                : '页图 AI 能力已关闭，未覆盖的图像要素待复核。',
             providerUsed: '本地规则预审引擎',
-            modelUsed: 'Rule Audit (配置 AI 基座可升级深度语义分析)',
+            modelUsed: 'Rule Audit',
           },
         },
       }));
+      setLiveAiTimeline((prev) => [
+        ...prev,
+        {
+          id: `tl-local-page-audit-${pageNumber}-${Date.now()}`,
+          timestamp: new Date().toISOString(),
+          stage: 'page_audit',
+          stageLabel: `第 ${pageNumber} 页规则预审`,
+          role: 'deterministic_engine',
+          engine: 'browser_rule_audit',
+          verdict,
+          summary:
+            cmp.diffCount === 0
+              ? `第 ${pageNumber} 页本地规则预审完成（共 ${cmp.comparableCount} 项结构化要素，页图待复核）`
+              : `第 ${pageNumber} 页本地规则预审发现 ${cmp.diffCount} 项要素差异，页图待复核`,
+          adopted: true,
+          adoptionReason: '页级 AI 复核已暂停，由前端规则执行结构化要素预审',
+        },
+      ]);
       return;
     }
 
@@ -1392,6 +1438,8 @@ export default function App() {
       const { response, data } = await apiJson<{
         data?: {
           aiAudit?: AiPageAuditState['result'];
+          aiTrace?: AiInvocationRecord;
+          aiTimeline?: AiTimelineEvent[];
         };
         error?: { message?: string };
       }>('/api/v1/pdf/page-comparisons', {
@@ -1422,6 +1470,16 @@ export default function App() {
         ...prev,
         [pageNumber]: { loading: false, result: auditPayload.aiAudit },
       }));
+      if (auditPayload.aiTrace) {
+        const trace = auditPayload.aiTrace;
+        setLiveAiInvocations((prev) =>
+          prev.some((c) => c.traceId === trace.traceId) ? prev : [trace, ...prev]
+        );
+      }
+      if (Array.isArray(auditPayload.aiTimeline) && auditPayload.aiTimeline.length > 0) {
+        const nextEvents = auditPayload.aiTimeline;
+        setLiveAiTimeline((prev) => [...prev, ...nextEvents]);
+      }
       if (auditPayload.aiAudit?.modelUsed) {
         const tag = auditPayload.aiAudit.providerUsed
           ? `${auditPayload.aiAudit.providerUsed} (${auditPayload.aiAudit.modelUsed})`
@@ -1515,6 +1573,8 @@ export default function App() {
     setAiAuditMap({});
     setUsedVisionModels([]);
     setSelectedDiffId(null);
+    setLiveAiInvocations([]);
+    setLiveAiTimeline([]);
   };
 
   const exportSelectedVerificationRecords = async (
@@ -1693,6 +1753,8 @@ export default function App() {
             engine?: string;
             verifyEngine?: VerifyEngineSource;
             aiUsed?: boolean;
+            aiTrace?: AiInvocationRecord;
+            aiTimeline?: AiTimelineEvent[];
           };
         };
         error?: { message?: string };
@@ -1709,8 +1771,8 @@ export default function App() {
           oldPdfFileName: currentSnapshotPreview.oldPdfFileName,
           newPdfFileName: currentSnapshotPreview.newPdfFileName,
           focusFields: input.focusFields,
-          checksSnapshot,
-          notes: input.notes,
+          compareTaskId: engineTask?.id,
+          ...(!engineTask?.id ? { checksSnapshot } : {}),
         }),
       });
       if (!finalRes.response.ok || !finalRes.data?.data?.finalVerify) {
@@ -1719,6 +1781,16 @@ export default function App() {
         );
       }
       const finalVerify = finalRes.data.data.finalVerify;
+      if (finalVerify.aiTrace) {
+        const trace = finalVerify.aiTrace;
+        setLiveAiInvocations((prev) =>
+          prev.some((c) => c.traceId === trace.traceId) ? prev : [trace, ...prev]
+        );
+      }
+      if (Array.isArray(finalVerify.aiTimeline) && finalVerify.aiTimeline.length > 0) {
+        const nextEvents = finalVerify.aiTimeline;
+        setLiveAiTimeline((prev) => [...prev, ...nextEvents]);
+      }
       const resolvedVerifyEngine: VerifyEngineSource =
         currentSnapshotPreview.hasLocalOcrPreview
           ? 'local_ocr_preview'
@@ -1821,6 +1893,21 @@ export default function App() {
       }));
       setAnalyticsRefreshTrigger((n) => n + 1);
       void fetchLatestAuditLog();
+      setLiveAiTimeline((prev) => [
+        ...prev,
+        {
+          id: `tl-manual-archive-${created.id}`,
+          timestamp: created.createdAt || new Date().toISOString(),
+          stage: 'manual_archive',
+          stageLabel: '人工确认并归档台账',
+          role: 'manual_confirmation',
+          engine: `human_reviewer (${created.reviewer})`,
+          verdict: created.verdict,
+          summary: `复核人「${created.reviewer}」已确认最终结论 ${created.verdict} 并归档台账（记录 ID：${created.id}）`,
+          adopted: true,
+          adoptionReason: '人工复核归档结论已落库并写入操作审计日志',
+        },
+      ]);
     } catch (err) {
       setRecordsError(
         err instanceof Error ? err.message : '保存对比验证记录失败'
@@ -2015,7 +2102,7 @@ export default function App() {
           const compareEngineLabel = currentSnapshotPreview.hasLocalOcrPreview
             ? '本地 OCR 预览'
             : modelPlatformConfigured
-              ? 'AI 终验'
+              ? 'AI 辅助终验'
               : '规则降级终验';
 
           const blockerTotal =
@@ -2263,6 +2350,41 @@ export default function App() {
                   </div>
                 </section>
               </ScrollReveal>
+            )}
+
+            {hasUploadedPdf && (
+              <>
+                <ScrollReveal delayMs={80}>
+                  <ComparisonJsonPanel
+                    engineTask={effectiveEngineTask}
+                    oldPdf={oldPdf}
+                    newPdf={newPdf}
+                    checks={exemptApplied.checks}
+                    diffs={diffs}
+                    lineDiffs={threeWayResult.lineDiffs}
+                    compareDurationMs={compareDurationMs}
+                  />
+                </ScrollReveal>
+
+                <ScrollReveal delayMs={100}>
+                  <AiObservabilityPanel
+                    engineTask={effectiveEngineTask}
+                    liveInvocations={liveAiInvocations}
+                    liveTimelineEvents={liveAiTimeline}
+                    modelPlatformConfigured={modelPlatformConfigured}
+                    modelPlatformModel={modelPlatformModel}
+                    localOcrPagesCount={
+                      [...(oldPdf?.pages || []), ...(newPdf?.pages || [])].filter(
+                        (p) =>
+                          p.elements?.recognitionMode === 'LOCAL_OCR' ||
+                          p.elements?.ocrEngineType === 'local-tesseract'
+                      ).length
+                    }
+                    onRefreshInvocations={() => void fetchAiInvocations()}
+                    refreshing={refreshingAiInvocations}
+                  />
+                </ScrollReveal>
+              </>
             )}
 
             {/* Module 5C: Bottom Terminal Telemetry & Audit Strip */}

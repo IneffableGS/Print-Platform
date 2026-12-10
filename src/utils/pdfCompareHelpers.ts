@@ -72,7 +72,9 @@ export function shouldIncludeLocalComparisonDiffs(
 }
 
 /**
- * Side diff panel must remain completely empty until the comparison task finishes.
+ * Whether the sidebar may render concrete diff cards.
+ * Search box and category filters stay visible even before comparison finishes;
+ * only the card list / empty-result copy wait for a succeeded engine task.
  */
 export function shouldShowSidebarDiffPanel(
   enginePhase: 'idle' | 'running' | 'succeeded' | 'failed',

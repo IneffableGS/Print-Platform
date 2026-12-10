@@ -144,7 +144,7 @@ def main() -> int:
     _copy_tree(
         ROOT / "backend",
         STAGE_DIR / "backend",
-        ignore_names={".venv", "__pycache__", ".pytest_cache", "tests", "print_platform_api.egg-info"},
+        ignore_names={".venv", "__pycache__", ".pytest_cache", "tests", "build", "print_platform_api.egg-info"},
     )
     # Ensure wheels are in backend/vendor/wheels
     wheel_src = ROOT / "backend" / "vendor" / "wheels"

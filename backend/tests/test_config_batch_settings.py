@@ -61,7 +61,7 @@ def test_batch_and_s3_settings_defaults(monkeypatch):
     assert s.s3_new_pdf_root == "pdf/"
     assert s.s3_old_pdf_root == "pdf/old/"
     assert s.old_contract_dir.replace("\\", "/") == "/tmp/pdf"
-    assert s.batch_pipeline_mode == "qingcloud_mysql"
+    assert s.batch_pipeline_mode == "qingcloud_oracle"
     assert s.pub_email_use_app_db is True
     assert s.pub_email_table == "pub_email_send"
     assert s.pub_email_policy_no_column == "BUSINESS_NO"
@@ -73,7 +73,7 @@ def test_batch_and_s3_settings_defaults(monkeypatch):
     assert s.oracle_table == "PUB_EMAIL_SEND"
     assert s.oracle_policy_no_column == "BUSINESS_NO"
     assert s.oracle_edor_url_column == "EDOR_URL"
-    assert s.oracle_user == ""
+    assert s.oracle_user == "developer"
     assert s.oracle_password == ""
 
 

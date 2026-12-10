@@ -2,7 +2,7 @@
 # 容器启动：先写诊断，再兼容处理历史库的 Alembic 版本，最后拉起 API。
 set -eu
 cd /app
-python /app/doctor.py pre --profile api --root /app --host 0.0.0.0 --port "${PORT:-8000}"
+python /app/doctor.py pre --profile api --root /app --host 0.0.0.0 --port "${PORT:-8011}"
 python /app/doctor.py post --profile api --root /app --python python
 if [ -f /app/alembic.ini ]; then
   # 若目标库已由 mysql-schema.sql 或 ensure_schema 创建过表但尚未初始化 alembic_version，
@@ -27,4 +27,4 @@ PY
     exit 1
   fi
 fi
-exec uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-8000}"
+exec uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-8011}"

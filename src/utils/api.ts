@@ -172,7 +172,7 @@ export async function apiJson<T = unknown>(
     throw new Error(
       response.ok
         ? '接口返回了非 JSON 内容，请确认后端 API 已启动且代理配置正确'
-        : `接口不可用 (HTTP ${response.status})，请确认后端已在 8001 端口运行`
+        : `接口不可用 (HTTP ${response.status})，请确认后端已在 8011 端口运行`
     );
   }
 

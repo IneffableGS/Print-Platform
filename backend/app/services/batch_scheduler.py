@@ -143,10 +143,8 @@ def build_daily_interval_trigger(
         ) -> datetime | None:
             ref = now.astimezone(self.timezone)
             if previous_fire_time is not None:
-                prev_local = previous_fire_time.astimezone(self.timezone)
-                anchor = prev_local if prev_local >= ref else ref
                 return compute_next_schedule_run(
-                    anchor,
+                    previous_fire_time.astimezone(self.timezone),
                     schedule_time=self.start_time,
                     interval_minutes=self.interval_minutes,
                     allow_equal=False,
@@ -295,10 +293,7 @@ def _start(
         app.state.last_scheduled_at = (
             datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         )
-        try:
-            run_callable()
-        except Exception:
-            logger.exception("scheduled batch run failed")
+        run_callable()
 
     scheduler.add_job(
         _wrapped,

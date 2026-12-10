@@ -24,7 +24,7 @@
 | 磁盘空间 | 建议可用 **≥ 5 GB** | 解压后约 1.2 GB（含虚拟环境），另预留 `.data/` 比对缓存、证据截图与日志空间（`doctor.py` 硬阈值 200 MiB，低于 1 GiB 告警） |
 | 内存 | 建议 **≥ 4 GB**（启用批量并发建议 ≥ 8 GB） | 单文档比对与批量任务均采用 `spawn` 子进程隔离 |
 | 基础系统工具 | `bash`、`tar`、`gzip`、`sha256sum`、`systemd`（可选）、`mysql` 客户端（如用 MySQL） | 常规 Linux 最小化安装均自带 |
-| 网络端口 | 默认后端监听 `8001`（可通过 `PORT` 调整），如前置 Nginx 则需 `80`/`443` | `ss -ltnp \| grep 8001` 检查端口占用 |
+| 网络端口 | 默认后端监听 `8011`（可通过 `PORT` 调整），如前置 Nginx 则需 `80`/`443` | `ss -ltnp \| grep 8011` 检查端口占用 |
 
 ### 2. 目标服务器**无需**预装的组件
 
@@ -275,18 +275,18 @@ chmod 600 .env
 OFFLINE_MODE=1
 SKIP_BUILD=1
 HOST_ADDRESS=0.0.0.0
-PORT=8001
+PORT=8011
 
 # === 2. 应用主数据库配置（二选一：决定系统把比对任务、差异记录、验收台账存在哪里） ===
 # 方案 A（生产推荐）：内网 MySQL 8.0+（10.10.40.207:3306，库名 ppf，表 pub_email_send 等）
 # 注意：密码中若包含 % 需 URL 编码为 %25（例如 %%% 写成 %25%25%25）
-DATABASE_URL="mysql+pymysql://verify:<MYSQL_PASSWORD_URL_ENCODED>@10.10.40.207:3306/ppf?charset=utf8mb4"
+DATABASE_URL="mysql+pymysql://verify:CHANGE_ME@10.0.141.83:3306/ppf?charset=utf8mb4"
 # 方案 B（无 MySQL 单机验证时使用）：内置本地 SQLite（注意 Linux 绝对路径为四斜杠 sqlite+pysqlite:////...）
 # DATABASE_URL="sqlite+pysqlite:////civs/.data/print_platform.db"
 
 # === 3. 初始管理员账号（首次启动自动创建，请按需修改） ===
-BOOTSTRAP_ADMIN_USERNAME="17018690"
-BOOTSTRAP_ADMIN_PASSWORD="<CHANGE_ADMIN_PASSWORD>"
+BOOTSTRAP_ADMIN_USERNAME="linbowen"
+BOOTSTRAP_ADMIN_PASSWORD=""
 
 # === 4. 本地文件存储与性能参数（均按需自动建目录） ===
 STATIC_DIR="/civs/dist"
@@ -304,8 +304,8 @@ PADDLE_OCR_CPU_THREADS="4"
 # === 5. 青云对象存储（S3 兼容，批量扫描基准/目标 PDF 依赖以下配置） ===
 S3_ENDPOINT_URL="https://s3zjqstest.ruiinsurance.com"
 S3_REGION="bjt"
-S3_ACCESS_KEY_ID="<见本地 .env 或运维台账>"
-S3_SECRET_ACCESS_KEY="<见本地 .env 或运维台账>"
+S3_ACCESS_KEY_ID=""
+S3_SECRET_ACCESS_KEY=""
 S3_BUCKET="ppfverify"
 S3_PREFIX="pdf-verify/"
 S3_NEW_PDF_ROOT="pdf/"
@@ -322,7 +322,7 @@ BATCH_PIPELINE_MODE="qingcloud_mysql"
 # ORACLE_PORT="1521"
 # ORACLE_SERVICE_NAME="dev4"
 # ORACLE_USER="<ORACLE_USER>"
-# ORACLE_PASSWORD="<ORACLE_PASSWORD>"
+# ORACLE_PASSWORD=""
 # ORACLE_SCHEMA="PUBDATA"
 # ORACLE_TABLE="PUB_EMAIL_SEND"
 # ORACLE_POLICY_NO_COLUMN="BUSINESS_NO"
@@ -331,11 +331,11 @@ BATCH_PIPELINE_MODE="qingcloud_mysql"
 # === 7. 可选私有化 AI 基座（内网 GLM-5.3-Flash，留空不影响 PDF 比对与 OCR） ===
 # MODEL_BASE_URL="http://10.0.131.90/api/domain/call/"
 # MODEL_TOKEN_URL="http://10.0.131.90/api/getToken"
-# MODEL_DOMAIN="dypthtyz161794814353626"
+# MODEL_DOMAIN_AUDIT="<已发布核心矩阵提示词的文本场景 domainCode>"
 # MODEL_VERSION="1.0"
 # MODEL_APP_ID="aikb"
-# MODEL_CLIENT_KEY="<见本地 .env>"
-# MODEL_CLIENT_SEC="<见本地 .env>"
+# MODEL_CLIENT_KEY=""
+# MODEL_CLIENT_SEC=""
 ```
 
 > **说明**：`start.sh` 在脚本开头即自动加载 `.env`（且命令行显式传入的环境变量优先级更高），并会自动创建 `.data/diagnostics` 等本地目录；`PDF_COMPARE_DIR`、`EVIDENCE_DIR`、`DOWNLOADED_NEW_PDF_DIR` 均由应用在写入时自动创建。
@@ -388,7 +388,7 @@ mysql -h 127.0.0.1 -P 3306 -u root -p ppf < docs/mysql-migration-v2.sql
 无需手工建库。在 `.env` 中配置：
 
 ```dotenv
-DATABASE_URL="sqlite+pysqlite:////civs/.data/print_platform.db"
+DATABASE_URL="mysql+pymysql://verify:CHANGE_ME@10.0.141.83:3306/ppf?charset=utf8mb4"
 ```
 
 应用启动时 `ensure_schema()` 会自动建表并开启 WAL 模式。后续若切换回 MySQL，可用自带工具幂等迁移历史数据：
@@ -425,10 +425,10 @@ cd /civs
 若 `.env` 未设置监听地址/端口，也可通过命令行临时覆盖：
 
 ```bash
-OFFLINE_MODE=1 SKIP_BUILD=1 HOST_ADDRESS=0.0.0.0 PORT=8001 ./start.sh
+OFFLINE_MODE=1 SKIP_BUILD=1 HOST_ADDRESS=0.0.0.0 PORT=8011 ./start.sh
 ```
 
-看到 `Uvicorn running on http://0.0.0.0:8001` 后，新开终端完成第八节健康检查，确认无误后 `Ctrl+C` 停止前台进程，再切换为 `systemd` 托管。
+看到 `Uvicorn running on http://0.0.0.0:8011` 后，新开终端完成第八节健康检查，确认无误后 `Ctrl+C` 停止前台进程，再切换为 `systemd` 托管。
 
 > **重要提示**：直接运行 `./start.sh` 属于**前台启动**，附属于当前 SSH 终端会话。一旦关闭 SSH 窗口，前台进程会被系统自动终止。生产环境务必按下方第 3 步切换为 `systemd` 后台常驻服务 `civs`。
 
@@ -436,12 +436,12 @@ OFFLINE_MODE=1 SKIP_BUILD=1 HOST_ADDRESS=0.0.0.0 PORT=8001 ./start.sh
 
 > **执行用户**：`root` 或 `sudo` 用户
 
-**步骤 1：停止可能残留的前台进程**（避免占用 `8001` 端口导致后台服务启动失败）
+**步骤 1：停止可能残留的前台进程**（避免占用 `8011` 端口导致后台服务启动失败）
 
 ```bash
 pkill -f "uvicorn app.main:app" || true
-# 验证 8001 端口已释放（无输出即表示已释放）
-ss -ltnp | grep 8001
+# 验证 8011 端口已释放（无输出即表示已释放）
+ss -ltnp | grep 8011
 ```
 
 **步骤 2：复制并注册为 `civs.service`**
@@ -487,7 +487,7 @@ sudo systemctl status civs --no-pager
 
 ### 4. 前置 Nginx 反向代理（可选，宿主机配置）
 
-> **注意**：`deploy/nginx.conf` 中的 `http://api:8000` 与 `/usr/share/nginx/html` 为 Docker Compose 内部路径。宿主机部署若使用本机 Nginx，请按以下配置写入 `/etc/nginx/conf.d/print-platform.conf`（`client_max_body_size 100m` 与 `540s` 超时已与后端 `COMPARE_TASK_TIMEOUT_SECONDS=480` 及 `PDF_DOWNLOAD_MAX_SIZE_MB=100` 对齐）：
+> **注意**：`deploy/nginx.conf` 中的 `http://api:8011` 与 `/usr/share/nginx/html` 为 Docker Compose 内部路径。宿主机部署若使用本机 Nginx，请按以下配置写入 `/etc/nginx/conf.d/print-platform.conf`（`client_max_body_size 100m` 与 `540s` 超时已与后端 `COMPARE_TASK_TIMEOUT_SECONDS=480` 及 `PDF_DOWNLOAD_MAX_SIZE_MB=100` 对齐）：
 
 ```nginx
 server {
@@ -496,7 +496,7 @@ server {
   client_max_body_size 100m;
 
   location /api/ {
-    proxy_pass http://127.0.0.1:8001;
+    proxy_pass http://127.0.0.1:8011;
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -551,7 +551,7 @@ server {
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
-> **提示**：如不使用 Nginx，FastAPI 进程本身已在 `http://<服务器IP>:8001` 直接托管全部前端、字体、PDF.js、Tesseract 与 `/api/v1/*` 接口，且已在 `app/main.py` 内置 `.mjs`/`.wasm`/`.woff2` MIME 注册。
+> **提示**：如不使用 Nginx，FastAPI 进程本身已在 `http://<服务器IP>:8011` 直接托管全部前端、字体、PDF.js、Tesseract 与 `/api/v1/*` 接口，且已在 `app/main.py` 内置 `.mjs`/`.wasm`/`.woff2` MIME 注册。
 
 ---
 
@@ -563,7 +563,7 @@ sudo nginx -t && sudo systemctl reload nginx
 
 ```bash
 cd /civs
-./deploy/offline-verify.sh http://127.0.0.1:8001
+./deploy/offline-verify.sh http://127.0.0.1:8011
 # 若经前置 Nginx 访问，同时再测一次 Nginx 入口：
 # ./deploy/offline-verify.sh http://127.0.0.1:80
 ```
@@ -578,10 +578,10 @@ cd /civs
 
 ```bash
 # 1) 查看数据库与服务健康详情
-curl -fsS http://127.0.0.1:8001/api/v1/health; echo
+curl -fsS http://127.0.0.1:8011/api/v1/health; echo
 
 # 2) 查看批量通道配置健康状态（需登录或按需查看）
-curl -fsS http://127.0.0.1:8001/api/v1/batch/health; echo
+curl -fsS http://127.0.0.1:8011/api/v1/batch/health; echo
 
 # 3) 独立复验 PaddleOCR 离线推理（屏蔽 HOME/网络；关闭会 SIGILL 的 IR 融合）
 cd /civs
@@ -591,7 +591,7 @@ FLAGS_use_mkldnn=0 FLAGS_enable_mkldnn=0 FLAGS_enable_ir_optim=0 PADDLE_OCR_DISA
 
 ### 3. 浏览器端抽检（内网终端浏览器）
 
-1. 访问 `http://<服务器IP>:8001`（或 Nginx 入口），使用 `.env` 中的管理员账号登录；
+1. 访问 `http://<服务器IP>:8011`（或 Nginx 入口），使用 `.env` 中的管理员账号登录；
 2. 打开浏览器开发者工具 **Network** 面板刷新页面，确认无指向公网域名的请求，所有 `/fonts/*`、`/pdfjs/*`、`assets/*` 状态为 `200`；
 3. 上传一对测试用旧/新保单 PDF 执行双版本比对，确认可正常完成并展示差异与页面渲染。
 
@@ -661,7 +661,7 @@ cd /civs
 
 # 5) 启动并验证
 sudo systemctl start civs
-./deploy/offline-verify.sh http://127.0.0.1:8001
+./deploy/offline-verify.sh http://127.0.0.1:8011
 ```
 
 ---
@@ -670,7 +670,7 @@ sudo systemctl start civs
 
 | 现象 / 报错 | 原因 | 离线排查与处理 |
 |---|---|---|
-| **关闭 SSH 终端后服务自动停止**（即使已执行 `cp` 复制 `.service` 文件） | 仅复制配置文件不会让系统加载或启动后台服务；实际运行的仍是当前 SSH 终端里用 `./start.sh` 启动的前台进程，SSH 断开后前台进程会被系统终止 | 按顺序切换为 `systemd` 托管：<br>1. 停止残留前台进程：`pkill -f "uvicorn app.main:app" \|\| true`，并用 `ss -ltnp \| grep 8001` 确认端口已释放；<br>2. 核对 `/etc/systemd/system/civs.service` 中 `User/Group` 为 `root` 且路径均为 `/civs`；<br>3. 重载并启动：`sudo systemctl daemon-reload && sudo systemctl enable --now civs`；<br>4. 执行 `sudo systemctl status civs --no-pager`，确认状态为 **`active (running)`** 后即可安全关闭 SSH |
+| **关闭 SSH 终端后服务自动停止**（即使已执行 `cp` 复制 `.service` 文件） | 仅复制配置文件不会让系统加载或启动后台服务；实际运行的仍是当前 SSH 终端里用 `./start.sh` 启动的前台进程，SSH 断开后前台进程会被系统终止 | 按顺序切换为 `systemd` 托管：<br>1. 停止残留前台进程：`pkill -f "uvicorn app.main:app" \|\| true`，并用 `ss -ltnp \| grep 8011` 确认端口已释放；<br>2. 核对 `/etc/systemd/system/civs.service` 中 `User/Group` 为 `root` 且路径均为 `/civs`；<br>3. 重载并启动：`sudo systemctl daemon-reload && sudo systemctl enable --now civs`；<br>4. 执行 `sudo systemctl status civs --no-pager`，确认状态为 **`active (running)`** 后即可安全关闭 SSH |
 | `tar` 解压提示 `ignoring unknown extended header keyword 'SCHILY.fflags'` | Windows `bsdtar` 打包带入了 BSD 文件标志扩展头，Linux `GNU tar` 不识别并自动跳过 | **无任何影响**，可安全忽略；若想消除提示，可在 Linux 解压时加 `--warning=no-unknown-keyword` |
 | `offline-install.sh` 报 `PaddleOCR ...失败` 且出现 `Illegal instruction` / `SIGILL` / `SelfAttentionFusePass` | PaddleOCR 2.10 写死 `switch_ir_optim(True)`；部分麒麟/VM CPU 在 IR 融合时非法指令；**SIGILL 直接杀进程**，旧脚本“先默认再降级”跑不到第二步 | 使用已修复的 `deploy/install-ocr-offline.sh`（首次冒烟即关 MKLDNN/IR）；或手动：`FLAGS_use_mkldnn=0 FLAGS_enable_mkldnn=0 FLAGS_enable_ir_optim=0 PADDLE_OCR_DISABLE_MKLDNN=1 backend/.venv/bin/python scripts/ocr_smoke_test.py --root /civs`；确认 `ocr_qr.py` 含 `_apply_paddle_cpu_safety_env` / `_install_paddle_cpu_safety_patch` |
 | `offline-install.sh` 报 `PaddleOCR 离线栈安装或冒烟测试失败`（无 SIGILL） | 常见原因：CPU 无 AVX、缺少/损坏 `backend/vendor/paddleocr` 模型、wheel 版本不匹配、或系统缺 `libgomp.so.1` 且未触发预加载 | 执行带安全环境变量的 `ocr_smoke_test.py` 查看 `[ocr-smoke] FAIL ...`；若确无 AVX，可在 `.env` 配置 `OCR_ENGINE_PREFERENCE=rapidocr` 回退至 RapidOCR |
@@ -679,7 +679,7 @@ sudo systemctl start civs
 | 报错 `libgomp.so.1: cannot open shared object file` | 最小化系统未装 `libgomp` 且包内文件丢失或权限不可读 | 确认 `/civs/backend/vendor/syslibs/x86_64/libgomp.so.1` 存在且可读；检查 `latest.txt` 中 `doctor.py` 对 `libgomp` 的输出 |
 | 报错 `libGL.so.1` 或 `libglib-2.0.so.0` 缺失 | 个别极简镜像缺少基础 glib | 本包使用 `opencv-python-headless`，一般不需 OpenGL/X11；如提示缺 `glib2`，通过内网 yum/apt 源安装 `glib2` / `libglib2.0-0` |
 | `/api/v1/health` 返回 `503 database_unavailable` | MySQL 未启动、网络不通、账号密码或库名错误 | 检查 `.env` 中 `DATABASE_URL`，执行 `mysql -h <host> -P 3306 -u <user> -p -e "SELECT 1"` 验证连通性；临时单机排障可切 SQLite |
-| 启动提示端口 `8001` 被其他进程占用 | 非本项目进程占用端口 | `ss -ltnp \| grep 8001` 定位占用进程并停止，或在 `.env` 中修改 `PORT=8002`（同步更新 Nginx `proxy_pass`） |
+| 启动提示端口 `8011` 被其他进程占用 | 非本项目进程占用端口 | `ss -ltnp \| grep 8011` 定位占用进程并停止，或在 `.env` 中修改 `PORT=8002`（同步更新 Nginx `proxy_pass`） |
 | 页面字体未生效或 PDF 预览报错 `Failed to fetch dynamically imported module` | 前置 Nginx 未配置 `.woff2`/`.mjs` MIME 类型或 `root` 路径错误 | 核对第七节 Nginx 配置中的 `/fonts/`、`\.mjs$`、`/tesseract/` 块，并在浏览器 Network 面板确认 `Content-Type` |
 | 大体积 PDF 上传报 `413` 或长合同比对报 `504 Gateway Time-out` | Nginx 上传上限或代理超时小于后端设置 | 确认 Nginx 中 `client_max_body_size 100m;`、`proxy_read_timeout 540s;`、`proxy_send_timeout 540s;` 与后端 `COMPARE_TASK_TIMEOUT_SECONDS=480` 对齐 |
 | 打开 `/docs`（Swagger UI）白屏 | FastAPI 默认 Swagger UI 引用公网 CDN（`cdn.jsdelivr.net`） | 属于开发接口文档页，**完全不影响**业务前端与 `/api/v1/*` 接口离线运行；离线环境无需访问 `/docs` |

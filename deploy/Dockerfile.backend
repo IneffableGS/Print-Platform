@@ -26,6 +26,6 @@ RUN if [ "$USE_OFFLINE_WHEELS" = "1" ] && [ -d /app/vendor/wheels ]; then \
     fi \
     && chmod +x /entrypoint.sh
 
-EXPOSE 8000
+EXPOSE 8011
 
 ENTRYPOINT ["/entrypoint.sh"]

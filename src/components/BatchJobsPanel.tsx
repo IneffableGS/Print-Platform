@@ -33,6 +33,7 @@ import {
   StudioSparkline,
 } from './StudioAnalytics';
 import {
+  BatchEmailAttachmentSummary,
   BatchEvent,
   BatchFinding,
   BatchHealth,
@@ -42,6 +43,7 @@ import {
   BatchJobReport,
   BatchJobStatus,
 } from '../types/batch';
+import { BatchEmailAttachmentSummaryCard } from './BatchEmailAttachmentSummaryCard';
 
 function jsonHeaders(): Record<string, string> {
   return { 'Content-Type': 'application/json' };
@@ -284,6 +286,16 @@ export function BatchJobsPanel({
   const [reportCopied, setReportCopied] = useState(false);
   const reportCopyTimerRef = useRef<number | null>(null);
 
+  // Batch email source JSON attachment summary (shown ONLY when attachSourceJson toggle is ON)
+  const [attachSourceJsonEnabled, setAttachSourceJsonEnabled] = useState(false);
+  const [attachmentSummary, setAttachmentSummary] = useState<BatchEmailAttachmentSummary | null>(null);
+  const [attachmentSummaryLoading, setAttachmentSummaryLoading] = useState(false);
+  const [attachmentSummaryError, setAttachmentSummaryError] = useState<string | null>(null);
+  const [batchEmailSending, setBatchEmailSending] = useState(false);
+  const [batchEmailNote, setBatchEmailNote] = useState<string | null>(null);
+  const [batchEmailError, setBatchEmailError] = useState<string | null>(null);
+  const attachmentSummarySeqRef = useRef(0);
+
   const [loading, setLoading] = useState(false);
   const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
   const loadSeqRef = useRef(0);
@@ -449,10 +461,98 @@ export function BatchJobsPanel({
     [detail, findings, items]
   );
 
+  const loadAttachmentSummary = useCallback(async (jobId: string) => {
+    const seq = ++attachmentSummarySeqRef.current;
+    setAttachmentSummaryLoading(true);
+    setAttachmentSummaryError(null);
+    setBatchEmailNote(null);
+    setBatchEmailError(null);
+    try {
+      const { response, data } = await apiJson<{
+        data?: { summary?: BatchEmailAttachmentSummary };
+        error?: { message?: string };
+      }>(`/api/v1/batch/jobs/${encodeURIComponent(jobId)}/email-attachment-summary`);
+      if (seq !== attachmentSummarySeqRef.current) return;
+      if (!response.ok || !data?.data?.summary) {
+        setAttachmentSummary(null);
+        setAttachmentSummaryError(data?.error?.message || '读取源 JSON 附件摘要失败');
+        return;
+      }
+      setAttachmentSummary(data.data.summary);
+      if (typeof data.data.summary.attachSourceJsonEnabled === 'boolean') {
+        setAttachSourceJsonEnabled(data.data.summary.attachSourceJsonEnabled);
+      }
+    } catch (err) {
+      if (seq !== attachmentSummarySeqRef.current) return;
+      setAttachmentSummary(null);
+      setAttachmentSummaryError(err instanceof Error ? err.message : '读取源 JSON 附件摘要失败');
+    } finally {
+      if (seq === attachmentSummarySeqRef.current) {
+        setAttachmentSummaryLoading(false);
+      }
+    }
+  }, []);
+
+  const pushBatchEmailNotification = useCallback(
+    async (jobId: string) => {
+      if (batchEmailSending) return;
+      setBatchEmailSending(true);
+      setBatchEmailNote(null);
+      setBatchEmailError(null);
+      try {
+        const { response, data } = await apiJson<{
+          data?: {
+            ok?: boolean;
+            attachedSourceJson?: boolean;
+            attachment?: { filename?: string };
+          };
+          error?: { message?: string };
+        }>(`/api/v1/batch/jobs/${encodeURIComponent(jobId)}/email-notifications`, {
+          method: 'POST',
+          headers: jsonHeaders(),
+          body: JSON.stringify({ attachSourceJson: attachSourceJsonEnabled }),
+        });
+        if (!response.ok || !data?.data?.ok) {
+          setBatchEmailError(data?.error?.message || '批量任务邮件推送失败');
+          return;
+        }
+        setBatchEmailNote(
+          data.data.attachedSourceJson && data.data.attachment?.filename
+            ? `已发送批量任务 ${jobId} 邮件并附带完整源 JSON（${data.data.attachment.filename}）。`
+            : `已发送批量任务 ${jobId} 邮件。`
+        );
+      } catch (err) {
+        setBatchEmailError(err instanceof Error ? err.message : '批量任务邮件推送失败');
+      } finally {
+        setBatchEmailSending(false);
+      }
+    },
+    [attachSourceJsonEnabled, batchEmailSending]
+  );
+
   useEffect(() => {
     setLoading(true);
     void load().finally(() => setLoading(false));
   }, [load]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const { response, data } = await apiJson<{
+          data?: { settings?: { alerts?: { attachSourceJson?: boolean } } };
+        }>('/api/v1/workbench-settings');
+        if (!cancelled && response.ok) {
+          setAttachSourceJsonEnabled(Boolean(data?.data?.settings?.alerts?.attachSourceJson));
+        }
+      } catch {
+        // Non-blocking: default remains false
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (!selectedId) return;
@@ -465,7 +565,16 @@ export function BatchJobsPanel({
     setReportError(null);
     setReportFilter('all');
     setReportCopied(false);
+    setAttachmentSummary(null);
+    setAttachmentSummaryError(null);
+    setBatchEmailNote(null);
+    setBatchEmailError(null);
   }, [selectedId]);
+
+  useEffect(() => {
+    if (!selectedId || !attachSourceJsonEnabled) return;
+    void loadAttachmentSummary(selectedId);
+  }, [attachSourceJsonEnabled, loadAttachmentSummary, selectedId]);
 
   useEffect(() => {
     return () => {
@@ -1282,6 +1391,21 @@ export function BatchJobsPanel({
               <div role="alert" className="rounded-[3px] bg-danger-soft border border-danger-line px-3 py-2 text-[13px] font-medium text-danger">
                 整体异常摘要：{detail.errorSummary}
               </div>
+            )}
+
+            {attachSourceJsonEnabled && (
+              <BatchEmailAttachmentSummaryCard
+                attachSourceJson={attachSourceJsonEnabled}
+                expectedJobId={detail.id}
+                summary={attachmentSummary}
+                loading={attachmentSummaryLoading}
+                error={attachmentSummaryError}
+                onRefresh={() => void loadAttachmentSummary(detail.id)}
+                onSendBatchEmail={() => void pushBatchEmailNotification(detail.id)}
+                sending={batchEmailSending}
+                sendNote={batchEmailNote}
+                sendError={batchEmailError}
+              />
             )}
           </section>
 
