@@ -230,6 +230,110 @@ export interface PdfLlmAssistResult {
   fallbackReason?: string;
 }
 
+export interface AiTokenUsage {
+  supported: boolean;
+  promptTokens: number | null;
+  completionTokens: number | null;
+  totalTokens: number | null;
+  note?: string;
+}
+
+export interface AiInvocationRecord {
+  traceId: string;
+  stage: string;
+  stageLabel: string;
+  provider?: string;
+  model: string;
+  endpoint?: string;
+  startedAt: string;
+  finishedAt: string;
+  elapsedMs: number;
+  status: 'succeeded' | 'failed' | 'timeout' | 'skipped' | 'degraded_unconfigured' | string;
+  httpStatus?: number | null;
+  requestAttempts?: number;
+  tokenUsage?: AiTokenUsage;
+  inputSummary?: string;
+  outputSummary?: string;
+  recognitionResult?: string;
+  verdictConclusion?: string;
+  adopted?: boolean | null;
+  adoptionReason?: string;
+  errorCode?: string;
+  errorMessage?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface AiTimelineEvent {
+  id: string;
+  timestamp: string;
+  stage: string;
+  stageLabel: string;
+  role:
+    | 'deterministic_engine'
+    | 'traditional_ocr'
+    | 'ai_suggestion'
+    | 'ai_lifecycle'
+    | 'system_verdict'
+    | 'manual_confirmation'
+    | string;
+  engine: string;
+  model?: string;
+  verdict?: string;
+  verdictCode?: string;
+  summary: string;
+  adopted?: boolean | null;
+  adoptionReason?: string;
+  traceId?: string;
+}
+
+export interface AiProcessingEngines {
+  aiBaseUsed: boolean;
+  aiBaseAttempted: boolean;
+  traditionalOcrUsed: boolean;
+  traditionalOcrEngine: string;
+  traditionalOcrPages: number;
+  ruleEngineUsed: boolean;
+  visualEngineUsed: boolean;
+  visualAuditMode: string;
+  nativeFastPathPages: number;
+  fullRasterPages: number;
+  runtimeMode?: string;
+}
+
+export interface AiAdoptionSummary {
+  adoptedCount: number;
+  rejectedOrOverriddenCount: number;
+  readOnlySuggestionCount: number;
+  skippedOrDegradedCount: number;
+}
+
+export interface AiObservability {
+  configured: boolean;
+  executed: boolean;
+  succeededCount: number;
+  failedCount: number;
+  totalCallsRecorded: number;
+  totalElapsedMs: number;
+  provider?: string;
+  model: string;
+  processingEngines: AiProcessingEngines;
+  tokenSummary: AiTokenUsage;
+  adoptionSummary: AiAdoptionSummary;
+  calls: AiInvocationRecord[];
+  timeline: AiTimelineEvent[];
+}
+
+export interface StageTimingsMs {
+  extractMs?: number;
+  ocrQrMs?: number;
+  matchMs?: number;
+  structuralDiffMs?: number;
+  visualMs?: number;
+  llmAssistMs?: number;
+  totalMs?: number;
+  [key: string]: number | undefined;
+}
+
 export interface PdfCompareTask {
   id: string;
   status: string;
@@ -254,6 +358,8 @@ export interface PdfCompareTask {
     note?: string;
   }>;
   llmAssist?: PdfLlmAssistResult;
+  aiObservability?: AiObservability;
+  stageTimingsMs?: StageTimingsMs;
   statement: string;
   progress?: {
     stage: string;

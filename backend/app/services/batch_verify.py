@@ -31,31 +31,6 @@ from app.services.s3_layout import ARCHIVE_NEW_PDF, ARCHIVE_OLD_PDF
 RenderPages = Callable[[Path], list[bytes]]
 
 
-def _default_render_pdf_pages(pdf_path: Path) -> list[bytes]:
-    """Best-effort page render; returns empty list if renderer unavailable."""
-    try:
-        import pypdfium2 as pdfium
-    except ImportError:
-        return []
-    try:
-        doc = pdfium.PdfDocument(str(pdf_path))
-    except Exception:
-        return []
-    images: list[bytes] = []
-    try:
-        for index in range(len(doc)):
-            page = doc[index]
-            bitmap = page.render(scale=2).to_pil()
-            from io import BytesIO
-
-            buf = BytesIO()
-            bitmap.save(buf, format="PNG")
-            images.append(buf.getvalue())
-    finally:
-        doc.close()
-    return images
-
-
 def resolve_mode(old_pdf: Path | None, new_pdf: Path | None) -> str:
     if old_pdf and new_pdf:
         return "THREE_WAY_REAL"
@@ -64,10 +39,6 @@ def resolve_mode(old_pdf: Path | None, new_pdf: Path | None) -> str:
     if new_pdf:
         return "NEW_PDF_ONLY"
     raise ValueError("至少需要一侧 PDF")
-
-
-def _is_test_stub_pdf(data: bytes) -> bool:
-    return len(data) < 64 and data.startswith(b"%PDF") and b"%%EOF" not in data
 
 
 def _probe_pdf(data: bytes, label: str) -> tuple[int, str]:
@@ -190,9 +161,7 @@ def build_verification_payload_from_files(
 
     old_bytes = old_pdf_path.read_bytes()
     new_bytes = new_pdf_path.read_bytes()
-    stub_mode = render_pdf_pages is not None or (
-        _is_test_stub_pdf(old_bytes) and _is_test_stub_pdf(new_bytes)
-    )
+    stub_mode = render_pdf_pages is not None
 
     compare_result: dict[str, Any] | None = None
     compare_diffs: list[dict[str, Any]] = []
@@ -206,10 +175,9 @@ def build_verification_payload_from_files(
     prt_no = ""
     contract_version = ""
 
-    if stub_mode:
-        renderer = render_pdf_pages or _default_render_pdf_pages
-        old_pages = renderer(old_pdf_path)
-        new_pages = renderer(new_pdf_path)
+    if render_pdf_pages is not None:
+        old_pages = render_pdf_pages(old_pdf_path)
+        new_pages = render_pdf_pages(new_pdf_path)
         old_page_count = len(old_pages)
         new_page_count = len(new_pages)
         page_count = max(old_page_count, new_page_count, 1)
@@ -243,14 +211,12 @@ def build_verification_payload_from_files(
             new_name=new_pdf_path.name or ARCHIVE_NEW_PDF,
             heatmap_dir=heatmap_dir,
             save_heatmaps_only_on_diff=True,
-            include_page_texts=True,
             document_type=document_type,
             include_core_checks=True,
             llm_assist_config=llm_assist_config or DEFAULT_LLM_ASSIST_CONFIG,
             llm_enabled=llm_enabled,
             llm_client=llm_client,
         )
-        page_texts = compare_result.pop("_pageLineTexts", {})
         preflight = compare_result.get("preflight") or {}
         old_pre = preflight.get("old") or {}
         new_pre = preflight.get("new") or {}
@@ -276,24 +242,11 @@ def build_verification_payload_from_files(
         doc_identity = compare_result.get("documentIdentity") if isinstance(compare_result.get("documentIdentity"), dict) else {}
         doc_key = str(doc_identity.get("documentKey") or policy_no).strip() or policy_no
 
-        if doc_type != "policy_contract" and isinstance(compare_result.get("coreChecks"), list):
-            checks = [c for c in compare_result["coreChecks"] if isinstance(c, dict)]
-            product_name = str(doc_identity.get("displayTitle") or "") or "-"
-            applicant_name = "-"
-            prt_no = "-"
-            for c in checks:
-                if c.get("fieldKey") == "ProductName":
-                    product_name = str(c.get("newPdfValue") or c.get("oldPdfValue") or product_name)
-                    break
-        else:
-            checks, product_name, applicant_name, prt_no = _extract_core_checks(
-                policy_no=policy_no,
-                old_bytes=old_bytes,
-                new_bytes=new_bytes,
-                old_pages_override=page_texts.get("old"),
-                new_pages_override=page_texts.get("new"),
-                allow_both_absent_match=coverage_complete and compare_verdict != "无法判定",
-            )
+        checks = [c for c in (compare_result.get("coreChecks") or []) if isinstance(c, dict)]
+        meta = compare_result.get("coreChecksMeta") or {}
+        product_name = str(meta.get("productName") or doc_identity.get("displayTitle") or "-")
+        applicant_name = str(meta.get("applicantName") or "-")
+        prt_no = str(meta.get("prtNo") or "-")
         # Release raw PDF buffers promptly to keep peak batch memory bounded.
         old_bytes = b""
         new_bytes = b""
@@ -361,10 +314,15 @@ def build_verification_payload_from_files(
     final = final_verify_with_ai(
         checks_snapshot=checks,
         focus_fields=focus,
-        policy_no=policy_no,
-        notes=notes,
+        document_type=doc_type,
+        comparison=compare_result,
+        llm_enabled=llm_enabled is not False,
+        llm_assist_config=llm_assist_config,
+        confirmed_difference=base_verdict == "FAIL",
     )
-    final_verdict = str(final.get("verdict") or base_verdict)
+    if compare_result is not None:
+        compare_result["finalVerify"] = final
+    final_verdict = base_verdict if stub_mode else str(final.get("verdict") or base_verdict)
     if verdict_rank(final_verdict) < verdict_rank(base_verdict):
         verdict = base_verdict
     else:

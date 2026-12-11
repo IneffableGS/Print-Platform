@@ -19,6 +19,326 @@ _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 SEED_ROADMAP_ENTRIES: list[dict[str, Any]] = [
     {
+        "id": "RM-20261211-01",
+        "entryDate": "2026-12-11",
+        "title": "按业务时区选择手动跑批窗口",
+        "summary": "手动跑批可选业务日期和起止时间，系统保存扫描窗口及来源供失败续跑。",
+        "category": "feature",
+        "status": "done",
+        "module": "批量任务",
+        "highlights": [
+            "扫描范围为左闭右开，支持按日和按小时目录，历史任务按原窗口及来源恢复。",
+            "对象时间缺失且无法确认其是否位于部分时段时，明确报错。真实数据源全链路仍待现场验收。",
+        ],
+        "affectedPaths": [
+            "src/components/BatchJobsPanel.tsx",
+            "backend/tests/test_batch_time_window_boundaries.py",
+            "PRODUCT.md",
+        ],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261211-02",
+        "entryDate": "2026-12-11",
+        "title": "整理逐日开发归档并更新工作台日志",
+        "summary": "核对历史开发记录、工程报告和提交记录，补齐可确认的日期与事项。",
+        "category": "infra",
+        "status": "done",
+        "module": "更新日志",
+        "highlights": [
+            "区分已交付、待办和资料待补日期，保留已记录的验收范围。",
+        ],
+        "affectedPaths": [
+            "src/data/roadmapSeed.ts",
+            "src/components/RoadmapPanel.tsx",
+        ],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261209-01",
+        "entryDate": "2026-12-09",
+        "title": "补齐 AI 执行审计与批量邮件源 JSON 附件",
+        "summary": "对比页加入可独立展开的 JSON 结果和 AI 调用面板，批量邮件支持按需附加后端生成的完整结果。",
+        "category": "ui",
+        "status": "done",
+        "module": "对比验证 / 批量任务",
+        "highlights": [
+            "两个面板默认折叠，AI 面板展示实际调用、裁决时间线及可用的耗时和 Token 数据。",
+            "邮件附件默认关闭，源 JSON 缺失、生成失败或与目标批次不匹配时阻断发送并记录审计。",
+        ],
+        "affectedPaths": [
+            "src/components/AiObservabilityPanel.tsx",
+            "src/components/ComparisonJsonPanel.tsx",
+            "backend/app/services/batch_report.py",
+        ],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261209-02",
+        "entryDate": "2026-12-09",
+        "title": "排查长文档延迟并加固离线 OCR 与旧库迁移",
+        "summary": "定位表格提取的隐式推理和 PDF 并发开销，处理旧 CPU 上的 PaddleOCR 启动崩溃，收敛增量迁移契约。",
+        "category": "infra",
+        "status": "done",
+        "module": "PDF 引擎 / 数据库",
+        "highlights": [
+            "对合成及混合文档实施专项性能回归。真实长保单的四核端到端验收于次日单独复测。",
+            "迁移补齐复测链回填、唯一性预检和发布记录。当天执行基线回退并保留迁移与 OCR 兼容路径。",
+        ],
+        "affectedPaths": [
+            "backend/app/services/pdf_compare/tables.py",
+            "backend/app/services/pdf_compare/ocr_qr.py",
+            "backend/app/services/schema_migrate.py",
+        ],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261208-01",
+        "entryDate": "2026-12-08",
+        "title": "接入青云与 MySQL 回传源并补齐批量报告",
+        "summary": "新增青云与 MySQL 配对模式，生成核心字段报告，支持间隔调度与故障恢复。",
+        "category": "feature",
+        "status": "done",
+        "module": "批量任务",
+        "highlights": [
+            "补齐批次异常、中断审计和对象存储重试，确保局部失败可定位。",
+            "离线环境增加 RapidOCR 支持，记录比对阶段耗时和可用的脱敏 AI 调用信息。",
+        ],
+        "affectedPaths": [
+            "backend/app/services/batch_pipeline.py",
+            "backend/app/services/batch_report.py",
+            "backend/app/services/s3_client.py",
+        ],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261208-02",
+        "entryDate": "2026-12-08",
+        "title": "完善隔离比对预热与 Linux 离线启动",
+        "summary": "长文档比较支持预热和复用工作进程，按主机约束控制并发与内存回收。",
+        "category": "engine",
+        "status": "done",
+        "module": "PDF 引擎 / 离线交付",
+        "highlights": [
+            "完善原生文档比对界面及对齐异常处理，避免把未定位的技术差异渲染为业务差异。",
+            "离线安装补齐 OCR 运行依赖与环境检查，性能验收按样本、资源与端到端路径另行记录。",
+        ],
+        "affectedPaths": [
+            "backend/app/services/pdf_compare_store.py",
+            "deploy/offline-install.sh",
+            "start.sh",
+        ],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261207-07",
+        "entryDate": "2026-12-07",
+        "title": "修复整页差异红底遮挡",
+        "summary": "收敛无局部定位差异的画布高亮，避免红底遮挡正文。",
+        "category": "fix",
+        "status": "done",
+        "module": "PDF 引擎 / 对比验证",
+        "highlights": [
+            "延后对大幅嵌图差异的裁决，并加固视觉配准和 OCR 框的位置校验。",
+        ],
+        "affectedPaths": [
+            "src/components/RealPdfDualViewer.tsx",
+            "backend/app/services/pdf_compare/visual.py",
+        ],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261205-06",
+        "entryDate": "2026-12-05",
+        "title": "登记离线交付后的技术待办",
+        "summary": "当日归档记录了数据库迁移核验、集群队列、长文档提速、退化表格及国密证书链五项待办。",
+        "category": "infra",
+        "status": "done",
+        "module": "评测与架构",
+        "highlights": [
+            "实施事项及其状态见「后续待办提醒」。",
+        ],
+        "affectedPaths": [
+            "ROADMAP.md",
+        ],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261204-01",
+        "entryDate": "2026-12-04",
+        "title": "落地青云与 Oracle 跑批并复验离线部署",
+        "summary": "补齐字段级核验和青云、Oracle 配对入口，提供保留既有配置与数据的离线重部署流程。",
+        "category": "infra",
+        "status": "done",
+        "module": "批量任务 / 离线交付",
+        "highlights": [
+            "离线包复验覆盖解包、安装、自检与启动，复验记录止于 OCR 推理冒烟前。",
+        ],
+        "affectedPaths": [
+            "docs/OFFLINE_VERIFICATION_REPORT.md",
+            "docs/DEPLOY_OFFLINE_LINUX.md",
+        ],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261203-03",
+        "entryDate": "2026-12-03",
+        "title": "落地产品说明书策略和双模式比对工作台",
+        "summary": "为产品说明书增加独立字段与风险矩阵，交付双模式回流工作台及通用归档。",
+        "category": "feature",
+        "status": "done",
+        "module": "产品说明书 / 双版比对",
+        "highlights": [
+            "补齐 AI 辅助的确定性护栏，并完成功能审计、回归和浏览器流程走查。",
+        ],
+        "affectedPaths": [
+            "B2_IMPLEMENTATION_REPORT.md",
+            "B3_IMPLEMENTATION_REPORT.md",
+            "TRACK_B_AUDIT_AND_E2E_REPORT.md",
+        ],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261130-02",
+        "entryDate": "2026-11-30",
+        "title": "修复快速翻页和缩放的 PDF 渲染冲突",
+        "summary": "取消同一画布上尚未完成的渲染任务，避免并发绘制引发报错。",
+        "category": "fix",
+        "status": "done",
+        "module": "PDF 画布",
+        "highlights": [
+            "快速切换页面及缩放时保留最后一次有效渲染。",
+        ],
+        "affectedPaths": [
+            "src/components/RealPdfDualViewer.tsx",
+        ],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261129-01",
+        "entryDate": "2026-11-29",
+        "title": "统一三段顶栏并重整验收台账和系统设置",
+        "summary": "统一导航与账号区，重排验收台账筛选和分析区域，按用途归并系统设置。",
+        "category": "ui",
+        "status": "done",
+        "module": "导航 / 验收台账 / 设置",
+        "highlights": [
+            "梳理台账详情、归档文件和深度分析的工作路径，调整设置页分组与操作区。",
+        ],
+        "affectedPaths": [
+            "src/App.tsx",
+            "src/components/VerificationRecordsPanel.tsx",
+            "src/components/WorkbenchSettingsPanel.tsx",
+        ],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261128-02",
+        "entryDate": "2026-11-28",
+        "title": "切换切割玻璃规范并重排工作台布局",
+        "summary": "统一光学景深网格、无外框导航和筛选，重整对比验证及批量任务的纵向布局。",
+        "category": "ui",
+        "status": "done",
+        "module": "工作台 / 设计系统",
+        "highlights": [],
+        "affectedPaths": [
+            "DESIGN.md",
+            "src/index.css",
+        ],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261127-05",
+        "entryDate": "2026-11-27",
+        "title": "划分跑批源件与结果归档路径",
+        "summary": "跑批只读扫描输入 PDF，将处理结果写入独立的核验结果路径。",
+        "category": "infra",
+        "status": "done",
+        "module": "批量任务",
+        "highlights": [
+            "同步更新调度设置说明和结果归档口径。",
+        ],
+        "affectedPaths": [
+            "backend/app/services/batch_pipeline.py",
+            "docs/batch-s3-layout.md",
+        ],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261126-09",
+        "entryDate": "2026-11-26",
+        "title": "将合同文件并入验收台账",
+        "summary": "台账新增归档文件视图，共用详情抽屉并兼容原合同文件入口。",
+        "category": "feature",
+        "status": "done",
+        "module": "验收台账",
+        "highlights": [],
+        "affectedPaths": [
+            "src/components/VerificationRecordsPanel.tsx",
+            "src/workbenchRoutes.ts",
+        ],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261125-05",
+        "entryDate": "2026-11-25",
+        "title": "升级多引擎 PDF 比对架构",
+        "summary": "补齐文本、视觉和对象检测，收敛差异裁决与失败路径。",
+        "category": "engine",
+        "status": "done",
+        "module": "PDF 引擎",
+        "highlights": [],
+        "affectedPaths": [
+            "backend/app/services/pdf_compare/engine.py",
+        ],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261118-01",
+        "entryDate": "2026-11-18",
+        "title": "交付分流来件的青云批量核验",
+        "summary": "将对象存储分流来件接入批量核验，并接通 MySQL 兼容台账。",
+        "category": "infra",
+        "status": "done",
+        "module": "批量任务",
+        "highlights": [
+            "承接前一天的流水线设计与准备工作，提交分流处理与持久化实现。",
+        ],
+        "affectedPaths": [
+            "docs/batch-s3-layout.md",
+        ],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261117-02",
+        "entryDate": "2026-11-17",
+        "title": "接入 AI 基座场景并完善核验台账",
+        "summary": "将三个 AI 基座场景接入工作台入口，完善整页 OCR、台账详情和导出。",
+        "category": "feature",
+        "status": "done",
+        "module": "对比验证 / 验收台账",
+        "highlights": [],
+        "affectedPaths": [
+            "src/App.tsx",
+            "docs/ai-base-scene-prompts.md",
+        ],
+        "author": "研发团队",
+    },
+    {
+        "id": "RM-20261113-01",
+        "entryDate": "2026-11-13",
+        "title": "初始化电子保单诊断工作台",
+        "summary": "建立项目和电子保单核验工作台的初始实现，形成后续前后端分层与批量核验的工程起点。",
+        "category": "feature",
+        "status": "done",
+        "module": "对比工作台",
+        "highlights": [],
+        "affectedPaths": [
+            "README.md",
+        ],
+        "author": "研发团队",
+    },
+    {
         "id": "RM-20261210-04",
         "entryDate": "2026-12-10",
         "title": "隔离主库与电子保单数据源，验证查询和下载链路",
@@ -855,6 +1175,103 @@ SEED_ROADMAP_ENTRIES: list[dict[str, Any]] = [
             "src/App.tsx",
         ],
         "author": "研发团队",
+    },
+    {
+        "id": "RM-20261205-05",
+        "entryDate": "2026-12-05",
+        "title": "百页重型扫描保单多进程 OCR 加速与国密签章密码学校验演进",
+        "summary": "围绕结项封板沉淀的两项长期演进方向，规划百页级跨版本扫描件的多进程并行 OCR 加速及合规国密 SM2/SM3 证书链验签能力。",
+        "category": "engine",
+        "status": "planned",
+        "module": "PDF 引擎",
+        "highlights": [
+            "针对 120 页级跨版本全扫描电子保单，在独立进程并行提取基础上推进多进程扫描识别加速，稳定控制百页耗时在批处理上限以内",
+            "在现有国密 OID 识别、字节范围边界与签后增量防篡改校验基础上，按需接入合规国密密码学模块完成 SM2/SM3 签名数学验签"
+        ],
+        "affectedPaths": [
+            "backend/app/services/pdf_compare/objects.py",
+            "backend/app/services/pdf_compare/ocr_qr.py"
+        ],
+        "author": "研发团队"
+    },
+    {
+        "id": "RM-20261202-01",
+        "entryDate": "2026-12-02",
+        "title": "双 PDF 比对引擎可靠性系统升级正式封板验收",
+        "summary": "完成五大核心可靠性专项改造与两轮封板验证，54 页跨版本真实保单比对提速 2.22 倍、节省约 3 GB 内存，开发与验证集页面及四态裁定双达 100%，盲测实现零安全违规。",
+        "category": "engine",
+        "status": "done",
+        "module": "PDF 引擎",
+        "highlights": [
+            "全局页面对齐与双通道安全配准：构建五维页面特征与全局动态规划匹配，并行输出原图位移与配准内容双通道并通过正逆仿射回映坐标",
+            "不可变证据账本与安全融合：废除无序表格洗白和大框误屏蔽，保护表格内部彩色印章并彻底清零平移动态碎片误报",
+            "零渲染 PDF 对象与国密签章全检：覆盖表单、链接、附件、批注、图层、元数据及国密电子签章签后增量防篡改校验，同步拆解检测、对齐与覆盖独立三维评分与保守兜底裁定"
+        ],
+        "affectedPaths": [
+            "backend/app/services/pdf_compare/engine.py",
+            "backend/app/services/pdf_compare/evidence.py",
+            "backend/app/services/pdf_compare/objects.py",
+            "backend/app/services/pdf_compare/match.py",
+            "backend/app/services/pdf_compare/visual.py"
+        ],
+        "author": "研发团队"
+    },
+    {
+        "id": "RM-20261201-02",
+        "entryDate": "2026-12-01",
+        "title": "建设标准化评测语料体系与系统技术架构演进文档",
+        "summary": "建立涵盖 43 对对照、对抗与真实保单样本的标准化基线评测体系并严格隔离盲测集，同步沉淀系统当前技术架构与分阶段演进路线图。",
+        "category": "infra",
+        "status": "done",
+        "module": "评测与架构",
+        "highlights": [
+            "构建开发、验证与盲测三层隔离语料规范与自动化评估脚本，支持逐项指标回归、盲测防泄漏扫描及性能内存水位跟踪",
+            "系统梳理前后端分层架构、关键技术决策、现有技术债清单及后续演进优先级，形成可追溯的项目架构基准文档"
+        ],
+        "affectedPaths": [
+            "ARCHITECTURE.md",
+            "ROADMAP.md",
+            "backend/tests/ground_truth/SPECIFICATION.md"
+        ],
+        "author": "研发团队"
+    },
+    {
+        "id": "RM-20261201-01",
+        "entryDate": "2026-12-01",
+        "title": "修复同步比对阻塞登录写锁并收口画布与页码交互",
+        "summary": "解决长文档同步比对期间长时间占用数据库写锁导致登录请求超时的问题，并进一步收口顶栏标题比例、整页 100% 缩放与页缘滚轮翻页体验。",
+        "category": "fix",
+        "status": "done",
+        "module": "对比验证",
+        "highlights": [
+            "比对任务落库创建运行记录后立即提交释放写锁，长耗时识别完成后再短事务回写结果，保障并发登录与页面切换瞬时响应",
+            "将画布 100% 统一定义为视口整页适配，支持页内无溢出时滚轮自动翻页及闭合态克制的自定义页码下拉选择器"
+        ],
+        "affectedPaths": [
+            "backend/app/services/pdf_compare_store.py",
+            "src/components/RealPdfDualViewer.tsx",
+            "src/App.tsx"
+        ],
+        "author": "研发团队"
+    },
+    {
+        "id": "RM-20261130-01",
+        "entryDate": "2026-11-30",
+        "title": "对比验证页升级为三栏语义对比工作台",
+        "summary": "将对比验证主界面重构为「左基准文档 | 中候选文档 | 右差异清单」三栏协同工作台，优化上传双态自适应并修复画布并发渲染冲突。",
+        "category": "ui",
+        "status": "done",
+        "module": "对比验证",
+        "highlights": [
+            "三栏协同支持双屏并排与热力叠加模式、独立同步缩放与滚动开关，以及差异高亮定位框与右侧差异卡片双向脉冲联动",
+            "支持在差异清单行内直接执行快捷白名单豁免，并串行化画布渲染队列彻底解决快速翻页缩放时的并发渲染冲突异常"
+        ],
+        "affectedPaths": [
+            "src/components/RealPdfDualViewer.tsx",
+            "src/components/ThreeWayUploadPanel.tsx",
+            "src/App.tsx"
+        ],
+        "author": "研发团队"
     },
 ]
 

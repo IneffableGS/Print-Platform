@@ -10,6 +10,11 @@ layout/text/visual/object diffs.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
 from typing import Any
 
 from sqlalchemy import select
@@ -39,6 +44,26 @@ _EXECUTION_VERDICT_LABELS = {
     "PENDING": "排队中",
     "RUNNING": "执行中",
 }
+
+ATTACHMENT_MIME_TYPE = "application/json"
+ATTACHMENT_CHARSET = "utf-8"
+_SAFE_JOB_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+_ATTACHMENT_STATUS_LABELS = {
+    "ready": "已生成且匹配",
+    "missing": "源 JSON 缺失",
+    "job_mismatch": "任务 ID 不匹配",
+    "error": "附件生成失败",
+}
+
+
+class BatchSourceJsonError(RuntimeError):
+    """Raised when batch source JSON is missing, corrupted, or mismatched to job_id."""
+
+    def __init__(self, status: str, job_id: str, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.job_id = job_id
+        self.message = message
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -324,6 +349,7 @@ def build_batch_report(
                     "policyNo": item.policy_no,
                     "itemId": item.id,
                     "verificationRecordId": item.verification_record_id,
+                    "compareTaskId": getattr(item, "compare_task_id", None),
                     "contractName": getattr(item, "contract_name", "") or "",
                     "executionStatus": exec_status,
                     "consistent": ev["consistent"],
@@ -361,6 +387,7 @@ def build_batch_report(
                     "policyNo": item.policy_no,
                     "itemId": item.id,
                     "verificationRecordId": item.verification_record_id,
+                    "compareTaskId": getattr(item, "compare_task_id", None),
                     "contractName": getattr(item, "contract_name", "") or "",
                     "executionStatus": exec_status,
                     "consistent": consistent_val,
@@ -430,3 +457,273 @@ def build_batch_report(
         },
         "policies": policies,
     }
+
+
+def sanitize_batch_job_id(job_id: str) -> str:
+    raw = str(job_id or "").strip()
+    if not raw or ".." in raw or "/" in raw or "\\" in raw or not _SAFE_JOB_ID_RE.match(raw):
+        cleaned = "".join(ch for ch in raw if ch.isalnum() or ch in {"-", "_"})[:128]
+        if not cleaned or ".." in raw or "/" in raw or "\\" in raw:
+            raise BatchSourceJsonError("error", raw, f"批量任务 ID 不合法，无法生成安全附件文件名：{raw!r}")
+        return cleaned
+    return raw
+
+
+def batch_source_json_filename(job_id: str) -> str:
+    safe_id = sanitize_batch_job_id(job_id)
+    return f"batch-report-{safe_id}.json"
+
+
+def batch_source_json_path(settings: Settings, job_id: str) -> Path:
+    safe_id = sanitize_batch_job_id(job_id)
+    base_dir = (Path(settings.pdf_compare_dir).resolve().parent / "batch_reports").resolve()
+    target = (base_dir / f"batch-report-{safe_id}.json").resolve()
+    try:
+        target.relative_to(base_dir)
+    except ValueError as exc:
+        raise BatchSourceJsonError("error", job_id, "批量源 JSON 持久化路径越界") from exc
+    return target
+
+
+def validate_batch_source_json_payload(
+    payload: Any,
+    expected_job_id: str,
+    *,
+    expected_item_count: int | None = None,
+) -> tuple[dict[str, Any], bytes, str, int, int]:
+    """Strictly validate full backend source JSON and serialize UTF-8 bytes."""
+    if not isinstance(payload, dict) or not payload:
+        raise BatchSourceJsonError("missing", expected_job_id, f"批量任务 {expected_job_id} 的源 JSON 缺失或为空")
+
+    job_meta = payload.get("job")
+    if not isinstance(job_meta, dict) or not str(job_meta.get("id") or "").strip():
+        raise BatchSourceJsonError("missing", expected_job_id, f"批量任务 {expected_job_id} 的源 JSON 缺少任务标识（job.id）")
+
+    actual_job_id = str(job_meta.get("id") or "").strip()
+    if actual_job_id != expected_job_id:
+        raise BatchSourceJsonError(
+            "job_mismatch",
+            expected_job_id,
+            f"源 JSON 任务 ID（{actual_job_id}）与当前批量任务（{expected_job_id}）不匹配，已阻止附带",
+        )
+
+    policies = payload.get("policies")
+    summary = payload.get("summary")
+    if not isinstance(policies, list) or not isinstance(summary, dict):
+        raise BatchSourceJsonError(
+            "error",
+            expected_job_id,
+            f"批量任务 {expected_job_id} 的源 JSON 结构不完整（缺少 policies 或 summary）",
+        )
+
+    if expected_item_count is not None and expected_item_count > 0 and len(policies) == 0:
+        raise BatchSourceJsonError(
+            "missing",
+            expected_job_id,
+            f"批量任务 {expected_job_id} 应含 {expected_item_count} 项对比任务，但源 JSON policies 为空",
+        )
+
+    for entry in policies:
+        if isinstance(entry, dict) and entry.get("jobId") and str(entry.get("jobId")) != expected_job_id:
+            raise BatchSourceJsonError(
+                "job_mismatch",
+                expected_job_id,
+                f"源 JSON 明细中检测到跨任务记录（{entry.get('jobId')} != {expected_job_id}）",
+            )
+
+    try:
+        serialized = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False)
+        raw_bytes = serialized.encode(ATTACHMENT_CHARSET)
+        if not raw_bytes:
+            raise ValueError("empty json payload")
+        # Round-trip UTF-8 JSON parse check to guarantee attachment integrity.
+        parsed_back = json.loads(raw_bytes.decode(ATTACHMENT_CHARSET))
+        if not isinstance(parsed_back, dict) or str(parsed_back.get("job", {}).get("id") or "") != expected_job_id:
+            raise ValueError("round-trip job.id verification failed")
+    except BatchSourceJsonError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise BatchSourceJsonError(
+            "error",
+            expected_job_id,
+            f"批量任务 {expected_job_id} 源 JSON 序列化或完整性校验失败：{exc}",
+        ) from exc
+
+    sha256 = hashlib.sha256(raw_bytes).hexdigest()
+    task_count = len(policies)
+    compared_count = int(summary.get("comparedPolicies") or 0)
+    return payload, raw_bytes, sha256, task_count, compared_count
+
+
+def persist_batch_source_json(
+    job_id: str,
+    payload: dict[str, Any],
+    *,
+    settings: Settings | None = None,
+) -> dict[str, Any]:
+    """Validate and atomically persist backend full source JSON for a batch job."""
+    validated, raw_bytes, sha256, task_count, compared_count = validate_batch_source_json_payload(
+        payload, job_id
+    )
+    filename = batch_source_json_filename(job_id)
+    persisted_path = ""
+    if settings is not None:
+        target = batch_source_json_path(settings, job_id)
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = target.with_suffix(".json.tmp")
+            tmp_path.write_bytes(raw_bytes)
+            os.replace(tmp_path, target)
+            persisted_path = str(target)
+        except Exception as exc:  # noqa: BLE001
+            raise BatchSourceJsonError(
+                "error",
+                job_id,
+                f"持久化批量源 JSON 失败：{exc}",
+            ) from exc
+
+    return {
+        "jobId": job_id,
+        "jobName": str(validated.get("job", {}).get("name") or job_id),
+        "jobMatched": True,
+        "filename": filename,
+        "mimeType": ATTACHMENT_MIME_TYPE,
+        "contentType": f"{ATTACHMENT_MIME_TYPE}; charset={ATTACHMENT_CHARSET}",
+        "encoding": ATTACHMENT_CHARSET,
+        "sizeBytes": len(raw_bytes),
+        "sha256": sha256,
+        "taskCount": task_count,
+        "comparedTaskCount": compared_count,
+        "status": "ready",
+        "statusLabel": _ATTACHMENT_STATUS_LABELS["ready"],
+        "errorMessage": "",
+        "generatedAt": str(validated.get("generatedAt") or _iso(datetime.now(timezone.utc))),
+        "sourceScope": "backend_full_source",
+        "persistedPath": persisted_path,
+    }
+
+
+def prepare_batch_email_json_attachment(
+    session: Session,
+    job: BatchJobRow,
+    *,
+    items: list[BatchJobItemRow] | None = None,
+    settings: Settings | None = None,
+    batch_report: dict[str, Any] | None = None,
+    persist: bool = True,
+) -> tuple[dict[str, Any], bytes]:
+    """Prepare and verify the authoritative backend full source JSON email attachment."""
+    expected_items = int(job.total_items or 0)
+    if items is not None:
+        expected_items = max(expected_items, len(items))
+
+    if batch_report is not None:
+        resolved_report = batch_report
+    else:
+        try:
+            resolved_report = build_batch_report(session, job, items=items, settings=settings)
+        except BatchSourceJsonError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise BatchSourceJsonError(
+                "error",
+                job.id,
+                f"生成批量任务 {job.id} 的完整源 JSON 失败：{exc}",
+            ) from exc
+
+    validated, raw_bytes, sha256, task_count, compared_count = validate_batch_source_json_payload(
+        resolved_report,
+        job.id,
+        expected_item_count=expected_items,
+    )
+    filename = batch_source_json_filename(job.id)
+    if persist and settings is not None:
+        persist_batch_source_json(job.id, validated, settings=settings)
+
+    meta = {
+        "jobId": job.id,
+        "jobName": job.name or job.id,
+        "jobMatched": True,
+        "filename": filename,
+        "mimeType": ATTACHMENT_MIME_TYPE,
+        "contentType": f"{ATTACHMENT_MIME_TYPE}; charset={ATTACHMENT_CHARSET}",
+        "encoding": ATTACHMENT_CHARSET,
+        "sizeBytes": len(raw_bytes),
+        "sha256": sha256,
+        "taskCount": task_count,
+        "comparedTaskCount": compared_count,
+        "status": "ready",
+        "statusLabel": _ATTACHMENT_STATUS_LABELS["ready"],
+        "errorMessage": "",
+        "generatedAt": str(validated.get("generatedAt") or _iso(datetime.now(timezone.utc))),
+        "sourceScope": "backend_full_source",
+    }
+    return meta, raw_bytes
+
+
+def get_batch_email_attachment_summary(
+    session: Session,
+    job: BatchJobRow,
+    *,
+    items: list[BatchJobItemRow] | None = None,
+    settings: Settings | None = None,
+    batch_report: dict[str, Any] | None = None,
+    attach_enabled: bool | None = None,
+    persist: bool = True,
+) -> dict[str, Any]:
+    """Return pre-send JSON attachment summary metadata (never throws on broken/missing JSON)."""
+    try:
+        meta, _ = prepare_batch_email_json_attachment(
+            session,
+            job,
+            items=items,
+            settings=settings,
+            batch_report=batch_report,
+            persist=persist,
+        )
+    except BatchSourceJsonError as exc:
+        try:
+            fallback_name = batch_source_json_filename(job.id)
+        except BatchSourceJsonError:
+            fallback_name = "batch-report.json"
+        meta = {
+            "jobId": job.id,
+            "jobName": job.name or job.id,
+            "jobMatched": exc.status != "job_mismatch" and False,
+            "filename": fallback_name,
+            "mimeType": ATTACHMENT_MIME_TYPE,
+            "contentType": f"{ATTACHMENT_MIME_TYPE}; charset={ATTACHMENT_CHARSET}",
+            "encoding": ATTACHMENT_CHARSET,
+            "sizeBytes": 0,
+            "sha256": "",
+            "taskCount": int(job.total_items or 0),
+            "comparedTaskCount": 0,
+            "status": exc.status,
+            "statusLabel": _ATTACHMENT_STATUS_LABELS.get(exc.status, "附件生成失败"),
+            "errorMessage": exc.message,
+            "generatedAt": _iso(datetime.now(timezone.utc)),
+            "sourceScope": "backend_full_source",
+        }
+    except Exception as exc:  # noqa: BLE001
+        meta = {
+            "jobId": job.id,
+            "jobName": job.name or job.id,
+            "jobMatched": False,
+            "filename": f"batch-report-{job.id}.json",
+            "mimeType": ATTACHMENT_MIME_TYPE,
+            "contentType": f"{ATTACHMENT_MIME_TYPE}; charset={ATTACHMENT_CHARSET}",
+            "encoding": ATTACHMENT_CHARSET,
+            "sizeBytes": 0,
+            "sha256": "",
+            "taskCount": int(job.total_items or 0),
+            "comparedTaskCount": 0,
+            "status": "error",
+            "statusLabel": _ATTACHMENT_STATUS_LABELS["error"],
+            "errorMessage": str(exc),
+            "generatedAt": _iso(datetime.now(timezone.utc)),
+            "sourceScope": "backend_full_source",
+        }
+
+    if attach_enabled is not None:
+        meta["attachSourceJsonEnabled"] = bool(attach_enabled)
+    return meta

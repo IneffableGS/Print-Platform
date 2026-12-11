@@ -17,7 +17,7 @@ export default defineConfig(() => {
       allowedHosts: true as const,
       proxy: {
         '/api': {
-          target: 'http://127.0.0.1:8001',
+          target: 'http://127.0.0.1:8011',
           changeOrigin: true,
           secure: false,
         },
@@ -34,7 +34,7 @@ export default defineConfig(() => {
       allowedHosts: true as const,
       proxy: {
         '/api': {
-          target: 'http://127.0.0.1:8001',
+          target: 'http://127.0.0.1:8011',
           changeOrigin: true,
           secure: false,
         },

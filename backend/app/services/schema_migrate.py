@@ -13,7 +13,7 @@ from sqlalchemy import inspect, text
 from sqlalchemy.engine import Engine
 
 from app.models.records import Base
-from app.services.schema_contract import UNIQUE_INDEX_PREFLIGHT
+from app.services.schema_contract import UNIQUE_INDEX_PREFLIGHT, register_all_models
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +44,9 @@ _SQLITE_COLUMNS: list[tuple[str, str, str]] = [
     ("batch_jobs", "idempotency_key", "VARCHAR(128)"),
     ("workbench_settings", "llm_assist_json", "JSON NOT NULL DEFAULT '{}'"),
     ("workbench_settings", "schedule_interval_minutes", "INTEGER NOT NULL DEFAULT 60"),
+    ("workbench_settings", "old_source_mode", "VARCHAR(32) NOT NULL DEFAULT 'LOCAL_DIR'"),
+    ("workbench_settings", "old_scan_prefix", "VARCHAR(300) NOT NULL DEFAULT ''"),
+    ("workbench_settings", "file_retention_days", "INTEGER NOT NULL DEFAULT 7"),
 ]
 
 _MYSQL_COLUMNS: list[tuple[str, str, str]] = [
@@ -74,6 +77,9 @@ _MYSQL_COLUMNS: list[tuple[str, str, str]] = [
     ("batch_jobs", "idempotency_key", "VARCHAR(128) NULL"),
     ("workbench_settings", "llm_assist_json", "JSON NOT NULL"),
     ("workbench_settings", "schedule_interval_minutes", "INT NOT NULL DEFAULT 60"),
+    ("workbench_settings", "old_source_mode", "VARCHAR(32) NOT NULL DEFAULT 'LOCAL_DIR'"),
+    ("workbench_settings", "old_scan_prefix", "VARCHAR(300) NOT NULL DEFAULT ''"),
+    ("workbench_settings", "file_retention_days", "INT NOT NULL DEFAULT 7"),
 ]
 
 REQUIRED_INDEXES: tuple[tuple[str, str, str], ...] = (
@@ -289,12 +295,34 @@ def _validate_required_columns(conn, dialect: str) -> None:  # noqa: ANN001
             f"schema_release mismatch: expected {SCHEMA_RELEASE}, got {release!r}"
         )
     if dialect == "mysql":
-        for table, index_name, _column, _ignore in UNIQUE_INDEX_PREFLIGHT:
+        for table, index_name, column, _ignore in UNIQUE_INDEX_PREFLIGHT:
             if table not in tables:
                 continue
-            idx_names = {idx["name"] for idx in insp.get_indexes(table)}
-            if index_name not in idx_names:
+            if not any(
+                idx.get("unique") and idx.get("column_names") == [column]
+                for idx in insp.get_indexes(table)
+            ):
                 raise RuntimeError(f"schema migrate incomplete, missing unique index: {index_name}")
+
+
+def validate_deployed_schema(engine: Engine) -> None:
+    """Check the runtime schema contract without DDL or data changes."""
+    register_all_models(Base)
+    with engine.connect() as conn:
+        if engine.dialect.name == "mysql":
+            _preflight_mysql(conn)
+        insp = inspect(conn)
+        tables = set(insp.get_table_names())
+        missing = []
+        for table in Base.metadata.tables.values():
+            if table.name not in tables:
+                missing.append(table.name)
+                continue
+            columns = {col["name"] for col in insp.get_columns(table.name)}
+            missing.extend(f"{table.name}.{col.name}" for col in table.columns if col.name not in columns)
+        if missing:
+            raise RuntimeError(f"数据库结构缺少运行所需对象，请联系 DBA：{', '.join(missing[:20])}")
+        _validate_required_columns(conn, engine.dialect.name)
 
 
 def _document_chain_key(document_type: str | None, document_key: str | None, policy_no: str | None) -> str | None:

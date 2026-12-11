@@ -67,6 +67,54 @@ def _sample_text(doc: dict[str, Any], max_pages: int = 5) -> str:
 
 
 _CLAUSE_BOOK_RE = re.compile(r"《([^》]{2,80}条款[^》]{0,20})》")
+_MANUAL_HEADING_RE = re.compile(r"([\u4e00-\u9fffA-Za-z0-9（()）·—\-]{4,60}产品说明书)")
+_HARD_END_CHARS = set("。！？；;：:!?")
+_NEW_LINE_ITEM_RE = re.compile(
+    r"^(?:[一二三四五六七八九十百]+[、.．]|[(（][一二三四五六七八九十0-9]+[)）]|\d+[、.．]\s*|【|第[一二三四五六七八九十0-9]+[条章节款项]|注\s*[：:\d]|附\s*注|特别提示|重要提示|[➢➣➤•●▪■❑❖□✓☑✗\uf020-\uf0ff])"
+)
+_BARE_SECTION_STRIP_RE = re.compile(r"^[\s➢➣➤•●▪■❑❖□✓☑✗【】\[\]\uf020-\uf0ff]+|[\s：:【】\[\]]+$")
+
+
+def _unwrap_manual_lines(text: str) -> list[str]:
+    """Rejoin soft-wrapped prose lines (including multi-line 《...条款》 references) while preserving structure."""
+    raw_lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip() and not is_page_footer(ln)]
+    if not raw_lines:
+        return []
+    merged: list[str] = []
+    for ln in raw_lines:
+        if not merged:
+            merged.append(ln)
+            continue
+        prev = merged[-1]
+        prev_rstrip = prev.rstrip()
+        unclosed_book = prev.count("《") > prev.count("》")
+        unclosed_paren = prev.count("（") > prev.count("）") or prev.count("(") > prev.count(")")
+        is_prev_heading = (
+            (prev_rstrip.startswith("【") and prev_rstrip.endswith("】"))
+            or len(normalize_text(prev)) <= 12
+        )
+        prev_hard_end = bool(prev_rstrip) and prev_rstrip[-1] in _HARD_END_CHARS
+        nxt_new_struct = bool(_NEW_LINE_ITEM_RE.match(ln))
+        if unclosed_book or (
+            not prev_hard_end
+            and not is_prev_heading
+            and (unclosed_paren or not nxt_new_struct)
+        ):
+            need_sp = (
+                bool(prev_rstrip)
+                and prev_rstrip[-1].isascii()
+                and prev_rstrip[-1].isalnum()
+                and ln[0].isascii()
+                and ln[0].isalnum()
+            )
+            merged[-1] = prev_rstrip + (" " if need_sp else "") + ln
+        else:
+            merged.append(ln)
+    return merged
+
+
+def _unwrap_manual_pages(pages: list[tuple[int, str]]) -> list[tuple[int, list[str]]]:
+    return [(pno, _unwrap_manual_lines(text)) for pno, text in pages]
 
 
 def _find_snippet(
@@ -74,18 +122,47 @@ def _find_snippet(
     pattern: re.Pattern[str],
     *,
     capture_line: bool = False,
+    unwrapped_pages: list[tuple[int, list[str]]] | None = None,
 ) -> tuple[str, int]:
-    for pno, text in pages:
-        for line in text.splitlines():
+    source = unwrapped_pages if unwrapped_pages is not None else _unwrap_manual_pages(pages)
+    for pno, lines in source:
+        for idx, line in enumerate(lines):
             m = pattern.search(line)
-            if m:
-                if capture_line:
-                    snippet = normalize_text(line)
-                else:
-                    raw = next((g for g in m.groups() if g), m.group(0))
-                    snippet = (raw or "").strip()
-                if snippet:
-                    return snippet[:160], pno
+            if not m:
+                continue
+            if capture_line:
+                # If the matched line is only a bare section heading (e.g. "➢ 保险责任"), attach the first substantive line below it.
+                core_head = _BARE_SECTION_STRIP_RE.sub("", line)
+                if len(core_head) <= 10 and idx + 1 < len(lines):
+                    nxt_line = lines[idx + 1]
+                    if not (nxt_line.startswith("【") and nxt_line.endswith("】")):
+                        combined = f"{core_head}：{nxt_line}"
+                        return normalize_text(combined)[:160], pno
+                snippet = normalize_text(line)
+            else:
+                raw = next((g for g in m.groups() if g), m.group(0))
+                snippet = (raw or "").strip()
+            if snippet:
+                return snippet[:160], pno
+    return "", 1
+
+
+def _find_sentence_snippet(
+    unwrapped_pages: list[tuple[int, list[str]]],
+    pattern: re.Pattern[str],
+) -> tuple[str, int]:
+    """Extract the full sentence matching pattern so Portrait vs Landscape line wraps produce identical canonical text."""
+    for pno, lines in unwrapped_pages:
+        for line in lines:
+            m = pattern.search(line)
+            if not m:
+                continue
+            # Split line into complete sentences while keeping punctuation
+            sentences = [s.strip() for s in re.split(r"(?<=[。！？!?])", line) if s.strip()]
+            for sent in sentences:
+                if pattern.search(sent):
+                    return normalize_text(sent)[:160], pno
+            return normalize_text(line)[:160], pno
     return "", 1
 
 
@@ -283,12 +360,40 @@ class ProductManualPolicy(BaseDocumentPolicy):
         checks: list[dict[str, Any]] = []
         meta: dict[str, str] = {}
 
+        old_unwrapped = _unwrap_manual_pages(old_page_texts)
+        new_unwrapped = _unwrap_manual_pages(new_page_texts)
+
         for field_key, field_label, pattern, capture_line in specs:
-            old_val, old_page = _find_snippet(old_page_texts, pattern, capture_line=capture_line)
-            new_val, new_page = _find_snippet(new_page_texts, pattern, capture_line=capture_line)
+            if field_key == "DisclaimerNote":
+                old_val, old_page = _find_sentence_snippet(old_unwrapped, pattern)
+                new_val, new_page = _find_sentence_snippet(new_unwrapped, pattern)
+            else:
+                old_val, old_page = _find_snippet(
+                    old_page_texts,
+                    pattern,
+                    capture_line=capture_line,
+                    unwrapped_pages=old_unwrapped,
+                )
+                new_val, new_page = _find_snippet(
+                    new_page_texts,
+                    pattern,
+                    capture_line=capture_line,
+                    unwrapped_pages=new_unwrapped,
+                )
+            if field_key == "ProductName" and not old_val and not new_val:
+                old_val, old_page = _find_snippet(
+                    old_page_texts, _MANUAL_HEADING_RE, capture_line=False, unwrapped_pages=old_unwrapped
+                )
+                new_val, new_page = _find_snippet(
+                    new_page_texts, _MANUAL_HEADING_RE, capture_line=False, unwrapped_pages=new_unwrapped
+                )
             if field_key == "ClauseReference" and not old_val and not new_val:
-                old_val, old_page = _find_snippet(old_page_texts, _TITLE_BOOK_RE, capture_line=False)
-                new_val, new_page = _find_snippet(new_page_texts, _TITLE_BOOK_RE, capture_line=False)
+                old_val, old_page = _find_snippet(
+                    old_page_texts, _TITLE_BOOK_RE, capture_line=False, unwrapped_pages=old_unwrapped
+                )
+                new_val, new_page = _find_snippet(
+                    new_page_texts, _TITLE_BOOK_RE, capture_line=False, unwrapped_pages=new_unwrapped
+                )
             if field_key == "ProductName":
                 meta["productName"] = new_val or old_val
             elif field_key == "InsurerName":
@@ -328,19 +433,42 @@ class ProductManualPolicy(BaseDocumentPolicy):
                 }
             )
 
-        # BenefitTableSummary row
-        lt_count = len(logical_tables or [])
+        # BenefitTableSummary row — honestly reflect logical table counts, row counts, and cell diff counts
+        lt_list = list(logical_tables or [])
+        lt_count = len(lt_list)
+        if lt_count > 0:
+            rows_old = sum(int(t.get("rowsOld") or 0) for t in lt_list)
+            rows_new = sum(int(t.get("rowsNew") or 0) for t in lt_list)
+            table_diffs = sum(int(t.get("diffCount") or 0) for t in lt_list)
+            old_t_page = int((lt_list[0].get("oldPages") or [1])[0])
+            new_t_page = int((lt_list[0].get("newPages") or [1])[0])
+            old_t_val = f"{lt_count} 张逻辑表（共 {rows_old} 行）"
+            new_t_val = f"{lt_count} 张逻辑表（共 {rows_new} 行）"
+            if table_diffs > 0 or rows_old != rows_new:
+                t_status = "NEW_PLATFORM_ERR"
+                t_note = f"利益演示/给付表核验检出 {table_diffs} 处单元格或行差异（旧版 {rows_old} 行 vs 新版 {rows_new} 行）"
+            else:
+                t_status = "MATCH"
+                t_note = f"{lt_count} 张逻辑表（含跨页拼接表）共 {rows_old} 行逐格核验一致"
+        else:
+            old_t_page = 1
+            new_t_page = 1
+            old_t_val = "已提取正文表"
+            new_t_val = "已提取正文表"
+            t_status = "MATCH"
+            t_note = "利益演示表结构按逻辑表逐格比对（具体数值差异见 diffs 列表）"
+
         checks.append(
             {
                 "fieldKey": "BenefitTableSummary",
                 "fieldLabel": "利益演示表结构核验",
                 "xmlValue": "",
-                "oldPdfValue": f"{lt_count} 张逻辑表" if lt_count else "已提取正文表",
-                "newPdfValue": f"{lt_count} 张逻辑表" if lt_count else "已提取正文表",
-                "oldPage": 1,
-                "newPage": 1,
-                "status": "MATCH",
-                "note": "利益演示表结构按逻辑表逐格比对（具体数值差异见 diffs 列表）",
+                "oldPdfValue": old_t_val,
+                "newPdfValue": new_t_val,
+                "oldPage": old_t_page,
+                "newPage": new_t_page,
+                "status": t_status,
+                "note": t_note,
             }
         )
         return checks, meta

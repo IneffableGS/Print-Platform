@@ -42,8 +42,68 @@ export function decodeXmlBuffer(buffer: ArrayBuffer): string {
   return new TextDecoder('utf-8').decode(buffer);
 }
 
+function rowStats(row: PdfTextItem[]): {
+  text: string;
+  minX: number;
+  maxX: number;
+  avgY: number;
+  maxH: number;
+} {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let sumY = 0;
+  let maxH = 0;
+  const parts: string[] = [];
+  for (const it of row) {
+    const clean = sanitizePdfText(it.str);
+    if (clean) parts.push(clean);
+    const w = it.width || clean.length * 8;
+    if (it.x < minX) minX = it.x;
+    if (it.x + w > maxX) maxX = it.x + w;
+    sumY += it.y;
+    const h = Math.abs(it.height || 0);
+    if (h > maxH) maxH = h;
+  }
+  return {
+    text: parts.join(''),
+    minX,
+    maxX,
+    avgY: row.length > 0 ? sumY / row.length : 0,
+    maxH,
+  };
+}
+
+function canMergeInlineScriptRow(
+  scriptRow: PdfTextItem[],
+  baseRow: PdfTextItem[],
+  direction: 'super' | 'sub'
+): boolean {
+  const s = rowStats(scriptRow);
+  const b = rowStats(baseRow);
+  if (!s.text || !b.text || s.text.length > 16) return false;
+  if (b.maxH < 6 || s.maxH <= 0 || s.maxH > 0.85 * b.maxH) return false;
+  // PDF.js Y grows upward: superscript has higher Y than base; subscript has lower Y.
+  const dy = direction === 'super' ? s.avgY - b.avgY : b.avgY - s.avgY;
+  const maxDy = direction === 'super' ? Math.max(10, b.maxH * 0.95) : Math.max(8, b.maxH * 0.75);
+  if (dy <= 0 || dy > maxDy) return false;
+
+  const sWidth = Math.max(1, s.maxX - s.minX);
+  const maxGapX = Math.max(16, b.maxH * 1.6);
+  // Require horizontal adjacency to at least one item in baseRow (without sitting centered over a wide item)
+  return baseRow.some((item) => {
+    const clean = sanitizePdfText(item.str);
+    if (!clean) return false;
+    const itemEnd = item.x + (item.width || clean.length * 8);
+    if (s.minX < item.x - 2 || s.minX > itemEnd + maxGapX) return false;
+    const overlap = Math.max(0, Math.min(s.maxX, itemEnd) - Math.max(s.minX, item.x));
+    if (overlap > 0.65 * sWidth && s.maxX < itemEnd - 2) return false;
+    return true;
+  });
+}
+
 /**
  * Groups raw PDF.js text items into reading-order lines based on Y coordinates,
+ * merging inline superscript/subscript fragments (e.g. `(1+3.0%)(n-1)`) and
  * deduplicating overlapping multi-stroke items rendered by PDF print engines.
  */
 export function groupPdfItemsIntoLines(items: PdfTextItem[]): string[] {
@@ -58,14 +118,30 @@ export function groupPdfItemsIntoLines(items: PdfTextItem[]): string[] {
     return a.x - b.x;
   });
 
-  const rows: PdfTextItem[][] = [];
+  const rawRows: PdfTextItem[][] = [];
   for (const item of sorted) {
-    const lastRow = rows[rows.length - 1];
+    const lastRow = rawRows[rawRows.length - 1];
     if (lastRow && Math.abs(lastRow[0].y - item.y) <= 4.5) {
       lastRow.push(item);
     } else {
-      rows.push([item]);
+      rawRows.push([item]);
     }
+  }
+
+  // Merge standalone superscript rows (emitted just before base row) and subscript rows (just after base row)
+  const rows: PdfTextItem[][] = [];
+  for (let i = 0; i < rawRows.length; i += 1) {
+    const cur = rawRows[i];
+    if (i + 1 < rawRows.length && canMergeInlineScriptRow(cur, rawRows[i + 1], 'super')) {
+      rows.push([...rawRows[i + 1], ...cur]);
+      i += 1;
+      continue;
+    }
+    if (rows.length > 0 && canMergeInlineScriptRow(cur, rows[rows.length - 1], 'sub')) {
+      rows[rows.length - 1] = [...rows[rows.length - 1], ...cur];
+      continue;
+    }
+    rows.push(cur);
   }
 
   return rows

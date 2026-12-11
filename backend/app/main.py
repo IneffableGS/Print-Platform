@@ -2,6 +2,7 @@ import logging
 import mimetypes
 import os
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -10,6 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine, make_url
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session as OrmSession, sessionmaker
 from sqlalchemy.pool import StaticPool
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -29,7 +31,7 @@ from app.models.records import Base, VerificationRecordRow  # noqa: F401 - regis
 from app.models.roadmap import RoadmapEntryRow  # noqa: F401 - register tables
 from app.services.auth import ensure_bootstrap_admin
 from app.services.records import ApiError
-from app.services.schema_migrate import ensure_schema
+from app.services.schema_migrate import ensure_schema, validate_deployed_schema
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +98,8 @@ def create_engine_from_settings(settings: Settings) -> Engine:
             pool_recycle=max(60, int(settings.database_pool_recycle_seconds)),
             connect_args={
                 "connect_timeout": settings.database_connect_timeout_seconds,
+                "read_timeout": settings.database_io_timeout_seconds,
+                "write_timeout": settings.database_io_timeout_seconds,
                 "charset": "utf8mb4",
             },
         )
@@ -151,29 +155,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        _ensure_mysql_database_exists(
-            resolved.database_url, resolved.database_connect_timeout_seconds
-        )
-        ensure_schema(engine)
+        if engine.dialect.name == "mysql" and not resolved.database_auto_migrate:
+            validate_deployed_schema(engine)
+        else:
+            _ensure_mysql_database_exists(
+                resolved.database_url, resolved.database_connect_timeout_seconds
+            )
+            ensure_schema(engine)
         with OrmSession(engine) as session:
             try:
-                from app.services.batch_audit import recover_interrupted_jobs
+                from app.services.batch_audit import recover_interrupted_jobs, recover_stale_running_jobs
                 from app.services.pdf_compare_store import recover_interrupted_compare_tasks
 
-                recover_interrupted_jobs(session)
+                if engine.dialect.name == "mysql":
+                    # Another API instance may own jobs whose heartbeats are still current.
+                    recover_stale_running_jobs(session, resolved.batch_item_stale_minutes)
+                else:
+                    recover_interrupted_jobs(session, settings=resolved)
                 recover_interrupted_compare_tasks(session)
             except Exception:
                 session.rollback()
                 logger.warning("batch recovery skipped", exc_info=True)
         with OrmSession(engine) as session:
             try:
-                os.environ.setdefault(
-                    "BOOTSTRAP_ADMIN_USERNAME", resolved.bootstrap_admin_username
+                ensure_bootstrap_admin(
+                    session, username=resolved.bootstrap_admin_username,
+                    password=resolved.bootstrap_admin_password,
                 )
-                os.environ.setdefault(
-                    "BOOTSTRAP_ADMIN_PASSWORD", resolved.bootstrap_admin_password
-                )
-                ensure_bootstrap_admin(session)
                 session.commit()
             except Exception:
                 session.rollback()
@@ -189,118 +197,45 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 logger.warning("roadmap seed skipped", exc_info=True)
 
         def _scheduled_run() -> None:
-            from sqlalchemy.orm import sessionmaker
-
+            from app.services.alert_notify import notify_schedule_trigger_failed
             from app.services.batch_runner import run_batch
-            from app.services.oracle_client import build_oracle_provider
-            from app.services.pub_email_client import build_pub_email_provider
             from app.services.s3_client import build_s3_storage
-            from app.services.workbench_settings import ensure_settings
 
             storage = getattr(_app.state, "s3_storage", None) or build_s3_storage(resolved)
-            oracle_provider = getattr(_app.state, "oracle_provider", None) or build_oracle_provider(resolved)
-            pub_email_provider = getattr(_app.state, "pub_email_provider", None) or build_pub_email_provider(
-                resolved, engine=engine
-            )
-            factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
-            if not storage.configured():
-                logger.warning("scheduled batch skipped: S3 not configured")
-                try:
-                    from app.services.alert_notify import notify_schedule_trigger_failed
-
-                    with factory() as session:
-                        notify_schedule_trigger_failed(
-                            session, resolved, "青云对象存储未配置，定时批量未能启动"
-                        )
-                except Exception:
-                    logger.warning("schedule failure alert skipped", exc_info=True)
-                return
-            pipeline_mode = (
-                str(getattr(resolved, "batch_pipeline_mode", "qingcloud_mysql") or "qingcloud_mysql")
-                .strip()
-                .lower()
-            )
-            if pipeline_mode == "qingcloud_mysql" and (
-                not pub_email_provider.configured() or not pub_email_provider.driver_available()
-            ):
-                logger.warning("scheduled batch skipped: MySQL pub_email_send not configured or driver missing")
-                try:
-                    from app.services.alert_notify import notify_schedule_trigger_failed
-
-                    with factory() as session:
-                        notify_schedule_trigger_failed(
-                            session,
-                            resolved,
-                            "MySQL pub_email_send 数据源未配置完整或缺少 pymysql 驱动，定时批量未能启动",
-                        )
-                except Exception:
-                    logger.warning("schedule failure alert skipped", exc_info=True)
-                return
-            if pipeline_mode == "qingcloud_oracle" and (
-                not oracle_provider.configured() or not oracle_provider.driver_available()
-            ):
-                logger.warning("scheduled batch skipped: Oracle not configured or driver missing")
-                try:
-                    from app.services.alert_notify import notify_schedule_trigger_failed
-
-                    with factory() as session:
-                        notify_schedule_trigger_failed(
-                            session, resolved, "Oracle 数据库未配置完整或缺少驱动，定时批量未能启动"
-                        )
-                except Exception:
-                    logger.warning("schedule failure alert skipped", exc_info=True)
-                return
+            factory = _app.state.session_factory
             with factory() as session:
                 try:
-                    stored = ensure_settings(session, resolved)
-                    prefix = stored.scan_prefix or None
                     job = run_batch(
-                        session,
-                        storage,
-                        resolved,
-                        trigger="SCHEDULE",
-                        prefix=prefix,
-                        session_factory=factory,
-                        actor="scheduler",
-                        oracle_provider=oracle_provider,
-                        pub_email_provider=pub_email_provider,
+                        session, storage, resolved, trigger="SCHEDULE",
+                        session_factory=factory, actor="scheduler",
+                        idempotency_key=f"schedule:{datetime.now(timezone.utc):%Y%m%d%H%M}",
+                        oracle_provider=getattr(_app.state, "oracle_provider", None),
+                        pub_email_provider=getattr(_app.state, "pub_email_provider", None),
                     )
                     _app.state.last_job_id = job.id
-                except ApiError as api_exc:
-                    if api_exc.code == "batch_already_running":
-                        logger.info("scheduled batch skipped: %s", api_exc.message)
-                        try:
-                            session.rollback()
-                        except Exception:
-                            pass
-                        return
-                    logger.warning("scheduled batch failed: %s", api_exc.message)
-                    try:
-                        session.rollback()
-                    except Exception:
-                        pass
-                    try:
-                        from app.services.alert_notify import notify_schedule_trigger_failed
-
-                        notify_schedule_trigger_failed(
-                            session, resolved, f"定时批量执行异常：{api_exc.message}"[:500]
-                        )
-                    except Exception:
-                        logger.warning("schedule failure alert skipped", exc_info=True)
                 except Exception as exc:
-                    logger.warning("scheduled batch failed: %s", exc, exc_info=True)
+                    session.rollback()
+                    if isinstance(exc, ApiError) and exc.code == "batch_already_running":
+                        logger.info("scheduled batch skipped: %s", exc.message)
+                        return
+                    if isinstance(exc, ApiError):
+                        code, message = exc.code, exc.message
+                    elif isinstance(exc, SQLAlchemyError):
+                        code, message = "batch_persistence_failed", "数据库暂时无法保存跑批任务"
+                    else:
+                        code, message = "batch_trigger_failed", "批量任务触发失败，请查阅服务日志"
+                    _app.state.last_batch_schedule_failure_code = code
+                    logger.error("batch trigger failed trigger=SCHEDULE code=%s exception=%s", code, type(exc).__name__)
                     try:
-                        session.rollback()
-                    except Exception:
-                        pass
-                    try:
-                        from app.services.alert_notify import notify_schedule_trigger_failed
-
-                        notify_schedule_trigger_failed(
-                            session, resolved, f"定时批量执行异常：{exc}"[:500]
-                        )
+                        notify_schedule_trigger_failed(session, resolved, f"定时批量执行异常：{message}"[:500])
                     except Exception:
                         logger.warning("schedule failure alert skipped", exc_info=True)
+                    raise RuntimeError(f"定时批量执行异常（{code}）") from None
+                if job.status in {"FAILED", "INTERRUPTED"}:
+                    failure = job.config_json if isinstance(job.config_json, dict) else {}
+                    _app.state.last_batch_schedule_failure_code = failure.get("lastFailureCode") or "batch_execution_failed"
+                    raise RuntimeError(f"定时跑批 {job.id} 结束于 {job.status}，请查阅任务事件")
+                _app.state.last_batch_schedule_failure_code = None
 
         def _apply_schedule(
             enabled: bool,
@@ -310,15 +245,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ) -> None:
             from app.services.batch_scheduler import apply_schedule
 
-            apply_schedule(
-                _app,
-                enabled,
-                cron,
-                resolved.batch_timezone,
-                _scheduled_run,
-                schedule_time=schedule_time,
-                interval_minutes=interval_minutes,
-            )
+            _app.state.batch_schedule_enabled = enabled
+            try:
+                apply_schedule(
+                    _app, enabled, cron, resolved.batch_timezone, _scheduled_run,
+                    schedule_time=schedule_time, interval_minutes=interval_minutes,
+                )
+            except Exception as exc:
+                _app.state.last_batch_schedule_failure_code = "scheduler_start_failed"
+                logger.error("batch scheduler setup failed exception=%s", type(exc).__name__)
+                raise ApiError(503, "scheduler_start_failed", "定时设置已保存，但调度器未能启动") from None
+            if getattr(_app.state, "last_batch_schedule_failure_code", None) == "scheduler_start_failed":
+                _app.state.last_batch_schedule_failure_code = None
 
         _app.state.apply_workbench_schedule = _apply_schedule
 
@@ -378,8 +316,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 retention_days = int(getattr(stored, "file_retention_days", 7) or 0)
             _apply_schedule(enabled, cron, interval_minutes, sched_time)
             _apply_cleanup_schedule(retention_days)
-        except Exception:
-            logger.warning("batch scheduler not started", exc_info=True)
+        except Exception as exc:
+            _app.state.last_batch_schedule_failure_code = "scheduler_start_failed"
+            logger.warning("batch scheduler not started exception=%s", type(exc).__name__)
 
         try:
             from app.services.pdf_compare_store import prewarm_compare_worker_async
@@ -414,6 +353,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = resolved
     app.state.engine = engine
+    app.state.batch_schedule_enabled = resolved.batch_schedule_enabled
     # 供 API / 测试通过 app.state.session_factory 获取会话（3cd9a4e 测试与后续路由依赖此属性）
     app.state.session_factory = sessionmaker(
         bind=engine,
@@ -457,6 +397,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "details": [],
                 }
             },
+        )
+
+    @app.exception_handler(SQLAlchemyError)
+    async def database_error(_request: Request, exc: SQLAlchemyError) -> JSONResponse:
+        logger.error("database request failed exception=%s", type(exc).__name__)
+        return await api_error(
+            _request, ApiError(503, "database_unavailable", "数据库暂不可用，请稍后重试或联系管理员")
         )
 
     @app.exception_handler(Exception)

@@ -11,7 +11,7 @@ import { groupPdfItemsIntoLines } from './pdfReconciler';
 import { extractPageElementsFromVector } from './pageElements';
 import { collectPlacedImages, refineSquareMark } from './pdfImagePlacement';
 
-// 固定从 public/pdfjs 加载 worker，避免 Vite 哈希资源在后端静态托管（:8001）或
+// 固定从 public/pdfjs 加载 worker，避免 Vite 哈希资源在后端静态托管（:8011）或
 // 跨源动态 import 时落到错误的 /assets/pdf.worker.min-*.mjs 路径。
 if (typeof window !== 'undefined' && pdfjsLib.GlobalWorkerOptions) {
   pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdfjs/pdf.worker.min.mjs';

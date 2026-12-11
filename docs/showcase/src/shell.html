@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:">
+  <title>PDF 对比验证系统｜瑞智核芯</title>
+  <style>/*FONTS*/
+/*STYLE*/</style>
+</head>
+<body>
+  <div id="viewport"><div id="canvas">
+<!--SLIDES-->
+  </div></div>
+  <div id="controls" aria-label="放映控制">
+    <button id="previous" type="button" aria-label="上一页">‹</button>
+    <button id="next" type="button" aria-label="下一页">›</button>
+    <span id="page" aria-live="polite"></span>
+    <progress id="progress" max="14" aria-label="演示进度"></progress>
+    <button id="contents-button" type="button">目录</button>
+    <button id="notes-button" type="button" aria-expanded="false">备注</button>
+    <button id="print-button" type="button">打印</button>
+    <button id="full-button" type="button">全屏</button>
+  </div>
+  <aside id="notes" aria-label="本页演讲者备注" hidden><p id="notes-copy"></p></aside>
+  <dialog id="contents" aria-labelledby="contents-heading">
+    <header><h2 id="contents-heading">目录</h2><button type="button" data-close>关闭</button></header>
+    <ol id="contents-list"></ol>
+  </dialog>
+  <dialog id="zoom" aria-labelledby="zoom-heading">
+    <header><h2 id="zoom-heading">界面证据</h2><button type="button" data-close>关闭</button></header>
+    <img alt="">
+    <p></p>
+  </dialog>
+  <script>
+    const notesText = /*NOTES*/;
+    const titles = /*TITLES*/;
+/*SCRIPT*/
+  </script>
+<!--LICENSES-->
+</body>
+</html>

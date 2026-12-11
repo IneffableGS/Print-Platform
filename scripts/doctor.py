@@ -38,7 +38,7 @@ OPTIONAL_IMPORTS = {
     "pdfplumber": "部分表格要靠 pdfplumber 补识别",
     "zxingcpp": "二维码解码不可用",
     "boto3": "未安装 S3 客户端，批量扫描不可用",
-    "oracledb": "未安装 Oracle 驱动（默认使用 MySQL pub_email_send 模式，仅旧 Oracle 模式需要）",
+    "oracledb": "未安装 Oracle 驱动（默认青云与 Oracle 跑批需要）",
     "apscheduler": "未安装定时调度，批量只能手工触发",
     "pypdfium2": "批量任务无法渲染 PDF 页",
 }
@@ -70,7 +70,6 @@ AI_CORE_KEYS = (
 )
 AI_DOMAIN_KEYS = (
     "MODEL_DOMAIN",
-    "MODEL_DOMAIN_RECOGNIZE",
     "MODEL_DOMAIN_AUDIT",
 )
 AI_KEYS = AI_CORE_KEYS + ("MODEL_DOMAIN",)
@@ -249,6 +248,8 @@ def classify_import_lines(lines: list[str]) -> list[Finding]:
 def port_blocker(host: str, port: int) -> Finding | None:
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
+        if sys.platform == "linux":
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind((host, port))
     except OSError as exc:
         return Finding("blocker", f"端口 {host}:{port} 不可用：{exc.strerror or exc}")
@@ -419,7 +420,7 @@ def run_pre(args: argparse.Namespace) -> int:
     configured = _configured_map(root)
     for key in TRACKED_KEYS:
         if key == "DATABASE_URL" and not configured.get(key):
-            findings.append(Finding("info", "DATABASE_URL：未显式配置，将使用默认 MySQL（127.0.0.1:3306/print_platform）"))
+            findings.append(Finding("info", "DATABASE_URL：未显式配置，将使用默认 MySQL 地址（10.0.141.83:3306/ppf）"))
         elif key == "STATIC_DIR" and not configured.get(key):
             findings.append(Finding("info", "STATIC_DIR：使用 dist/"))
         else:
@@ -440,7 +441,7 @@ def run_pre(args: argparse.Namespace) -> int:
     else:
         missing_ai = [key for key in AI_CORE_KEYS if not configured.get(key)]
         if not ai_domain_ok:
-            missing_ai.append("MODEL_DOMAIN|MODEL_DOMAIN_RECOGNIZE|MODEL_DOMAIN_AUDIT")
+            missing_ai.append("MODEL_DOMAIN|MODEL_DOMAIN_AUDIT")
         findings.append(
             Finding(
                 "info",
@@ -634,7 +635,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     pre = sub.add_parser("pre")
     pre.add_argument("--root", required=True)
-    pre.add_argument("--port", type=int, default=8001)
+    pre.add_argument("--port", type=int, default=8011)
     pre.add_argument("--host", default="127.0.0.1")
     pre.add_argument("--profile", choices=("standalone", "api"), default="standalone")
     pre.add_argument("--skip-build", action="store_true")
@@ -653,7 +654,26 @@ def build_parser() -> argparse.ArgumentParser:
     append.add_argument("--severity", choices=("blocker", "warning"), default="warning")
     append.add_argument("--log-file", default="")
     append.set_defaults(func=run_append)
+
+    diagnose = sub.add_parser("diagnose", help="只读检查离线部署及内网依赖")
+    diagnose.add_argument("--root", type=Path)
+    diagnose.add_argument("--env-file", type=Path)
+    selection = diagnose.add_mutually_exclusive_group()
+    selection.add_argument("--check", action="append", choices=("local", "service", "ai", "qingcloud", "oracle", "mysql", "policy"))
+    selection.add_argument("--all", action="store_true", help="检查本机、服务和内网依赖")
+    diagnose.add_argument("--api-url", help="服务地址，例如 http://127.0.0.1:8011")
+    diagnose.add_argument("--date", help="扫描日期 YYYY-MM-DD，默认使用批量时区的今天")
+    diagnose.add_argument("--s3-prefix", help="覆盖青云发现前缀")
+    diagnose.add_argument("--policy-file", type=Path, help="包含单个保单号的本地文件")
+    diagnose.add_argument("--download-sample", action="store_true", help="另行下载并校验一份青云 PDF 样本")
+    diagnose.set_defaults(func=run_diagnose, diagnose_parser=diagnose)
     return parser
+
+
+def run_diagnose(args: argparse.Namespace) -> int:
+    from doctor_diagnose import run
+
+    return run(args, core_imports=CORE_IMPORTS)
 
 
 def main(argv: list[str] | None = None) -> int:

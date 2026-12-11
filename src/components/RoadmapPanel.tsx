@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { RoadmapCategory, RoadmapEntry } from '../types/roadmap';
-import { ROADMAP_SEED_ENTRIES } from '../data/roadmapSeed';
+import { ROADMAP_ARCHIVE_GAP_DATES, ROADMAP_SEED_ENTRIES } from '../data/roadmapSeed';
 import { apiJson } from '../utils/api';
 import {
   RoadmapCategoryBranch,
@@ -195,7 +195,13 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = () => {
       dateMap.set(item.entryDate, list);
     }
 
-    return Array.from(dateMap.entries()).map(([date, dayEntries]) => {
+    if (viewMode === 'delivered') {
+      for (const date of ROADMAP_ARCHIVE_GAP_DATES) {
+        if (!dateMap.has(date)) dateMap.set(date, []);
+      }
+    }
+
+    return Array.from(dateMap.entries()).sort(([a], [b]) => b.localeCompare(a)).map(([date, dayEntries]) => {
       const catMap = new Map<RoadmapCategory, RoadmapDeliveredItem[]>();
       for (const entry of dayEntries) {
         const list = catMap.get(entry.category) || [];

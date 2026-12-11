@@ -104,6 +104,10 @@ def _classify_with_evidence(
     *,
     old_fonts: list[str] | set[str] | None = None,
     new_fonts: list[str] | set[str] | None = None,
+    old_bbox: list[float] | None = None,
+    new_bbox: list[float] | None = None,
+    old_page_size: tuple[float, float] | None = None,
+    new_page_size: tuple[float, float] | None = None,
 ) -> tuple[str, str, dict[str, Any]]:
     old_norm, _ = normalize_text_with_pua(old_text, fonts=old_fonts)
     new_norm, _ = normalize_text_with_pua(new_text, fonts=new_fonts)
@@ -111,9 +115,9 @@ def _classify_with_evidence(
     changed_chars = sum(max(len(s["old"]), len(s["new"])) for s in spans)
 
     # 1. Pure page-number footer / vertical margin sidebar additions/deletions/updates are never high risk.
-    if (old_norm and new_norm and is_page_footer(old_norm) and is_page_footer(new_norm)) or (
-        not old_norm and new_norm and is_page_footer(new_norm)
-    ) or (old_norm and not new_norm and is_page_footer(old_norm)):
+    old_footer = is_page_footer(old_norm, bbox=old_bbox, page_size=old_page_size)
+    new_footer = is_page_footer(new_norm, bbox=new_bbox, page_size=new_page_size)
+    if (old_footer or new_footer) and (not old_norm or old_footer) and (not new_norm or new_footer):
         return (
             "text",
             "low",
@@ -388,12 +392,43 @@ def _align(
     new_meta = [_extract_unit_fields(unit) for unit in new_units]
     old_norms = [item[1] for item in old_meta]
     new_norms = [item[1] for item in new_meta]
-    old_footers = [is_page_footer(item[0]) for item in old_meta]
-    new_footers = [is_page_footer(item[0]) for item in new_meta]
+    old_footers = [is_page_footer(item[0], bbox=item[2], page_size=old_size) for item in old_meta]
+    new_footers = [is_page_footer(item[0], bbox=item[2], page_size=new_size) for item in new_meta]
+
+    # 无损裁剪公共精确相同前后缀（norm 完全一致时 match_gain=1.0 严格优于任何拆配）
+    n_old = len(old_norms)
+    n_new = len(new_norms)
+    min_len = min(n_old, n_new)
+    prefix = 0
+    while prefix < min_len and old_norms[prefix] == new_norms[prefix]:
+        prefix += 1
+    suffix = 0
+    rem_min = min_len - prefix
+    while suffix < rem_min and old_norms[n_old - 1 - suffix] == new_norms[n_new - 1 - suffix]:
+        suffix += 1
+
+    prefix_ops: list[tuple[str, int, int]] = [("match", k, k) for k in range(prefix)]
+    suffix_ops: list[tuple[str, int, int]] = [
+        ("match", n_old - suffix + k, n_new - suffix + k) for k in range(suffix)
+    ]
+
+    mid_old_end = n_old - suffix
+    mid_new_end = n_new - suffix
+    mid_old_len = mid_old_end - prefix
+    mid_new_len = mid_new_end - prefix
+
+    if mid_old_len == 0 and mid_new_len == 0:
+        return prefix_ops + suffix_ops
+    if mid_old_len == 0:
+        mid_ops = [("insert", -1, prefix + j) for j in range(mid_new_len)]
+        return prefix_ops + mid_ops + suffix_ops
+    if mid_new_len == 0:
+        mid_ops = [("delete", prefix + i, -1) for i in range(mid_old_len)]
+        return prefix_ops + mid_ops + suffix_ops
 
     # 短文本用编辑距离矩阵，避免整页拼接后丢掉位置。
-    rows = len(old_norms) + 1
-    cols = len(new_norms) + 1
+    rows = mid_old_len + 1
+    cols = mid_new_len + 1
     score = [[0.0] * cols for _ in range(rows)]
     back = [[""] * cols for _ in range(rows)]
     for i in range(1, rows):
@@ -403,31 +438,40 @@ def _align(
         score[0][j] = score[0][j - 1] - 0.6
         back[0][j] = "insert"
     for i in range(1, rows):
-        ltxt, lnorm, lbox, _lf = old_meta[i - 1]
-        l_footer = old_footers[i - 1]
+        oi = prefix + i - 1
+        ltxt, lnorm, lbox, _lf = old_meta[oi]
+        l_footer = old_footers[oi]
         for j in range(1, cols):
-            rtxt, rnorm, rbox, _rf = new_meta[j - 1]
+            nj = prefix + j - 1
+            rtxt, rnorm, rbox, _rf = new_meta[nj]
             if lnorm == rnorm:
                 match_gain = 1.0
-            elif l_footer != new_footers[j - 1]:
+            elif l_footer != new_footers[nj]:
                 # 严禁把页脚页码与正文/表格数值强配为 replace（< -1.20 迫使拆为 delete + insert）
                 match_gain = -1.35
             else:
-                dist = Levenshtein.normalized_distance(lnorm, rnorm)
-                sim = 1.0 - dist
                 short_len = min(len(lnorm), len(rnorm))
                 long_len = max(len(lnorm), len(rnorm), 1)
                 len_ratio = long_len / float(max(1, short_len))
                 colocated = is_one_to_one and _is_spatially_colocated(lbox, rbox, old_size, new_size)
                 same_kv = _shared_kv_prefix(ltxt, rtxt)
                 if (colocated and len_ratio <= 4.0) or same_kv:
+                    dist = Levenshtein.normalized_distance(lnorm, rnorm)
+                    sim = 1.0 - dist
                     match_gain = max(-0.40, 0.15 + 0.45 * sim)
                 else:
                     min_sim = 0.45 if short_len < 6 else 0.35
-                    if sim < min_sim:
+                    if (short_len / float(long_len)) < min_sim:
                         match_gain = -1.35
                     else:
-                        match_gain = 0.55 - dist
+                        dist = Levenshtein.normalized_distance(
+                            lnorm, rnorm, score_cutoff=1.0 - min_sim + 1e-6
+                        )
+                        sim = 1.0 - dist
+                        if sim < min_sim:
+                            match_gain = -1.35
+                        else:
+                            match_gain = 0.55 - dist
             choices = [
                 (score[i - 1][j - 1] + match_gain, "match" if lnorm == rnorm else "replace"),
                 (score[i - 1][j] - 0.6, "delete"),
@@ -436,22 +480,22 @@ def _align(
             best_score, best_op = max(choices, key=lambda item: item[0])
             score[i][j] = best_score
             back[i][j] = best_op
-    ops: list[tuple[str, int, int]] = []
-    i, j = len(old_norms), len(new_norms)
+    mid_ops = []
+    i, j = mid_old_len, mid_new_len
     while i > 0 or j > 0:
         op = back[i][j] or ("delete" if i else "insert")
         if op in {"match", "replace"}:
-            ops.append((op, i - 1, j - 1))
+            mid_ops.append((op, prefix + i - 1, prefix + j - 1))
             i -= 1
             j -= 1
         elif op == "delete":
-            ops.append(("delete", i - 1, -1))
+            mid_ops.append(("delete", prefix + i - 1, -1))
             i -= 1
         else:
-            ops.append(("insert", -1, j - 1))
+            mid_ops.append(("insert", -1, prefix + j - 1))
             j -= 1
-    ops.reverse()
-    return ops
+    mid_ops.reverse()
+    return prefix_ops + mid_ops + suffix_ops
 
 
 def _reconcile_shifted_exact_units(
@@ -562,6 +606,10 @@ def _build_text_op_diff(
         new_text,
         old_fonts=_unit_fonts(left),
         new_fonts=_unit_fonts(right),
+        old_bbox=(left or {}).get("bbox"),
+        new_bbox=(right or {}).get("bbox"),
+        old_page_size=old_size,
+        new_page_size=new_size,
     )
     ev: dict[str, Any] = {"kind": op_kind, **cls_ev}
     left_is_ocr = bool(left and (left.get("source") == "ocr" or left.get("method") == "paddleocr"))

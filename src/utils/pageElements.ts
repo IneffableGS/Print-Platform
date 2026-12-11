@@ -13,15 +13,35 @@ import type {
   VisionPageRecognitionResult,
 } from '../types/contract.ts';
 
+const WINGDINGS_PUA_MAP: Record<string, string> = {
+  '\uF0D8': '➢',
+  '\uF0FC': '✓',
+  '\uF0FE': '☑',
+  '\uF0A8': '□',
+  '\uF0B7': '•',
+  '\uF0A7': '▪',
+  '\uF076': '❖',
+  '\uF06C': '●',
+  '\uF071': '❑',
+  '\uF075': '◆',
+  '\uF0A1': '○',
+  '\uF0D0': '▶',
+  '\uF0B0': '°',
+  '\uF0B1': '±',
+  '\uF0D7': '×',
+  '\uF0B8': '÷',
+};
+
 /**
- * Strips invalid PDF control/replacement characters and repairs spaced-out
- * grid-box digits or vertical CJK headings.
+ * Strips invalid PDF control/replacement characters, maps known Wingdings/Symbol
+ * PUA bullets/checkboxes to standard Unicode, and repairs spaced-out grid-box
+ * digits or vertical CJK headings.
  */
 export function sanitizePdfText(raw: string): string {
   if (!raw) return '';
   let text = raw
     .replace(/[\uFFFC\uFFFD\uFFFE\uFFFF]+/g, '')
-    .replace(/[\uE000-\uF8FF]/g, '')
+    .replace(/[\uE000-\uF8FF]/g, (ch) => WINGDINGS_PUA_MAP[ch] ?? '')
     // eslint-disable-next-line no-control-regex
     .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
 
@@ -416,6 +436,18 @@ export function classifyPageSection(
     compact.includes('如果您为未成年子女购买保险产品')
   ) {
     return { sectionName: '投保提示书', pageCode };
+  }
+
+  // 产品说明书 (check before 投保单 / 告知声明 because manuals contain 【投保须知】)
+  if (
+    head.includes('产品说明书') ||
+    compact.includes('产品说明书') ||
+    head.includes('利益演示') ||
+    head.includes('产品基本特征') ||
+    (compact.includes('保险责任') && compact.includes('到达年龄') && compact.includes('给付比例')) ||
+    (compact.includes('犹豫期及退保') && !compact.includes('保险合同编号'))
+  ) {
+    return { sectionName: '产品说明书', pageCode };
   }
 
   // 投保单 / 告知声明
@@ -1169,21 +1201,66 @@ function extractTablesFromLines(
     }
   }
 
-  // 4. Clauses age payout ratio table
-  if (sectionName.includes('条款')) {
+  // 4. Clauses & Product Manual age / policy-year payout ratio table
+  if (
+    sectionName.includes('条款') ||
+    sectionName.includes('产品说明书') ||
+    lines.some((ln) => ln.includes('给付比例') || ln.includes('保单年度'))
+  ) {
     const ratioRows: string[][] = [];
     for (const line of lines) {
-      const m = line.match(/^(.{4,24}?)\s+(1\d{2}%)$/);
-      if (m) {
-        ratioRows.push([m[1].trim(), m[2]]);
+      const mPct = line.match(/^(.{3,28}?)\s+((?:1\d{2}|[1-9]\d)%)$/);
+      if (mPct) {
+        ratioRows.push([mPct[1].trim(), mPct[2]]);
+        continue;
+      }
+      const mFormula = line.match(
+        /^(第二个及以后各保单年度|第[二三四五六七八九十\d]+个?保单年度[^%]*?)\s+([（(]1\+[0-9.]+%[）)][（(][A-Za-z0-9\-+]+[）)].*)$/
+      );
+      if (mFormula) {
+        ratioRows.push([mFormula[1].trim(), mFormula[2].trim()]);
       }
     }
     if (ratioRows.length > 0) {
       tables.push({
         id: `P${pageNumber}-TBL-RATIO`,
         title: '给付比例对照表',
-        headers: ['年龄区间', '对应给付比例'],
+        headers: ['区间 / 保单年度', '对应给付比例'],
         rows: ratioRows,
+        source: 'vector',
+      });
+    }
+  }
+
+  // 5. Product Manual benefit illustration table (policy year + age + multi-column amounts)
+  if (
+    sectionName.includes('产品说明书') ||
+    lines.some((ln) => ln.includes('保单年度末') && (ln.includes('累计保险费') || ln.includes('现金价值')))
+  ) {
+    const benefitRows: string[][] = [];
+    for (const line of lines) {
+      const tokens = line.trim().split(/\s+/);
+      if (
+        tokens.length >= 5 &&
+        tokens.length <= 8 &&
+        /^\d{1,3}$/.test(tokens[0]) &&
+        /^\d{1,3}$/.test(tokens[1]) &&
+        tokens.slice(2).every((tok) => /^(?:\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?|-|—)$/.test(tok))
+      ) {
+        benefitRows.push(tokens);
+      }
+    }
+    if (benefitRows.length > 0) {
+      const colCount = benefitRows[0].length;
+      const headers =
+        colCount === 6
+          ? ['保单年度末', '保单年度末年龄', '当年保险费', '累计保险费', '身故或全残保险金', '退保金（现金价值）']
+          : Array.from({ length: colCount }, (_, i) => `列 ${i + 1}`);
+      tables.push({
+        id: `P${pageNumber}-TBL-BENEFIT`,
+        title: '保单利益演示表',
+        headers,
+        rows: benefitRows,
         source: 'vector',
       });
     }

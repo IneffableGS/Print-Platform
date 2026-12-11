@@ -143,9 +143,12 @@ export interface BatchItemDetail {
 }
 
 export interface BatchHealth {
-  pipelineMode?: 'QINGCLOUD_ORACLE' | 'LEGACY_S3_LOCAL' | string;
+  pipelineMode?: 'QINGCLOUD_MYSQL' | 'QINGCLOUD_ORACLE' | 'LEGACY_S3_LOCAL' | string;
   s3Configured: boolean;
   s3MissingFields?: string[];
+  s3QingcloudScanRoot?: string;
+  s3QingcloudDateLayout?: 'day' | 'year_month_hour' | string;
+  batchTimezone?: string;
   s3OldPdfRoot?: string;
   s3VerifyPrefix?: string;
   oracleConfigured?: boolean;
@@ -258,3 +261,24 @@ export interface BatchJobReport {
   policies: BatchReportPolicyItem[];
 }
 
+export type BatchEmailAttachmentStatus = 'ready' | 'missing' | 'job_mismatch' | 'error';
+
+export interface BatchEmailAttachmentSummary {
+  jobId: string;
+  jobName: string;
+  jobMatched: boolean;
+  filename: string;
+  mimeType: string;
+  contentType: string;
+  encoding: string;
+  sizeBytes: number;
+  sha256: string;
+  taskCount: number;
+  comparedTaskCount: number;
+  status: BatchEmailAttachmentStatus;
+  statusLabel: string;
+  errorMessage: string;
+  generatedAt: string | null;
+  sourceScope: string;
+  attachSourceJsonEnabled?: boolean;
+}

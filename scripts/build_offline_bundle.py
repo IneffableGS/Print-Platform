@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import pathlib
 import re
@@ -10,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 OUT_DIR = ROOT / "dist-offline"
@@ -79,6 +81,37 @@ def _dedupe_wheels(wheels_dir: pathlib.Path) -> int:
     return len(whls)
 
 
+def _sha256(path: pathlib.Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _write_release_metadata(wheel_count: int) -> str:
+    backend = tomllib.loads((STAGE_DIR / "backend" / "pyproject.toml").read_text(encoding="utf-8"))
+    frontend_version = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
+    version = backend["project"]["version"]
+    if version != frontend_version:
+        raise RuntimeError(f"Backend and frontend versions differ: {version} / {frontend_version}")
+    entries = [
+        f"{_sha256(path)}  {path.relative_to(STAGE_DIR).as_posix()}\n"
+        for path in sorted(STAGE_DIR.rglob("*")) if path.is_file()
+    ]
+    payload_id = hashlib.sha256("".join(entries).encode("utf-8")).hexdigest()
+    release = {
+        "applicationVersion": version,
+        "bundleVersion": f"{version}+{payload_id[:12]}",
+        "payloadSha256": payload_id,
+        "platform": "linux-x86_64",
+        "pythonVersion": "3.11.18",
+        "wheelCount": wheel_count,
+    }
+    metadata = STAGE_DIR / "RELEASE.json"
+    metadata.write_bytes((json.dumps(release, indent=2) + "\n").encode("utf-8"))
+    entries.append(f"{_sha256(metadata)}  RELEASE.json\n")
+    (STAGE_DIR / "SHA256SUMS").write_bytes("".join(entries).encode("utf-8"))
+    return release["bundleVersion"]
+
+
 OCR_MODEL_FILES = (
     "det/inference.pdmodel",
     "det/inference.pdiparams",
@@ -141,11 +174,11 @@ def main() -> int:
     print("==> Staging offline bundle files ...")
     _copy_tree(ROOT / "dist", STAGE_DIR / "dist")
 
-    _copy_tree(
-        ROOT / "backend",
-        STAGE_DIR / "backend",
-        ignore_names={".venv", "__pycache__", ".pytest_cache", "tests", "print_platform_api.egg-info"},
-    )
+    for directory in ("app", "alembic", "vendor/paddleocr", "vendor/syslibs"):
+        _copy_tree(ROOT / "backend" / directory, STAGE_DIR / "backend" / directory,
+                   ignore_names={"__pycache__", ".env"})
+    for filename in ("pyproject.toml", "alembic.ini"):
+        shutil.copy2(ROOT / "backend" / filename, STAGE_DIR / "backend" / filename)
     # Ensure wheels are in backend/vendor/wheels
     wheel_src = ROOT / "backend" / "vendor" / "wheels"
     if not any(wheel_src.glob("*.whl")):
@@ -175,6 +208,8 @@ def main() -> int:
         "DEPLOY_OFFLINE_LINUX.md",
         "architecture.md",
         "batch-s3-layout.md",
+        "ai-base-scene-prompts.md",
+        "ai-matrix-audit.md",
     ):
         src_doc = ROOT / "docs" / doc_name
         if src_doc.is_file():
@@ -183,7 +218,7 @@ def main() -> int:
 
     # Scripts
     (STAGE_DIR / "scripts").mkdir(parents=True, exist_ok=True)
-    for sc in ("doctor.py", "migrate_sqlite_to_mysql.py", "ocr_smoke_test.py"):
+    for sc in ("doctor.py", "doctor_diagnose.py", "migrate_sqlite_to_mysql.py", "ocr_smoke_test.py"):
         shutil.copy2(ROOT / "scripts" / sc, STAGE_DIR / "scripts" / sc)
 
     # Deploy & root files
@@ -191,36 +226,34 @@ def main() -> int:
     shutil.copy2(ROOT / "start.sh", STAGE_DIR / "start.sh")
     shutil.copy2(ROOT / ".env.example", STAGE_DIR / ".env.example")
 
-    # Enforce LF on all .sh scripts inside stage and repo
+    # Normalize the packaged scripts independently of the source checkout.
     for sh in [
         STAGE_DIR / "start.sh",
         *STAGE_DIR.glob("deploy/*.sh"),
-        ROOT / "start.sh",
-        *ROOT.glob("deploy/*.sh"),
     ]:
         if sh.is_file():
             _to_lf(sh)
 
-    # Generate SHA256SUMS manifest inside stage for key files
+    version = _write_release_metadata(whl_count)
     print(f"==> Creating {ARCHIVE_PATH} ...")
-    if ARCHIVE_PATH.exists():
-        ARCHIVE_PATH.unlink()
-
     def _tar_filter(info: tarfile.TarInfo) -> tarfile.TarInfo:
         if info.name.endswith(".sh"):
             info.mode = 0o755
         return info
 
-    with tarfile.open(ARCHIVE_PATH, "w:gz", compresslevel=6) as tf:
+    temporary_archive = ARCHIVE_PATH.with_suffix(".tmp")
+    with tarfile.open(temporary_archive, "w:gz", compresslevel=6) as tf:
         tf.add(STAGE_DIR, arcname=STAGE_NAME, filter=_tar_filter)
+    digest = _sha256(temporary_archive)
+    temporary_archive.replace(ARCHIVE_PATH)
 
-    digest = hashlib.sha256(ARCHIVE_PATH.read_bytes()).hexdigest()
     sha_file = OUT_DIR / f"{ARCHIVE_NAME}.sha256"
-    sha_file.write_text(f"{digest}  {ARCHIVE_NAME}\n", encoding="utf-8")
+    sha_file.write_bytes(f"{digest}  {ARCHIVE_NAME}\n".encode("utf-8"))
 
     size_mb = ARCHIVE_PATH.stat().st_size / 1024 / 1024
     print(f"==> Bundle ready: {ARCHIVE_PATH} ({size_mb:.2f} MB)")
     print(f"==> SHA256: {digest}")
+    print(f"==> Version: {version}")
     return 0
 
 

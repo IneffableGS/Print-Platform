@@ -10,17 +10,19 @@ load_env_file() {
   [ -f "$file" ] || return 0
   local line key val
   while IFS= read -r line || [ -n "$line" ]; do
+    # Windows 编辑的 .env 常带 CRLF；残留 \r 会让引号剥离失败（如 PORT='"8011"\r'）。
+    line="${line%$'\r'}"
     line="${line#"${line%%[![:space:]]*}"}"
+    line="${line%"${line##*[![:space:]]}"}"
     case "$line" in
       ""|\#*) continue ;;
     esac
     case "$line" in
       export\ *) line="${line#export }" ;;
     esac
-    case "$line" in
-      [A-Za-z_]*=*)
-        key="${line%%=*}"
-        val="${line#*=}"
+    if [[ "$line" =~ ^([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=[[:space:]]*(.*)$ ]]; then
+        key="${BASH_REMATCH[1]}"
+        val="${BASH_REMATCH[2]}"
         if [ "${#val}" -ge 2 ]; then
           if [ "${val#\"}" != "$val" ] && [ "${val%\"}" != "$val" ]; then
             val="${val#\"}"
@@ -33,8 +35,7 @@ load_env_file() {
         if [ -z "${!key+x}" ]; then
           export "$key=$val"
         fi
-        ;;
-    esac
+    fi
   done < "$file"
 }
 
@@ -43,7 +44,7 @@ load_env_file "$ROOT/.env"
 load_env_file "$ROOT/backend/.env"
 
 HOST_ADDRESS="${HOST_ADDRESS:-127.0.0.1}"
-PORT="${PORT:-8001}"
+PORT="${PORT:-8011}"
 SKIP_BUILD="${SKIP_BUILD:-0}"
 OFFLINE_MODE="${OFFLINE_MODE:-0}"
 CHECK_ONLY=0
@@ -92,50 +93,41 @@ run_and_record() {
   fi
 }
 
-clear_listen_port() {
-  local address="$1"
-  local listen_port="$2"
-  # 再次启动时回收本机残留的 uvicorn，避免 doctor 因端口占用直接中止。
-  if ! command -v lsof >/dev/null 2>&1 && ! command -v ss >/dev/null 2>&1; then
-    return 0
-  fi
-  local pids=""
-  if command -v lsof >/dev/null 2>&1; then
-    pids="$(lsof -t -iTCP:"$listen_port" -sTCP:LISTEN 2>/dev/null || true)"
-  else
-    pids="$(ss -ltnp "sport = :$listen_port" 2>/dev/null | sed -n 's/.*pid=\([0-9]\+\).*/\1/p' | sort -u || true)"
-  fi
-  [ -n "$pids" ] || return 0
-  local pid cmd
-  for pid in $pids; do
-    cmd="$(ps -p "$pid" -o args= 2>/dev/null || true)"
-    case "$cmd" in
-      *uvicorn*|*app.main:app*|*Print-Platform*)
-        echo "端口 ${listen_port} 已被本项目旧进程占用（PID $pid），正在结束并回收…"
-        kill "$pid" 2>/dev/null || true
-        ;;
-      *)
-        echo "端口 ${address}:${listen_port} 被其他进程占用（PID $pid）。请先结束该进程，或换 PORT=8002。"
-        exit 1
-        ;;
-    esac
-  done
-  local i
-  for i in 1 2 3 4 5 6 7 8; do
-    sleep 0.4
-    if command -v lsof >/dev/null 2>&1; then
-      pids="$(lsof -t -iTCP:"$listen_port" -sTCP:LISTEN 2>/dev/null || true)"
-    else
-      pids="$(ss -ltnp "sport = :$listen_port" 2>/dev/null | sed -n 's/.*pid=\([0-9]\+\).*/\1/p' | sort -u || true)"
-    fi
-    [ -z "$pids" ] && return 0
-  done
-  echo "无法回收端口 ${address}:${listen_port}。请手动结束后重试。"
-  exit 1
+port_control() {
+  "$PYTHON_BIN" "$ROOT/deploy/service-port.py" "$1" "$ROOT" "$HOST_ADDRESS" "$PORT" "${2:-}"
 }
 
-echo "==> 回收占用端口（如有）"
-clear_listen_port "$HOST_ADDRESS" "$PORT"
+case "${1:-}" in
+  --port-probe) port_control probe; exit ;;
+  --release-port) port_control release; exit ;;
+  --wait-ready) port_control wait "${2:-}"; exit ;;
+  --validate-unit) port_control validate-unit "${2:-}"; exit ;;
+esac
+
+if [ "$CHECK_ONLY" = "0" ]; then
+  mkdir -p "$ROOT/.data/diagnostics"
+  exec 9>>"$ROOT/.data/diagnostics/start.lock"
+  if ! flock -n 9; then
+    if [ -n "${INVOCATION_ID:-}" ]; then
+      echo "已有启动流程持有 CIVS 启动锁，请查看 .data/diagnostics/server.log" >&2
+      exit 1
+    fi
+    port_control wait
+    exit
+  fi
+  port_status=0
+  if [ -n "${INVOCATION_ID:-}" ]; then
+    port_control release || port_status=$?
+  else
+    port_control prepare || port_status=$?
+  fi
+  if [ "$port_status" = "10" ] && [ -z "${INVOCATION_ID:-}" ]; then
+    exit 0
+  fi
+  if [ "$port_status" != "0" ]; then
+    exit 1
+  fi
+fi
 
 SKIP_ARGS=()
 if [ "$SKIP_BUILD" = "1" ] || [ "$OFFLINE_MODE" = "1" ] || { [ -f "$ROOT/dist/index.html" ] && ! command -v npm >/dev/null 2>&1; }; then
@@ -278,11 +270,23 @@ echo
 
 mkdir -p "$ROOT/.data/diagnostics"
 : > "$ROOT/.data/diagnostics/server.log"
-set +e
-(cd "$ROOT/backend" && "$VENV_PY" -m uvicorn app.main:app --host "$HOST_ADDRESS" --port "$PORT") 2>&1 \
-  | tee -a "$ROOT/.data/diagnostics/server.log"
-SERVER_CODE=${PIPESTATUS[0]}
-set -e
+(
+  exec "$PYTHON_BIN" "$ROOT/deploy/service-port.py" launch "$ROOT" "$HOST_ADDRESS" "$PORT" "$$"
+) 9>&- > >(tee -a "$ROOT/.data/diagnostics/server.log" 9>&-) 2>&1 &
+SERVER_PID=$!
+stop_server() {
+  if jobs -pr | grep -qx "$SERVER_PID"; then
+    kill -TERM "$SERVER_PID" 2>/dev/null || true
+  fi
+}
+trap stop_server TERM INT
+READY_CODE=0
+port_control wait "$SERVER_PID" || { READY_CODE=$?; stop_server; }
+SERVER_CODE=0
+wait "$SERVER_PID" || SERVER_CODE=$?
+if [ "$READY_CODE" -ne 0 ] && [ "$SERVER_CODE" -eq 0 ]; then
+  SERVER_CODE=$READY_CODE
+fi
 if [ "$SERVER_CODE" -ne 0 ]; then
   doctor append --root "$ROOT" --title "API 进程退出" --exit-code "$SERVER_CODE" --severity blocker \
     --log-file "$ROOT/.data/diagnostics/server.log" || true

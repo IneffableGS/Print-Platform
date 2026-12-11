@@ -1058,24 +1058,21 @@ def test_calibrated_confidence_factors_semantic_guardrail_and_final_verify_hard_
     assert text_diff["evidence"].get("suggestedEquivalent") is True
     assert "semanticOverlay" not in num_diff
 
-    monkeypatch.setattr(final_verify, "configured", lambda: True)
-    monkeypatch.setattr(final_verify, "complete", lambda *_args, **_kwargs: '{"verdict":"PASS","summary":"AI误判一致"}')
+    monkeypatch.setattr(final_verify.model_scene, "configured", lambda: True)
+    monkeypatch.setattr(final_verify.model_scene, "review_matrix", lambda *_args, **_kwargs: {
+        "verdict": "PASS", "summary": "AI误判一致", "fieldFindings": [],
+    })
+    row = {
+        "fieldKey": "Amnt", "fieldLabel": "基本保险金额", "xmlValue": "",
+        "oldPdfValue": "100000.00", "newPdfValue": "200000.00", "status": "NEW_PLATFORM_ERR",
+        "exempted": False, "note": "金额冲突",
+    }
     fv = final_verify.final_verify_with_ai(
-        policy_no="POL-GUARD-1",
+        comparison={"verdictCode": "HAS_DIFFERENCES", "documentType": "policy_contract", "coreChecks": [row]},
         focus_fields=["Amnt"],
-        checks_snapshot=[
-            {
-                "fieldKey": "Amnt",
-                "fieldLabel": "基本保险金额",
-                "xmlValue": "",
-                "oldPdfValue": "100000.00",
-                "newPdfValue": "200000.00",
-                "status": "NEW_PLATFORM_ERR",
-                "exempted": False,
-                "note": "金额冲突",
-            }
-        ],
+        checks_snapshot=[row],
     )
     assert fv["verdict"] == "FAIL"
-    assert "确定性护栏" in fv["summary"]
+    assert fv["aiSuggestedVerdict"] == "PASS"
+    assert fv["guardrailOverridden"]
 

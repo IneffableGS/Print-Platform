@@ -3,13 +3,14 @@ from fastapi.testclient import TestClient
 from app.core.config import Settings
 from app.main import create_app
 from app.services.s3_client import FakeS3Storage
+from tests.test_model_scene import pdf
 
 
 def test_batch_run_scans_hourly_ppf_paths(tmp_path):
     old_dir = tmp_path / "old-contracts"
     old_dir.mkdir()
     local_old_pdf = old_dir / "PN1.pdf"
-    local_old_pdf.write_bytes(b"%PDF-1.4")
+    local_old_pdf.write_bytes(pdf("1200", "local"))
     settings = Settings(
         database_url="sqlite+pysqlite:///:memory:",
         batch_pipeline_mode="legacy_s3_local",
@@ -22,7 +23,7 @@ def test_batch_run_scans_hourly_ppf_paths(tmp_path):
     )
     app = create_app(settings)
     fake = FakeS3Storage(prefix="pdf-verify/")
-    fake.put("ppf/new/2026/11/18/09/PN1.pdf", b"%PDF-1.4")
+    fake.put("ppf/new/2026/11/18/09/PN1.pdf", pdf("1200", "local"))
     fake.put("ppf/new/2026/11/18/10/PN2.pdf", b"%PDF-1.4")  # 本地没有同号旧合同
     app.state.s3_storage = fake
 
@@ -51,7 +52,7 @@ def test_batch_run_scans_hourly_ppf_paths(tmp_path):
         assert [it["policyNo"] for it in job2["items"]] == ["PN2"]
 
         # Updating S3 new PDF triggers re-comparison of PN1 on third run
-        fake.put("ppf/new/2026/11/18/09/PN1.pdf", b"%PDF-1.4 updated-payload")
+        fake.put("ppf/new/2026/11/18/09/PN1.pdf", pdf("2400", "local"))
         ran3 = client.post("/api/v1/batch/run", json={"prefix": "ppf/new/2026/11/18/"})
         assert ran3.status_code == 200, ran3.text
         job3 = ran3.json()["data"]["job"]
@@ -96,7 +97,8 @@ def test_final_verify_endpoint_rules_fallback():
         )
         assert res.status_code == 200
         body = res.json()["data"]["finalVerify"]
-        assert body["verdict"] == "PASS"
+        assert body["verdict"] == "PENDING_RETEST"
+        assert not body["aiUsed"]
         assert body["focusFields"] == ["ContNo"]
 
 
@@ -110,3 +112,37 @@ def test_batch_run_returns_503_when_s3_not_configured():
     with TestClient(app) as client:
         response = client.post("/api/v1/batch/run", json={})
         assert response.status_code == 503
+
+
+def test_health_distinguishes_enabled_schedule_from_running_scheduler(monkeypatch):
+    from app.services import batch_scheduler
+
+    def fail_start(*args, **kwargs):
+        raise RuntimeError("scheduler startup test failure")
+
+    monkeypatch.setattr(batch_scheduler, "apply_schedule", fail_start)
+    app = create_app(Settings(batch_schedule_enabled=True, compare_worker_prewarm=False))
+    with TestClient(app) as client:
+        state = client.get("/api/v1/health").json()["data"]["batchScheduler"]
+        assert state["scheduleEnabled"] is True
+        assert state["schedulerRunning"] is False
+        assert state["nextScheduledAt"] is None
+        assert state["lastFailureCode"] == "scheduler_start_failed"
+        detail = client.get("/api/v1/batch/health").json()["data"]
+        assert detail["nextScheduledAt"] is None
+
+
+def test_trigger_database_error_has_safe_actionable_response(monkeypatch):
+    from sqlalchemy.exc import OperationalError
+    from app.api.v1 import batch
+
+    def fail_trigger(*args, **kwargs):
+        raise OperationalError("INSERT VALUES ('private-test-value')", None, OSError())
+
+    monkeypatch.setattr(batch, "run_batch", fail_trigger)
+    app = create_app(Settings(compare_worker_prewarm=False))
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post("/api/v1/batch/run", json={})
+        assert response.status_code == 503
+        assert response.json()["error"]["code"] == "batch_persistence_failed"
+        assert "private-test-value" not in response.text

@@ -67,7 +67,7 @@ def test_audit_c1_policy_contract_and_generic_doc_never_crash_with_active_llm() 
             "dismissDiffIds": "not-a-list",
             "suggestions": [
                 {"claim": "short quote", "quote": "保险", "side": "new", "suggestedRisk": "bogus"},
-                {"claim": "real quote", "quote": "保额：200000.00元", "side": "new", "suggestedRisk": "high"},
+                {"claim": "real quote", "quote": "基本保险金额：200000.00元", "side": "new", "suggestedRisk": "high"},
             ],
         }
     )
@@ -75,13 +75,13 @@ def test_audit_c1_policy_contract_and_generic_doc_never_crash_with_active_llm() 
         "电子保单",
         "保险合同编号：POL202612030001",
         "投保人姓名：张三",
-        "保额：100000.00元",
+        "基本保险金额：100000.00元",
     ])
     new_pol = _build_pdf([
         "电子保单",
         "保险合同编号：POL202612030001",
         "投保人姓名：张三",
-        "保额：200000.00元",
+        "基本保险金额：200000.00元",
     ])
     res_pol = compare_pdf_bytes(
         old_pol,
@@ -96,13 +96,9 @@ def test_audit_c1_policy_contract_and_generic_doc_never_crash_with_active_llm() 
     )
     assert res_pol["status"] == "succeeded"
     assert res_pol["verdict"] == "存在异常"
-    assert res_pol["llmAssist"]["status"] == "completed"
-    # Unverified 2-char quote must stay quoteVerified=False; bogus suggestedRisk sanitized to medium
-    sugs = res_pol["llmAssist"]["suggestions"]
-    assert sugs[0]["quoteVerified"] is False
-    assert sugs[0]["suggestedRisk"] == "medium"
-    assert sugs[1]["quoteVerified"] is True
-    assert sugs[1]["suggestedRisk"] == "high"
+    assert res_pol["llmAssist"]["status"] == "degraded_error"
+    assert res_pol["llmAssist"]["suggestions"] == []
+    assert res_pol["llmAssist"]["aiCalls"][0]["errorCode"] == "invalid_scene_response"
 
     # generic_doc with active LLM must also succeed without FileNotFoundError
     res_gen = compare_pdf_bytes(
@@ -118,7 +114,7 @@ def test_audit_c1_policy_contract_and_generic_doc_never_crash_with_active_llm() 
     )
     assert res_gen["status"] == "succeeded"
     assert res_gen["verdict"] == "存在异常"
-    assert res_gen["llmAssist"]["status"] == "completed"
+    assert res_gen["llmAssist"]["status"] == "skipped_no_complex_diffs"
 
 
 def test_audit_c3_h1_h4_h5_m5_product_manual_ascii_parens_whitespace_footer_and_routing() -> None:

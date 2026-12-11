@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+from datetime import datetime, timezone
 import hashlib
+import os
 from pathlib import Path
+import time
 from typing import Any
 
 from app.services.doc_policies import (
@@ -10,6 +14,8 @@ from app.services.doc_policies import (
     PolicyDiffContext,
     resolve_policy,
 )
+from app.services.pdf_compare.char_bbox import attach_char_level_bboxes
+from app.services.pdf_compare.diff_cards import build_diff_cards_and_tiers
 from app.services.pdf_compare.evidence import EvidenceLedger
 from app.services.pdf_compare.extract import (
     PdfReadError,
@@ -24,6 +30,7 @@ from app.services.pdf_compare.fusion import (
     dedupe_and_cluster_structural_diffs,
 )
 from app.services.pdf_compare.graphics import diff_graphics
+from app.services.pdf_compare.layout_health import run_layout_health_audit
 from app.services.pdf_compare.llm_triage import DEFAULT_LLM_ASSIST_CONFIG, run_batch_llm_assist
 from app.services.pdf_compare.match import match_pages
 from app.services.pdf_compare.objects import inspect_pdf_objects
@@ -570,6 +577,238 @@ def _statement(verdict: str, coverage: dict[str, Any], diffs: list[dict[str, Any
     return "解析失败、页面无法确信配对，或检测覆盖不足。不能把本次结果当作两份 PDF 一致。"
 
 
+def _build_ai_observability(
+    *,
+    ai_calls: list[dict[str, Any]],
+    llm_assist: dict[str, Any] | None,
+    coverage: dict[str, Any],
+    ocr_state: str,
+    visual_state: str,
+    visual_pages: list[dict[str, Any]],
+    verdict: str,
+    verdict_code: str,
+    verdict_reasons: list[str],
+    diff_count: int,
+    stage_timings_ms: dict[str, float],
+    old_pages: list[dict[str, Any]],
+    new_pages: list[dict[str, Any]],
+) -> dict[str, Any]:
+    from app.services import model_scene
+
+    status_info = model_scene.status()
+    configured_flag = bool(status_info.get("configured"))
+    model_id = str(status_info.get("model") or "GLM-5.3-Flash")
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    # Deduplicate captured traces by traceId while preserving order
+    seen_ids: set[str] = set()
+    ordered_calls: list[dict[str, Any]] = []
+    for rec in ai_calls:
+        if not isinstance(rec, dict):
+            continue
+        tid = str(rec.get("traceId") or "")
+        if tid and tid in seen_ids:
+            continue
+        if tid:
+            seen_ids.add(tid)
+        ordered_calls.append(rec)
+
+    executed_calls = [
+        c
+        for c in ordered_calls
+        if int(c.get("requestAttempts") or 0) > 0
+    ]
+    succeeded_calls = [c for c in ordered_calls if c.get("status") == "succeeded"]
+    failed_calls = [c for c in executed_calls if c.get("status") in {"failed", "timeout"}]
+
+    # Traditional OCR telemetry (strictly distinguished from AI base)
+    ocr_pages_count = sum(
+        1 for p in (old_pages + new_pages) if p.get("ocrBlocks") or p.get("ocrEngine")
+    )
+    ocr_engines = sorted(
+        {
+            str(p.get("ocrEngine") or "").strip()
+            for p in (old_pages + new_pages)
+            if str(p.get("ocrEngine") or "").strip()
+        }
+    )
+    traditional_ocr_used = ocr_pages_count > 0 or ocr_state in {"verified", "partial", "completed"}
+    traditional_ocr_label = (
+        " / ".join(ocr_engines)
+        if ocr_engines
+        else (os.environ.get("OCR_ENGINE_PREFERENCE") or "paddleocr").strip()
+    )
+
+    native_fast_pages = sum(1 for vp in visual_pages if vp.get("nativeFastPath"))
+    full_raster_pages = sum(
+        1
+        for vp in visual_pages
+        if not vp.get("nativeFastPath") and not vp.get("identicalBytes") and vp.get("visualStatus") != "skipped_by_mode"
+    )
+
+    # Token usage aggregation (never fabricate)
+    supported_tokens = [
+        c.get("tokenUsage")
+        for c in executed_calls
+        if isinstance(c.get("tokenUsage"), dict) and c["tokenUsage"].get("supported")
+    ]
+    if supported_tokens:
+        prompt_sum = sum(int(u.get("promptTokens") or 0) for u in supported_tokens)
+        completion_sum = sum(int(u.get("completionTokens") or 0) for u in supported_tokens)
+        total_sum = sum(int(u.get("totalTokens") or 0) for u in supported_tokens)
+        token_summary = {
+            "supported": True,
+            "promptTokens": prompt_sum,
+            "completionTokens": completion_sum,
+            "totalTokens": total_sum,
+            "note": "",
+        }
+    else:
+        token_summary = {
+            "supported": False,
+            "promptTokens": None,
+            "completionTokens": None,
+            "totalTokens": None,
+            "note": (
+                "本次任务未发起远程 AI 模型请求"
+                if not executed_calls
+                else "当前 AI 基座接口响应未返回 Token 统计字段"
+            ),
+        }
+
+    total_ai_elapsed_ms = round(
+        sum(float(c.get("elapsedMs") or 0.0) for c in executed_calls),
+        2,
+    )
+
+    timeline: list[dict[str, Any]] = [
+        {
+            "id": "tl-deterministic-parse",
+            "timestamp": now_iso,
+            "stage": "deterministic_compare",
+            "stageLabel": "确定性解析与结构化比对",
+            "role": "deterministic_engine",
+            "engine": "deterministic_rules",
+            "verdict": verdict,
+            "summary": (
+                f"完成 PDF 文本/表格/矢量/对象与视觉比对，共检出差异 {diff_count} 项"
+                f"（原生快速通道 {native_fast_pages} 页，全页栅格视觉 {full_raster_pages} 页，耗时 {stage_timings_ms.get('totalMs', 0):.0f} ms）"
+            ),
+            "adopted": True,
+            "adoptionReason": "确定性比对引擎结果作为系统唯一权威依据",
+            "traceId": "",
+        }
+    ]
+    if traditional_ocr_used:
+        timeline.append(
+            {
+                "id": "tl-traditional-ocr",
+                "timestamp": now_iso,
+                "stage": "traditional_ocr",
+                "stageLabel": "传统 OCR / 二维码识别",
+                "role": "traditional_ocr",
+                "engine": traditional_ocr_label,
+                "verdict": ocr_state,
+                "summary": f"本地传统 OCR（{traditional_ocr_label}）处理 {ocr_pages_count} 页（非 AI 大模型调用，耗时 {stage_timings_ms.get('ocrQrMs', 0):.0f} ms）",
+                "adopted": True,
+                "adoptionReason": "扫描页/乱码页/图文混排区域由本地传统 OCR 提供文本层证据",
+                "traceId": "",
+            }
+        )
+
+    for call_rec in ordered_calls:
+        st = str(call_rec.get("status") or "")
+        role = "ai_suggestion" if st == "succeeded" else "ai_lifecycle"
+        summary_txt = (
+            str(call_rec.get("verdictConclusion") or call_rec.get("recognitionResult") or call_rec.get("outputSummary") or "")
+            or str(call_rec.get("errorMessage") or call_rec.get("adoptionReason") or st)
+        )
+        timeline.append(
+            {
+                "id": f"tl-call-{call_rec.get('traceId')}",
+                "timestamp": str(call_rec.get("finishedAt") or call_rec.get("startedAt") or now_iso),
+                "stage": str(call_rec.get("stage") or "ai_call"),
+                "stageLabel": str(call_rec.get("stageLabel") or "AI 基座调用"),
+                "role": role,
+                "engine": "ai_base",
+                "model": str(call_rec.get("model") or model_id),
+                "verdict": st,
+                "summary": summary_txt[:240],
+                "adopted": call_rec.get("adopted"),
+                "adoptionReason": str(call_rec.get("adoptionReason") or ""),
+                "traceId": str(call_rec.get("traceId") or ""),
+            }
+        )
+
+    conflicts_cnt = len((llm_assist or {}).get("conflicts") or []) if isinstance(llm_assist, dict) else 0
+    sys_reason = (
+        "确定性引擎输出主裁决（Batch LLM 仅为只读辅助分析，且已驳回 AI 冲突建议）"
+        if conflicts_cnt > 0
+        else (
+            "确定性引擎输出主裁决（AI 辅助结论仅用于摘要聚类与只读注释，不覆盖主结论）"
+            if succeeded_calls
+            else "本次比对未依赖远程 AI 模型，由确定性引擎直接输出主裁决"
+        )
+    )
+    timeline.append(
+        {
+            "id": "tl-system-final-verdict",
+            "timestamp": now_iso,
+            "stage": "system_verdict",
+            "stageLabel": "系统最终裁决",
+            "role": "system_verdict",
+            "engine": "deterministic_rules",
+            "verdict": verdict,
+            "verdictCode": verdict_code,
+            "summary": "；".join(verdict_reasons[:3]) if verdict_reasons else f"系统最终结论：{verdict}",
+            "adopted": True,
+            "adoptionReason": sys_reason,
+            "traceId": "",
+        }
+    )
+
+    adopted_count = sum(1 for c in ordered_calls if c.get("adopted") is True)
+    rejected_count = sum(1 for c in ordered_calls if c.get("adopted") is False)
+    readonly_count = sum(
+        1 for c in ordered_calls if c.get("status") == "succeeded" and c.get("adopted") is None
+    )
+    skipped_or_degraded = sum(
+        1 for c in ordered_calls if c.get("status") in {"skipped", "degraded_unconfigured", "failed", "timeout"}
+    )
+
+    return {
+        "configured": configured_flag,
+        "executed": len(executed_calls) > 0,
+        "succeededCount": len(succeeded_calls),
+        "failedCount": len(failed_calls),
+        "totalCallsRecorded": len(ordered_calls),
+        "totalElapsedMs": total_ai_elapsed_ms,
+        "provider": "AI 基座平台",
+        "model": model_id,
+        "processingEngines": {
+            "aiBaseUsed": len(succeeded_calls) > 0,
+            "aiBaseAttempted": len(executed_calls) > 0,
+            "traditionalOcrUsed": traditional_ocr_used,
+            "traditionalOcrEngine": traditional_ocr_label if traditional_ocr_used else "none",
+            "traditionalOcrPages": ocr_pages_count,
+            "ruleEngineUsed": True,
+            "visualEngineUsed": visual_state not in {"not_present", "skipped_by_mode"},
+            "visualAuditMode": resolve_feature_flags().visual_mode,
+            "nativeFastPathPages": native_fast_pages,
+            "fullRasterPages": full_raster_pages,
+        },
+        "tokenSummary": token_summary,
+        "adoptionSummary": {
+            "adoptedCount": adopted_count,
+            "rejectedOrOverriddenCount": rejected_count,
+            "readOnlySuggestionCount": readonly_count,
+            "skippedOrDegradedCount": skipped_or_degraded,
+        },
+        "calls": ordered_calls,
+        "timeline": timeline,
+    }
+
+
 def compare_pdf_bytes(
     old_bytes: bytes,
     new_bytes: bytes,
@@ -590,6 +829,11 @@ def compare_pdf_bytes(
     llm_client: Any = None,
     progress_callback: Any = None,
 ) -> dict[str, Any]:
+    from app.services import model_scene
+
+    t_total_start = time.monotonic()
+    stage_timings_ms: dict[str, float] = {}
+
     def _report_progress(stage: str, message: str, percent: int) -> None:
         if progress_callback is None:
             return
@@ -599,6 +843,7 @@ def compare_pdf_bytes(
             pass
 
     _report_progress("extract", "正在解析两份 PDF 文档结构与文本层...", 5)
+    t_extract = time.monotonic()
     with ExitStack() as stack:
         identical_bytes = (
             bool(old_bytes)
@@ -617,8 +862,17 @@ def compare_pdf_bytes(
             new_doc = old_doc
         else:
             new_session = stack.enter_context(DocumentSession(new_bytes, render_backend=render_backend))
-            old_doc = _load(old_bytes, session=old_session)
-            new_doc = _load(new_bytes, session=new_session)
+            # Parallelize old/new document extraction across 2 threads on multi-core hosts
+            if (os.cpu_count() or 1) >= 2:
+                with ThreadPoolExecutor(max_workers=2, thread_name_prefix="pdf-extract") as pool:
+                    fut_old = pool.submit(_load, old_bytes, old_session)
+                    fut_new = pool.submit(_load, new_bytes, new_session)
+                    old_doc = fut_old.result()
+                    new_doc = fut_new.result()
+            else:
+                old_doc = _load(old_bytes, session=old_session)
+                new_doc = _load(new_bytes, session=new_session)
+        stage_timings_ms["extractMs"] = round((time.monotonic() - t_extract) * 1000.0, 2)
         empty_view = {
             "ok": False,
             "error": "预检失败",
@@ -665,6 +919,8 @@ def compare_pdf_bytes(
         pdf_objects_summary: dict[str, Any] = {}
         qr_diffs: list[dict[str, Any]] = []
         ledger = EvidenceLedger()
+        feature_flags = resolve_feature_flags()
+        layout_health: dict[str, Any] | None = None
 
         qr_uninspected: list[dict[str, Any]] = []
         table_uninspected: list[dict[str, Any]] = []
@@ -672,6 +928,7 @@ def compare_pdf_bytes(
         verified_new_tables: set[tuple[int, int]] | None = None
         table_audit: dict[str, Any] = {}
         reflow_audits: list[dict[str, Any]] = []
+        captured_ai_calls: list[dict[str, Any]] = []
 
         if old_doc.get("ok") and new_doc.get("ok"):
             identical = identical_bytes
@@ -697,6 +954,7 @@ def compare_pdf_bytes(
                 ]
                 diffs = []
             else:
+                t_ocr = time.monotonic()
                 pre_pairs: list[dict[str, Any]] | None = None
                 if (
                     resolve_feature_flags().skip_unchanged_hybrid_ocr
@@ -715,12 +973,17 @@ def compare_pdf_bytes(
                     pre_pairs=pre_pairs,
                     policy_id=active_policy.policy_id,
                 )
+                stage_timings_ms["ocrQrMs"] = round((time.monotonic() - t_ocr) * 1000.0, 2)
                 _report_progress("align_diff", "正在执行页面对齐、表格与条款差异分析...", 75)
+                t_match = time.monotonic()
                 pairs = (
                     pre_pairs
                     if (pre_pairs is not None and ocr_state == "not_needed")
                     else match_pages(old_doc["pages"], new_doc["pages"])
                 )
+                stage_timings_ms["matchMs"] = round((time.monotonic() - t_match) * 1000.0, 2)
+
+                t_struct = time.monotonic()
                 qr_diffs = diff_qr_pages(old_doc["pages"], new_doc["pages"], pairs)
                 qr_state, qr_uninspected = evaluate_qr_coverage(old_doc["pages"], new_doc["pages"], pairs)
                 table_diffs, table_audit = diff_tables_with_audit(old_doc["pages"], new_doc["pages"], pairs)
@@ -743,7 +1006,9 @@ def compare_pdf_bytes(
                     reflow_audit_out=reflow_audits,
                 )
                 diffs.extend(table_diffs)
+                stage_timings_ms["tablesAndTextMs"] = round((time.monotonic() - t_struct) * 1000.0, 2)
 
+            t_obj = time.monotonic()
             obj_diffs, objects_state, integrity_state, pdf_objects_summary = inspect_pdf_objects(
                 old_bytes,
                 new_bytes,
@@ -780,18 +1045,25 @@ def compare_pdf_bytes(
                     }
                     for pair in confident
                 ]
+                stage_timings_ms["objectsAndGraphicsMs"] = round((time.monotonic() - t_obj) * 1000.0, 2)
             else:
                 diffs.extend(diff_graphics(old_doc["pages"], new_doc["pages"], pairs))
                 diffs.extend(qr_diffs)
                 diffs.extend(obj_diffs)
                 ledger.record(diffs)
+                if feature_flags.layout_health:
+                    layout_diffs, layout_health = run_layout_health_audit(old_doc["pages"], new_doc["pages"], pairs, diffs)
+                    ledger.record(layout_diffs)
+                    diffs.extend(layout_diffs)
                 diffs = dedupe_and_cluster_structural_diffs(
                     diffs,
                     old_pages=old_doc["pages"],
                     new_pages=new_doc["pages"],
                     ledger=ledger,
                 )
+                stage_timings_ms["objectsAndGraphicsMs"] = round((time.monotonic() - t_obj) * 1000.0, 2)
                 _report_progress("visual_verify", "正在执行 OCR 像素级视觉复核...", 84)
+                t_vverify = time.monotonic()
                 visual_reg_cache: dict[tuple[int, int], dict[str, Any]] = {}
                 diffs = verify_ocr_diffs_visually(
                     diffs,
@@ -802,9 +1074,11 @@ def compare_pdf_bytes(
                     new_session=new_session,
                     registration_cache=visual_reg_cache,
                 )
+                stage_timings_ms["visualVerifyMs"] = round((time.monotonic() - t_vverify) * 1000.0, 2)
                 explained = collect_explained_boxes(diffs)
                 heat_path = Path(heatmap_dir) if heatmap_dir else None
                 _report_progress("visual_compare", "正在执行全页配准与局部视觉比对...", 91)
+                t_vcomp = time.monotonic()
                 visual_diffs, visual_pages, visual_state = compare_visual(
                     old_bytes,
                     new_bytes,
@@ -819,21 +1093,31 @@ def compare_pdf_bytes(
                     structural_diffs=diffs,
                     registration_cache=visual_reg_cache,
                 )
+                stage_timings_ms["visualCompareMs"] = round((time.monotonic() - t_vcomp) * 1000.0, 2)
                 ledger.record(visual_diffs, source_hint="visual")
                 diffs.extend(visual_diffs)
 
             _report_progress("finalize", "正在生成核验结论与核心字段对照...", 96)
+            t_fin = time.monotonic()
             diffs = refine_semantic_diffs(diffs, old_doc["pages"], new_doc["pages"])
             apply_calibrated_confidence(diffs, old_doc["pages"], new_doc["pages"], pairs)
             if enable_semantic_verify or semantic_verifier is not None:
-                run_semantic_verification(diffs, verifier=semantic_verifier)
+                with model_scene.capture_ai_traces() as sem_traces:
+                    run_semantic_verification(diffs, verifier=semantic_verifier)
+                captured_ai_calls.extend(sem_traces)
             for diff in diffs:
                 adjusted = active_policy.adjust_diff_risk(diff, policy_context)
                 if adjusted:
                     diff.update(adjusted)
+            stage_timings_ms["finalizeAndPolicyMs"] = round((time.monotonic() - t_fin) * 1000.0, 2)
 
         for index, diff in enumerate(diffs, start=1):
             diff["id"] = f"DIFF-{index:04d}"
+        if feature_flags.char_bbox:
+            attach_char_level_bboxes(
+                diffs, old_doc["pages"], new_doc["pages"], old_session=old_session, new_session=new_session,
+            )
+        diff_cards, noise_tiers = build_diff_cards_and_tiers(diffs)
 
         coverage = _coverage(
             old_doc,
@@ -939,18 +1223,19 @@ def compare_pdf_bytes(
             )
 
         llm_assist: dict[str, Any] | None = None
+        t_llm = time.monotonic()
         if llm_assist_config is not None or llm_enabled is not None or llm_client is not None:
             try:
-                llm_assist = run_batch_llm_assist(
-                    diffs,
-                    policy_id=active_policy.policy_id,
-                    old_doc=old_doc,
-                    new_doc=new_doc,
-                    core_checks=core_checks,
-                    config=llm_assist_config or DEFAULT_LLM_ASSIST_CONFIG,
-                    task_override=llm_enabled,
-                    client=llm_client,
-                )
+                with model_scene.capture_ai_traces() as llm_traces:
+                    llm_assist = run_batch_llm_assist(
+                        diffs,
+                        policy_id=active_policy.policy_id,
+                        core_checks=core_checks,
+                        config=llm_assist_config or DEFAULT_LLM_ASSIST_CONFIG,
+                        task_override=llm_enabled,
+                        client=llm_client,
+                    )
+                captured_ai_calls.extend(llm_traces)
             except Exception as exc:  # noqa: BLE001
                 llm_assist = {
                     "enabled": True,
@@ -962,11 +1247,36 @@ def compare_pdf_bytes(
                     "suggestions": [],
                     "extractedCheckCandidates": [],
                     "conflicts": [],
+                    "aiCalls": [],
                 }
+        stage_timings_ms["llmAssistMs"] = round((time.monotonic() - t_llm) * 1000.0, 2)
+        stage_timings_ms["totalMs"] = round((time.monotonic() - t_total_start) * 1000.0, 2)
+
+        ai_observability = _build_ai_observability(
+            ai_calls=captured_ai_calls,
+            llm_assist=llm_assist,
+            coverage=coverage,
+            ocr_state=ocr_state,
+            visual_state=visual_state,
+            visual_pages=visual_pages,
+            verdict=verdict,
+            verdict_code=verdict_code,
+            verdict_reasons=verdict_reasons,
+            diff_count=len(diffs),
+            stage_timings_ms=stage_timings_ms,
+            old_pages=old_doc.get("pages") or [],
+            new_pages=new_doc.get("pages") or [],
+        )
+        visual_audit_summary = {
+            "mode": resolve_feature_flags().visual_mode,
+            "nativeRoiVerifiedPages": ai_observability["processingEngines"]["nativeFastPathPages"],
+            "fullRasterPages": ai_observability["processingEngines"]["fullRasterPages"],
+        }
 
         result: dict[str, Any] = {
             "id": task_id,
-            "engineVersion": "engine-v2.0-b3",
+            "engineVersion": "engine-v3.0-perf",
+            "visualAuditMode": visual_audit_summary["mode"],
             "documentType": active_policy.policy_id,
             "policyInfo": policy_info.to_dict(),
             "documentIdentity": doc_identity.to_dict(),
@@ -1000,6 +1310,7 @@ def compare_pdf_bytes(
                 "diffCount": len(diffs),
                 "highRiskCount": high_risk,
                 "reviewCount": review_count,
+                "noiseTiers": noise_tiers,
                 "coverage": coverage,
                 "detectionConfidence": det_summary,
                 "alignmentConfidence": align_summary,
@@ -1007,6 +1318,7 @@ def compare_pdf_bytes(
                 "puaNormalizations": pua_summary,
                 "logicalTables": logical_tables_summary,
                 "globalReflow": global_reflow_summary,
+                "visualAudit": visual_audit_summary,
                 "policy": policy_info.to_dict(),
                 "comparisonScopes": {
                     "contentAndVisual": {
@@ -1026,15 +1338,20 @@ def compare_pdf_bytes(
             },
             "pageMatches": pairs,
             "diffs": diffs,
+            "diffCards": diff_cards,
             "rawEvidences": ledger.export_raw_evidences(),
             "evidenceRelations": ledger.export_edges(),
             "unresolvedConflicts": unresolved_conflicts,
             "pdfObjects": pdf_objects_summary,
             "visualPages": visual_pages,
             "preflight": {"old": old_view, "new": new_view},
+            "aiObservability": ai_observability,
+            "stageTimingsMs": stage_timings_ms,
             "limitations": list(LIMITATIONS),
             "error": "",
         }
+        if layout_health is not None:
+            result["layoutHealth"] = layout_health
         if include_core_checks:
             result["coreChecks"] = core_checks
             if core_checks_meta:

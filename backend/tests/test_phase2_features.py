@@ -20,12 +20,12 @@ from app.services.s3_client import FakeS3Storage
 from app.services.schema_migrate import ensure_schema
 
 
-def _pdf_bytes(lines: list[str]) -> bytes:
+def _pdf_bytes(lines: list[str], *, fontname: str = "helv") -> bytes:
     doc = pymupdf.open()
     page = doc.new_page(width=595, height=842)
     y = 72
     for line in lines:
-        page.insert_text((60, y), line, fontsize=11)
+        page.insert_text((60, y), line, fontsize=11, fontname=fontname)
         y += 22
     data = doc.tobytes()
     doc.close()
@@ -60,11 +60,11 @@ def test_ignore_rules_crud_field_region_and_final_verify(tmp_path):
             "/api/v1/ignore-rules",
             headers={"X-Operator-Name": "%E5%BC%A0%E5%A4%8D%E6%A0%B8"},
             json={
-                "name": "动态打印时间豁免",
+                "name": "投保单印刷号豁免",
                 "ruleType": "field",
                 "templatePrefix": "8600",
-                "fieldKey": "PrintTime",
-                "reason": "每次打印系统生成时间不同",
+                "fieldKey": "PrtNo",
+                "reason": "打印系统重新分配印刷号",
             },
         )
         assert r_field.status_code == 201, r_field.text
@@ -91,32 +91,20 @@ def test_ignore_rules_crud_field_region_and_final_verify(tmp_path):
         assert listed.status_code == 200
         assert listed.json()["data"]["total"] == 2
 
-        # Matching templatePrefix "8600..." exempts PrintTime -> final-verify PASS
+        def compare_task(policy_no: str) -> str:
+            old = _pdf_bytes([f"保险合同编号：{policy_no}", "投保单印刷号：PRINT001", "基本保险金额：10000"], fontname="china-s")
+            new = _pdf_bytes([f"保险合同编号：{policy_no}", "投保单印刷号：PRINT002", "基本保险金额：10000"], fontname="china-s")
+            response = client.post("/api/v1/pdf-compare/tasks", data={"documentType": "policy_contract"},
+                                   files={"old_pdf": ("old.pdf", old), "new_pdf": ("new.pdf", new)})
+            assert response.status_code == 201, response.text
+            return response.json()["data"]["task"]["id"]
+
+        # Matching templatePrefix "8600..." exempts the printed number from a persisted comparison.
         fv_match = client.post(
             "/api/v1/pdf/final-verify",
             json={
-                "policyNo": "860012345678",
-                "focusFields": ["ContNo", "PrintTime"],
-                "checksSnapshot": [
-                    {
-                        "fieldKey": "ContNo",
-                        "fieldLabel": "保单合同号",
-                        "xmlValue": "",
-                        "oldPdfValue": "860012345678",
-                        "newPdfValue": "860012345678",
-                        "status": "MATCH",
-                        "note": "",
-                    },
-                    {
-                        "fieldKey": "PrintTime",
-                        "fieldLabel": "打印时间",
-                        "xmlValue": "",
-                        "oldPdfValue": "2026-11-24 08:00:01",
-                        "newPdfValue": "2026-11-24 09:00:02",
-                        "status": "NEW_PLATFORM_ERR",
-                        "note": "不一致",
-                    },
-                ],
+                "compareTaskId": compare_task("860012345678"),
+                "focusFields": ["ContNo", "PrtNo"],
             },
         )
         assert fv_match.status_code == 200
@@ -127,19 +115,8 @@ def test_ignore_rules_crud_field_region_and_final_verify(tmp_path):
         fv_other = client.post(
             "/api/v1/pdf/final-verify",
             json={
-                "policyNo": "990012345678",
-                "focusFields": ["PrintTime"],
-                "checksSnapshot": [
-                    {
-                        "fieldKey": "PrintTime",
-                        "fieldLabel": "打印时间",
-                        "xmlValue": "",
-                        "oldPdfValue": "08:00",
-                        "newPdfValue": "09:00",
-                        "status": "NEW_PLATFORM_ERR",
-                        "note": "不一致",
-                    }
-                ],
+                "compareTaskId": compare_task("990012345678"),
+                "focusFields": ["PrtNo"],
             },
         )
         assert fv_other.status_code == 200

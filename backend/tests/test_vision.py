@@ -64,4 +64,4 @@ def test_public_cloud_keys_do_not_call_external_models(monkeypatch):
             json={"pageNumber": 35, "imageBase64": "ZmFrZS1mYWlsb3Zlcg=="},
         )
     assert response.status_code == 503
-    assert "外部大模型" in response.json()["error"]["message"]
+    assert "未验证" in response.json()["error"]["message"]

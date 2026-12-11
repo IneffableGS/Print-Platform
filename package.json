@@ -8,9 +8,9 @@
     "node": ">=22.18.0"
   },
   "scripts": {
-    "dev": "tsx server.ts",
+    "dev": "vite",
     "build": "vite build",
-    "start": "NODE_ENV=production tsx server.ts",
+    "start": "vite preview",
     "start:local": "powershell -NoProfile -ExecutionPolicy Bypass -File ./start.ps1",
     "preview": "npm run build && npm start",
     "typecheck": "tsc --noEmit",
@@ -36,10 +36,6 @@
     "vite": "^8.3.0"
   },
   "dependencies": {
-    "@types/express": "^5.0.6",
-    "@types/multer": "^2.3.0",
-    "express": "^5.3.0",
-    "jsqr": "^1.4.0",
-    "multer": "^2.5.0"
+    "jsqr": "^1.4.0"
   }
 }

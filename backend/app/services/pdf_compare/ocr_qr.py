@@ -7,6 +7,7 @@ import os
 import re
 import sys
 import threading
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -163,7 +164,10 @@ class _RapidOCRAdapter:
         self._engine = engine
 
     def ocr(self, image: np.ndarray, cls: bool = False) -> list[Any]:
-        res = self._engine(image)
+        try:
+            res = self._engine(image, use_det=True, use_cls=bool(cls), use_rec=True)
+        except TypeError:
+            res = self._engine(image)
         if isinstance(res, tuple):
             items = res[0]
         else:
@@ -201,14 +205,43 @@ def _resolve_ocr_engine_preference() -> str:
     raw = os.environ.get("OCR_ENGINE_PREFERENCE", "").strip().lower()
     if not raw:
         try:
-            from app.core.config import get_settings
+            from app.core.config import Settings
 
-            raw = str(getattr(get_settings(), "ocr_engine_preference", "") or "").strip().lower()
+            raw = str(getattr(Settings(), "ocr_engine_preference", "") or "").strip().lower()
         except Exception:
             raw = ""
     if raw in {"rapidocr", "onnx", "onnxruntime"}:
         return "rapidocr"
-    return "paddleocr"
+    if raw in {"paddleocr", "paddle"}:
+        return "paddleocr"
+    # Default: RapidOCR on CPU hosts (faster/lighter); Paddle remains explicit opt-in.
+    return "rapidocr"
+
+
+def _new_rapidocr(cls: Any, kwargs: dict[str, Any]) -> Any:
+    if sys.platform != "win32" or cls.__module__ != "rapidocr_onnxruntime.main":
+        return cls(**kwargs)
+    try:
+        from rapidocr_onnxruntime.utils.infer_engine import OrtInferSession
+    except ImportError:
+        return cls(**kwargs)
+
+    # RapidOCR 1.x disables the ORT CPU arena in a static factory, with no config key.
+    factory = vars(OrtInferSession).get("_init_sess_opts")
+    if not isinstance(factory, staticmethod):
+        return cls(**kwargs)
+
+    def cpu_arena_options(config: dict[str, Any]) -> Any:
+        options = factory.__func__(config)
+        options.enable_cpu_mem_arena = True
+        return options
+
+    # Construction is serialized by _OCR_LOCK. Restore the library before inference.
+    OrtInferSession._init_sess_opts = staticmethod(cpu_arena_options)
+    try:
+        return cls(**kwargs)
+    finally:
+        OrtInferSession._init_sess_opts = factory
 
 
 def _try_rapidocr_fallback() -> Any | None:
@@ -220,10 +253,27 @@ def _try_rapidocr_fallback() -> Any | None:
             cls = getattr(mod, "RapidOCR", None)
             if cls is None:
                 continue
-            try:
-                engine = cls(intra_op_num_threads=cpu_threads, inter_op_num_threads=1)
-            except TypeError:
-                engine = cls()
+            engine = None
+            for init_kwargs in (
+                {
+                    "use_cls": False,
+                    "rec_batch_num": 12,
+                    "intra_op_num_threads": cpu_threads,
+                    "inter_op_num_threads": 1,
+                },
+                {
+                    "intra_op_num_threads": cpu_threads,
+                    "inter_op_num_threads": 1,
+                },
+                {},
+            ):
+                try:
+                    engine = _new_rapidocr(cls, init_kwargs)
+                    break
+                except TypeError:
+                    continue
+            if engine is None:
+                continue
             return _RapidOCRAdapter(engine)
         except Exception as exc:
             logger.debug("RapidOCR via %s unavailable: %s: %s", mod_name, type(exc).__name__, exc)
@@ -736,20 +786,22 @@ def _run_bucketed_ocr(engine: Any, image: np.ndarray) -> list[Any] | None:
             by_bucket.setdefault(bucket, []).append((bi, ci, norm_crop))
 
     grouped: dict[int, list[tuple[int, str, float]]] = {}
+    pad_for_mkldnn = os.environ.get("PADDLE_OCR_ENABLE_MKLDNN", "").strip().lower() in {"1", "true", "yes"}
     for bucket, items in by_bucket.items():
         if not items:
             continue
         real_n = len(items)
         batch_inputs = [it[2] for it in items]
-        rem = real_n % _OCR_REC_BATCH_NUM
-        if rem != 0:
-            pad_n = _OCR_REC_BATCH_NUM - rem
-            dummy = np.full(
-                (48, int(round(48 * bucket)), 3),
-                255,
-                dtype=np.uint8,
-            )
-            batch_inputs.extend([dummy] * pad_n)
+        if pad_for_mkldnn:
+            rem = real_n % _OCR_REC_BATCH_NUM
+            if rem != 0:
+                pad_n = _OCR_REC_BATCH_NUM - rem
+                dummy = np.full(
+                    (48, int(round(48 * bucket)), 3),
+                    255,
+                    dtype=np.uint8,
+                )
+                batch_inputs.extend([dummy] * pad_n)
         rec_res, _ = engine.text_recognizer(batch_inputs)
         for (bi, ci, _), payload in zip(items, (rec_res or [])[:real_n]):
             txt = str(payload[0] if isinstance(payload, (list, tuple)) else payload or "")
@@ -1043,7 +1095,17 @@ def _structure_ocr_blocks(
                 "text": text,
                 "norm": normalize_text(text),
                 "bbox": bbox,
-                "spans": [],
+                "spans": [
+                    {
+                        "text": str(unit.get("text") or ""),
+                        "bbox": unit.get("bbox"),
+                        "font": "",
+                        "size": float(unit.get("size") or 0),
+                        "flags": 0,
+                        "score": unit.get("score"),
+                    }
+                    for unit in grp
+                ],
                 "clauses": clauses,
                 "source": "ocr",
             }
@@ -1092,15 +1154,102 @@ def _apply_hybrid_ocr_units(
     refresh_page_features(page)
 
 
+def _apply_full_ocr_units(
+    page: dict[str, Any],
+    units: list[dict[str, Any]],
+    ocr_errors: list[str],
+) -> None:
+    from app.services.pdf_compare.extract import refresh_page_features
+
+    page["ocrBlocks"] = units
+    if ocr_errors:
+        page["ocrError"] = ocr_errors[0]
+    if not units:
+        if not ocr_errors and _ocr_engine() is None:
+            page["ocrError"] = _OCR_ERROR or "ocr_unavailable"
+        return
+    pw = float(page.get("width") or 0.0)
+    ph = float(page.get("height") or 0.0)
+    blocks = _structure_ocr_blocks(units, pw, ph)
+    page["textExtractable"] = True
+    page["blocks"] = blocks
+    page["rawText"] = "\n".join(block["text"] for block in blocks)
+    page["lineText"] = page["rawText"]
+    page["normText"] = normalize_text(page["rawText"])
+    page["charCount"] = len(page["normText"])
+    if not page.get("tables"):
+        page["tables"] = _from_blocks(page["blocks"])
+    refresh_page_features(page)
+
+
+def _find_full_page_clean_scan_image(
+    page: dict[str, Any],
+    repeated_bg: set[int] | None = None,
+) -> dict[str, Any] | None:
+    """Detect a single near-full-page embedded bitmap eligible for SHA-256 OCR/QR cache reuse.
+
+    Used both for pure scanned pages (no native text) and for hybrid pages whose uncovered
+    image covers >=70% of the page (``_merge_uncovered_boxes`` returns [] to request one
+    full-page OCR). Soft masks / hairline drawings / tiny native chrome text must not block
+    reuse of identical image bytes across dozens of pages.
+    """
+    if page.get("garbledNativeText"):
+        return None
+    pw = max(1.0, float(page.get("width") or 1.0))
+    ph = max(1.0, float(page.get("height") or 1.0))
+    page_area = pw * ph
+    bg_set = repeated_bg if repeated_bg is not None else set(page.get("repeatedBgXrefs") or [])
+    # Prefer non-template images, but allow a repeated near-full-page bitmap when it is the
+    # only content image (common for multi-page scanned attachments sharing xrefs).
+    candidates = [
+        img
+        for img in (page.get("images") or [])
+        if img.get("bbox")
+        and len(img["bbox"]) >= 4
+        and not img.get("maskOnly")
+        and str(img.get("sha256") or "").strip()
+    ]
+    non_bg = [img for img in candidates if int(img.get("xref") or 0) not in bg_set]
+    active_imgs = non_bg if non_bg else candidates
+    if len(active_imgs) != 1:
+        return None
+    img = active_imgs[0]
+    ib = img["bbox"]
+    area = max(0.0, float(ib[2]) - float(ib[0])) * max(0.0, float(ib[3]) - float(ib[1]))
+    if area / page_area < 0.70:
+        return None
+    if not _is_ocr_sha_cacheable_image(img, page, repeated_bg=bg_set):
+        return None
+    return img
+
+
+def _has_vector_qr_candidate(page: dict[str, Any]) -> bool:
+    """A tight cluster of many tiny square strokes is a vector QR, not a table rule."""
+    small: list[list[float]] = []
+    for item in page.get("drawings") or []:
+        bbox = item.get("bbox") or []
+        if len(bbox) < 4:
+            continue
+        width = abs(float(bbox[2]) - float(bbox[0]))
+        height = abs(float(bbox[3]) - float(bbox[1]))
+        if 1.5 <= width <= 8.0 and 1.5 <= height <= 8.0:
+            small.append([float(v) for v in bbox[:4]])
+    if len(small) < 20:
+        return False
+    min_x = min(box[0] for box in small)
+    min_y = min(box[1] for box in small)
+    max_x = max(box[2] for box in small)
+    max_y = max(box[3] for box in small)
+    return (max_x - min_x) <= 80 and (max_y - min_y) <= 80
+
+
 def _fill_ocr(
     page: dict[str, Any],
     image: np.ndarray,
     *,
     hybrid: bool = False,
     ocr_cache: dict[tuple[str, int, int, int], list[dict[str, Any]]] | None = None,
-) -> None:
-    from app.services.pdf_compare.extract import refresh_page_features
-
+) -> tuple[list[dict[str, Any]], list[str]]:
     ocr_errors: list[str] = []
     if hybrid:
         uncovered_boxes = _merge_uncovered_boxes(
@@ -1133,28 +1282,11 @@ def _fill_ocr(
         else:
             units = _ocr_image(image, dpi=OCR_RENDER_DPI, ocr_cache=ocr_cache, error_out=ocr_errors)
         _apply_hybrid_ocr_units(page, units, ocr_errors)
-        return
+        return units, ocr_errors
 
     units = _ocr_image(image, dpi=OCR_RENDER_DPI, ocr_cache=ocr_cache, error_out=ocr_errors)
-    page["ocrBlocks"] = units
-    if ocr_errors:
-        page["ocrError"] = ocr_errors[0]
-    if not units:
-        if not ocr_errors and _ocr_engine() is None:
-            page["ocrError"] = _OCR_ERROR or "ocr_unavailable"
-        return
-    pw = float(page.get("width") or 0.0)
-    ph = float(page.get("height") or 0.0)
-    blocks = _structure_ocr_blocks(units, pw, ph)
-    page["textExtractable"] = True
-    page["blocks"] = blocks
-    page["rawText"] = "\n".join(block["text"] for block in blocks)
-    page["lineText"] = page["rawText"]
-    page["normText"] = normalize_text(page["rawText"])
-    page["charCount"] = len(page["normText"])
-    if not page.get("tables"):
-        page["tables"] = _from_blocks(page["blocks"])
-    refresh_page_features(page)
+    _apply_full_ocr_units(page, units, ocr_errors)
+    return units, ocr_errors
 
 
 def _downscale_for_qr(image: np.ndarray, src_dpi: int) -> tuple[np.ndarray, int]:
@@ -1163,7 +1295,7 @@ def _downscale_for_qr(image: np.ndarray, src_dpi: int) -> tuple[np.ndarray, int]
         qr_img = cv2.resize(
             image,
             (max(1, int(round(image.shape[1] * qr_scale))), max(1, int(round(image.shape[0] * qr_scale)))),
-            interpolation=cv2.INTER_AREA,
+            interpolation=cv2.INTER_LINEAR,
         )
         return qr_img, QR_RENDER_DPI
     return image, src_dpi
@@ -1180,8 +1312,15 @@ def _is_clean_embedded_image(
     page: dict[str, Any],
     *,
     repeated_bg: set[int] | None = None,
+    ignore_native_text: bool = False,
 ) -> bool:
-    """Return True only when an embedded image has a valid sha256 and no text/image/interior-drawing occlusion."""
+    """Return True only when an embedded image has a valid sha256 and no content occlusion.
+
+    Soft-mask / mask-only siblings are ignored: they are compositing helpers for the same
+    visual, not competing content images. When ``ignore_native_text`` is True (OCR SHA cache
+    path), native text overlays are also ignored because they are already extracted into the
+    text layer and hybrid OCR only needs the bitmap content.
+    """
     sha = str(img.get("sha256") or "").strip()
     if not sha or img.get("maskOnly") or img.get("decodeFailed"):
         return False
@@ -1197,23 +1336,36 @@ def _is_clean_embedded_image(
     for other in page.get("images") or []:
         if other is img:
             continue
+        if other.get("maskOnly"):
+            continue
         if int(other.get("xref") or 0) in bg:
             continue
         ob = other.get("bbox")
         if ob and len(ob) >= 4 and _rect_intersection_area(bbox, ob) > 4.0:
             return False
 
-    for blk in page.get("blocks") or []:
-        bb = blk.get("bbox")
-        if bb and len(bb) >= 4 and _rect_intersection_area(bbox, bb) > 4.0:
-            return False
+    if not ignore_native_text:
+        for blk in page.get("blocks") or []:
+            bb = blk.get("bbox")
+            if bb and len(bb) >= 4 and _rect_intersection_area(bbox, bb) > 4.0:
+                return False
+
+    page_w = max(1.0, float(page.get("width") or w))
+    page_h = max(1.0, float(page.get("height") or h))
+    page_area = page_w * page_h
 
     inset = min(3.0, w * 0.1, h * 0.1)
     inner = [x0 + inset, y0 + inset, x1 - inset, y1 - inset]
     if inner[2] > inner[0] and inner[3] > inner[1]:
+        decorative_draw_area = 0.0
         for drw in page.get("drawings") or []:
             db = drw.get("bbox") or drw.get("rect")
             if not db or len(db) < 4:
+                continue
+            dw = max(0.0, float(db[2]) - float(db[0]))
+            dh = max(0.0, float(db[3]) - float(db[1]))
+            # Zero-area strokes (hairline underlines) never occlude bitmap content for OCR reuse.
+            if dw < 0.5 or dh < 0.5:
                 continue
             # Allow a pure unfilled border rectangle hugging the outer frame of the image.
             if (
@@ -1224,10 +1376,30 @@ def _is_clean_embedded_image(
                 and abs(float(db[3]) - y1) <= 4.0
             ):
                 continue
-            if _rect_intersection_area(inner, db) > 4.0:
-                return False
+            if _rect_intersection_area(inner, db) <= 4.0:
+                continue
+            # SHA-cache path: accumulate small decorative fills (sidebar chips). Dense vector
+            # overlays (forms/checkboxes) still block reuse because their union area grows.
+            if ignore_native_text:
+                decorative_draw_area += dw * dh
+                if decorative_draw_area / page_area >= 0.02:
+                    return False
+                continue
+            return False
+        if ignore_native_text and decorative_draw_area / page_area >= 0.02:
+            return False
 
     return True
+
+
+def _is_ocr_sha_cacheable_image(
+    img: dict[str, Any],
+    page: dict[str, Any],
+    *,
+    repeated_bg: set[int] | None = None,
+) -> bool:
+    """Eligibility for cross-page OCR/QR SHA-256 reuse of an embedded bitmap."""
+    return _is_clean_embedded_image(img, page, repeated_bg=repeated_bg, ignore_native_text=True)
 
 
 def _image_sha_cache_key(img: dict[str, Any]) -> tuple[str, float]:
@@ -1334,7 +1506,8 @@ def _match_clean_image_for_box(
     if len(matched) != 1:
         return None
     cand = matched[0]
-    return cand if _is_clean_embedded_image(cand, page, repeated_bg=repeated_bg) else None
+    # OCR SHA reuse should ignore native text overlays (already extracted) and soft masks.
+    return cand if _is_ocr_sha_cacheable_image(cand, page, repeated_bg=repeated_bg) else None
 
 
 def _merge_boxes_list(raw_boxes: list[list[float]]) -> list[list[float]]:
@@ -1655,6 +1828,7 @@ def apply_ocr_and_qr(
                     total_ocr_pages += 1
 
     done_ocr_pages = 0
+    progress_lock = threading.Lock()
     if progress_callback is not None and total_ocr_pages > 0:
         try:
             progress_callback("ocr", f"正在执行 OCR 与二维码识别（0/{total_ocr_pages} 页）...", 15)
@@ -1663,18 +1837,21 @@ def apply_ocr_and_qr(
 
     def _report_ocr_page_done() -> None:
         nonlocal done_ocr_pages
-        done_ocr_pages += 1
+        with progress_lock:
+            done_ocr_pages += 1
+            current = done_ocr_pages
         if progress_callback is not None and total_ocr_pages > 0:
-            pct = min(72, 15 + int(57 * done_ocr_pages / total_ocr_pages))
+            pct = min(72, 15 + int(57 * current / total_ocr_pages))
             try:
                 progress_callback(
                     "ocr",
-                    f"正在执行 OCR 与二维码识别（{done_ocr_pages}/{total_ocr_pages} 页）...",
+                    f"正在执行 OCR 与二维码识别（{current}/{total_ocr_pages} 页）...",
                     pct,
                 )
             except Exception:
                 pass
 
+    full_page_queue: list[dict[str, Any]] = []
     try:
         for side, pages, sess in (("old", old_pages, active_old), ("new", new_pages, active_new)):
             can_clip = hasattr(sess, "render_clip")
@@ -1696,7 +1873,8 @@ def apply_ocr_and_qr(
                     for img in (page.get("images") or [])
                     if img.get("bbox")
                 )
-                needs_qr = bool(needs_full_ocr or needs_hybrid_ocr or has_local_qr_candidate)
+                has_vector_qr = _has_vector_qr_candidate(page)
+                needs_qr = needs_full_ocr or needs_hybrid_ocr or has_local_qr_candidate or has_vector_qr
 
                 # If all hybrid OCR boxes on this paired native page are byte-identical unchanged clean images,
                 # skip redundant hybrid OCR while still keeping QR verification intact.
@@ -1714,7 +1892,7 @@ def apply_ocr_and_qr(
                     continue
 
                 # Fast path 1: native page needing ONLY QR -> sha256 dedup + local ROI clip rendering.
-                if not needs_full_ocr and not needs_hybrid_ocr and qr_roi_only and can_clip:
+                if not needs_full_ocr and not needs_hybrid_ocr and qr_roi_only and can_clip and not has_vector_qr:
                     try:
                         qr_hits, qr_errors, fallback_full = _run_qr_roi_for_page(
                             page,
@@ -1739,7 +1917,7 @@ def apply_ocr_and_qr(
                         continue
 
                 # Fast path 2: hybrid OCR page with bounded uncovered image ROIs -> sha256 dedup + clip-render ROIs only.
-                if needs_hybrid_ocr and not needs_full_ocr and qr_roi_only and can_clip:
+                if needs_hybrid_ocr and not needs_full_ocr and qr_roi_only and can_clip and not has_vector_qr:
                     uncovered_boxes = hybrid_remaining_boxes or _merge_uncovered_boxes(
                         list(page.get("uncoveredImageBoxes") or []),
                         pw,
@@ -1872,21 +2050,100 @@ def apply_ocr_and_qr(
                             gc.collect()
                         continue
 
-                # Full-page rasterization path (full OCR, >=75% hybrid OCR, or qr_roi_only disabled).
-                target_dpi = OCR_RENDER_DPI if (needs_full_ocr or needs_hybrid_ocr) else QR_RENDER_DPI
+                # Defer full-page rasterization items so identical scanned / near-full-page hybrid
+                # bitmaps share SHA-256 cache and rendering page k+1 overlaps with OCR/QR on page k.
+                # Hybrid pages whose uncovered ROI covers >=75% page escalate here with empty
+                # merged boxes; they MUST still resolve clean_scan_img or every repeated SHA pays
+                # a full 200 DPI PaddleOCR (~10s) again.
+                clean_scan_img = _find_full_page_clean_scan_image(page, repeated_bg)
+                full_page_queue.append(
+                    {
+                        "side": side,
+                        "page": page,
+                        "sess": sess,
+                        "pno": pno,
+                        "needs_full_ocr": needs_full_ocr,
+                        "needs_hybrid_ocr": needs_hybrid_ocr,
+                        "needs_qr": needs_qr,
+                        "target_dpi": OCR_RENDER_DPI if (needs_full_ocr or needs_hybrid_ocr) else QR_RENDER_DPI,
+                        "clean_scan_img": clean_scan_img,
+                        "sha_key": _image_sha_cache_key(clean_scan_img) if clean_scan_img is not None else None,
+                    }
+                )
+
+        # Execute full-page OCR/QR queue with cross-side SHA-256 reuse.
+        # Phase A: OCR each unique sha_key once (bounded parallel on multi-core hosts).
+        # Phase B: walk the queue applying cache hits / handling non-cacheable pages.
+        if full_page_queue:
+            session_locks: dict[int, threading.Lock] = {
+                id(active_old): threading.Lock(),
+                id(active_new): threading.Lock(),
+            }
+            sha_cache_lock = threading.Lock()
+
+            def _render_item(item: dict[str, Any]) -> np.ndarray:
+                lock = session_locks.setdefault(id(item["sess"]), threading.Lock())
+                with lock:
+                    return item["sess"].render_page(item["pno"], item["target_dpi"], cache=False)
+
+            def _apply_sha_cache_hit(item: dict[str, Any]) -> bool:
+                nonlocal ocr_ran
+                sha_key = item["sha_key"]
+                clean_scan_img = item["clean_scan_img"]
+                needs_full_ocr = bool(item["needs_full_ocr"])
+                needs_hybrid_ocr = bool(item["needs_hybrid_ocr"])
+                needs_qr = bool(item["needs_qr"])
+                if (
+                    sha_key is None
+                    or clean_scan_img is None
+                    or not (needs_full_ocr or needs_hybrid_ocr)
+                    or sha_key not in ocr_sha_cache
+                    or (needs_qr and sha_key not in qr_sha_cache)
+                ):
+                    return False
+                page = item["page"]
+                ib = [float(v) for v in clean_scan_img["bbox"]]
+                remapped_units = _remap_normalized_ocr(ocr_sha_cache[sha_key], ib)
+                ocr_ran = True
+                if needs_full_ocr:
+                    _apply_full_ocr_units(page, remapped_units, [])
+                else:
+                    _apply_hybrid_ocr_units(page, remapped_units, [])
+                if needs_qr:
+                    page["qrCodes"] = _dedupe_qr_hits(_remap_normalized_qr(qr_sha_cache[sha_key], ib))
+                else:
+                    page["qrCodes"] = []
+                page["ocrCacheReused"] = True
+                _report_ocr_page_done()
+                return True
+
+            def _ocr_unique_leader(item: dict[str, Any]) -> None:
+                """Render + OCR one unique SHA leader and populate the shared SHA caches."""
+                nonlocal ocr_ran, ocr_failed, rendered_pages
+                with sha_cache_lock:
+                    if _apply_sha_cache_hit(item):
+                        return
+                page = item["page"]
+                needs_full_ocr = bool(item["needs_full_ocr"])
+                needs_hybrid_ocr = bool(item["needs_hybrid_ocr"])
+                needs_qr = bool(item["needs_qr"])
+                target_dpi = int(item["target_dpi"])
+                clean_scan_img = item["clean_scan_img"]
+                sha_key = item["sha_key"]
                 try:
-                    image = sess.render_page(pno, target_dpi, cache=False)
+                    image = _render_item(item)
                 except Exception:
                     page["qrCodes"] = []
                     if needs_full_ocr or needs_hybrid_ocr:
                         page["ocrError"] = "render_failed"
                         ocr_failed = True
+                        _report_ocr_page_done()
                     else:
                         page["qrError"] = "render_failed"
-                    continue
+                    return
                 try:
+                    qr_errors: list[str] = []
                     if needs_qr:
-                        qr_errors = []
                         qr_img, qr_dpi = _downscale_for_qr(image, target_dpi)
                         page["qrCodes"] = _decode_qr(
                             qr_img,
@@ -1894,15 +2151,34 @@ def apply_ocr_and_qr(
                             qr_cache=qr_cache,
                             error_out=qr_errors,
                         )
-                        if qr_errors:
-                            page["qrError"] = qr_errors[0]
                     else:
                         page["qrCodes"] = []
+
                     if not needs_full_ocr and not needs_hybrid_ocr:
                         page["ocrBlocks"] = []
                     else:
                         ocr_ran = True
-                        _fill_ocr(
+                        # Re-check cache after render: a parallel leader may have filled it.
+                        with sha_cache_lock:
+                            if (
+                                sha_key is not None
+                                and sha_key in ocr_sha_cache
+                                and (not needs_qr or sha_key in qr_sha_cache)
+                            ):
+                                ib = [float(v) for v in clean_scan_img["bbox"]]
+                                remapped = _remap_normalized_ocr(ocr_sha_cache[sha_key], ib)
+                                if needs_full_ocr:
+                                    _apply_full_ocr_units(page, remapped, [])
+                                else:
+                                    _apply_hybrid_ocr_units(page, remapped, [])
+                                if needs_qr:
+                                    page["qrCodes"] = _dedupe_qr_hits(
+                                        _remap_normalized_qr(qr_sha_cache[sha_key], ib)
+                                    )
+                                page["ocrCacheReused"] = True
+                                _report_ocr_page_done()
+                                return
+                        units_out, ocr_errors_out = _fill_ocr(
                             page,
                             image,
                             hybrid=needs_hybrid_ocr and not needs_full_ocr,
@@ -1910,12 +2186,61 @@ def apply_ocr_and_qr(
                         )
                         if page.get("ocrError"):
                             ocr_failed = True
+                        elif (
+                            sha_key is not None
+                            and clean_scan_img is not None
+                            and (needs_full_ocr or needs_hybrid_ocr)
+                            and not ocr_errors_out
+                        ):
+                            ib = [float(v) for v in clean_scan_img["bbox"]]
+                            with sha_cache_lock:
+                                ocr_sha_cache[sha_key] = _normalize_ocr_to_box(units_out, ib)
                         _report_ocr_page_done()
+
+                    if qr_errors:
+                        page["qrError"] = qr_errors[0]
+                    elif (
+                        needs_qr
+                        and sha_key is not None
+                        and clean_scan_img is not None
+                        and (needs_full_ocr or needs_hybrid_ocr)
+                    ):
+                        ib = [float(v) for v in clean_scan_img["bbox"]]
+                        with sha_cache_lock:
+                            qr_sha_cache[sha_key] = _normalize_qr_to_box(page.get("qrCodes") or [], ib)
                 finally:
                     del image
                     rendered_pages += 1
                     if rendered_pages % 8 == 0:
                         gc.collect()
+
+            # Phase A: unique SHA leaders (and non-cacheable pages) first.
+            seen_sha: set[tuple[str, float]] = set()
+            leaders: list[dict[str, Any]] = []
+            leader_page_ids: set[int] = set()
+            for item in full_page_queue:
+                sha_key = item["sha_key"]
+                if sha_key is None:
+                    leaders.append(item)
+                    leader_page_ids.add(id(item["page"]))
+                    continue
+                if sha_key in seen_sha:
+                    continue
+                seen_sha.add(sha_key)
+                leaders.append(item)
+                leader_page_ids.add(id(item["page"]))
+
+            # Serial unique-SHA leaders: concurrent RapidOCR/ONNX on 4C oversubscribes and
+            # was measured slower than one warm engine. Fan-out still collapses duplicates.
+            for item in leaders:
+                _ocr_unique_leader(item)
+
+            # Phase B: fan-out SHA cache hits onto follower pages.
+            for item in full_page_queue:
+                if id(item["page"]) in leader_page_ids:
+                    continue
+                if not _apply_sha_cache_hit(item):
+                    _ocr_unique_leader(item)
 
         qr_diffs = diff_qr_pages(old_pages, new_pages, pairs or [])
     finally:

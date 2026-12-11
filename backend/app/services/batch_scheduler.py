@@ -143,10 +143,8 @@ def build_daily_interval_trigger(
         ) -> datetime | None:
             ref = now.astimezone(self.timezone)
             if previous_fire_time is not None:
-                prev_local = previous_fire_time.astimezone(self.timezone)
-                anchor = prev_local if prev_local >= ref else ref
                 return compute_next_schedule_run(
-                    anchor,
+                    previous_fire_time.astimezone(self.timezone),
                     schedule_time=self.start_time,
                     interval_minutes=self.interval_minutes,
                     allow_equal=False,
@@ -175,29 +173,19 @@ def get_next_scheduled_at(
     timezone_name: str,
     interval_minutes: int | None = None,
 ) -> str | None:
-    """Return next scheduled fire timestamp in ISO-8601 UTC when schedule is enabled."""
+    """Report the registered job's next fire time in ISO-8601 UTC."""
+    from apscheduler.schedulers.base import STATE_RUNNING
+
     if not enabled:
         return None
     scheduler = getattr(app.state, "batch_scheduler", None)
-    if scheduler is not None:
-        try:
-            job = scheduler.get_job("batch-daily")
-            next_run = getattr(job, "next_run_time", None) if job is not None else None
-            if isinstance(next_run, datetime):
-                return next_run.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
-        except Exception:  # noqa: BLE001
-            pass
-    tz = _resolve_timezone(timezone_name)
-    now_local = datetime.now(tz)
-    candidate = compute_next_schedule_run(
-        now_local,
-        schedule_time=schedule_time,
-        interval_minutes=interval_minutes if interval_minutes is not None else MAX_INTERVAL_MINUTES,
-        allow_equal=False,
-    )
-    if candidate is None:
+    if scheduler is None or scheduler.state != STATE_RUNNING:
         return None
-    return candidate.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    job = scheduler.get_job("batch-daily")
+    next_run = getattr(job, "next_run_time", None)
+    if not isinstance(next_run, datetime):
+        return None
+    return next_run.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def parse_cron(cron: str):
@@ -295,10 +283,7 @@ def _start(
         app.state.last_scheduled_at = (
             datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         )
-        try:
-            run_callable()
-        except Exception:
-            logger.exception("scheduled batch run failed")
+        run_callable()
 
     scheduler.add_job(
         _wrapped,

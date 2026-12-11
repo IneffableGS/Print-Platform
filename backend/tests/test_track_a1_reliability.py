@@ -392,7 +392,7 @@ def test_a1_5_pdf_object_and_graphic_high_risk_trigger_batch_fail_and_blocker(tm
             "_pageLineTexts": {"old": [(1, "PolicyNo: POL123456")], "new": [(1, "PolicyNo: POL123456")]},
         },
     )
-    monkeypatch.setattr("app.services.final_verify.configured", lambda: False)
+    monkeypatch.setattr("app.services.model_scene.configured", lambda: False)
     payload = build_verification_payload_from_files(
         policy_no="POL123456",
         old_pdf_path=old_p,

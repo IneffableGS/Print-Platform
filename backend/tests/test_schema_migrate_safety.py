@@ -158,3 +158,22 @@ def test_migrate_sqlite_skip_existing_does_not_overwrite(tmp_path):
         assert row is not None
         assert row.status == "COMPLETED"
         assert row.config_json == {"from": "dst"}
+
+
+def test_migration_dry_run_counts_a_legacy_source_without_writing(tmp_path):
+    import sqlite3
+    from scripts.migrate_sqlite_to_mysql import migrate_sqlite_to_target
+
+    src = tmp_path / "old.db"
+    dst = tmp_path / "not-created.db"
+    with sqlite3.connect(src) as connection:
+        connection.execute("CREATE TABLE users (id INTEGER PRIMARY KEY)")
+        connection.execute("INSERT INTO users VALUES (1)")
+    original = src.read_bytes()
+
+    counts = migrate_sqlite_to_target(src, f"sqlite+pysqlite:///{dst.as_posix()}", dry_run=True)
+
+    assert counts["users"] == 1
+    assert counts["batch_jobs"] == 0
+    assert src.read_bytes() == original
+    assert not dst.exists()

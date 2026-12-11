@@ -2,7 +2,7 @@
 
 面向各类 PDF（后续可扩展图片与其他格式文档）的通用双版比对 Web 工作台：对 **基准文档** 与 **目标文档** 执行高精度、低资源、可审计、Fail-Closed 的双版本差异检测，支持「自动识别 / 通用文档 / 电子保单 / 产品说明书」策略插件，精准定位差异并归档验证记录。
 
-默认主库为 **MySQL 8.0+（`DATABASE_URL=mysql+pymysql://...`）**，应用启动自动幂等建表；无 MySQL 的本地离线调试环境可显式指定 SQLite（`DATABASE_URL=sqlite+pysqlite:///../.data/print_platform.db`），API 与构建后的前端静态页由同一进程托管。
+默认主库为 **MySQL 8.0+（`DATABASE_URL=mysql+pymysql://...`）**，默认启动校验已部署的 MySQL 架构，显式开启 `DATABASE_AUTO_MIGRATE` 时才自动迁移；无 MySQL 的本地离线调试环境可显式指定 SQLite（`DATABASE_URL=sqlite+pysqlite:///../.data/print_platform.db`），API 与构建后的前端静态页由同一进程托管。
 
 ## Linux 服务器
 
@@ -25,9 +25,15 @@ chmod +x start.sh
 ./start.sh --check
 ```
 
-浏览器打开 `http://127.0.0.1:8001`。未设置 `DATABASE_URL` 时使用 `.data/print_platform.db`。生产库用 MySQL 时，先执行 `docs/mysql-schema.sql`，再把 `DATABASE_URL` 设为 `mysql+pymysql://...`。青云对象存储或 AI 基座没配时，手工比对仍可启动，批量扫描和 AI 终验会降级。
+浏览器打开 `http://127.0.0.1:8011`。生产环境通过 `DATABASE_URL` 注入 `verify@10.0.141.83:3306/ppf` 的完整连接串。开发环境可显式设置 SQLite。首次启动通过 `BOOTSTRAP_ADMIN_PASSWORD` 为初始审核员 `linbowen` 设置密码。
 
-批量只认双版本 PDF，不读 XML：新合同在青云对象存储 `pdf/`（`S3_NEW_PDF_ROOT`），旧合同支持本地只读目录（默认 `/tmp/pdf`，可配 `OLD_CONTRACT_DIR`）或双端对象存储（`OLD_S3_PREFIX`）。**系统对所有源 PDF 严格保持原路径只读，绝不移动、重命名或删除源 PDF**；批量结果仅写入青云 `pdf-verify/{yyyy}/{mm}/{dd}/{policyNo}/result.json`。
+默认批量模式 `qingcloud_oracle` 按北京时间从青云桶 `dispatchdiffservice` 累计扫描当日回传件。配置 `S3_QINGCLOUD_DATE_LAYOUT=day` 时，扫描 `ppf/new/YYYY/MM/DD/` 和 `ppf/new/MM/DD/`，覆盖当前时点前的小时子目录。实际布局为 `ppf/new/YYYY/MM/HH/` 时，设置 `year_month_hour`，系统按对象的 `LastModified` 划分日期。跑批按文件名中的保单号查询 Oracle `PUBDATA.PUB_EMAIL_SEND.EDOR_URL`，下载打印平台原件，结果写入 MySQL。两个来源原件均只读。
+
+主库连接由 `DATABASE_URL` 配置，Oracle 查询使用独立的 `ORACLE_*` 配置。兼容模式 `qingcloud_mysql` 默认需要专用 `PUB_EMAIL_MYSQL_*` 配置，仅在显式设置 `PUB_EMAIL_USE_APP_DB=true` 时允许复用主库。管理员可通过 `POST /api/v1/batch/connections/check` 实测当前业务数据源，应用健康检查只验证主库。
+
+Oracle 默认使用 Thin。连接兼容的 Oracle 11.2 实例时，在后端运行环境部署 **Oracle Instant Client 19c Basic**，然后启用 Thick 并重启后端。Linux 和 Docker 的步骤见 [Oracle Thick 部署与验证](docs/DEPLOY_OFFLINE_LINUX.md#oracle-thick-部署与验证)。
+
+`BATCH_SCHEDULE_ENABLED`、`BATCH_CRON` 和 `BATCH_SCHEDULE_INTERVAL_MINUTES` 初始化工作台调度设置。已有数据库以已保存的工作台设置为准。默认调度时区为 `Asia/Shanghai`。
 
 用 systemd 常驻时，单元文件见 `deploy/print-platform.service`。把 `WorkingDirectory` 改成实际目录后：
 
@@ -40,10 +46,10 @@ sudo systemctl enable --now print-platform
 也可以用 Docker。镜像会安装批量依赖；OCR 扩展装不上时镜像仍然能构建，扫描页识别不可用：
 
 ```bash
-docker compose -f deploy/docker-compose.yml up --build
+docker compose --env-file .env -f deploy/docker-compose.yml up --build
 ```
 
-API 在 `http://127.0.0.1:8001`，页面在 `http://127.0.0.1:8080`。
+页面和 API 共用 `http://127.0.0.1:8011`。需要本地容器数据库时可启用 `local-db` profile，并在 `.env` 中设置 `MYSQL_ROOT_PASSWORD`、`MYSQL_PASSWORD` 和指向 `mysql` 的 `DATABASE_URL`。
 
 ### 启动失败时
 
@@ -64,7 +70,7 @@ SKIP_BUILD=1 ./start.sh
 端口被占用：
 
 ```bash
-PORT=8010 ./start.sh
+PORT=8012 ./start.sh
 ```
 
 ## Windows 开发机
@@ -79,6 +85,21 @@ start.bat
 powershell -File .\start.ps1 -CheckOnly
 ```
 
+Oracle Thick 部署使用与后端 Python 架构一致的 [Instant Client 19c Basic](https://www.oracle.com/cn/database/technologies/instant-client/winx64-64-downloads.html)。安装下载页列出的 Visual C++ Redistributable，把客户端解压到固定目录，并确认 `oci.dll` 位于该目录。手工管理虚拟环境时，安装后端的 `[oracle]` 扩展。
+
+在根目录 `.env` 配置以下两项，然后重启后端。
+
+```dotenv
+ORACLE_CLIENT_MODE=thick
+ORACLE_LIB_DIR=C:/oracle/instantclient_19
+```
+
+用后端虚拟环境执行只读诊断，确认 `oracle.login` 显示 `mode=thick`，并且 `oracle.table` 通过。
+
+```powershell
+.\backend\.venv\Scripts\python.exe scripts\doctor.py diagnose --check oracle --env-file .env
+```
+
 ## 开发模式（热更新）
 
 另开两个终端：
@@ -90,20 +111,20 @@ python -m venv .venv
 .\.venv\Scripts\python -m pip install -e ".[dev,s3,batch,pdf,ocr]"   # Windows
 # python -m pip install -e ".[dev,s3,batch,pdf,ocr]"  # Linux
 set DATABASE_URL=sqlite+pysqlite:///../.data/print_platform.db
-.\.venv\Scripts\uvicorn app.main:app --host 127.0.0.1 --port 8001
+.\.venv\Scripts\uvicorn app.main:app --host 127.0.0.1 --port 8011
 
 # 终端 2：Vite
 npm ci
 npm run dev
 ```
 
-Vite 在 `http://127.0.0.1:3000`，并把 `/api` 转到 `8001`。
+Vite 在 `http://127.0.0.1:3000`，并把 `/api` 转到 `8011`。
 
 ## AI 基座（可选）
 
-视觉识别与语义对比可接私有化 AI 基座。密钥只放在 API 进程环境变量里，见 `.env.example`。
+私有化 AI 基座接收后端脱敏的核心矩阵文本，并返回只读建议。页级预审使用矢量文字及本地 OCR，差异和终验由确定性引擎裁决。配置见 `.env.example`，场景发布见 [文本契约](docs/ai-base-scene-prompts.md)。
 
-不配置时：有文字层的页直接用矢量文字；纯图片页走浏览器内 Tesseract。AI 基座不参与新旧 PDF 的文本差异判定。
+离线安装和内网验收分别见 [部署手册](docs/DEPLOY_OFFLINE_LINUX.md) 与 [内网交接清单](docs/INTRANET_ACCEPTANCE_1.0.0.md)。
 
 ## 打印服务商与打印平台 PDF 差异（Engine v3.0）
 

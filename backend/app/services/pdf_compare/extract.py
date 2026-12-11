@@ -110,6 +110,58 @@ def _span_payload(span: dict[str, Any], rot_mat: Any = None) -> dict[str, Any]:
     }
 
 
+def _collapse_pseudo_bold_spans(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Drop a second identical stroke offset by <=2.5pt and mark the survivor bold."""
+    for blk in blocks:
+        spans = list(blk.get("spans") or [])
+        if len(spans) < 2:
+            continue
+        kept: list[dict[str, Any]] = []
+        for span in spans:
+            text = str(span.get("text") or "")
+            bbox = span.get("bbox") or [0.0, 0.0, 0.0, 0.0]
+            absorbed = False
+            for prev in kept:
+                prev_text = str(prev.get("text") or "")
+                prev_box = prev.get("bbox") or [0.0, 0.0, 0.0, 0.0]
+                if (
+                    text.strip()
+                    and text.strip() == prev_text.strip()
+                    and abs(float(bbox[0]) - float(prev_box[0])) <= 2.5
+                    and abs(float(bbox[1]) - float(prev_box[1])) <= 2.5
+                ):
+                    prev["flags"] = int(prev.get("flags") or 0) | 16
+                    prev["bold"] = True
+                    absorbed = True
+                    break
+            if not absorbed:
+                kept.append(span)
+        if len(kept) != len(spans):
+            blk["spans"] = kept
+            blk["text"] = "".join(str(span.get("text") or "") for span in kept)
+            blk["norm"] = normalize_text(blk["text"])
+            blk["bbox"] = _union_bbox([tuple(span["bbox"]) for span in kept if span.get("bbox")]) or blk.get("bbox")
+    merged: list[dict[str, Any]] = []
+    for blk in blocks:
+        text = str(blk.get("text") or "")
+        bbox = blk.get("bbox") or [0.0, 0.0, 0.0, 0.0]
+        if merged:
+            prev = merged[-1]
+            prev_box = prev.get("bbox") or [0.0, 0.0, 0.0, 0.0]
+            if (
+                text.strip()
+                and normalize_text(text) == normalize_text(str(prev.get("text") or ""))
+                and abs(float(bbox[0]) - float(prev_box[0])) <= 2.5
+                and abs(float(bbox[1]) - float(prev_box[1])) <= 2.5
+            ):
+                spans = prev.get("spans") or []
+                if spans:
+                    spans[0]["flags"] = int(spans[0].get("flags") or 0) | 16
+                continue
+        merged.append(blk)
+    return merged
+
+
 def _clauses_from_block(block_text: str, spans: list[dict[str, Any]], block_bbox: list[float]) -> list[dict[str, Any]]:
     """按句读切分，并把字符区间映回 span，保留原始文字、坐标与 PUA 归一化证据。"""
     pieces: list[tuple[int, int, dict[str, Any]]] = []
@@ -198,14 +250,21 @@ def _uncovered_image_stats(
         bbox = item.get("bbox")
         if not bbox or len(bbox) < 4:
             continue
-        xref = int(item.get("xref") or 0)
-        if xref and xref in bg_xrefs:
+        # Soft masks are compositing helpers, never OCR content sources.
+        if item.get("maskOnly"):
             continue
+        xref = int(item.get("xref") or 0)
         w = max(0.0, float(bbox[2]) - float(bbox[0]))
         h = max(0.0, float(bbox[3]) - float(bbox[1]))
         if w < 12.0 or h < 12.0:
             continue
         area = w * h
+        if xref and xref in bg_xrefs:
+            # Repeated xrefs are usually letterhead/watermark on text-rich pages.
+            # Near-full-page repeated bitmaps on low-text pages are scanned content and must
+            # remain OCR candidates (SHA-256 cache will collapse duplicates later).
+            if area < 0.70 * page_area or char_count >= 40:
+                continue
         if _box_covered_by_blocks(bbox, blocks):
             continue
         covered_ys = [
@@ -415,7 +474,7 @@ _NEW_ITEM_OR_HEADING_RE = re.compile(
     r"^(?:[一二三四五六七八九十百]+[、.．]|[(（][一二三四五六七八九十0-9]+[)）]|\d+[、.．]\s*|【|第[一二三四五六七八九十0-9]+[条章节款项]|注\s*[：:\d]|附\s*注|特别提示|重要提示|[➢➣➤•●▪■❑❖□✓☑✗\uf020-\uf0ff])"
 )
 _KV_FIELD_LINE_RE = re.compile(r"^\s*[\u4e00-\u9fffA-Za-z0-9（()）]{2,14}\s*[：:]\s*\S")
-_SENTENCE_END_CHARS = set("。！？；;：:!?)]】）")
+_SENTENCE_END_CHARS = set("。！？；;：:!?")
 
 
 def _ends_hard_terminator(text: str) -> bool:
@@ -424,6 +483,10 @@ def _ends_hard_terminator(text: str) -> bool:
         return True
     last = stripped[-1]
     if last in _SENTENCE_END_CHARS:
+        return True
+    # Treat standalone bracketed headings like 【投保须知】 as hard terminators,
+    # while allowing prose wrapping immediately after inline parentheticals like （不含交费期满日）.
+    if last == "】" and stripped.lstrip().startswith("【"):
         return True
     if last == ".":
         # Trailing decimal digits like '100.' rarely happen; treat sentence-ending '.' after letters/CJK as hard end.
@@ -483,7 +546,7 @@ def _should_join_wrapped_lines(
     if prev_w < min_wrap_w:
         return False
     prev_size = float((prev_span or {}).get("size") or 10.5)
-    right_tol = max(2.8 * prev_size, 32.0)
+    right_tol = max(3.5 * prev_size, 42.0)
     if float(prev_box[2]) < content_right - right_tol:
         return False
     v_gap = float(next_box[1]) - float(prev_box[3])
@@ -506,6 +569,88 @@ def _should_join_wrapped_lines(
     return True
 
 
+def _is_inline_script_pair(
+    script_txt: str,
+    script_box: list[float],
+    script_size: float,
+    base_txt: str,
+    base_box: list[float],
+    base_size: float,
+) -> bool:
+    """Detect whether a smaller, vertically-shifted short span is an inline superscript/subscript of base."""
+    st = (script_txt or "").strip()
+    bt = (base_txt or "").strip()
+    if not st or not bt or len(st) > 16:
+        return False
+    if base_size < 6.0 or script_size <= 0.0:
+        return False
+    if script_size > 0.85 * base_size:
+        return False
+    sy0, sy1 = float(script_box[1]), float(script_box[3])
+    by0, by1 = float(base_box[1]), float(base_box[3])
+    if sy0 < by0 - 0.70 * base_size or sy1 > by1 + 0.60 * base_size:
+        return False
+    sx0, sx1 = float(script_box[0]), float(script_box[2])
+    bx0, bx1 = float(base_box[0]), float(base_box[2])
+    sw = max(1.0, sx1 - sx0)
+    # Must sit horizontally adjacent to (typically immediately right of) the base expression,
+    # not stacked directly above the center of a wide unrelated line.
+    if sx0 < bx0 - 2.0 or sx0 > bx1 + max(14.0, 1.5 * base_size):
+        return False
+    x_overlap = max(0.0, min(sx1, bx1) - max(sx0, bx0))
+    if x_overlap > 0.6 * sw and sx1 < bx1 - 2.0:
+        return False
+    return True
+
+
+def _merge_inline_script_lines(
+    kept_lines: list[tuple[str, list[float], list[dict[str, Any]]]],
+) -> list[tuple[str, list[float], list[dict[str, Any]]]]:
+    """Merge standalone superscript/subscript lines (e.g. `(n-1)` above `(1+3.0%)`) into their base line."""
+    if len(kept_lines) < 2:
+        return kept_lines
+
+    def _max_size(spans: list[dict[str, Any]]) -> float:
+        return max((float(s.get("size") or 0.0) for s in spans if s.get("text", "").strip()), default=0.0)
+
+    def _combine(
+        a: tuple[str, list[float], list[dict[str, Any]]],
+        b: tuple[str, list[float], list[dict[str, Any]]],
+    ) -> tuple[str, list[float], list[dict[str, Any]]]:
+        merged_spans = sorted(
+            list(a[2]) + list(b[2]),
+            key=lambda s: (float(s["bbox"][0]), float(s["bbox"][1])),
+        )
+        merged_txt = "".join(s["text"] for s in merged_spans)
+        merged_box = _union_bbox([tuple(s["bbox"]) for s in merged_spans]) or list(a[1])
+        return merged_txt, merged_box, merged_spans
+
+    out: list[tuple[str, list[float], list[dict[str, Any]]]] = []
+    idx = 0
+    while idx < len(kept_lines):
+        cur = kept_lines[idx]
+        cur_sz = _max_size(cur[2])
+        # Case 1: Superscript emitted right BEFORE its base line (lower y0 in PDF top-down coords)
+        if idx + 1 < len(kept_lines):
+            nxt = kept_lines[idx + 1]
+            nxt_sz = _max_size(nxt[2])
+            if _is_inline_script_pair(cur[0], cur[1], cur_sz, nxt[0], nxt[1], nxt_sz):
+                out.append(_combine(nxt, cur))
+                idx += 2
+                continue
+        # Case 2: Subscript or trailing superscript emitted right AFTER its base line
+        if out:
+            prev = out[-1]
+            prev_sz = _max_size(prev[2])
+            if _is_inline_script_pair(cur[0], cur[1], cur_sz, prev[0], prev[1], prev_sz):
+                out[-1] = _combine(prev, cur)
+                idx += 1
+                continue
+        out.append(cur)
+        idx += 1
+    return out
+
+
 def _block_visual_lines(
     spans: list[dict[str, Any]],
     fallback_bbox: list[float],
@@ -522,8 +667,19 @@ def _block_visual_lines(
             lines.append([sp])
         else:
             prev_sp = lines[-1][-1]
+            base_box = _union_bbox([tuple(s["bbox"]) for s in lines[-1]]) or list(lines[-1][0]["bbox"])
+            base_sz = max((float(s.get("size") or 0.0) for s in lines[-1]), default=10.0)
+            sp_sz = float(sp.get("size") or 0.0)
             same_y = abs(float(sp["bbox"][1]) - float(lines[-1][0]["bbox"][1])) <= 3.5
-            if same_y and not prev_sp["text"].endswith("\n"):
+            is_script = _is_inline_script_pair(
+                sp_text,
+                list(sp["bbox"]),
+                sp_sz,
+                "".join(s["text"] for s in lines[-1]),
+                base_box,
+                base_sz,
+            )
+            if (same_y or is_script) and not prev_sp["text"].endswith("\n"):
                 lines[-1].append(sp)
             else:
                 lines.append([sp])
@@ -623,6 +779,8 @@ def _join_block_lines(
     if not kept_lines:
         return "", []
 
+    kept_lines = _merge_inline_script_lines(kept_lines)
+
     block_x0 = float(block_bbox[0])
     block_w = max(0.0, float(block_bbox[2]) - block_x0)
     spans_out: list[dict[str, Any]] = []
@@ -637,7 +795,7 @@ def _join_block_lines(
             max_gap = max(max(6.0, 0.6 * line_size), float(adaptive_max_gap or 0.0))
             is_wrapped_prose = (
                 block_w >= 160.0
-                and float(prev_box[2]) >= block_x0 + 0.82 * block_w
+                and float(prev_box[2]) >= block_x0 + 0.78 * block_w
                 and not _ends_hard_terminator(prev_txt)
                 and not _starts_new_structure(ltxt)
                 and -2.0 <= v_gap <= max_gap
@@ -682,6 +840,28 @@ def _block_in_regions(bbox: list[float], regions: list[dict[str, Any]]) -> bool:
         if ix1 > ix0 and iy1 > iy0 and ((ix1 - ix0) * (iy1 - iy0)) / area >= 0.45:
             return True
     return False
+
+
+def _detect_garbled_font_regions(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Flag spans whose ToUnicode/CMap output collapsed into replacement characters."""
+    regions: list[dict[str, Any]] = []
+    for block in blocks or []:
+        spans = block.get("spans") or []
+        if not spans and block.get("text"):
+            spans = [block]
+        for span in spans:
+            text = str(span.get("text") or "")
+            if "\ufffd" not in text:
+                continue
+            regions.append(
+                {
+                    "font": str(span.get("font") or ""),
+                    "text": text,
+                    "bbox": span.get("bbox"),
+                    "hasReplacementChar": True,
+                }
+            )
+    return regions
 
 
 def _is_eligible_prose_block(
@@ -870,11 +1050,14 @@ def extract_page(
         error = f"第 {page_number} 页文字提取失败：{type(exc).__name__}"
 
     drawings: list[dict[str, Any]] = []
+    raw_drawings: list[dict[str, Any]] = []
     images: list[dict[str, Any]] = []
     try:
-        drawings = extract_drawings(page, rot_mat=rot_mat)
+        raw_drawings = page.get_drawings() or []
+        drawings = extract_drawings(page, rot_mat=rot_mat, raw_drawings=raw_drawings)
         drawing_count = len(drawings)
     except Exception:
+        raw_drawings = []
         drawing_count = 0
         error = error or f"第 {page_number} 页矢量枚举失败"
     try:
@@ -936,6 +1119,7 @@ def extract_page(
             blk_entry["puaMappings"] = block_pua
         blocks.append(blk_entry)
 
+    blocks = _collapse_pseudo_bold_spans(blocks)
     blocks, column_count = order_blocks_reading(blocks, page_width, page_height)
     raw_text = "\n".join(block["text"] for block in blocks)
     compact_len = len(re.sub(r"\s+", "", raw_text))
@@ -961,6 +1145,8 @@ def extract_page(
             blocks,
             rot_mat=rot_mat,
             page_height=page_height,
+            drawing_count=drawing_count,
+            raw_drawings=raw_drawings,
         )
         blocks = _merge_wrapped_prose_blocks(
             blocks,
@@ -1224,12 +1410,13 @@ def extract_document(data: bytes, *, session: DocumentSession | None = None) -> 
             )
             for index, page in enumerate(doc)
         ]
-        supplement_pdfplumber(data, pages)
+        updated_pages = supplement_pdfplumber(data, pages)
         for idx, p in enumerate(pages):
             prev_has_table = idx > 0 and bool(pages[idx - 1].get("tables") or pages[idx - 1].get("singleRowTableRegions"))
             for reg in p.get("singleRowTableRegions") or []:
                 reg["precededByTable"] = prev_has_table
-            refresh_page_features(p)
+            if int(p["pageNumber"]) in updated_pages or not p.get("pageFeatures"):
+                refresh_page_features(p)
         enrich_document_graphics(data, pages)
         meta = doc.metadata or {}
         version = str(meta.get("format") or "")

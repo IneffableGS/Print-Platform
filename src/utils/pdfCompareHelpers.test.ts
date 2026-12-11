@@ -215,7 +215,7 @@ test('formatReadableDiffText replaces raw SHA256 hex prefixes with readable Chin
   assert.equal(formatReadableDiffText(textDiff, 'new'), '保额 10001 元');
 });
 
-test('sidebar stays hidden before comparison succeeds', () => {
+test('sidebar diff cards stay gated until comparison succeeds', () => {
   const task = makeMinimalTask();
   assert.equal(shouldShowSidebarDiffPanel('idle', null), false);
   assert.equal(shouldShowSidebarDiffPanel('running', null), false);

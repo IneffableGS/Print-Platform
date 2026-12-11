@@ -54,3 +54,41 @@ def test_preload_bundled_libs_is_noop_off_linux(monkeypatch):
     monkeypatch.setattr(sys, "platform", "win32")
     # 不应抛异常，也不应尝试加载任何库
     ocr_qr._preload_bundled_runtime_libs()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows working-set counter")
+def test_compare_worker_reports_rss_for_recycling():
+    from app.services.pdf_compare_store import _current_rss_mb
+
+    assert _current_rss_mb() > 0
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_rapidocr_arena_preserves_options_and_restores_factory(monkeypatch, fail):
+    from types import SimpleNamespace
+
+    module = "rapidocr_onnxruntime.utils.infer_engine"
+
+    class Session:
+        @staticmethod
+        def _init_sess_opts(config):
+            return SimpleNamespace(enable_cpu_mem_arena=False, threads=config["threads"])
+
+    factory = vars(Session)["_init_sess_opts"]
+    monkeypatch.setitem(sys.modules, module, SimpleNamespace(OrtInferSession=Session))
+    monkeypatch.setattr(sys, "platform", "win32")
+
+    def create(threads):
+        options = Session._init_sess_opts({"threads": threads})
+        assert options.enable_cpu_mem_arena and options.threads == 4
+        if fail:
+            raise TypeError("unsupported constructor")
+        return options
+
+    create.__module__ = "rapidocr_onnxruntime.main"
+    if fail:
+        with pytest.raises(TypeError, match="unsupported constructor"):
+            ocr_qr._new_rapidocr(create, {"threads": 4})
+    else:
+        assert ocr_qr._new_rapidocr(create, {"threads": 4}).threads == 4
+    assert vars(Session)["_init_sess_opts"] is factory

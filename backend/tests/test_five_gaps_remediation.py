@@ -221,10 +221,10 @@ def test_gap1_ocr_runtime_error_and_qr_error_are_fail_closed(monkeypatch) -> Non
 
 
 def test_gap1_final_verify_blocks_ai_pass_on_name_and_manual_and_empty_both_diff(monkeypatch) -> None:
-    monkeypatch.setattr("app.services.final_verify.configured", lambda: True)
+    monkeypatch.setattr("app.services.model_scene.configured", lambda: True)
     monkeypatch.setattr(
-        "app.services.final_verify.complete",
-        lambda *_a, **_kw: '{"verdict": "PASS", "summary": "AI thinks OK", "fieldFindings": []}',
+        "app.services.model_scene.review_matrix",
+        lambda *_a, **_kw: {"verdict": "PASS", "summary": "AI thinks OK", "fieldFindings": []},
     )
     # 1. InsuredName mismatch cannot be bypassed by AI
     res_name = final_verify_with_ai(
@@ -237,7 +237,7 @@ def test_gap1_final_verify_blocks_ai_pass_on_name_and_manual_and_empty_both_diff
                 "newPdfValue": "李四",
             }
         ],
-        policy_no="POL123",
+        comparison={"verdictCode": "HAS_DIFFERENCES"},
     )
     assert res_name["verdict"] == "FAIL"
 
@@ -253,7 +253,7 @@ def test_gap1_final_verify_blocks_ai_pass_on_name_and_manual_and_empty_both_diff
             }
         ],
         document_type="product_manual",
-        document_key="RZ:111107:V1",
+        comparison={"verdictCode": "HAS_DIFFERENCES"},
     )
     assert res_manual["verdict"] == "FAIL"
 
@@ -268,7 +268,7 @@ def test_gap1_final_verify_blocks_ai_pass_on_name_and_manual_and_empty_both_diff
                 "newPdfValue": "",
             }
         ],
-        policy_no="POL123",
+        comparison={"verdictCode": "HAS_DIFFERENCES"},
     )
     assert res_empty["verdict"] == "FAIL"
 

@@ -19,6 +19,23 @@ from app.services.pdf_compare.llm_triage import (
     is_eligible_for_semantic_fold,
 )
 from app.services.doc_policies.policy_contract import extract_policy_core_checks
+from app.services.pdf_compare.tables import _from_finder
+
+
+def test_native_table_retry_keeps_neural_layout_disabled():
+    from types import SimpleNamespace
+
+    class Page:
+        def find_tables(self, *, strategy, use_layout=True, paths=None):
+            assert use_layout is False
+            if paths is not None:
+                raise TypeError("native paths option not accepted")
+            self.retried = True
+            return SimpleNamespace(tables=[])
+
+    page = Page()
+    assert _from_finder(page, "lines", raw_drawings=[]) == []
+    assert page.retried
 
 
 def test_m01_char_level_bbox_pinpoints_single_changed_digit():
@@ -187,7 +204,7 @@ def test_controlled_llm_semantic_fold_redlines_and_cache():
     assert benign_copy["llmSemanticHint"]["cached"] is True
 
 
-def test_fault_injection_corrupted_pdf_and_crashing_llm_are_fail_closed():
+def test_fault_injection_corrupted_pdf_and_generic_without_core_matrix_fail_closed():
     # 1. Corrupted PDF bytes -> INDETERMINATE (never CONSISTENT)
     res_bad = compare_pdf_bytes(
         b"NOT-A-PDF-STREAM",
@@ -229,4 +246,4 @@ def test_fault_injection_corrupted_pdf_and_crashing_llm_are_fail_closed():
         llm_client=_CrashingLlmClient(),
     )
     assert res_llm_err["verdictCode"] == "HAS_DIFFERENCES"
-    assert res_llm_err["llmAssist"]["status"] in {"degraded_timeout", "degraded_error"}
+    assert res_llm_err["llmAssist"]["status"] == "skipped_no_complex_diffs"

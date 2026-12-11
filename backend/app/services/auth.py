@@ -1,5 +1,4 @@
 import hashlib
-import os
 import secrets
 from datetime import datetime, timedelta, timezone
 
@@ -36,9 +35,8 @@ def ensure_user(session: Session, username: str, password: str) -> None:
     session.flush()
 
 
-def ensure_bootstrap_admin(session: Session) -> None:
-    username = os.environ.get("BOOTSTRAP_ADMIN_USERNAME", "").strip()
-    password = os.environ.get("BOOTSTRAP_ADMIN_PASSWORD", "")
+def ensure_bootstrap_admin(session: Session, *, username: str, password: str) -> None:
+    username = username.strip()
     if not username or not password:
         return
     ensure_user(session, username, password)

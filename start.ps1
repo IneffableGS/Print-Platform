@@ -5,7 +5,7 @@ param(
   [switch]$CheckOnly,
   [switch]$StrictDb,
   [string]$HostAddress = "127.0.0.1",
-  [int]$Port = 8001
+  [int]$Port = 8011
 )
 
 # 本文件以 UTF-8 BOM 保存。Windows PowerShell 5.1 没有 BOM 时会按系统 ANSI 读脚本，中文会乱码。
@@ -39,7 +39,7 @@ function Clear-ListenPort {
     [string]$Address,
     [int]$ListenPort
   )
-  # 再次双击 start.bat 时，上次残留的 uvicorn 常占着 8001；先回收本机监听进程再跑检测。
+  # 再次双击 start.bat 时，上次残留的 uvicorn 常占着 8011；先回收本机监听进程再跑检测。
   $listeners = @()
   try {
     $listeners = @(Get-NetTCPConnection -LocalPort $ListenPort -State Listen -ErrorAction SilentlyContinue |
@@ -173,6 +173,11 @@ if (-not $python) {
 $script:Python = $python
 $script:Doctor = Join-Path $Root "scripts\doctor.py"
 
+Import-EnvFile (Join-Path $Root ".env")
+Import-EnvFile (Join-Path $Root "backend\.env")
+if (-not $PSBoundParameters.ContainsKey('Port') -and $env:PORT) { $Port = [int]$env:PORT }
+if (-not $PSBoundParameters.ContainsKey('HostAddress') -and $env:HOST_ADDRESS) { $HostAddress = $env:HOST_ADDRESS }
+
 Write-Step "回收占用端口（如有）"
 Clear-ListenPort -Address $HostAddress -ListenPort $Port
 
@@ -192,9 +197,6 @@ Get-Content -LiteralPath (Join-Path $Root ".data\diagnostics\actions.env") | For
     $actions[$Matches[1]] = $Matches[2]
   }
 }
-
-Import-EnvFile (Join-Path $Root ".env")
-Import-EnvFile (Join-Path $Root "backend\.env")
 
 $venvDir = Join-Path $Root "backend\.venv"
 $venvPython = Join-Path $venvDir "Scripts\python.exe"
@@ -421,7 +423,7 @@ $prevErrorAction = $ErrorActionPreference
 try {
   # uvicorn 将 INFO 日志输出到 stderr；在 PowerShell 5.1 + 2>&1 下需临时切为 Continue，避免把 stderr 当作终止异常
   $ErrorActionPreference = "Continue"
-  & $venvPython -m uvicorn app.main:app --host $HostAddress --port $Port 2>&1 | Tee-Object -FilePath $serverLog -Append
+  & $venvPython -m uvicorn app.main:app --host $HostAddress --port $Port --workers 1 2>&1 | Tee-Object -FilePath $serverLog -Append
   $serverCode = $LASTEXITCODE
   if ($serverCode -ne 0) {
     $ErrorActionPreference = $prevErrorAction

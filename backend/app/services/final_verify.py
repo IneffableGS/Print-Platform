@@ -1,13 +1,11 @@
 from __future__ import annotations
 
-import json
-import logging
 from typing import Any
 
-from app.prompts import render
-from app.services.vision import VisionServiceError, configured, complete, ModelSceneError
-
-logger = logging.getLogger(__name__)
+from app.services import model_scene
+from app.services.ai_matrix import FIELD_KEYS, STATUSES, MatrixInput, different_policy_numbers
+from app.services.pdf_compare.llm_triage import normalize_llm_assist_config
+from app.services.pdf_compare.verdict_contract import is_coverage_complete_for_pass, to_standard_verdict
 
 DEFAULT_CORE_FIELDS = [
     "ContNo",
@@ -26,36 +24,6 @@ DEFAULT_CORE_FIELDS = [
     "AppntBankAccNo",
     "BnfNames",
 ]
-
-# 强确定性护栏字段：覆盖全部核心保单要素与产品说明书关键条款，禁止 AI 将真实差异静默放行
-_HARD_CRITICAL_FIELDS = {
-    "ContNo",
-    "PrtNo",
-    "AppntName",
-    "AppntIDNo",
-    "InsuredName",
-    "InsuredIDNo",
-    "InsuredIdTypeValidDate",
-    "RiskName",
-    "RiderSchedule",
-    "Amnt",
-    "PayIntv",
-    "PayYears",
-    "Years",
-    "ShiftPremAndPrem",
-    "CValiDate",
-    "AppntBankAccNo",
-    "BnfNames",
-    "InsurerName",
-    "ProductName",
-    "ClauseReference",
-    "EligibilityCondition",
-    "BenefitScope",
-    "Exclusions",
-    "PayoutFormula",
-    "DisclaimerNote",
-    "VersionOrFiling",
-}
 
 LEGACY_DEFAULT_CORE_FIELDS = [
     "ContNo",
@@ -80,39 +48,22 @@ def parse_core_fields(raw: str | list[str] | None) -> list[str]:
     return parts or list(DEFAULT_CORE_FIELDS)
 
 
-def _map_final_verdict(raw: str) -> str | None:
-    verdict = raw.strip().upper()
-    if verdict in {"PASS", "FAIL", "PENDING_RETEST"}:
-        return verdict
-    if verdict == "CONSISTENT":
-        return "PASS"
-    if verdict == "CRITICAL_DIFF":
-        return "FAIL"
-    if verdict == "MINOR_DIFF":
-        return "PENDING_RETEST"
-    return None
-
-
 def _rule_final(checks: list[dict[str, Any]], focus: list[str]) -> dict[str, Any]:
-    focused = [c for c in checks if str(c.get("fieldKey") or "") in focus] or checks
+    critical_keys = set().union(*FIELD_KEYS.values())
+    focused = [c for c in checks if c.get("fieldKey") in focus or c.get("fieldKey") in critical_keys] or checks
     exempted_count = sum(1 for c in focused if bool(c.get("exempted")))
-    bad = [
-        c
-        for c in focused
-        if not bool(c.get("exempted"))
-        and str(c.get("status") or "")
-        not in {"MATCH", "OLD_MATCH_XML_ONLY", "NEW_MATCH_XML_ONLY", "XML_ONLY"}
-    ]
-    if not bad:
-        verdict = "PASS"
-        if exempted_count:
-            summary = f"规则终验：关注字段 {len(focused)} 项未见阻断差异（含 {exempted_count} 项白名单已豁免）。"
-        else:
-            summary = f"规则终验：关注字段 {len(focused)} 项未见阻断差异。"
-    else:
+    active = [c for c in focused if not c.get("exempted")]
+    bad = [c for c in active if c.get("status") in {"NEW_PLATFORM_ERR", "BOTH_DIFF", "OLD_PLATFORM_DIFF"}]
+    if bad:
         verdict = "FAIL"
         labels = [str(c.get("fieldLabel") or c.get("fieldKey") or "?") for c in bad[:8]]
-        summary = f"规则终验：关注字段存在差异 — {', '.join(labels)}"
+        summary = f"规则终验：核心字段存在差异（{'、'.join(labels)}）"
+    elif not focused or any(c.get("status") != "MATCH" for c in active):
+        verdict = "PENDING_RETEST"
+        summary = "规则终验：核心字段的双侧验证不完整，待复测"
+    else:
+        verdict = "PASS"
+        summary = f"规则终验：已核对 {len(focused)} 项核心字段，含 {exempted_count} 项已豁免"
     return {
         "verdict": verdict,
         "summary": summary,
@@ -134,6 +85,22 @@ def _rule_final(checks: list[dict[str, Any]], focus: list[str]) -> dict[str, Any
     }
 
 
+def _has_complete_matrix(checks: list[dict[str, Any]], document_type: str) -> bool:
+    allowed = FIELD_KEYS.get(document_type, frozenset())
+    required = allowed - {"RiderSchedule"} if document_type == "policy_contract" else allowed
+    keys = set()
+    for row in checks:
+        if not isinstance(row, dict) or not all(
+            isinstance(row.get(key), str) for key in ("fieldKey", "oldPdfValue", "newPdfValue", "status")
+        ):
+            return False
+        key = row["fieldKey"]
+        if key in keys or key not in allowed or row["status"] not in STATUSES:
+            return False
+        keys.add(key)
+    return bool(required and required <= keys)
+
+
 def final_verify_with_ai(
     *,
     checks_snapshot: list[dict[str, Any]],
@@ -142,103 +109,109 @@ def final_verify_with_ai(
     document_type: str = "policy_contract",
     document_key: str = "",
     notes: str = "",
+    comparison: dict[str, Any] | None = None,
+    llm_enabled: bool = True,
+    llm_assist_config: dict[str, Any] | None = None,
+    confirmed_difference: bool = True,
 ) -> dict[str, Any]:
-    """Final verification focusing on selected core fields.
-
-    Prefer AI base audit scene; fall back to deterministic rule check.
-    """
+    """Accept a validated AI suggestion for display; rules own the final verdict."""
     checks = [c for c in checks_snapshot if isinstance(c, dict)]
-    if document_type != "policy_contract":
-        if isinstance(focus_fields, list) and focus_fields:
-            focus = [str(f).strip() for f in focus_fields if isinstance(f, str) and f.strip()]
-        else:
-            focus = [str(c.get("fieldKey") or "") for c in checks if c.get("fieldKey")]
-    else:
-        focus = parse_core_fields(focus_fields)
-    effective_key = (document_key or policy_no).strip()
-    focused = [c for c in checks if str(c.get("fieldKey") or "") in focus] or checks
-    active_focused = [c for c in focused if not bool(c.get("exempted"))]
-    exempted_count = len(focused) - len(active_focused)
-
-    if not configured():
-        return _rule_final(checks, focus)
-
-    if not active_focused or all(
-        str(c.get("status") or "")
-        in {"MATCH", "OLD_MATCH_XML_ONLY", "NEW_MATCH_XML_ONLY", "XML_ONLY"}
-        for c in active_focused
-    ):
-        return _rule_final(checks, focus)
-
-    payload = {
-        "documentType": document_type,
-        "documentKey": effective_key,
-        "policyNo": policy_no,
-        "focusFields": focus,
-        "checks": active_focused,
-        "exemptedCount": exempted_count,
-        "notes": notes,
-    }
-    rendered = render(
-        "final_verify",
-        policy_no=effective_key or "未编号",
-        payload=json.dumps(payload, ensure_ascii=False),
+    cfg = normalize_llm_assist_config(llm_assist_config)
+    llm_enabled = llm_enabled and cfg["enabled"]
+    focus = (
+        parse_core_fields(focus_fields)
+        if document_type == "policy_contract"
+        else (focus_fields or [c["fieldKey"] for c in checks if c.get("fieldKey")])
     )
-    try:
-        raw = complete(
-            "",
-            [{"type": "text", "text": rendered.body}],
-            task="audit",
-            title=rendered.title,
-        )
-        from app.services.vision import _parse_json, _unwrap_scene_fields
-
-        parsed = _unwrap_scene_fields(_parse_json(raw))
-    except (ModelSceneError, VisionServiceError, ValueError, json.JSONDecodeError, Exception) as exc:
-        logger.warning("AI final verify unavailable, falling back to rules: %s", exc)
-        fallback = _rule_final(checks, focus)
-        fallback["summary"] = f"AI 终验不可用，已降级规则终验：{exc}"
-        fallback["engine"] = "rules-fallback"
-        fallback["verifyEngine"] = "rule_fallback"
-        fallback["aiError"] = str(exc)[:500]
-        return fallback
-
-    data = parsed if isinstance(parsed, dict) else {}
-    verdict = _map_final_verdict(str(data.get("verdict") or ""))
-    if verdict is None:
-        fallback = _rule_final(checks, focus)
-        fallback["summary"] = "AI 终验未返回有效结论，已降级规则终验。"
-        fallback["engine"] = "rules-fallback"
-        fallback["verifyEngine"] = "rule_fallback"
-        fallback["aiUsed"] = False
-        return fallback
-    summary = str(data.get("summary") or "AI 终验完成")
-    if verdict in {"PASS", "PENDING_RETEST"} and any(
-        str(c.get("fieldKey") or "") in _HARD_CRITICAL_FIELDS
-        and (
-            (
-                str(c.get("status") or "") in {"NEW_PLATFORM_ERR", "BOTH_DIFF", "OLD_PLATFORM_DIFF"}
-                and (str(c.get("oldPdfValue") or "").strip() or str(c.get("newPdfValue") or "").strip())
-                and str(c.get("oldPdfValue") or "").strip() != str(c.get("newPdfValue") or "").strip()
-            )
-            or (
-                str(c.get("status") or "") == "BOTH_DIFF"
-                and not str(c.get("oldPdfValue") or "").strip()
-                and not str(c.get("newPdfValue") or "").strip()
-            )
-        )
-        for c in active_focused
-    ):
-        verdict = "FAIL"
-        summary = f"{summary}（确定性护栏：核心业务字段不一致或双侧抽取缺失，禁止 AI 静默放行）"
-    return {
-        "verdict": verdict,
-        "summary": summary,
-        "focusFields": focus,
-        "engine": "ai-audit",
-        "verifyEngine": "ai_final",
-        "aiUsed": True,
-        "fieldFindings": data.get("fieldFindings")
-        if isinstance(data.get("fieldFindings"), list)
-        else [],
-    }
+    res = _rule_final(checks, focus)
+    summary = (comparison or {}).get("summary") or {}
+    coverage = summary.get("coverage") or {}
+    regions = (summary.get("coverageCompleteness") or {}).get("uninspectedRegions") or []
+    covered = comparison is not None and is_coverage_complete_for_pass(coverage, regions)
+    engine_checks = (comparison or {}).get("coreChecks") or []
+    engine_verdict = to_standard_verdict((comparison or {}).get("verdictCode") or (comparison or {}).get("verdict"))
+    if not covered or engine_verdict in {"INCOMPLETE", "REVIEW_REQUIRED"}:
+        if res["verdict"] == "PASS":
+            res["verdict"] = "PENDING_RETEST"
+            res["summary"] = "未确认后端双侧核验完整，待复测"
+    if res["verdict"] == "PASS" and not _has_complete_matrix(engine_checks, document_type):
+        res["verdict"] = "PENDING_RETEST"
+        res["summary"] = "后端核心矩阵字段缺失或无效，待复测"
+    if (confirmed_difference and engine_verdict == "FAIL") or coverage.get("integrity") == "failed":
+        res["verdict"] = "FAIL"
+        res["summary"] = "规则终验：后端比对已确认实质差异或完整性错误"
+    res["uninspectedRegions"] = regions
+    exempted_fields = {c.get("fieldKey") for c in checks if c.get("exempted")}
+    identity_conflict = document_type == "policy_contract" and any(
+        isinstance(c, dict) and c.get("fieldKey") == "ContNo"
+        and different_policy_numbers(c.get("oldPdfValue"), c.get("newPdfValue"))
+        for c in engine_checks
+    )
+    if identity_conflict:
+        res["verdict"] = "FAIL"
+        res["summary"] = "规则终验：基准和目标保单号不同"
+    changed = [
+        c for c in engine_checks
+        if isinstance(c, dict) and c.get("status") != "MATCH" and c.get("fieldKey") not in exempted_fields
+    ]
+    candidate: dict[str, Any] = {}
+    reason = "无可供 AI 终验的后端核心矩阵差异"
+    ai_error = ""
+    with model_scene.capture_ai_traces() as traces:
+        if identity_conflict:
+            reason = "基准和目标保单号不同，停止发送矩阵"
+        elif comparison is not None and changed and llm_enabled and model_scene.configured():
+            try:
+                matrix = MatrixInput.from_core_checks(comparison.get("documentType") or "generic_doc", changed)
+                candidate = model_scene.review_matrix(
+                    matrix, stage="final_verify", timeout_seconds=cfg["timeoutSeconds"],
+                    max_retries=cfg["maxRetries"], max_rows=cfg["maxBatchSize"],
+                    max_chars=cfg["tokenBudget"] * 2,
+                )
+                reason = "AI 建议仅供复核，终验裁决由确定性规则和覆盖记录决定"
+            except model_scene.ModelSceneError as exc:
+                ai_error = str(exc)
+                reason = "AI 终验不可用，采用确定性规则"
+        elif comparison is None:
+            reason = "旧版快照仅用于本地规则终验"
+        elif not llm_enabled:
+            reason = "本次任务已关闭核心矩阵 AI 辅助"
+        elif changed and not model_scene.configured():
+            reason = "AI 基座文本场景未配置，采用确定性规则"
+    last_trace = traces[-1] if traces else None
+    if last_trace is not None:
+        last_trace["verdictConclusion"] = f"AI 建议={candidate.get('verdict', '无')} / 规则={res['verdict']}"
+        last_trace["adoptionReason"] = reason
+    timeline = []
+    if candidate and last_trace:
+        timeline.append({
+            "id": f"tl-ai-{last_trace['traceId']}", "timestamp": last_trace["finishedAt"],
+            "stage": "final_verify", "stageLabel": "终验 AI 建议", "role": "ai_suggestion",
+            "engine": "ai_base", "model": last_trace["model"], "verdict": candidate["verdict"],
+            "summary": candidate["summary"], "adopted": False, "adoptionReason": reason,
+            "traceId": last_trace["traceId"],
+        })
+    if last_trace:
+        timeline.append({
+            "id": f"tl-system-{last_trace['traceId']}", "timestamp": last_trace["finishedAt"],
+            "stage": "final_verify", "stageLabel": "终验系统裁决", "role": "system_verdict",
+            "engine": "deterministic_rules", "verdict": res["verdict"], "summary": res["summary"],
+            "adopted": True, "traceId": last_trace["traceId"],
+        })
+    res.update({
+        "aiSuggestedVerdict": candidate.get("verdict"),
+        "systemVerdict": res["verdict"],
+        "adopted": False,
+        "guardrailOverridden": bool(candidate and candidate["verdict"] != res["verdict"]),
+        "adoptionReason": reason,
+        "aiUsed": bool(candidate),
+        "aiFieldFindings": candidate.get("fieldFindings", []),
+        "aiCalls": traces,
+        "aiTrace": last_trace,
+        "aiTimeline": timeline,
+    })
+    if ai_error:
+        res["aiError"] = ai_error
+    if candidate:
+        res["modelUsed"] = model_scene.model_name()
+    return res

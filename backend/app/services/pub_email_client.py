@@ -47,6 +47,7 @@ def _has_dedicated_pub_email_config(settings: Settings) -> bool:
         (settings.pub_email_mysql_url or "").strip()
         or (settings.pub_email_mysql_host or "").strip()
         or (settings.pub_email_mysql_user or "").strip()
+        or settings.pub_email_mysql_password
         or (settings.pub_email_mysql_database or "").strip()
     )
 
@@ -75,7 +76,7 @@ def pub_email_config_gaps(settings: Settings) -> list[str]:
             gaps.append("PUB_EMAIL_MYSQL_DATABASE")
         return gaps
 
-    if not bool(getattr(settings, "pub_email_use_app_db", True)):
+    if not settings.pub_email_use_app_db:
         gaps.extend(
             [
                 "PUB_EMAIL_MYSQL_HOST",
@@ -103,7 +104,7 @@ def resolve_pub_email_db_url(settings: Settings) -> str | URL:
             database=(settings.pub_email_mysql_database or "").strip(),
             query={"charset": "utf8mb4"},
         )
-    if bool(getattr(settings, "pub_email_use_app_db", True)):
+    if settings.pub_email_use_app_db:
         return (settings.database_url or "").strip()
     return ""
 
@@ -131,7 +132,7 @@ def pub_email_target_summary(settings: Settings) -> str:
         return f"mysql://{host}:{port}/{db} ({qualified})"
 
     app_url = (settings.database_url or "").strip()
-    if app_url:
+    if settings.pub_email_use_app_db and app_url:
         try:
             parsed = make_url(app_url)
             if parsed.drivername.startswith("mysql"):
@@ -286,7 +287,7 @@ class MySQLPubEmailSendProvider:
         )
         # Only reuse the injected fallback engine when no dedicated MySQL URL/host is configured.
         self._external_engine = (
-            engine if (engine is not None and not _has_dedicated_pub_email_config(settings)) else None
+            engine if settings.pub_email_use_app_db and not _has_dedicated_pub_email_config(settings) else None
         )
         self._owned_engine: Engine | None = None
         self._engine_lock = threading.Lock()

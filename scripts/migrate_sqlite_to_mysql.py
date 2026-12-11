@@ -4,13 +4,16 @@
 用法示例：
     backend\\.venv\\Scripts\\python.exe scripts/migrate_sqlite_to_mysql.py
     backend\\.venv\\Scripts\\python.exe scripts/migrate_sqlite_to_mysql.py --dry-run
-    backend\\.venv\\Scripts\\python.exe scripts/migrate_sqlite_to_mysql.py --on-conflict skip-existing
+    backend\\.venv\\Scripts\\python.exe scripts/migrate_sqlite_to_mysql.py --apply --on-conflict skip-existing
 """
 
 from __future__ import annotations
 
 import argparse
+import sqlite3
 import sys
+from contextlib import closing
+from tempfile import TemporaryDirectory
 from pathlib import Path
 from typing import Any, Literal
 
@@ -19,12 +22,12 @@ BACKEND_DIR = REPO_ROOT / "backend"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from sqlalchemy import create_engine, inspect, select, text  # noqa: E402
+from sqlalchemy import create_engine, select  # noqa: E402
 from sqlalchemy.engine import make_url  # noqa: E402
 from sqlalchemy.orm import Session, make_transient  # noqa: E402
 
 from app.core.config import Settings  # noqa: E402
-from app.main import _ensure_mysql_database_exists, create_engine_from_settings  # noqa: E402
+from app.main import create_engine_from_settings  # noqa: E402
 from app.models.audit import AuditLogRow  # noqa: E402
 from app.models.batch import (  # noqa: E402
     BatchJobEventRow,
@@ -39,7 +42,7 @@ from app.models.pdf_compare import PdfCompareTaskRow  # noqa: E402
 from app.models.records import VerificationRecordRow  # noqa: E402
 from app.models.roadmap import RoadmapEntryRow  # noqa: E402
 from app.models.workbench_settings import WorkbenchSettingsRow  # noqa: E402
-from app.services.schema_migrate import ensure_schema  # noqa: E402
+from app.services.schema_migrate import ensure_schema, validate_deployed_schema  # noqa: E402
 
 ConflictMode = Literal["skip-existing", "overwrite", "fail-on-conflict"]
 
@@ -81,101 +84,76 @@ def migrate_sqlite_to_target(
     *,
     dry_run: bool = False,
     allow_non_mysql: bool = False,
-    on_conflict: ConflictMode = "skip-existing",
-) -> dict[str, dict[str, int]]:
+    on_conflict: ConflictMode | None = None,
+) -> dict[str, int] | dict[str, dict[str, int]]:
+    """Return source counts by default, or detailed statistics with an explicit conflict policy."""
     if not sqlite_path.is_file():
         raise FileNotFoundError(f"未找到源 SQLite 数据库文件：{sqlite_path}")
-    if on_conflict not in {"skip-existing", "overwrite", "fail-on-conflict"}:
-        raise ValueError(f"不支持的 on_conflict 策略：{on_conflict}")
-    if not dry_run and not allow_non_mysql and not target_url.startswith("mysql"):
-        raise ValueError(
-            f"目标 DATABASE_URL 必须为 mysql+pymysql://...，当前为：{_mask_url(target_url)}"
-        )
+    policy = on_conflict or "skip-existing"
+    if policy not in {"skip-existing", "overwrite", "fail-on-conflict"}:
+        raise ValueError("不支持的迁移冲突策略")
+    if not dry_run and not allow_non_mysql and make_url(target_url).get_backend_name() != "mysql":
+        raise ValueError("目标 DATABASE_URL 必须为 MySQL")
 
-    src_url = f"sqlite+pysqlite:///{sqlite_path.resolve().as_posix()}"
-    src_engine = create_engine(src_url, connect_args={"check_same_thread": False})
-    ensure_schema(src_engine)
-
+    src_uri = sqlite_path.resolve().as_uri() + "?mode=ro"
     stats: dict[str, dict[str, int]] = {}
-    if dry_run:
-        with Session(src_engine) as src_session:
-            for table_name, model_cls in MIGRATION_MODELS:
-                rows = list(src_session.scalars(select(model_cls)).all())
-                stats[table_name] = {
-                    "source": len(rows),
-                    "inserted": 0,
-                    "updated": 0,
-                    "skipped": 0,
-                    "conflicts": 0,
-                }
-        src_engine.dispose()
-        return stats
+    with closing(sqlite3.connect(src_uri, uri=True)) as source:
+        if dry_run:
+            source.execute("BEGIN")
+            tables = {row[0] for row in source.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            for table_name, _ in MIGRATION_MODELS:
+                count = source.execute(f'SELECT COUNT(*) FROM "{table_name}"').fetchone()[0] if table_name in tables else 0
+                stats[table_name] = {"source": count, "inserted": 0, "updated": 0, "skipped": 0, "conflicts": 0}
+        else:
+            with TemporaryDirectory(prefix="ppf-migration-") as temporary:
+                snapshot = Path(temporary) / "source.db"
+                with closing(sqlite3.connect(snapshot)) as copy:
+                    source.backup(copy)
+                stats = _copy_snapshot(snapshot, target_url, policy)
 
-    _ensure_mysql_database_exists(target_url, timeout=8)
-    dst_settings = Settings(database_url=target_url)
-    dst_engine = create_engine_from_settings(dst_settings)
-    ensure_schema(dst_engine)
+    if on_conflict is None:
+        return {table: values["source"] for table, values in stats.items()}
+    return stats
 
-    is_mysql = dst_engine.dialect.name == "mysql"
+
+def _copy_snapshot(
+    snapshot: Path, target_url: str, policy: ConflictMode,
+) -> dict[str, dict[str, int]]:
+    src_engine = create_engine(f"sqlite+pysqlite:///{snapshot.as_posix()}")
     try:
-        with Session(src_engine) as src_session, Session(dst_engine) as dst_session:
-            if is_mysql:
-                dst_session.execute(text("SET FOREIGN_KEY_CHECKS=0"))
-            try:
+        ensure_schema(src_engine)
+        dst_engine = create_engine_from_settings(Settings(database_url=target_url))
+        try:
+            if dst_engine.dialect.name == "mysql":
+                validate_deployed_schema(dst_engine)
+            else:
+                ensure_schema(dst_engine)
+            stats = {}
+            with Session(src_engine) as source, Session(dst_engine) as destination, destination.begin():
                 for table_name, model_cls in MIGRATION_MODELS:
+                    rows = list(source.scalars(select(model_cls)))
                     pk_names = _primary_key_names(model_cls)
-                    rows = list(src_session.scalars(select(model_cls)).all())
-                    existing_pks: set[tuple[Any, ...]] = set()
-                    if pk_names:
-                        insp = inspect(dst_engine)
-                        if table_name in set(insp.get_table_names()):
-                            existing_rows = list(dst_session.scalars(select(model_cls)).all())
-                            existing_pks = {_row_pk_values(r, pk_names) for r in existing_rows}
-
-                    inserted = updated = skipped = conflicts = 0
-                    conflict_keys: list[str] = []
+                    keys = [getattr(model_cls, name) for name in pk_names]
+                    existing_pks = set(destination.execute(select(*keys)).tuples())
+                    values = {"source": len(rows), "inserted": 0, "updated": 0, "skipped": 0, "conflicts": 0}
                     for row in rows:
-                        pk = _row_pk_values(row, pk_names)
-                        exists = pk in existing_pks
-                        src_session.expunge(row)
+                        exists = _row_pk_values(row, pk_names) in existing_pks
+                        if exists and policy == "skip-existing":
+                            values["skipped"] += 1
+                            continue
+                        if exists and policy == "fail-on-conflict":
+                            raise RuntimeError(f"表 {table_name} 存在主键冲突，迁移事务已取消")
+                        source.expunge(row)
                         make_transient(row)
-                        if exists and on_conflict == "skip-existing":
-                            skipped += 1
-                            continue
-                        if exists and on_conflict == "fail-on-conflict":
-                            conflicts += 1
-                            conflict_keys.append(repr(pk))
-                            continue
-                        dst_session.merge(row)
-                        if exists:
-                            updated += 1
-                        else:
-                            inserted += 1
-                            existing_pks.add(pk)
-                    if conflicts:
-                        raise RuntimeError(
-                            f"表 {table_name} 存在主键冲突（fail-on-conflict）："
-                            + ", ".join(conflict_keys[:10])
-                            + (" ..." if len(conflict_keys) > 10 else "")
-                        )
-                    dst_session.flush()
-                    stats[table_name] = {
-                        "source": len(rows),
-                        "inserted": inserted,
-                        "updated": updated,
-                        "skipped": skipped,
-                        "conflicts": conflicts,
-                    }
-                dst_session.commit()
-            finally:
-                if is_mysql:
-                    dst_session.execute(text("SET FOREIGN_KEY_CHECKS=1"))
-                    dst_session.commit()
+                        destination.merge(row)
+                        values["updated" if exists else "inserted"] += 1
+                    destination.flush()
+                    stats[table_name] = values
+            return stats
+        finally:
+            dst_engine.dispose()
     finally:
         src_engine.dispose()
-        dst_engine.dispose()
-
-    return stats
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -190,11 +168,9 @@ def main(argv: list[str] | None = None) -> int:
         default="",
         help="目标 MySQL URL（留空则读取 .env / Settings().database_url）",
     )
-    parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="仅统计源 SQLite 各表记录数，不连接或写入目标库",
-    )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true", help="仅统计源 SQLite，各库均不写入（默认）")
+    mode.add_argument("--apply", action="store_true", help="明确执行数据迁移，要求目标库已由 DBA 初始化")
     parser.add_argument(
         "--on-conflict",
         choices=["skip-existing", "overwrite", "fail-on-conflict"],
@@ -213,11 +189,11 @@ def main(argv: list[str] | None = None) -> int:
     stats = migrate_sqlite_to_target(
         sqlite_path,
         target_url,
-        dry_run=bool(args.dry_run),
+        dry_run=not args.apply,
         on_conflict=args.on_conflict,  # type: ignore[arg-type]
     )
     total_source = sum(v["source"] for v in stats.values())
-    mode_label = "预览统计完成（未写入）" if args.dry_run else "迁移完成"
+    mode_label = "迁移完成" if args.apply else "预览统计完成（未写入）"
     print(f"\n{mode_label}，源侧共 {total_source} 行：")
     for table_name, cnt in stats.items():
         print(

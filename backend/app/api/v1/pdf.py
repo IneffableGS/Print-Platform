@@ -1,10 +1,13 @@
-from fastapi import APIRouter, Body, Depends
+from fastapi import APIRouter, Body, Depends, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_session
 from app.services.final_verify import final_verify_with_ai
 from app.services.ignore_rules import apply_ignore_rules, get_active_ignore_rules
+from app.services.pdf_compare_store import get_task
+from app.services.records import ApiError, evaluate_archive_verdict_floor
+from app.services.workbench_settings import get_llm_assist_config
 from app.services.vision import (
     VisionServiceError,
     audit_page,
@@ -152,41 +155,62 @@ def one_click_page(body: dict = Body(...)) -> JSONResponse:
 @router.post("/final-verifications")
 @router.post("/final-verify")
 def final_verify(
+    request: Request,
     body: dict = Body(...),
     session: Session = Depends(get_session),
 ) -> JSONResponse:
-    """核心字段终验：规则快照 + 白名单豁免 + 可选 AI 裁定。"""
-    checks = body.get("checksSnapshot")
-    if not isinstance(checks, list):
-        return JSONResponse(
-            status_code=400,
-            content={
-                "error": {
-                    "code": "validation_error",
-                    "message": "缺少 checksSnapshot 数组",
-                    "details": [],
-                }
-            },
-        )
-    focus = body.get("focusFields")
-    policy_no = str(body.get("policyNo") or "")
-    document_type = str(body.get("documentType") or "policy_contract").strip() or "policy_contract"
-    document_key = str(body.get("documentKey") or policy_no).strip()
+    """核心字段终验：后端矩阵、规则裁决和可选 AI 复核建议。"""
+    task_id = body.get("compareTaskId")
+    task = None
+    if task_id is not None:
+        if not isinstance(task_id, str) or not task_id:
+            raise ApiError(400, "validation_error", "比对任务编号无效")
+        task = get_task(session, task_id)
+        if task is None:
+            raise ApiError(404, "not_found", "未找到比对任务")
+        if task.get("status") != "succeeded":
+            raise ApiError(409, "comparison_not_ready", "比对任务尚未完成，核心字段待复核")
+
+    if task is not None:
+        identity = task.get("documentIdentity") or {}
+        checks = task.get("coreChecks", [])
+        policy_no = identity.get("policyNo") or identity.get("documentKey") or ""
+        product_name = (task.get("coreChecksMeta") or {}).get("productName") or identity.get("displayTitle") or ""
+        old_name = (task.get("oldFile") or {}).get("name") or ""
+        new_name = (task.get("newFile") or {}).get("name") or ""
+        document_type = task.get("documentType") or "generic_doc"
+    else:
+        checks = body.get("checksSnapshot")
+        if not isinstance(checks, list):
+            raise ApiError(400, "validation_error", "缺少 checksSnapshot 数组")
+        policy_no = str(body.get("policyNo") or body.get("documentKey") or "")
+        product_name = str(body.get("productName") or "")
+        old_name = str(body.get("oldPdfFileName") or "")
+        new_name = str(body.get("newPdfFileName") or "")
+        document_type = str(body.get("documentType") or "policy_contract")
+
+    checks = [dict(c) for c in checks if isinstance(c, dict)]
+    for check in checks:
+        for key in ("exempted", "exemptRuleId", "exemptRuleName", "exemptReason"):
+            check.pop(key, None)
     rules = get_active_ignore_rules(session)
     filtered_checks, _, _ = apply_ignore_rules(
-        rules,
-        policy_no=policy_no or document_key,
-        product_name=str(body.get("productName") or ""),
-        old_name=str(body.get("oldPdfFileName") or ""),
-        new_name=str(body.get("newPdfFileName") or ""),
-        checks=[c for c in checks if isinstance(c, dict)],
+        rules, policy_no=policy_no, product_name=product_name,
+        old_name=old_name, new_name=new_name, checks=checks,
     )
+    floor = evaluate_archive_verdict_floor(
+        session, compare_task_id=task_id, checks_snapshot=checks, compare_diffs_snapshot=None,
+        active_ignore_rules=rules, policy_no=policy_no, product_name=product_name,
+        old_name=old_name, new_name=new_name,
+    )
+    focus = body.get("focusFields")
     result = final_verify_with_ai(
         checks_snapshot=filtered_checks,
-        focus_fields=focus if isinstance(focus, list) else None,
-        policy_no=policy_no,
+        focus_fields=[key for key in focus if isinstance(key, str)] if isinstance(focus, list) else None,
         document_type=document_type,
-        document_key=document_key,
-        notes=str(body.get("notes") or ""),
+        comparison=task,
+        llm_enabled=((task or {}).get("llmAssist") or {}).get("enabled", True),
+        llm_assist_config=get_llm_assist_config(session, request.app.state.settings) if task else None,
+        confirmed_difference=floor["floorVerdict"] == "FAIL",
     )
     return JSONResponse(content={"data": {"finalVerify": result}})

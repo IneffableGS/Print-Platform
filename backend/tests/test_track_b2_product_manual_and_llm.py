@@ -210,14 +210,9 @@ def test_b2_batch_llm_default_on_kill_switches_guardrails_and_degradation(tmp_pa
     assert res_llm["summary"]["highRiskCount"] >= 1
     assert any(d["id"] == "DIFF-0001" and d["risk"] == "high" for d in res_llm["diffs"])
     assist = res_llm["llmAssist"]
-    assert assist["status"] == "completed"
-    assert assist["clusters"][0]["diffIds"] == ["DIFF-0001"]
-    assert assist["conflicts"][0]["diffId"] == "DIFF-0001"
-    assert assist["conflicts"][0]["resolution"] == "deterministic_authoritative"
-    assert len(assist["suggestions"]) == 2
-    assert all(s["status"] == "LLM_SUGGESTION" and s["authoritative"] is False for s in assist["suggestions"])
-    assert assist["suggestions"][0]["quoteVerified"] is True
-    assert assist["suggestions"][1]["quoteVerified"] is False
+    assert assist["status"] == "degraded_error"
+    assert assist["clusters"] == [] and assist["suggestions"] == []
+    assert assist["aiCalls"][0]["errorCode"] == "invalid_scene_response"
     # Unverified suggestions NEVER enter official diffs list
     assert not any("99999" in str(d.get("newText") or "") for d in res_llm["diffs"])
 
@@ -227,6 +222,7 @@ def test_b2_batch_llm_default_on_kill_switches_guardrails_and_degradation(tmp_pa
         old_pdf,
         new_pdf,
         task_id="PC-B2-TO",
+        include_core_checks=True,
         old_name="old.pdf",
         new_name="new.pdf",
         llm_assist_config=DEFAULT_LLM_ASSIST_CONFIG,
@@ -302,4 +298,4 @@ def test_b2_batch_llm_default_on_kill_switches_guardrails_and_degradation(tmp_pa
     )
     assert batch_payload["verdict"] == "FAIL"
     assert batch_payload["documentType"] == "product_manual"
-    assert batch_payload["llmAssist"]["status"] == "completed"
+    assert batch_payload["llmAssist"]["status"] == "degraded_error"

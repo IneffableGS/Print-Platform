@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import io
 import re
 from typing import Any
@@ -10,7 +11,11 @@ from app.services.pdf_compare.feature_flags import resolve_feature_flags
 from app.services.pdf_compare.normalize import normalize_text
 from app.services.pdf_compare.session import norm_iou, transform_bbox
 from app.services.pdf_compare.text_diff import _make
-from app.services.pdf_compare.vector_table import extract_vector_topology_tables
+from app.services.pdf_compare.vector_table import (
+    extract_page_segments_and_bands,
+    extract_vector_topology_tables,
+    has_line_table_candidates,
+)
 
 _YEAR = re.compile(
     r"^(?:第|保单年度|年度|year)?0*(\d{1,3})(?:年|年度)?$",
@@ -230,7 +235,9 @@ def _as_table(rows: list[list[Any]], bbox: list[float], cell_boxes: list[list[li
         width0 = max(len(r0), len(r1))
         r0 += [""] * (width0 - len(r0))
         r1 += [""] * (width0 - len(r1))
-        has_span_none = any(c is None or not str(c).strip() for c in raw_rows[0])
+        has_span_none = any(c is None or not str(c).strip() for c in raw_rows[0]) or any(
+            c is None or not str(c).strip() for c in raw_rows[1]
+        )
         h0 = sum(1 for c in r0 if _HEADER_HINT.search(c))
         h1 = sum(1 for c in r1 if _HEADER_HINT.search(c))
         no_data_tokens = not any(year_key(c) or amount_key(c) for c in r0 + r1 if c)
@@ -400,6 +407,34 @@ def _extract_single_row_continuation(
     }
 
 
+_FIND_TABLES_KWARGS_CACHE: dict[type, frozenset[str]] = {}
+
+
+def _supported_find_tables_kwargs(page: Any) -> frozenset[str]:
+    cls = type(page)
+    cached = _FIND_TABLES_KWARGS_CACHE.get(cls)
+    if cached is not None:
+        return cached
+    params: set[str] = set()
+    try:
+        sig = inspect.signature(page.find_tables)
+        has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+        params.update(sig.parameters.keys())
+        if has_var_kw:
+            try:
+                import pymupdf.table as _pymupdf_table
+
+                t_sig = inspect.signature(_pymupdf_table.find_tables)
+                params.update(t_sig.parameters.keys())
+            except Exception:
+                pass
+    except Exception:
+        pass
+    frozen = frozenset(params)
+    _FIND_TABLES_KWARGS_CACHE[cls] = frozen
+    return frozen
+
+
 def _from_finder(
     page: Any,
     strategy: str,
@@ -407,9 +442,27 @@ def _from_finder(
     *,
     single_row_out: list[dict[str, Any]] | None = None,
     page_height: float = 842.0,
+    raw_drawings: list[dict[str, Any]] | None = None,
+    clip: list[float] | None = None,
 ) -> list[dict[str, Any]]:
     try:
-        found = page.find_tables(strategy=strategy)
+        supported = _supported_find_tables_kwargs(page)
+        native_kwargs: dict[str, Any] = {"strategy": strategy}
+        # Explicitly disable PyMuPDF 1.27+/2.x ONNX neural layout model (`use_layout=False`)
+        # to enforce Engine v3.0 zero-neural-model invariant and eliminate ~250-300ms/page overhead.
+        if "use_layout" in supported:
+            native_kwargs["use_layout"] = False
+        kwargs = dict(native_kwargs)
+        if strategy == "lines" and raw_drawings is not None and "paths" in supported:
+            kwargs["paths"] = raw_drawings
+        if clip is not None and rot_mat is None and "clip" in supported:
+            kwargs["clip"] = tuple(clip)
+        try:
+            found = page.find_tables(**kwargs)
+        except TypeError:
+            if kwargs == native_kwargs:
+                raise
+            found = page.find_tables(**native_kwargs)
     except Exception:
         return []
     tables: list[dict[str, Any]] = []
@@ -591,11 +644,11 @@ def _filled_rows(table: dict[str, Any]) -> int:
     return _filled([table.get("header") or []] + list(table.get("rows") or []))
 
 
-def _has_multicolumn_text_candidates(blocks: list[dict[str, Any]]) -> bool:
-    """Fast O(S) pre-filter: only invoke slow PyMuPDF find_tables(strategy='text') when >=3 rows have >=2 separated columns."""
+def _multicolumn_text_clip_rect(blocks: list[dict[str, Any]]) -> list[float] | None:
+    """Fast O(S) pre-filter returning the tight bounding box of multi-column candidate rows, or None."""
     spans = _spans(blocks)
     if len(spans) < 6:
-        return False
+        return None
     rows: list[list[dict[str, Any]]] = []
     for sp in sorted(spans, key=lambda s: (float(s["bbox"][1]), float(s["bbox"][0]))):
         y = float(sp["bbox"][1])
@@ -603,7 +656,7 @@ def _has_multicolumn_text_candidates(blocks: list[dict[str, Any]]) -> bool:
             rows[-1].append(sp)
         else:
             rows.append([sp])
-    multi_col_rows = 0
+    multi_rows: list[list[dict[str, Any]]] = []
     for row in rows:
         if len(row) < 2:
             continue
@@ -617,8 +670,47 @@ def _has_multicolumn_text_candidates(blocks: list[dict[str, Any]]) -> bool:
             else:
                 prev_x1 = max(prev_x1, float(sp["bbox"][2]))
         if cols >= 2:
-            multi_col_rows += 1
-            if multi_col_rows >= 3:
+            multi_rows.append(row)
+    if len(multi_rows) < 3:
+        return None
+    x0 = min(float(sp["bbox"][0]) for row in multi_rows for sp in row)
+    y0 = min(float(sp["bbox"][1]) for row in multi_rows for sp in row)
+    x1 = max(float(sp["bbox"][2]) for row in multi_rows for sp in row)
+    y1 = max(float(sp["bbox"][3]) for row in multi_rows for sp in row)
+    return [max(0.0, x0 - 8.0), max(0.0, y0 - 8.0), x1 + 8.0, y1 + 8.0]
+
+
+def _has_multicolumn_text_candidates(blocks: list[dict[str, Any]]) -> bool:
+    """Fast O(S) pre-filter: only invoke slow PyMuPDF find_tables(strategy='text') when >=3 rows have >=2 separated columns."""
+    return _multicolumn_text_clip_rect(blocks) is not None
+
+
+def _seg_covered_by_tables(
+    seg: tuple[float, float, float],
+    is_horiz: bool,
+    table_boxes: list[list[float]],
+    tol: float = 4.0,
+) -> bool:
+    if not table_boxes:
+        return False
+    axis, s0, s1 = seg
+    if is_horiz:
+        for tb in table_boxes:
+            if tb[1] - tol <= axis <= tb[3] + tol and s0 >= tb[0] - tol and s1 <= tb[2] + tol:
+                return True
+    else:
+        for tb in table_boxes:
+            if tb[0] - tol <= axis <= tb[2] + tol and s0 >= tb[1] - tol and s1 <= tb[3] + tol:
+                return True
+    return False
+
+
+def _has_quad_drawings(raw_drawings: list[dict[str, Any]] | None) -> bool:
+    if not raw_drawings:
+        return False
+    for d in raw_drawings:
+        for item in d.get("items") or ():
+            if item and item[0] == "qu":
                 return True
     return False
 
@@ -630,20 +722,78 @@ def collect_page_tables_with_continuations(
     *,
     page_height: float = 842.0,
     drawing_count: int | None = None,
+    raw_drawings: list[dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str]:
     try:
         single_row_regions: list[dict[str, Any]] = []
         flags = resolve_feature_flags()
+        found: list[dict[str, Any]] = []
+
         if drawing_count is None or drawing_count >= 4:
-            found = _from_finder(
-                page,
-                "lines",
-                rot_mat=rot_mat,
-                single_row_out=single_row_regions,
-                page_height=page_height,
-            )
-            if flags.vector_tsr:
-                vec_tables = extract_vector_topology_tables(page, blocks, rot_mat=rot_mat)
+            effective_drawings = raw_drawings
+            has_drawing_api = effective_drawings is not None or hasattr(page, "get_drawings")
+            if effective_drawings is None and has_drawing_api:
+                try:
+                    effective_drawings = page.get_drawings() or []
+                except Exception:
+                    effective_drawings = None
+
+            if effective_drawings is not None:
+                h_segs, v_segs, fill_bands = extract_page_segments_and_bands(
+                    page,
+                    rot_mat=rot_mat,
+                    raw_drawings=effective_drawings,
+                )
+                has_grid_cand, has_single_row_cand = has_line_table_candidates(h_segs, v_segs)
+                has_quads = _has_quad_drawings(effective_drawings)
+
+                vec_tables: list[dict[str, Any]] = []
+                comp_boxes: list[list[float]] = []
+                if flags.vector_tsr and (has_grid_cand or len(fill_bands) >= 3):
+                    vec_tables = extract_vector_topology_tables(
+                        page,
+                        blocks,
+                        rot_mat=rot_mat,
+                        raw_drawings=effective_drawings,
+                        precomputed_segments=(h_segs, v_segs, fill_bands),
+                        component_boxes_out=comp_boxes,
+                    )
+
+                # Decide whether slow PyMuPDF find_tables(strategy="lines") is still required:
+                # 1. Skip entirely if there are no intersecting grid/single-row segments and no quad paths.
+                # 2. Skip if vector_table already cleanly extracted every grid component (text conserved,
+                #    not boundaryUncertain) and no uncovered grid/single-row segments remain outside them.
+                need_lines_finder = False
+                if has_quads:
+                    need_lines_finder = True
+                elif has_grid_cand or has_single_row_cand:
+                    clean_vec_boxes = [
+                        vt["bbox"]
+                        for vt in vec_tables
+                        if vt.get("source") == "vector-topology" and not vt.get("boundaryUncertain")
+                    ]
+                    all_comps_covered = bool(comp_boxes) and all(
+                        any(_same_table_region(cb, vb) for vb in clean_vec_boxes)
+                        for cb in comp_boxes
+                    )
+                    if not all_comps_covered:
+                        need_lines_finder = True
+                    else:
+                        rem_h = [s for s in h_segs if not _seg_covered_by_tables(s, True, clean_vec_boxes)]
+                        rem_v = [s for s in v_segs if not _seg_covered_by_tables(s, False, clean_vec_boxes)]
+                        rem_grid, rem_single = has_line_table_candidates(rem_h, rem_v)
+                        if rem_grid or rem_single:
+                            need_lines_finder = True
+
+                if need_lines_finder:
+                    found = _from_finder(
+                        page,
+                        "lines",
+                        rot_mat=rot_mat,
+                        single_row_out=single_row_regions,
+                        page_height=page_height,
+                        raw_drawings=effective_drawings,
+                    )
                 for vt in vec_tables:
                     if not any(_same_table_region(vt["bbox"], item["bbox"]) for item in found):
                         found.append(vt)
@@ -652,14 +802,39 @@ def collect_page_tables_with_continuations(
                             vt if _same_table_region(vt["bbox"], item["bbox"]) else item
                             for item in found
                         ]
-        else:
-            found = []
+            else:
+                # Fallback for mock pages without get_drawings()
+                found = _from_finder(
+                    page,
+                    "lines",
+                    rot_mat=rot_mat,
+                    single_row_out=single_row_regions,
+                    page_height=page_height,
+                )
+                if flags.vector_tsr:
+                    vec_tables = extract_vector_topology_tables(
+                        page,
+                        blocks,
+                        rot_mat=rot_mat,
+                        raw_drawings=raw_drawings,
+                    )
+                    for vt in vec_tables:
+                        if not any(_same_table_region(vt["bbox"], item["bbox"]) for item in found):
+                            found.append(vt)
+                        elif vt.get("hasMergedCells"):
+                            found = [
+                                vt if _same_table_region(vt["bbox"], item["bbox"]) else item
+                                for item in found
+                            ]
+
         for grid in _from_blocks(blocks):
             if not any(_same_table_region(grid["bbox"], item["bbox"]) for item in found + single_row_regions):
                 found.append(grid)
         text_blocks = [block for block in blocks if block.get("norm")]
-        if not found and len(text_blocks) >= 4 and _has_multicolumn_text_candidates(blocks):
-            found = _from_finder(page, "text", rot_mat=rot_mat)
+        if not found and len(text_blocks) >= 4:
+            clip_rect = _multicolumn_text_clip_rect(blocks)
+            if clip_rect is not None:
+                found = _from_finder(page, "text", rot_mat=rot_mat, clip=clip_rect)
         merged = _merge(found)
         dedup_single = [
             region
@@ -676,17 +851,26 @@ def collect_page_tables(page: Any, blocks: list[dict[str, Any]], rot_mat: Any = 
     return tables, err
 
 
-def supplement_pdfplumber(data: bytes, pages: list[dict[str, Any]]) -> None:
-    """PyMuPDF 没建出表、但文字像表格时，再用 pdfplumber 补一次。"""
-    pending = [page for page in pages if not page.get("tables") and _looks_tabular(page)]
+def supplement_pdfplumber(data: bytes, pages: list[dict[str, Any]]) -> set[int]:
+    """PyMuPDF 没建出表、但文字像表格时，再用 pdfplumber 补一次。返回实际补充到表的页码集合。"""
+    updated_pages: set[int] = set()
+    # Low-text / scanned pages never benefit from pdfplumber lattice detection; skip them to
+    # avoid re-opening the PDF and paying ~1-2s on 50-120 page pure-image attachments.
+    pending = [
+        page
+        for page in pages
+        if not page.get("tables")
+        and int(page.get("charCount") or 0) >= 40
+        and _looks_tabular(page)
+    ]
     if not pending:
-        return
+        return updated_pages
     try:
         import pdfplumber
     except Exception as exc:
         for page in pending:
             page["tableError"] = page.get("tableError") or type(exc).__name__
-        return
+        return updated_pages
     try:
         with pdfplumber.open(io.BytesIO(data)) as pdf:
             for page in pending:
@@ -710,10 +894,14 @@ def supplement_pdfplumber(data: bytes, pages: list[dict[str, Any]]) -> None:
                     item = _as_table(rows, _bbox_of(table.bbox) or [0, 0, 0, 0], cell_boxes, "pdfplumber")
                     if item and item["bbox"][2] > item["bbox"][0]:
                         found.append(item)
-                page["tables"] = _merge(found)
+                merged = _merge(found)
+                page["tables"] = merged
+                if merged:
+                    updated_pages.add(int(page["pageNumber"]))
     except Exception as exc:
         for page in pending:
             page["tableError"] = page.get("tableError") or type(exc).__name__
+    return updated_pages
 
 
 def _has_grid_drawings(drawings: list[dict[str, Any]]) -> bool:
@@ -1110,8 +1298,10 @@ def _can_stitch_fragment(
     if _table_has_following_body(prev_page, prev_tail_frag["bbox"]):
         return False
 
+    page_h = float(next_page.get("height") or 842.0)
+    top_band = max(160.0, 0.28 * page_h)
     if is_single_row:
-        if not frag.get("nearPageTop"):
+        if not frag.get("nearPageTop") and float(frag["bbox"][1]) > top_band:
             return False
         return not _table_has_preceding_body(next_page, frag["bbox"])
 
@@ -1131,8 +1321,7 @@ def _can_stitch_fragment(
             or any(year_key(r[kc]) for r in frag["rows"] if kc < len(r))
         ):
             return True
-        page_h = float(next_page.get("height") or 842.0)
-        return float(frag["bbox"][1]) <= max(160.0, 0.25 * page_h)
+        return float(frag["bbox"][1]) <= top_band
     return False
 
 

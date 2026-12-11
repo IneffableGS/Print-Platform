@@ -5,6 +5,14 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+if [ "${1:-}" = "--deploy" ]; then
+  exec bash "$ROOT/deploy/offline-service.sh" deploy
+fi
+export PIP_NO_INDEX=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_CONFIG_FILE=/dev/null
+
+if [ -f "$ROOT/SHA256SUMS" ]; then
+  sha256sum --check --strict --quiet SHA256SUMS
+fi
 
 echo "==> [1/5] 校验离线包目录结构与核心静态资源"
 for req in \
@@ -57,8 +65,8 @@ else
   exit 1
 fi
 
-"$PYTHON_BIN" -c "import sys; assert sys.version_info >= (3, 11), sys.version" \
-  || { echo "错误：需要 Python 3.11+，当前为 $("$PYTHON_BIN" --version 2>&1)"; exit 1; }
+"$PYTHON_BIN" -c "import platform, sys; assert sys.version_info[:2] == (3, 11) and platform.system() == 'Linux' and platform.machine() == 'x86_64'" \
+  || { echo "错误：此离线包需要 Linux x86_64 和 Python 3.11"; exit 1; }
 "$PYTHON_BIN" -c "
 import platform, sys
 lib, ver = platform.libc_ver()
@@ -69,6 +77,9 @@ if lib == 'glibc' and ver:
         sys.exit(1)
 "
 echo "    使用 Python: $("$PYTHON_BIN" --version 2>&1) ($PYTHON_BIN)"
+if [ "${1:-}" = "--prepare-runtime" ]; then
+  exit 0
+fi
 
 echo "==> [3/5] 创建并初始化离线虚拟环境 backend/.venv"
 VENV_PY="$ROOT/backend/.venv/bin/python"
@@ -89,7 +100,8 @@ fi
 echo "==> [4/5] 离线安装后端依赖（--no-index --no-build-isolation, extras=${EXTRAS}）"
 (
   cd "$ROOT/backend"
-  "$VENV_PY" -m pip install --no-index --no-build-isolation --find-links "$WHEEL_DIR" -e ".[${EXTRAS}]"
+  "$VENV_PY" -m pip install --no-index --no-compile --find-links "$WHEEL_DIR" 'setuptools>=68' wheel
+  "$VENV_PY" -m pip install --no-index --no-compile --no-build-isolation --find-links "$WHEEL_DIR" -e ".[${EXTRAS}]"
 )
 
 echo "    安装 PaddleOCR 离线栈并执行 OCR 冒烟测试 ..."
@@ -125,8 +137,12 @@ print('ALL_REQUIRED_PYTHON_MODULES_OK')
 "
 "$PYTHON_BIN" "$ROOT/scripts/doctor.py" post --root "$ROOT" --python "$VENV_PY" --profile standalone
 
+if [ -n "${ORACLE_INSTANT_CLIENT_ZIP:-}" ]; then
+  "$VENV_PY" "$ROOT/deploy/install-oracle-thick.py" "$ORACLE_INSTANT_CLIENT_ZIP"
+fi
+
 echo
 echo "离线安装完成！后续启动方式："
 echo "  1. 编辑 $ROOT/.env（配置 DATABASE_URL 等环境变量）"
-echo "  2. 执行 OFFLINE_MODE=1 SKIP_BUILD=1 HOST_ADDRESS=0.0.0.0 PORT=8001 ./start.sh"
-echo "  3. 运行 ./deploy/offline-verify.sh http://127.0.0.1:8001 验证服务与字体/离线资源"
+echo "  2. 执行 bash deploy/offline-service.sh start（systemd）"
+echo "  3. 运行 ./deploy/offline-verify.sh http://127.0.0.1:8011 验证服务与字体/离线资源"
