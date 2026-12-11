@@ -1777,7 +1777,7 @@ def verify_ocr_diffs_visually(
         return local_suppressed, local_suppressed_records
 
     pair_items = list(candidates_by_pair.items())
-    max_workers = min(4, max(1, os.cpu_count() or 2), len(pair_items))
+    max_workers = _resolve_visual_max_workers(len(pair_items))
     if max_workers >= 2:
         chunk_size = max_workers * 2
         with ThreadPoolExecutor(max_workers=max_workers) as pool:
@@ -1896,6 +1896,18 @@ def _count_non_table_drawings(page: dict[str, Any]) -> int:
             if count > _NON_TABLE_DRAWING_LIMIT:
                 return count
     return count
+
+
+def _resolve_visual_max_workers(item_count: int) -> int:
+    """Resolve visual thread pool size honoring per-worker budget when set by batch workers."""
+    if item_count <= 1:
+        return max(1, item_count)
+    raw = (os.environ.get("PDF_COMPARE_WORKER_THREADS") or "").strip()
+    if raw.isdigit() and int(raw) >= 1:
+        budget = min(4, int(raw))
+    else:
+        budget = min(4, max(1, os.cpu_count() or 2))
+    return max(1, min(budget, item_count))
 
 
 def _is_healthy_native_pair(
@@ -2482,7 +2494,7 @@ def compare_visual(
         return summary, local_diffs
 
     try:
-        max_workers = min(4, max(1, os.cpu_count() or 2), len(confident))
+        max_workers = _resolve_visual_max_workers(len(confident))
         if len(confident) >= 3 and max_workers >= 2:
             # Bounded chunked ThreadPoolExecutor: OpenCV/NumPy release the GIL while keeping peak RAM bounded.
             chunk_size = max_workers * 2

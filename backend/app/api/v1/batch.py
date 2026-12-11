@@ -31,7 +31,7 @@ from app.services.batch_audit import (
     transition_job_status,
 )
 from app.services.batch_report import build_batch_report
-from app.services.batch_runner import resume_batch_job, run_batch
+from app.services.batch_runner import resolve_batch_concurrency, resume_batch_job, run_batch
 from app.services.oracle_client import (
     OraclePolicyProvider,
     build_oracle_provider,
@@ -266,8 +266,10 @@ def batch_health(
             "oldContractDirReady": old_dir_ok,
             "databaseDialect": dialect_name,
             "workerMode": "process_pool" if exec_mode == "process" else "thread_pool",
-            "concurrency": int(settings.batch_concurrency),
+            "concurrency": resolve_batch_concurrency(settings),
+            "configuredConcurrency": int(settings.batch_concurrency),
             "itemTimeoutSeconds": int(settings.batch_item_timeout_seconds),
+            "itemTimeoutMaxSeconds": int(getattr(settings, "batch_item_timeout_max_seconds", 900)),
             "maxTasksPerChild": int(getattr(settings, "batch_worker_max_tasks_per_child", 8)),
             "scheduleEnabled": stored["scheduleEnabled"],
             "scheduleTime": stored["scheduleTime"],

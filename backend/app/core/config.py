@@ -106,12 +106,16 @@ class Settings(BaseSettings):
     batch_cron: str = "0 8 * * *"
     batch_schedule_interval_minutes: int = 60
     batch_timezone: str = "Asia/Shanghai"
-    batch_concurrency: int = 2
+    # 0=按宿主机核数/内存自动选择（<=4核或<=10G内存为1槽，避免多份百页合同并发换页/抢核）；>=1 为显式并发槽数
+    batch_concurrency: int = 0
     batch_executor_mode: str = "process"
     batch_worker_max_tasks_per_child: int = 8
     batch_tmp_dir: str = ""
     batch_item_stale_minutes: int = 120
-    batch_item_timeout_seconds: int = 300
+    # 单份合同基础超时（与交互比对 480s 对齐），超过 50 页按每页弹性增加预算并受上限约束
+    batch_item_timeout_seconds: int = 480
+    batch_item_timeout_per_extra_page_seconds: float = 3.0
+    batch_item_timeout_max_seconds: int = 900
     # 批量终验默认关注字段（逗号分隔 fieldKey）；空则用内置核心清单
     batch_core_fields: str = ""
 

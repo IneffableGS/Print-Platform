@@ -16,9 +16,11 @@ import hashlib
 import json
 import logging
 import multiprocessing
+import os
 from pathlib import Path
 import re
 import secrets
+import sys
 import threading
 import time
 import traceback
@@ -47,7 +49,14 @@ from app.services.batch_audit import (
     transition_item_status,
     transition_job_status,
 )
-from app.services.batch_pipeline import _commit_with_retry, _sqlite_write_guard, process_policy_bundle
+from app.services.batch_pipeline import (
+    _commit_with_retry,
+    _sqlite_write_guard,
+    batch_item_progress_path,
+    cleanup_batch_item_progress,
+    process_policy_bundle,
+    read_batch_item_progress,
+)
 from app.services.batch_scheduler import _resolve_timezone
 from app.services.oracle_client import (
     OraclePolicyLookupResult,
@@ -160,6 +169,149 @@ def _can_use_process_pool(
     if getattr(process_policy_bundle, "__module__", "") != "app.services.batch_pipeline":
         return False
     return True
+
+
+def _batch_host_memory_gib() -> float:
+    """Best-effort total host RAM in GiB (Linux /proc/meminfo & Windows GlobalMemoryStatusEx)."""
+    try:
+        if sys.platform.startswith("linux"):
+            for line in Path("/proc/meminfo").read_text(encoding="ascii").splitlines():
+                if line.startswith("MemTotal:"):
+                    parts = line.split()
+                    if len(parts) >= 2:
+                        return int(parts[1]) / (1024.0 * 1024.0)
+        elif sys.platform == "win32":
+            import ctypes
+            from ctypes import wintypes
+
+            class MemoryStatusEx(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", wintypes.DWORD),
+                    ("dwMemoryLoad", wintypes.DWORD),
+                    ("ullTotalPhys", ctypes.c_uint64),
+                    ("ullAvailPhys", ctypes.c_uint64),
+                    ("ullTotalPageFile", ctypes.c_uint64),
+                    ("ullAvailPageFile", ctypes.c_uint64),
+                    ("ullTotalVirtual", ctypes.c_uint64),
+                    ("ullAvailVirtual", ctypes.c_uint64),
+                    ("ullAvailExtendedVirtual", ctypes.c_uint64),
+                ]
+
+            stat = MemoryStatusEx()
+            stat.dwLength = ctypes.sizeof(stat)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+                return float(stat.ullTotalPhys) / (1024.0**3)
+    except Exception:
+        pass
+    return 0.0
+
+
+def resolve_batch_concurrency(
+    settings: Settings,
+    *,
+    cpu_count: int | None = None,
+    mem_gib: float | None = None,
+) -> int:
+    """Resolve effective batch concurrency; 0=auto (<=4 cores or <=10GiB defaults to 1 slot)."""
+    configured = int(getattr(settings, "batch_concurrency", 0) or 0)
+    if configured > 0:
+        return max(1, min(8, configured))
+    cpus = int(cpu_count) if cpu_count is not None else int(os.cpu_count() or 4)
+    mem = float(mem_gib) if mem_gib is not None else _batch_host_memory_gib()
+    if cpus <= 4 or (0.0 < mem <= 10.0):
+        return 1
+    return 2
+
+
+def compute_effective_batch_item_timeout(
+    base_timeout_seconds: int,
+    *,
+    max_pages: int = 0,
+    per_extra_page_seconds: float = 3.0,
+    max_timeout_seconds: int = 900,
+    baseline_pages: int = 50,
+) -> int:
+    """Compute per-item timeout with elastic extension for long PDFs (>50 pages)."""
+    base = int(base_timeout_seconds or 0)
+    if base <= 0:
+        return 0
+    pages = max(0, int(max_pages or 0))
+    extra_pages = max(0, pages - max(0, int(baseline_pages)))
+    rate = max(0.0, float(per_extra_page_seconds or 0.0))
+    bonus = int(round(extra_pages * rate)) if (extra_pages > 0 and rate > 0.0) else 0
+    raw_limit = base + bonus
+    cap = int(max_timeout_seconds or 0)
+    if cap > 0:
+        return min(max(base, cap), raw_limit)
+    return raw_limit
+
+
+def _resolve_batch_rss_recycle_mb(settings: Settings) -> int:
+    raw_batch = int(getattr(settings, "batch_worker_rss_recycle_mb", 0) or 0)
+    if raw_batch < 0:
+        return 0
+    if raw_batch > 0:
+        return raw_batch
+    return max(0, int(getattr(settings, "compare_worker_rss_recycle_mb", 2048) or 0))
+
+
+def _format_timeout_diagnostics(
+    *,
+    base_timeout: int,
+    effective_timeout: int,
+    elapsed_sec: float,
+    progress_snap: dict[str, Any] | None,
+    subprocess_mode: bool,
+) -> tuple[str, str]:
+    headline = (
+        f"单份合同比对子进程超时（超过 {effective_timeout} 秒），已强制终止隔离工作进程"
+        if subprocess_mode
+        else f"单份合同比对超时（超过 {effective_timeout} 秒）"
+    )
+    if not isinstance(progress_snap, dict) or not progress_snap:
+        detail = (
+            f"baseTimeoutSeconds={base_timeout}\n"
+            f"effectiveTimeoutSeconds={effective_timeout}\n"
+            f"elapsedSeconds={elapsed_sec:.1f}\n"
+            "lastStage=unknown（子进程尚未写入阶段进度快照，可能仍处于冷启动或下载阶段）"
+        )
+        return headline, detail
+
+    stage = str(progress_snap.get("stage") or "").strip()
+    msg = str(progress_snap.get("message") or "").strip()
+    pct = progress_snap.get("percent")
+    old_pg = int(progress_snap.get("oldPageCount") or 0)
+    new_pg = int(progress_snap.get("newPageCount") or 0)
+    rss_mb = progress_snap.get("rssMb")
+    updated_at = str(progress_snap.get("updatedAt") or "").strip()
+    pid = progress_snap.get("pid")
+
+    suffix_parts: list[str] = []
+    if stage or msg:
+        stage_tag = f"[{stage}] " if stage else ""
+        pct_tag = f"（{int(pct)}%）" if isinstance(pct, (int, float)) and 0 < int(pct) < 100 else ""
+        suffix_parts.append(f"最后阶段：{stage_tag}{msg}{pct_tag}".strip())
+    if old_pg > 0 or new_pg > 0:
+        suffix_parts.append(f"页数：{old_pg}/{new_pg}")
+    if suffix_parts:
+        headline = f"{headline}；{'，'.join(suffix_parts)}"
+
+    detail_lines = [
+        f"baseTimeoutSeconds={base_timeout}",
+        f"effectiveTimeoutSeconds={effective_timeout}",
+        f"elapsedSeconds={elapsed_sec:.1f}",
+        f"lastStage={stage or 'unknown'}",
+        f"lastMessage={msg or '-'}",
+        f"percent={pct if pct is not None else '-'}",
+        f"pages={old_pg}/{new_pg}",
+    ]
+    if rss_mb is not None:
+        detail_lines.append(f"workerRssMb={rss_mb}")
+    if pid is not None:
+        detail_lines.append(f"workerPid={pid}")
+    if updated_at:
+        detail_lines.append(f"lastProgressAt={updated_at}")
+    return headline, "\n".join(detail_lines)
 
 
 def _check_no_overlapping_active_job(
@@ -624,32 +776,47 @@ def _execute_ready_bundles_unguarded(
         except Exception:  # noqa: BLE001
             logger.debug("batch heartbeat touch skipped job=%s", job_id, exc_info=True)
 
+    native_pipeline = getattr(process_policy_bundle, "__module__", "") == "app.services.batch_pipeline"
+    thread_progress_map: dict[str, Path] = {}
+
     def _run_one(item_id: str, bundle: PolicyBundle) -> str:
         with started_lock:
             started_ts_map[item_id] = time.monotonic()
         if _job_is_cancelling():
             _skip_cancelled(item_id)
             return "SKIPPED"
-        if factory is None:
-            return process_policy_bundle(
-                storage=storage,
-                settings=settings,
-                session=session,
-                job_id=job_id,
-                item_id=item_id,
-                bundle=bundle,
-            )
-        with factory() as worker_session:
-            status = process_policy_bundle(
-                storage=storage,
-                settings=settings,
-                session=worker_session,
-                job_id=job_id,
-                item_id=item_id,
-                bundle=bundle,
-            )
-            _commit_with_retry(worker_session)
-            return status
+        p_path = batch_item_progress_path(settings, job_id, item_id) if native_pipeline else None
+        if p_path is not None:
+            cleanup_batch_item_progress(p_path)
+            thread_progress_map[item_id] = p_path
+        extra_kw: dict[str, Any] = {"progress_path": p_path} if p_path is not None else {}
+        try:
+            if factory is None:
+                return process_policy_bundle(
+                    storage=storage,
+                    settings=settings,
+                    session=session,
+                    job_id=job_id,
+                    item_id=item_id,
+                    bundle=bundle,
+                    **extra_kw,
+                )
+            with factory() as worker_session:
+                status = process_policy_bundle(
+                    storage=storage,
+                    settings=settings,
+                    session=worker_session,
+                    job_id=job_id,
+                    item_id=item_id,
+                    bundle=bundle,
+                    **extra_kw,
+                )
+                _commit_with_retry(worker_session)
+                return status
+        finally:
+            if p_path is not None and item_id in thread_progress_map:
+                # Keep progress file until caller collects or times out; cleaned up below for sequential runs.
+                pass
 
     def _mark_unhandled_failure(
         target_session: Session,
@@ -681,7 +848,34 @@ def _execute_ready_bundles_unguarded(
                 refresh_job_counts(target_session, job_id)
                 _commit_with_retry(target_session)
 
-    item_timeout = int(getattr(settings, "batch_item_timeout_seconds", 300) or 0)
+    item_timeout = int(getattr(settings, "batch_item_timeout_seconds", 480) or 0)
+    per_extra_page_sec = float(
+        getattr(settings, "batch_item_timeout_per_extra_page_seconds", 3.0) or 0.0
+    )
+    max_item_timeout = int(getattr(settings, "batch_item_timeout_max_seconds", 900) or 0)
+    effective_concurrency = resolve_batch_concurrency(settings)
+    rss_recycle_mb = _resolve_batch_rss_recycle_mb(settings)
+
+    def _effective_timeout_for(progress_path: Path | None) -> tuple[int, dict[str, Any] | None]:
+        if item_timeout <= 0:
+            return 0, None
+        snap = read_batch_item_progress(progress_path)
+        max_pages = 0
+        if isinstance(snap, dict):
+            max_pages = max(
+                int(snap.get("oldPageCount") or 0),
+                int(snap.get("newPageCount") or 0),
+            )
+        return (
+            compute_effective_batch_item_timeout(
+                item_timeout,
+                max_pages=max_pages,
+                per_extra_page_seconds=per_extra_page_sec,
+                max_timeout_seconds=max_item_timeout,
+            ),
+            snap,
+        )
+
     if ready and _can_use_process_pool(settings, storage, factory):
         from app.services import model_scene
         from app.services.batch_worker import run_policy_bundle_in_subprocess
@@ -690,7 +884,7 @@ def _execute_ready_bundles_unguarded(
         storage_spec = _build_subprocess_storage_spec(storage)
         assert storage_spec is not None
         settings_payload = settings.model_dump()
-        max_workers = max(1, int(settings.batch_concurrency))
+        max_workers = max(1, effective_concurrency)
         max_tasks = max(1, int(getattr(settings, "batch_worker_max_tasks_per_child", 8) or 8))
         mp_ctx = multiprocessing.get_context("spawn")
         s3_pfx = settings.s3_prefix if settings.s3_prefix.endswith("/") else f"{settings.s3_prefix}/"
@@ -736,19 +930,30 @@ def _execute_ready_bundles_unguarded(
             with _GLOBAL_BATCH_SLOT_LOCK:
                 _GLOBAL_ACTIVE_BATCH_SLOTS = max(0, _GLOBAL_ACTIVE_BATCH_SLOTS - 1)
 
-        def _upload_crash_error_json(bnd: PolicyBundle, err_msg: str) -> None:
+        def _upload_crash_error_json(
+            bnd: PolicyBundle,
+            err_msg: str,
+            *,
+            detail: str = "",
+            last_progress: dict[str, Any] | None = None,
+        ) -> None:
             result_prefix = build_verify_result_prefix(
                 settings.s3_prefix, bnd.yyyy, bnd.mm, bnd.dd, bnd.policy_no
             )
             try:
+                err_payload: dict[str, Any] = {
+                    "policyNo": bnd.policy_no,
+                    "jobId": job_id,
+                    "oldPdfKey": bnd.old_pdf_key,
+                    "newPdfKey": bnd.new_pdf_key,
+                    "error": err_msg,
+                }
+                if detail:
+                    err_payload["detail"] = detail
+                if isinstance(last_progress, dict) and last_progress:
+                    err_payload["lastProgress"] = last_progress
                 error_bytes = json.dumps(
-                    {
-                        "policyNo": bnd.policy_no,
-                        "jobId": job_id,
-                        "oldPdfKey": bnd.old_pdf_key,
-                        "newPdfKey": bnd.new_pdf_key,
-                        "error": err_msg,
-                    },
+                    err_payload,
                     ensure_ascii=False,
                     indent=2,
                 ).encode("utf-8")
@@ -760,7 +965,7 @@ def _execute_ready_bundles_unguarded(
         # Per-slot single-worker pools: timeout or crash kills ONLY that slot's PID without disrupting healthy siblings.
         slot_pools: list[ProcessPoolExecutor | None] = [None] * max_workers
         free_slots: deque[int] = deque(range(max_workers))
-        in_flight: dict[Future[str], tuple[int, str, PolicyBundle, float]] = {}
+        in_flight: dict[Future[str], tuple[int, str, PolicyBundle, float, Path]] = {}
         poll_interval = (
             min(2.0, max(0.25, float(item_timeout) / 2.0)) if item_timeout > 0 else 2.0
         )
@@ -789,6 +994,8 @@ def _execute_ready_bundles_unguarded(
                     if slot_pools[slot_idx] is None:
                         slot_pools[slot_idx] = _make_slot_pool()
                     next_id, next_bundle = queue.popleft()
+                    prog_path = batch_item_progress_path(settings, job_id, next_id)
+                    cleanup_batch_item_progress(prog_path)
                     try:
                         fut = slot_pools[slot_idx].submit(  # type: ignore[union-attr]
                             run_policy_bundle_in_subprocess,
@@ -797,13 +1004,16 @@ def _execute_ready_bundles_unguarded(
                             job_id,
                             next_id,
                             asdict(next_bundle),
+                            str(prog_path),
+                            max_workers,
                         )
                     except Exception:
+                        cleanup_batch_item_progress(prog_path)
                         _release_global_slot()
                         free_slots.appendleft(slot_idx)
                         queue.appendleft((next_id, next_bundle))
                         raise
-                    in_flight[fut] = (slot_idx, next_id, next_bundle, time.monotonic())
+                    in_flight[fut] = (slot_idx, next_id, next_bundle, time.monotonic(), prog_path)
 
                 if not in_flight:
                     if queue:
@@ -816,10 +1026,29 @@ def _execute_ready_bundles_unguarded(
                     return_when=FIRST_COMPLETED,
                 )
                 for fut in done:
-                    slot_idx, item_id, bundle, _submit_ts = in_flight.pop(fut)
+                    slot_idx, item_id, bundle, _submit_ts, prog_path = in_flight.pop(fut)
                     _release_global_slot()
+                    done_snap = read_batch_item_progress(prog_path)
+                    cleanup_batch_item_progress(prog_path)
                     try:
                         fut.result()
+                        if (
+                            rss_recycle_mb > 0
+                            and slot_pools[slot_idx] is not None
+                            and isinstance(done_snap, dict)
+                            and float(done_snap.get("rssMb") or 0.0) >= float(rss_recycle_mb)
+                        ):
+                            logger.info(
+                                "recycling batch worker slot=%d rss=%.1fMB >= %dMB",
+                                slot_idx,
+                                float(done_snap.get("rssMb") or 0.0),
+                                rss_recycle_mb,
+                            )
+                            try:
+                                slot_pools[slot_idx].shutdown(wait=True, cancel_futures=False)  # type: ignore[union-attr]
+                            except Exception:  # noqa: BLE001
+                                _kill_process_pool(slot_pools[slot_idx])  # type: ignore[arg-type]
+                            slot_pools[slot_idx] = None
                     except BrokenProcessPool as exc:
                         if slot_pools[slot_idx] is not None:
                             _kill_process_pool(slot_pools[slot_idx])  # type: ignore[arg-type]
@@ -828,7 +1057,9 @@ def _execute_ready_bundles_unguarded(
                             row = err_session.get(BatchJobItemRow, item_id)
                             if row is not None and row.status in {"PENDING", "RUNNING"}:
                                 crash_msg = f"隔离工作子进程异常退出：{exc}"
-                                _upload_crash_error_json(bundle, crash_msg)
+                                _upload_crash_error_json(
+                                    bundle, crash_msg, last_progress=done_snap
+                                )
                                 _mark_unhandled_failure(
                                     err_session,
                                     item_id,
@@ -849,34 +1080,52 @@ def _execute_ready_bundles_unguarded(
 
                 if item_timeout > 0 and in_flight:
                     now_mono = time.monotonic()
-                    expired_futs = [
-                        fut
-                        for fut, (_sidx, _iid, _bnd, submit_ts) in in_flight.items()
-                        if (now_mono - submit_ts) > item_timeout
-                    ]
-                    for fut in expired_futs:
-                        slot_idx, iid, bnd, _submit_ts = in_flight.pop(fut)
+                    expired_futs: list[tuple[Future[str], int, float, dict[str, Any] | None]] = []
+                    for fut, (_sidx, _iid, _bnd, submit_ts, prog_path) in in_flight.items():
+                        elapsed_sec = now_mono - submit_ts
+                        if elapsed_sec <= item_timeout:
+                            continue
+                        eff_timeout, snap = _effective_timeout_for(prog_path)
+                        if eff_timeout > 0 and elapsed_sec > eff_timeout:
+                            expired_futs.append((fut, eff_timeout, elapsed_sec, snap))
+                    for fut, eff_timeout, elapsed_sec, snap in expired_futs:
+                        slot_idx, iid, bnd, _submit_ts, prog_path = in_flight.pop(fut)
                         _release_global_slot()
                         if slot_pools[slot_idx] is not None:
                             _kill_process_pool(slot_pools[slot_idx])  # type: ignore[arg-type]
                             slot_pools[slot_idx] = None
+                        latest_snap = read_batch_item_progress(prog_path) or snap
+                        cleanup_batch_item_progress(prog_path)
                         free_slots.append(slot_idx)
                         with factory() as rec_session:
                             row = rec_session.get(BatchJobItemRow, iid)
                             if row is not None and row.status not in {"SUCCESS", "SKIPPED", "FAILED"}:
-                                timeout_msg = f"单份合同比对子进程超时（超过 {item_timeout} 秒），已强制终止隔离工作进程"
-                                _upload_crash_error_json(bnd, timeout_msg)
+                                timeout_msg, timeout_detail = _format_timeout_diagnostics(
+                                    base_timeout=item_timeout,
+                                    effective_timeout=eff_timeout,
+                                    elapsed_sec=elapsed_sec,
+                                    progress_snap=latest_snap,
+                                    subprocess_mode=True,
+                                )
+                                _upload_crash_error_json(
+                                    bnd,
+                                    timeout_msg,
+                                    detail=timeout_detail,
+                                    last_progress=latest_snap,
+                                )
                                 _mark_unhandled_failure(
                                     rec_session,
                                     iid,
                                     bnd,
                                     TimeoutError(timeout_msg),
-                                    "",
+                                    timeout_detail,
                                 )
         finally:
             had_in_flight = bool(in_flight)
             for fut in list(in_flight.keys()):
-                in_flight.pop(fut, None)
+                popped = in_flight.pop(fut, None)
+                if popped is not None:
+                    cleanup_batch_item_progress(popped[4])
                 _release_global_slot()
             for idx, sp in enumerate(slot_pools):
                 if sp is not None:
@@ -888,14 +1137,16 @@ def _execute_ready_bundles_unguarded(
                         except Exception:  # noqa: BLE001
                             _kill_process_pool(sp)
                     slot_pools[idx] = None
-    elif factory is None or settings.batch_concurrency <= 1 or len(ready) <= 1:
+    elif factory is None or effective_concurrency <= 1 or len(ready) <= 1:
         for item_id, bundle in ready:
             try:
                 _run_one(item_id, bundle)
             except Exception as exc:  # noqa: BLE001
                 _mark_unhandled_failure(session, item_id, bundle, exc, traceback.format_exc())
+            finally:
+                cleanup_batch_item_progress(thread_progress_map.pop(item_id, None))
     else:
-        pool = ThreadPoolExecutor(max_workers=settings.batch_concurrency)
+        pool = ThreadPoolExecutor(max_workers=effective_concurrency)
         timed_out_any = False
         try:
             future_map = {
@@ -908,6 +1159,7 @@ def _execute_ready_bundles_unguarded(
                 done, pending = wait(pending, timeout=poll_interval, return_when=FIRST_COMPLETED)
                 for future in done:
                     item_id, bundle = future_map[future]
+                    cleanup_batch_item_progress(thread_progress_map.pop(item_id, None))
                     try:
                         future.result()
                     except Exception as exc:  # noqa: BLE001
@@ -919,26 +1171,45 @@ def _execute_ready_bundles_unguarded(
                     _touch_heartbeat()
                     if item_timeout > 0:
                         now_mono = time.monotonic()
-                        expired = []
+                        expired: list[tuple[Future[str], int, float, dict[str, Any] | None]] = []
                         for future in list(pending):
                             item_id, bundle = future_map[future]
                             with started_lock:
                                 start_t = started_ts_map.get(item_id)
-                            if start_t is not None and (now_mono - start_t) > item_timeout:
-                                expired.append(future)
-                        for future in expired:
+                            if start_t is None:
+                                continue
+                            elapsed_sec = now_mono - start_t
+                            if elapsed_sec <= item_timeout:
+                                continue
+                            eff_timeout, snap = _effective_timeout_for(thread_progress_map.get(item_id))
+                            if eff_timeout > 0 and elapsed_sec > eff_timeout:
+                                expired.append((future, eff_timeout, elapsed_sec, snap))
+                        for future, eff_timeout, elapsed_sec, snap in expired:
                             pending.discard(future)
                             timed_out_any = True
                             item_id, bundle = future_map[future]
+                            p_path = thread_progress_map.pop(item_id, None)
+                            latest_snap = read_batch_item_progress(p_path) or snap
+                            cleanup_batch_item_progress(p_path)
+                            timeout_msg, timeout_detail = _format_timeout_diagnostics(
+                                base_timeout=item_timeout,
+                                effective_timeout=eff_timeout,
+                                elapsed_sec=elapsed_sec,
+                                progress_snap=latest_snap,
+                                subprocess_mode=False,
+                            )
                             with factory() as err_session:
                                 _mark_unhandled_failure(
                                     err_session,
                                     item_id,
                                     bundle,
-                                    TimeoutError(f"单份合同比对超时（超过 {item_timeout} 秒）"),
-                                    "",
+                                    TimeoutError(timeout_msg),
+                                    timeout_detail,
                                 )
         finally:
+            for p_path in list(thread_progress_map.values()):
+                cleanup_batch_item_progress(p_path)
+            thread_progress_map.clear()
             pool.shutdown(wait=not timed_out_any, cancel_futures=False)
 
     with _sqlite_write_guard(session):

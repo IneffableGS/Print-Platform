@@ -18,7 +18,7 @@ def test_mysql_is_default_database_and_process_pool_is_default_executor(monkeypa
     assert "charset=utf8mb4" in s.database_url
     assert s.batch_executor_mode == "process"
     assert s.batch_worker_max_tasks_per_child == 8
-    assert s.batch_item_timeout_seconds == 300
+    assert s.batch_item_timeout_seconds == 480
 
     mysql_engine = create_engine_from_settings(s)
     try:
@@ -55,7 +55,7 @@ def test_batch_and_s3_settings_defaults(monkeypatch):
     assert s.batch_cron == "0 8 * * *"
     assert s.batch_schedule_interval_minutes == 60
     assert s.batch_timezone == "Asia/Shanghai"
-    assert s.batch_concurrency == 2
+    assert s.batch_concurrency == 0
     assert s.batch_schedule_enabled is False
     assert s.batch_item_stale_minutes == 120
     assert s.s3_force_path_style is True
@@ -76,6 +76,21 @@ def test_batch_and_s3_settings_defaults(monkeypatch):
     assert s.oracle_edor_url_column == "EDOR_URL"
     assert s.oracle_user == "developer"
     assert s.oracle_password == ""
+
+
+def test_batch_limits_respect_resource_budget_and_long_document_page_count():
+    from app.services.batch_runner import compute_effective_batch_item_timeout, resolve_batch_concurrency
+
+    automatic = Settings(batch_concurrency=0)
+    assert resolve_batch_concurrency(automatic, cpu_count=4, mem_gib=16) == 1
+    assert resolve_batch_concurrency(automatic, cpu_count=8, mem_gib=8) == 1
+    assert resolve_batch_concurrency(automatic, cpu_count=8, mem_gib=16) == 2
+    assert resolve_batch_concurrency(Settings(batch_concurrency=3), cpu_count=4, mem_gib=8) == 3
+
+    assert compute_effective_batch_item_timeout(480, max_pages=50) == 480
+    assert compute_effective_batch_item_timeout(480, max_pages=70) == 540
+    assert compute_effective_batch_item_timeout(480, max_pages=300) == 900
+    assert compute_effective_batch_item_timeout(0, max_pages=70) == 0
 
 
 def test_engine_v3_feature_flags_defaults_and_overrides(monkeypatch):

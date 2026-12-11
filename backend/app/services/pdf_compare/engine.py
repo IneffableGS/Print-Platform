@@ -862,8 +862,14 @@ def compare_pdf_bytes(
             new_doc = old_doc
         else:
             new_session = stack.enter_context(DocumentSession(new_bytes, render_backend=render_backend))
-            # Parallelize old/new document extraction across 2 threads on multi-core hosts
-            if (os.cpu_count() or 1) >= 2:
+            # Parallelize old/new document extraction across 2 threads unless worker thread budget is 1
+            raw_worker_threads = (os.environ.get("PDF_COMPARE_WORKER_THREADS") or "").strip()
+            extract_budget = (
+                max(1, int(raw_worker_threads))
+                if raw_worker_threads.isdigit() and int(raw_worker_threads) >= 1
+                else max(1, os.cpu_count() or 1)
+            )
+            if extract_budget >= 2:
                 with ThreadPoolExecutor(max_workers=2, thread_name_prefix="pdf-extract") as pool:
                     fut_old = pool.submit(_load, old_bytes, old_session)
                     fut_new = pool.submit(_load, new_bytes, new_session)
