@@ -84,7 +84,7 @@ start.bat
 | GET | `/api/v1/batch/jobs/{id}/items` | 合同明细分页/筛选（支持 `issuesOnly`） |
 | GET | `/api/v1/batch/health` | 青云是否配置、本地旧合同目录、调度开关、最近调度时间 |
 
-环境变量：`S3_*`、`OLD_CONTRACT_DIR`（默认仓库 `old-contracts/`）、`BATCH_SCHEDULE_ENABLED`、`BATCH_CRON`（默认 `0 8 * * *`）、`BATCH_TIMEZONE=Asia/Shanghai`、`BATCH_CONCURRENCY`（默认 `2`）、`BATCH_ITEM_STALE_MINUTES`（默认 `120`）、`BATCH_ITEM_TIMEOUT_SECONDS`（默认 `300`）。本地默认关闭调度。
+环境变量：`S3_*`、`OLD_CONTRACT_DIR`（默认仓库 `old-contracts/`）、`BATCH_SCHEDULE_ENABLED`、`BATCH_CRON`（默认 `0 8 * * *`）、`BATCH_TIMEZONE=Asia/Shanghai`、`BATCH_CONCURRENCY`（默认 `0`，按宿主机资源选择 1 或 2 槽）、`BATCH_ITEM_STALE_MINUTES`（默认 `120`）。单合同基础超时 `BATCH_ITEM_TIMEOUT_SECONDS` 默认 480 秒，超过 50 页时按 `BATCH_ITEM_TIMEOUT_PER_EXTRA_PAGE_SECONDS` 每页增加 3 秒，累计上限默认取 `BATCH_ITEM_TIMEOUT_MAX_SECONDS=900`。本地默认关闭调度。
 
 批量执行可靠性保障（已落地并经真实多合同并发 E2E 验证）：
 

@@ -12,7 +12,9 @@ fi
 "$VENV_PY" - "$BASE_URL" <<'PY'
 import re
 import sys
+import time
 import urllib.request
+from urllib.error import HTTPError, URLError
 
 base = sys.argv[1].rstrip("/")
 
@@ -22,7 +24,29 @@ def fetch(path: str):
         return resp.status, dict(resp.headers.items()), resp.read()
 
 # 1. 健康检查
-status, _hdrs, body = fetch("/api/v1/health")
+health_path = "/api/v1/health"
+startup_wait = 120
+deadline = time.monotonic() + startup_wait
+waiting = False
+while True:
+    try:
+        status, _hdrs, body = fetch(health_path)
+        break
+    except HTTPError as exc:
+        sys.exit(f"[FAIL] {health_path} -> HTTP {exc.code}")
+    except URLError as exc:
+        if not isinstance(exc.reason, ConnectionRefusedError):
+            sys.exit(f"[FAIL] {health_path} -> {exc.reason}")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            sys.exit(
+                f"[FAIL] {health_path} -> 等待 {startup_wait} 秒后仍被拒绝连接。"
+                "请核对监听地址和端口，并查看 .data/diagnostics/server.log 和服务日志。"
+            )
+        if not waiting:
+            print(f"[WAIT] {health_path} -> 连接被拒绝，等待 API 启动（最多 {startup_wait} 秒）", flush=True)
+            waiting = True
+        time.sleep(min(2, remaining))
 assert status == 200, f"/api/v1/health status={status}"
 print(f"[PASS] /api/v1/health -> {status} {body.decode('utf-8', errors='replace')[:120]}")
 

@@ -1,0 +1,69 @@
+* { box-sizing: border-box; }
+body { margin: 0; color: #0b1220; font-family: "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
+.slide { width: 1920px; height: 1080px; position: relative; padding: 72px 104px; overflow: hidden; background: #f7faff; }
+.brand { display: flex; align-items: center; gap: 27px; font-size: 23px; font-weight: 650; letter-spacing: .04em; position: relative; z-index: 1; }
+.brand img { width: 176px; height: 58px; object-fit: contain; background: white; padding: 5px 9px; }
+h1, p, figure { margin: 0; }
+h1 { font-size: 106px; line-height: 1.15; letter-spacing: -.055em; }
+p { font-size: 35px; line-height: 1.55; margin-top: 35px; }
+footer { position: absolute; bottom: 63px; left: 104px; right: 104px; display: flex; justify-content: space-between; font-size: 23px; border-top: 1px solid currentColor; padding-top: 24px; }
+.art { color: #0067df; width: 920px; height: 730px; }
+.art .signal { stroke: #d2042d; stroke-width: 4px; }
+.case h1 { font-size: 75px; }
+.case .amount { display: flex; align-items: baseline; gap: 23px; margin-top: 31px; font: 35px/1.1 "Segoe UI", "Microsoft YaHei", sans-serif; font-variant-numeric: tabular-nums; }
+.case .amount strong { font-size: 62px; letter-spacing: -.055em; }
+.case figure { position: relative; }
+.case figure img { display: block; width: 100%; background: white; }
+figcaption { margin-top: 12px; font-size: 21px; letter-spacing: .035em; line-height: 1.3; }
+.d1 { color: #f3f7ff; background: #071c39; }
+.d1.cover main { display: grid; grid-template-columns: 1fr 52%; align-items: center; margin-top: 39px; }
+.d1.cover .art { width: 100%; color: #84bbff; }
+.d1 .art .signal { stroke: #ff9eae; }
+.d1.cover .headline { padding: 0 0 35px 42px; }
+.d1.cover p { color: #bdd7fc; }
+.d1 footer { color: #aac7ee; }
+.d1.case main { margin-top: 65px; display: grid; grid-template-columns: 525px 1fr; gap: 54px; align-items: center; }
+.d1.case h1 span { display: block; margin-top: 12px; font-size: 64px; }
+.d1.case p { font-size: 30px; color: #c4d7f0; }
+.d1.case .amount strong { font-size: 54px; }
+.d1.case .amount span { color: #9fc7ff; }
+.d1.case figure { border: 1px solid #6b8ab3; background: #0d2647; padding: 14px; }
+.d1.case figure figcaption { color: #d1e3fc; margin-left: 8px; }
+.d2 { background: #f9fafc; padding: 66px 110px; }
+.d2 .brand { border-bottom: 2px solid #18385e; padding-bottom: 32px; }
+.d2 .brand img { padding-left: 0; }
+.d2.cover main { display: grid; grid-template-columns: 870px 1fr; gap: 33px; margin-top: 49px; }
+.d2.cover h1 { font-family: "SimSun", "Noto Serif CJK SC", serif; font-size: 156px; letter-spacing: -.05em; line-height: 1.13; }
+.d2.cover .headline { padding-top: 64px; }
+.d2.cover p { max-width: 700px; border-left: 4px solid #1767b8; padding-left: 26px; }
+.d2.cover .art { width: 100%; height: 565px; color: #33689b; margin-top: 100px; border-top: 1px solid #8aa0ba; }
+.d2 footer { color: #2f4b69; }
+.d2.case main { display: grid; grid-template-columns: 515px 1fr; gap: 88px; margin-top: 90px; }
+.d2.case h1 { font-family: "SimSun", "Noto Serif CJK SC", serif; font-weight: 700; font-size: 76px; line-height: 1.24; }
+.d2.case h1 span { display: block; font-size: 59px; }
+.d2.case .amount { border-block: 1px solid #547498; padding: 24px 0; color: #153c68; gap: 19px; }
+.d2.case .amount strong { font-size: 52px; }
+.d2.case p { font-size: 30px; }
+.d2.case figure { align-self: start; border-left: 1px solid #8aa0ba; padding-left: 34px; }
+.d2.case figure img { outline: 1px solid #a8b6c5; }
+.d2.case figcaption { color: #334d6b; }
+.d3 { background: #e9f3ff; color: #102b51; }
+.d3.cover { padding-inline: 122px; }
+.d3.cover main { display: flex; flex-direction: column; align-items: center; text-align: center; margin-top: 56px; }
+.d3.cover .headline { z-index: 1; }
+.d3.cover h1 { font-size: 115px; }
+.d3.cover h1 br { display: none; }
+.d3.cover p { margin-top: 14px; }
+.d3.cover .art { color: #1c5598; width: 1030px; height: 535px; margin-top: 9px; }
+.d3 footer { bottom: 49px; }
+.d3.case { padding: 63px 116px; }
+.d3.case main { margin-top: 55px; }
+.d3.case .headline { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 0 30px; }
+.d3.case h1 { font-size: 72px; }
+.d3.case h1 span::before { content: "，"; }
+.d3.case .amount { margin: 0 3px 3px 0; color: #184d88; }
+.d3.case .amount strong { font-size: 50px; }
+.d3.case p { grid-column: 1/-1; font-size: 30px; margin-top: 15px; }
+.d3.case figure { margin: 35px auto 0; width: 1480px; padding: 12px 18px 13px; background: #fff; outline: 1px solid #90b0d3; }
+.d3.case figure img { height: 585px; object-fit: contain; }
+.d3.case figcaption { color: #365578; margin-left: 12px; }

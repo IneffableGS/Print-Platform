@@ -167,6 +167,56 @@ def test_oracle_duplicate_resolution_strategies():
     assert len(res_conflict.distinct_urls) == 2
 
 
+@pytest.mark.parametrize(
+    ("order_column", "order_values", "expected"),
+    [
+        ("", (None, None), "DUPLICATE_CONFLICT"),
+        ("SENT_AT", (None, None), "DUPLICATE_CONFLICT"),
+        ("SENT_AT", (2, 2), "DUPLICATE_CONFLICT"),
+        ("SENT_AT", (2, None), "DUPLICATE_CONFLICT"),
+        ("SENT_AT", (2, 1), "FOUND"),
+    ],
+)
+def test_oracle_lookup_requires_business_order_to_resolve_conflicting_urls(
+    monkeypatch, order_column, order_values, expected
+):
+    from unittest.mock import MagicMock
+
+    provider = OracleDBPolicyProvider(
+        Settings(oracle_password="test", oracle_order_by_column=order_column)
+    )
+    connection = MagicMock()
+    cursor = connection.cursor.return_value
+    cursor.fetchall.return_value = [
+        ("P001", f"https://example.com/{index}.pdf", f"RID{index}", value)
+        for index, value in enumerate(order_values)
+    ]
+    monkeypatch.setattr(provider, "_connect", lambda: connection)
+    monkeypatch.setattr(provider, "driver_available", lambda: True)
+
+    result = provider.lookup_policies(["P001"])["P001"]
+
+    assert result.status == expected
+    assert result.edor_url == ("https://example.com/0.pdf" if expected == "FOUND" else "")
+    assert cursor.execute.call_args.args[1] == {"p0": "P001"}
+    cursor.close.assert_called_once()
+    connection.close.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("QINGCLOUD_MYSQL", "qingcloud_mysql"),
+        ("QINGCLOUD_ORACLE", "qingcloud_oracle"),
+        ("QINGCLOUD", "legacy_s3_local"),
+    ],
+)
+def test_resume_uses_historical_source_when_pipeline_mode_missing(source, expected):
+    from app.services.batch_runner import _stored_pipeline_mode
+
+    assert _stored_pipeline_mode(BatchJobRow(source=source), {}) == expected
+
+
 def test_pdf_downloader_retries_validates_and_redacts(tmp_path: Path):
     valid_pdf = _make_pdf_bytes(["PolicyNo: P1001", "Amnt: 10000"])
     calls = 0
@@ -484,6 +534,39 @@ def test_batch_run_returns_503_when_oracle_not_configured(tmp_path: Path):
         res = client.post("/api/v1/batch/jobs", json={})
         assert res.status_code == 503
         assert res.json()["error"]["code"] == "oracle_not_configured"
+
+
+def test_oracle_thin_version_error_is_persisted_in_batch_summary(tmp_path, monkeypatch):
+    oracledb = pytest.importorskip("oracledb")
+    settings = _oracle_settings(tmp_path, oracle_client_mode="thin")
+    engine = create_engine_from_settings(settings)
+    ensure_schema(engine)
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    storage = FakeS3Storage(prefix="pdf-verify/", configured=True)
+    prefix = datetime.now(ZoneInfo("Asia/Shanghai")).strftime("ppf/new/%Y/%m/%d/")
+    storage.put(f"{prefix}00/P777001.pdf", _make_pdf_bytes(["PolicyNo: P777001"]))
+
+    def connect(**kwargs):
+        raise oracledb.OperationalError("DPY-6005: test-connection-id\nDPY-3010: unsupported")
+
+    monkeypatch.setattr(oracledb, "connect", connect)
+    monkeypatch.setattr(oracledb, "is_thin_mode", lambda: True)
+
+    try:
+        with factory() as session:
+            job = run_batch(
+                session, storage, settings, trigger="MANUAL", prefix=prefix,
+                session_factory=factory, wait_for_completion=True,
+            )
+            job_id = job.id
+        with factory() as session:
+            failed_job = session.get(BatchJobRow, job_id)
+            assert failed_job.status == "FAILED"
+            assert "DPY-3010" in failed_job.error_summary
+            assert "ORACLE_CLIENT_MODE=thick" in failed_job.error_summary
+            assert "test-connection-id" not in failed_job.error_summary
+    finally:
+        engine.dispose()
 
 
 def test_process_pool_worker_downloads_via_http_and_compares(tmp_path: Path):

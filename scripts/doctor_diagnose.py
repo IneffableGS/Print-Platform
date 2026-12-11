@@ -299,8 +299,6 @@ def _qingcloud(report, storage, settings, args, scan):
         return
 
     def signed_list():
-        from app.services.s3_layout import resolve_qingcloud_date_scan_prefix  # noqa: F401
-
         if not storage.test_connection(args.s3_prefix or settings.s3_qingcloud_scan_root).get("ok"):
             raise ProbeError("signed list request failed; check credentials and ListBucket permission")
         return "signed list request accepted"
@@ -352,9 +350,9 @@ def _lookup(provider, policy_no):
 def _oracle(report, provider, settings, policy_no, lookup):
     import oracledb
 
-    def target():
-        from app.services.oracle_client import resolve_oracle_dsn
+    from app.services.oracle_client import OracleClientModeError, resolve_oracle_dsn
 
+    def target():
         params = oracledb.ConnectParams()
         params.parse_connect_string(resolve_oracle_dsn(settings))
         return params
@@ -376,10 +374,14 @@ def _oracle(report, provider, settings, policy_no, lookup):
         return
 
     def login():
-        with closing(provider._connect()) as connection, closing(connection.cursor()) as cursor:
-            cursor.execute("SELECT 1 FROM DUAL")
-            cursor.fetchone()
-        return "read-only SELECT succeeded"
+        try:
+            with closing(provider._connect()) as connection, closing(connection.cursor()) as cursor:
+                cursor.execute("SELECT 1 FROM DUAL")
+                cursor.fetchone()
+                mode = "thin" if connection.thin else "thick"
+        except OracleClientModeError as exc:
+            raise ProbeError(str(exc)) from exc
+        return f"read-only SELECT succeeded (mode={mode})"
 
     def table():
         with closing(provider._connect()) as connection, closing(connection.cursor()) as cursor:

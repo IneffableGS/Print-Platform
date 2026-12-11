@@ -31,6 +31,9 @@
    - Dual-pane canvas toolbar uses clean `-` / `+` zoom buttons without the retired `适应宽度` button.
    - Keep the workspace `JSON 对比结果` (`ComparisonJsonPanel`) and `AI 调用情况` (`AiObservabilityPanel`) panels collapsed by default and independently toggleable without affecting background execution or observability recording; display only real backend execution records (never mock AI calls or token counts).
    - Keep batch email source JSON attachment (`attachSourceJson`) opt-in (default off); when enabled, attach only the backend-generated full source JSON (`batch-report-{jobId}.json`, `application/json; charset=utf-8`), show the pre-send summary card only when enabled, and block sending with explicit audit errors whenever the source JSON is missing, failed, or mismatched with the target batch job ID.
+9. **Manual batch windows and product manuals**:
+   - Keep manual scan windows validated and persisted in the business timezone with half-open `[start, end)` boundaries; restore the original window and source on resume, including historical jobs without `pipelineMode`. For missing object timestamps, do not claim precise partial-hour or partial-day membership; fail explicitly when it cannot be determined. Preserve both day and `year_month_hour` layouts.
+   - Preserve product-manual superscript/subscript, wrapped clauses, cross-page paragraphs and continuation tables without suppressing substantive numeric or text changes. Treat recognition and test fixtures as evidence, not proof of real-document acceptance; verify critical fields and coverage on authorized samples separately.
 
 ## Runtime isolation, dependencies & ground truth hygiene
 

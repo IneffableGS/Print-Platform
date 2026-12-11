@@ -143,9 +143,12 @@ export interface BatchItemDetail {
 }
 
 export interface BatchHealth {
-  pipelineMode?: 'QINGCLOUD_ORACLE' | 'LEGACY_S3_LOCAL' | string;
+  pipelineMode?: 'QINGCLOUD_MYSQL' | 'QINGCLOUD_ORACLE' | 'LEGACY_S3_LOCAL' | string;
   s3Configured: boolean;
   s3MissingFields?: string[];
+  s3QingcloudScanRoot?: string;
+  s3QingcloudDateLayout?: 'day' | 'year_month_hour' | string;
+  batchTimezone?: string;
   s3OldPdfRoot?: string;
   s3VerifyPrefix?: string;
   oracleConfigured?: boolean;

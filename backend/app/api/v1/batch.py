@@ -31,7 +31,7 @@ from app.services.batch_audit import (
     transition_job_status,
 )
 from app.services.batch_report import build_batch_report
-from app.services.batch_runner import resume_batch_job, run_batch
+from app.services.batch_runner import resolve_batch_concurrency, resume_batch_job, run_batch
 from app.services.oracle_client import (
     OraclePolicyProvider,
     build_oracle_provider,
@@ -239,6 +239,8 @@ def batch_health(
             "s3EndpointConfigured": bool((settings.s3_endpoint_url or "").strip()),
             "s3BucketConfigured": bool((settings.s3_bucket or "").strip()),
             "s3QingcloudScanRoot": _normalize_prefix(settings.s3_qingcloud_scan_root) or "ppf/new/",
+            "s3QingcloudDateLayout": str(getattr(settings, "s3_qingcloud_date_layout", "day") or "day"),
+            "batchTimezone": str(getattr(settings, "batch_timezone", "Asia/Shanghai") or "Asia/Shanghai"),
             "s3NewPdfRoot": settings.s3_new_pdf_root,
             "s3OldPdfRoot": settings.resolved_old_s3_root,
             "s3VerifyPrefix": _normalize_prefix(settings.s3_prefix) or "pdf-verify/",
@@ -264,8 +266,10 @@ def batch_health(
             "oldContractDirReady": old_dir_ok,
             "databaseDialect": dialect_name,
             "workerMode": "process_pool" if exec_mode == "process" else "thread_pool",
-            "concurrency": int(settings.batch_concurrency),
+            "concurrency": resolve_batch_concurrency(settings),
+            "configuredConcurrency": int(settings.batch_concurrency),
             "itemTimeoutSeconds": int(settings.batch_item_timeout_seconds),
+            "itemTimeoutMaxSeconds": int(getattr(settings, "batch_item_timeout_max_seconds", 900)),
             "maxTasksPerChild": int(getattr(settings, "batch_worker_max_tasks_per_child", 8)),
             "scheduleEnabled": stored["scheduleEnabled"],
             "scheduleTime": stored["scheduleTime"],
@@ -407,6 +411,16 @@ def batch_run(
     prefix = payload.get("prefix") if isinstance(payload, dict) else None
     if prefix is not None and not isinstance(prefix, str):
         raise ApiError(400, "validation_error", "prefix 必须为字符串")
+    business_date = payload.get("businessDate") if isinstance(payload, dict) else None
+    start_time = payload.get("startTime") if isinstance(payload, dict) else None
+    end_time = payload.get("endTime") if isinstance(payload, dict) else None
+    for field_name, raw_val in (
+        ("businessDate", business_date),
+        ("startTime", start_time),
+        ("endTime", end_time),
+    ):
+        if raw_val is not None and not isinstance(raw_val, str):
+            raise ApiError(400, "validation_error", f"{field_name} 必须为字符串")
     policy_nos_raw = payload.get("policyNos") if isinstance(payload, dict) else None
     policy_nos: list[str] | None = None
     if policy_nos_raw is not None:
@@ -444,9 +458,13 @@ def batch_run(
             pub_email_provider=pub_email_provider,
             policy_nos=policy_nos,
             force=force,
+            business_date=business_date,
+            start_time=start_time,
+            end_time=end_time,
         )
     except SQLAlchemyError as exc:
         raise ApiError(503, "batch_persistence_failed", "数据库暂时无法保存跑批任务，请稍后重试") from exc
+    cfg = job.config_json if isinstance(job.config_json, dict) else {}
     record_audit_log(
         session,
         operator=operator,
@@ -458,6 +476,10 @@ def batch_run(
             "status": public_status(job.status),
             "totalItems": job.total_items,
             "prefix": prefix or "",
+            "businessDate": cfg.get("businessDate") or "",
+            "startTime": cfg.get("startTime") or "",
+            "endTime": cfg.get("endTime") or "",
+            "batchTimezone": cfg.get("batchTimezone") or settings.batch_timezone,
         },
     )
     request.app.state.last_job_id = job.id

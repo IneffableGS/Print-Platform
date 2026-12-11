@@ -16,7 +16,7 @@ from app.services.pdf_compare.normalize import (
 )
 
 _MAX_REFLOW_DP_CELLS = 250_000
-_STITCH_STOP_END_CHARS = set("。！？；;：:!?)]】）")
+_STITCH_STOP_END_CHARS = set("。！？；;：:!?")
 _STITCH_NEW_ITEM_RE = re.compile(
     r"^(?:[一二三四五六七八九十百]+[、.．]|[(（][一二三四五六七八九十0-9]+[)）]|\d+[、.．]\s*|【|第[一二三四五六七八九十0-9]+[条章节款项]|注\s*[：:\d]|附\s*注|特别提示|重要提示|[➢➣➤•●▪■❑❖□✓☑✗\uf020-\uf0ff])"
 )
@@ -30,9 +30,21 @@ def _ends_hard_terminator(text: str) -> bool:
     last = stripped[-1]
     if last in _STITCH_STOP_END_CHARS:
         return True
+    if last == "】" and stripped.lstrip().startswith("【"):
+        return True
     if last == ".":
         return len(stripped) >= 2 and not stripped[-2].isdigit()
     return False
+
+
+def _has_unclosed_quote_or_paren(text: str) -> bool:
+    s = text or ""
+    return (
+        s.count("《") > s.count("》")
+        or s.count("“") > s.count("”")
+        or s.count("（") > s.count("）")
+        or s.count("(") > s.count(")")
+    )
 
 
 def _starts_new_structure(text: str) -> bool:
@@ -350,12 +362,43 @@ def _extract_raw_page_units(page: dict[str, Any]) -> list[dict[str, Any]]:
     return [u for u in units if u.get("norm")]
 
 
+def _can_stitch_same_page_units(
+    cur: dict[str, Any],
+    nxt: dict[str, Any],
+    cur_txt: str,
+    cur_norm: str,
+    s1: float,
+    s2: float,
+) -> bool:
+    """Strict geometric & structural guard for same-page soft-wrapped prose continuation."""
+    if bool(cur.get("bold")) != bool(nxt.get("bold")) and (cur.get("bold") is not None and nxt.get("bold") is not None):
+        return False
+    cur_box = cur.get("endBBox") or cur.get("bbox")
+    nxt_box = nxt.get("bbox")
+    if cur_box and nxt_box and len(cur_box) >= 4 and len(nxt_box) >= 4:
+        base_sz = max(s1, s2, 10.0)
+        v_gap = float(nxt_box[1]) - float(cur_box[3])
+        if v_gap < -2.5 or v_gap > max(24.0, 2.4 * base_sz):
+            return False
+        # Reject side-by-side columns with no horizontal overlap
+        if float(cur_box[2]) < float(nxt_box[0]) - 8.0 or float(nxt_box[2]) < float(cur_box[0]) - 8.0:
+            return False
+        pg_size = cur.get("pageSize")
+        page_w = float(pg_size[0]) if isinstance(pg_size, (list, tuple)) and len(pg_size) >= 2 and pg_size[0] else 595.0
+        cur_w = float(cur_box[2]) - float(cur_box[0])
+        has_open_delim = _has_unclosed_quote_or_paren(cur_txt)
+        ends_soft_punct = cur_txt.rstrip().endswith(("，", ",", "、", "：", ":"))
+        if cur_w < 0.52 * page_w and not has_open_delim and not ends_soft_punct:
+            return False
+    return len(cur_norm) >= 12 or _has_unclosed_quote_or_paren(cur_txt)
+
+
 def _stitch_cross_page_units(
     units: list[dict[str, Any]],
     *,
     opposite_norms: set[str] | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
-    """Stitch sentences split across consecutive page boundaries inside the reflow stream."""
+    """Stitch soft-wrapped sentences split across lines or consecutive page boundaries inside the reflow stream."""
     if len(units) < 2:
         return units, 0
     out: list[dict[str, Any]] = []
@@ -367,7 +410,9 @@ def _stitch_cross_page_units(
             nxt = units[idx + 1]
             cur_end_page = int(cur.get("endPageNumber") or cur["pageNumber"])
             nxt_page = int(nxt["pageNumber"])
-            if nxt_page != cur_end_page + 1:
+            is_same_page = nxt_page == cur_end_page
+            is_next_page = nxt_page == cur_end_page + 1
+            if not (is_same_page or is_next_page):
                 break
             cur_norm = str(cur.get("norm") or "")
             nxt_norm = str(nxt.get("norm") or "")
@@ -377,12 +422,16 @@ def _stitch_cross_page_units(
             nxt_txt = str(nxt.get("text") or "")
             if _ends_hard_terminator(cur_txt) or _starts_new_structure(nxt_txt):
                 break
-            if len(cur_norm) < 14:
-                break
             s1 = float(cur.get("size") or 0.0)
             s2 = float(nxt.get("size") or 0.0)
             if s1 > 0 and s2 > 0 and abs(s1 - s2) > 1.2:
                 break
+            if is_same_page:
+                if not _can_stitch_same_page_units(cur, nxt, cur_txt, cur_norm, s1, s2):
+                    break
+            else:
+                if len(cur_norm) < 12 and not _has_unclosed_quote_or_paren(cur_txt):
+                    break
 
             need_space = (
                 bool(cur_txt)
@@ -412,7 +461,8 @@ def _stitch_cross_page_units(
             if nxt_page not in pages_list:
                 pages_list.append(nxt_page)
             cur["pages"] = pages_list
-            cur["crossPageStitched"] = True
+            if len(pages_list) > 1:
+                cur["crossPageStitched"] = True
             if nxt.get("source") == "ocr" or nxt.get("method") == "paddleocr":
                 cur["source"] = "ocr"
                 if nxt.get("score") is not None:
@@ -479,6 +529,63 @@ def _find_order_inversions(
     return inverted_indices
 
 
+def _collapse_exact_split_ops(
+    ops: list[tuple[str, int, int]],
+    old_body: list[dict[str, Any]],
+    new_body: list[dict[str, Any]],
+) -> list[tuple[str, int, int]]:
+    """Collapse contiguous 1-to-N / N-to-1 non-match runs whose concatenated text is strictly identical.
+
+    Handles cross-layout sentence-boundary splits where a narrow page wraps right after a
+    sentence period (producing [A, B]) while a wider page wraps mid-sentence (producing [A+B]).
+    Requires exact normalized text equality and identical critical tokens (zero false suppression).
+    """
+    out: list[tuple[str, int, int]] = []
+    i = 0
+    n = len(ops)
+    while i < n:
+        if ops[i][0] == "match":
+            out.append(ops[i])
+            i += 1
+            continue
+        j = i
+        while j < n and ops[j][0] != "match":
+            j += 1
+        run = ops[i:j]
+        k = 0
+        m = len(run)
+        while k < m:
+            matched_len = 0
+            for span in (2, 3, 4):
+                if k + span > m:
+                    break
+                sub = run[k : k + span]
+                o_idxs = [oi for op, oi, _nj in sub if op in ("delete", "replace") and oi >= 0]
+                n_idxs = [nj for op, _oi, nj in sub if op in ("insert", "replace") and nj >= 0]
+                if not o_idxs or not n_idxs or (len(o_idxs) == 1 and len(n_idxs) == 1):
+                    continue
+                if len(o_idxs) != 1 and len(n_idxs) != 1:
+                    continue
+                old_norm_cat = "".join(str(old_body[oi].get("norm") or "") for oi in o_idxs)
+                new_norm_cat = "".join(str(new_body[nj].get("norm") or "") for nj in n_idxs)
+                if not old_norm_cat or old_norm_cat != new_norm_cat:
+                    continue
+                old_txt_cat = "".join(str(old_body[oi].get("text") or "") for oi in o_idxs)
+                new_txt_cat = "".join(str(new_body[nj].get("text") or "") for nj in n_idxs)
+                if tokens_differ(old_txt_cat, new_txt_cat):
+                    continue
+                out.append(("match", o_idxs[0], n_idxs[0]))
+                matched_len = span
+                break
+            if matched_len:
+                k += matched_len
+            else:
+                out.append(run[k])
+                k += 1
+        i = j
+    return out
+
+
 def diff_reflow_window(
     old_pages_map: dict[int, dict[str, Any]],
     new_pages_map: dict[int, dict[str, Any]],
@@ -518,6 +625,7 @@ def diff_reflow_window(
         return [], None
 
     ops = _align(old_body, new_body, is_one_to_one=False)
+    ops = _collapse_exact_split_ops(ops, old_body, new_body)
 
     # Identify exact/near-exact relocated deletes+inserts across page/clause order swaps.
     # For exact matches, pick the nearest relative-position insert rather than greedily binding to the first

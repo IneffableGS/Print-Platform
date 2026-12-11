@@ -2,12 +2,14 @@
 
 本文档面向**完全不联网（无外网访问）**的 Linux x86_64 生产或测试服务器，覆盖从**准备机离线打包**到**目标服务器安装、数据库初始化/升级、服务启动（systemd 服务名：`civs`）、Nginx 反向代理、健康检查、运维启停及故障排查**的完整操作流程。
 
+已部署实例需要替换整版应用时，直接按[第九节第 4 项](#4-现有实例整包升级与回滚)执行。首装按第三至八节执行。
+
 > **网络边界总览**
 >
 > | 阶段 | 执行位置 | 网络要求 | 说明 |
 > |---|---|---|---|
 > | 阶段 A：准备与构建 | 开发机 / 联网打包机 | **【需联网准备】**（离线素材齐备后可离线构建） | 构建前端 `dist/`，用 `build_offline_bundle.py` 校验 Linux wheels、Python 3.11.18、OCR 模型和 `libgomp.so.1` |
-> | 阶段 B：项目 tar 打包、FileZilla 上传与解压 | 开发机 → 目标 Linux 服务器 | **【仅内网/离线介质传输】** | 将整个项目 `ContractIntelligenceVerificationSystem` 压缩为 `ContractIntelligenceVerificationSystem.tar`，通过 FileZilla（SFTP 二进制模式）上传至 `/home/ruiapp/`，并直接解压至根目录 `/civs`（无额外嵌套目录） |
+> | 阶段 B：发布包传输与校验 | 开发机 → 目标 Linux 服务器 | **【仅内网/离线介质传输】** | 通过 SFTP 或受控介质传输 `print-platform-linux-x86_64-offline.tar.gz` 和同名 `.sha256` 文件。已有实例先解压到独立目录。 |
 > | 阶段 C：安装、配置、建库、启动、验收、运维 | 目标 Linux 服务器 | **【完全离线】** | 全程不访问 PyPI、npm、GitHub、CDN 或任何外网地址 |
 
 ---
@@ -23,7 +25,7 @@
 | 系统 glibc | **`glibc >= 2.27`** | `ldd --version \| head -n 1`；推荐 Rocky/RHEL/Alma 8+、麒麟 Kylin V10 SP2/SP3（2.28）、openEuler 20.03+、Ubuntu 18.04+、Debian 10+。**不支持 CentOS 7（glibc 2.17）**，因 `scipy-1.17.1` 为 `manylinux_2_27` |
 | 磁盘空间 | 建议可用 **≥ 5 GB** | 解压后约 1.2 GB（含虚拟环境），另预留 `.data/` 比对缓存、证据截图与日志空间（`doctor.py` 硬阈值 200 MiB，低于 1 GiB 告警） |
 | 内存 | 建议 **≥ 4 GB**（启用批量并发建议 ≥ 8 GB） | 单文档比对与批量任务均采用 `spawn` 子进程隔离 |
-| 基础系统工具 | `bash`、`tar`、`gzip`、`sha256sum`、`systemd`（可选）、`mysql` 客户端（如用 MySQL） | 常规 Linux 最小化安装均自带 |
+| 基础系统工具 | `bash`、`tar`、`gzip`、`sha256sum`、`flock`（util-linux）、`systemd`（可选）、`mysql` 客户端（如用 MySQL） | 常规 Linux 最小化安装均自带 |
 | 网络端口 | 默认后端监听 `8011`（可通过 `PORT` 调整），如前置 Nginx 则需 `80`/`443` | `ss -ltnp \| grep 8011` 检查端口占用 |
 
 ### 2. 目标服务器**无需**预装的组件
@@ -31,7 +33,7 @@
 - **无需**系统预装 Python 3.11 或 `python3-venv`（离线包已自带独立 `Python 3.11.18` 运行时）。
 - **无需**安装 Node.js / npm（离线包已含构建完成的 `dist/` 静态产物，由 FastAPI 进程或 Nginx 直接托管）。
 - **无需**在服务器上安装 Chrome/Chromium/Playwright（前端在用户端浏览器运行；服务端 PDF 渲染基于 `pymupdf` / `pypdfium2` + `opencv-python-headless`，无 X11/OpenGL 依赖）。
-- **无需**安装 Oracle Instant Client（`oracledb` 以纯 Python Thin 模式运行）。
+- Oracle 默认以 Thin 模式运行。Oracle 11.2 部署需要另行准备 Instant Client 19c，见 [Oracle Thick 部署与验证](#oracle-thick-部署与验证)。
 - **无需**通过 `yum`/`apt` 安装 `libgomp1`（离线包已在 `backend/vendor/syslibs/x86_64/libgomp.so.1` 自带并在加载 PaddleOCR 前自动预加载，非 root 用户也可生效）。
 
 ### 3. 执行用户与权限约定
@@ -78,6 +80,8 @@ print-platform-offline/
 │   ├── ocr-requirements-linux.txt # PaddleOCR 离线栈 29 个固定版本清单
 │   ├── offline-verify.sh          # 一键接口、零外链、7 套字体与离线资源自检脚本
 │   ├── nginx.conf                 # Docker 用 Nginx 参考配置（宿主机部署请使用本文第七节配置）
+│   ├── offline-service.sh         # 注册、启动、重启及带健康检查的离线安装
+│   ├── service-port.py            # Linux 监听归属、端口释放与 API 就绪检查
 │   ├── print-platform.service     # systemd 托管单元模板文件（部署时注册为 civs.service）
 │   └── env.example                # 完整环境变量参考示例
 ├── .env.example                   # 根目录环境变量模板
@@ -130,7 +134,7 @@ python3 scripts/build_offline_bundle.py --skip-build
 ```bash
 # 【联网构建机】构建并导出镜像（示例）
 docker pull --platform linux/amd64 mysql:8.0
-docker compose -f deploy/docker-compose.yml build
+docker compose --env-file .env -f deploy/docker-compose.yml build
 docker save -o print-platform-images.tar mysql:8.0 print-platform-api:latest print-platform-web:latest
 
 # 【完全离线目标服务器】加载镜像
@@ -197,7 +201,7 @@ HOST_ADDRESS=0.0.0.0
 PORT=8011
 
 # === 2. 应用主数据库配置（二选一：决定系统把比对任务、差异记录、验收台账存在哪里） ===
-# 方案 A（生产推荐）：内网 MySQL 8.0+（10.10.40.207:3306，库名 ppf，表 pub_email_send 等）
+# 方案 A（生产推荐）：内网 MySQL 8.0+ 主库。地址、库名和账号以现有部署记录为准。
 # 注意：密码中若包含 % 需 URL 编码为 %25（例如 %%% 写成 %25%25%25）
 DATABASE_URL="mysql+pymysql://verify:CHANGE_ME@10.0.141.83:3306/ppf?charset=utf8mb4"
 # 方案 B（无 MySQL 单机验证时使用）：内置本地 SQLite（注意 Linux 绝对路径为四斜杠 sqlite+pysqlite:////...）
@@ -232,20 +236,22 @@ S3_OLD_PDF_ROOT="pdf/old/"
 S3_FORCE_PATH_STYLE="true"
 S3_UPLOAD_RESULT_JSON="true"
 
-# === 6. 批量任务数据源（MySQL pub_email_send 或 Oracle 10.0.15.115 PUBDATA.PUB_EMAIL_SEND） ===
-# 默认 qingcloud_mysql：复用上方 DATABASE_URL（ppf.pub_email_send 表，字段 BUSINESS_NO / EDOR_URL）
-BATCH_PIPELINE_MODE="qingcloud_mysql"
-# 如批量任务需直接查询内网 Oracle 10.0.15.115:1521/dev4（库表 PUBDATA.PUB_EMAIL_SEND），请改为：
-# BATCH_PIPELINE_MODE="qingcloud_oracle"
-# ORACLE_HOST="10.0.15.115"
-# ORACLE_PORT="1521"
-# ORACLE_SERVICE_NAME="dev4"
-# ORACLE_USER="<ORACLE_USER>"
-# ORACLE_PASSWORD=""
-# ORACLE_SCHEMA="PUBDATA"
-# ORACLE_TABLE="PUB_EMAIL_SEND"
-# ORACLE_POLICY_NO_COLUMN="BUSINESS_NO"
-# ORACLE_EDOR_URL_COLUMN="EDOR_URL"
+# === 6. 打印平台电子保单来源（Oracle） ===
+BATCH_PIPELINE_MODE="qingcloud_oracle"
+ORACLE_CLIENT_MODE="thin"
+ORACLE_HOST="10.0.15.115"
+ORACLE_PORT="1521"
+ORACLE_SERVICE_NAME="dev4"
+ORACLE_USER="<ORACLE_USER>"
+ORACLE_PASSWORD=""
+ORACLE_SCHEMA="PUBDATA"
+ORACLE_TABLE="PUB_EMAIL_SEND"
+ORACLE_POLICY_NO_COLUMN="BUSINESS_NO"
+ORACLE_EDOR_URL_COLUMN="EDOR_URL"
+# 确认 Oracle 业务列的版本顺序后才配置 ORACLE_ORDER_BY_COLUMN。
+# 兼容部署可显式选择 qingcloud_mysql，并配置独立 PUB_EMAIL_MYSQL_URL。
+# 仅经确认业务表确实位于主库的兼容部署可设 PUB_EMAIL_USE_APP_DB=true。
+PUB_EMAIL_USE_APP_DB=false
 
 # === 7. 可选私有化 AI 基座（内网 GLM-5.3-Flash，留空不影响 PDF 比对与 OCR） ===
 # MODEL_BASE_URL="http://10.0.131.90/api/domain/call/"
@@ -258,6 +264,69 @@ BATCH_PIPELINE_MODE="qingcloud_mysql"
 ```
 
 > **说明**：`start.sh` 在脚本开头即自动加载 `.env`（且命令行显式传入的环境变量优先级更高），并会自动创建 `.data/diagnostics` 等本地目录；`PDF_COMPARE_DIR`、`EVIDENCE_DIR`、`DOWNLOADED_NEW_PDF_DIR` 均由应用在写入时自动创建。
+
+### Oracle Thick 部署与验证
+
+批量任务报 `DPY-3010` 时，先核对实际连接的 Oracle 实例及补丁版本。对于兼容的 Oracle 11.2 实例，选与后端 Python 架构匹配的 [Oracle Instant Client 19c Basic](https://www.oracle.com/database/technologies/instant-client/linux-x86-64-downloads.html)。目标版本和客户端的组合以 [Oracle 客户端兼容性说明](https://python-oracledb.readthedocs.io/en/stable/user_guide/installation.html#supported-oracle-database-versions) 为准。
+
+**Linux 宿主机（包括麒麟 V10 x86_64）**
+
+将 Basic ZIP 和同名 `.sha256` 文件一起传入，例如放在 `/root/oracle-offline/`。校验文件使用 Oracle 下载页公布的 SHA256，内容为「64 位十六进制摘要、两个空格、ZIP 文件名」。ZIP 和校验文件独立于应用离线包传输。
+
+已安装支持 Thick 的版本时，从 `/civs` 执行以下命令。补发脚本时，把 `deploy/install-oracle-thick.py` 放入现有安装目录的 `deploy/`。文件名示例用 19.33，部署其他 19c 补丁时替换为实际 ZIP 路径。
+
+```bash
+cd /civs
+ZIP=/home/ruiapp/instantclient-basic-linux.x64-19.33.0.0.0dbru.zip
+backend/.venv/bin/python deploy/install-oracle-thick.py "$ZIP"
+backend/.venv/bin/python scripts/doctor.py diagnose --check oracle --env-file .env
+```
+
+脚本校验 ZIP、解压至 `/opt/oracle/instantclient_19_<补丁号>`、用 `ldd` 检查依赖，并注册系统加载路径。实际加载指定 19c 客户端成功后，才会将 `.env` 中的 `ORACLE_CLIENT_MODE` 改成 `thick` 并清空 `ORACLE_LIB_DIR`。重复执行同一版本可复用客户端目录。缺少 `unzip`、`libaio.so.1` 或 `libnsl.so.1` 时，从与目标机匹配的麒麟 V10 安装介质或内部软件源准备对应 RPM 及依赖，装好后重试。 [Linux 客户端运行库说明](https://python-oracledb.readthedocs.io/en/stable/user_guide/installation.html#oracle-instant-client-zip-files)
+
+报 `libnsl.so.1 => not found` 时，使用麒麟媒体仓库查询提供者。将 `kylin-local` 换成实际仓库 ID，再执行下列命令。
+
+```bash
+sudo yum --disablerepo='*' --enablerepo=kylin-local provides 'libnsl.so.1()(64bit)'
+sudo yum --disablerepo='*' --enablerepo=kylin-local install 'libnsl.so.1()(64bit)'
+```
+
+诊断显示 `PASS oracle.login ... (mode=thick)` 和 `PASS oracle.table` 后，执行 `bash deploy/offline-service.sh restart`，等待服务通过健康检查，再续跑失败批次。
+
+首装或整包升级时，可把 ZIP 路径传给现有一键部署命令。该参数会在安装依赖后执行上面同一个安装脚本，然后由部署流程启动服务。
+
+```bash
+cd /civs
+ORACLE_INSTANT_CLIENT_ZIP=/root/oracle-offline/instantclient-basic-linux.x64-19.33.0.0.0dbru.zip \
+  bash deploy/offline-install.sh --deploy
+backend/.venv/bin/python scripts/doctor.py diagnose --check oracle --env-file .env
+```
+
+**Docker Compose**
+
+在 Docker 宿主机解压 Linux 版 19c Basic，在 `.env` 中设置 `ORACLE_INSTANT_CLIENT_HOST_DIR=/opt/oracle/instantclient_19`。同时使用基础文件和 Thick 覆盖文件。覆盖文件会为 API 镜像安装 `libaio` 运行库、将客户端目录只读挂入容器，并配置容器内的动态库搜索路径。
+
+```bash
+compose_thick() {
+  docker compose --env-file .env -f deploy/docker-compose.yml \
+    -f deploy/docker-compose.oracle-thick.yml "$@"
+}
+
+# 联网准备机构建并导出 API 镜像
+compose_thick build api
+docker save -o print-platform-oracle-api.tar print-platform-api:oracle-thick
+
+# 离线目标机加载镜像并更新 API 容器
+docker load -i print-platform-oracle-api.tar
+compose_thick up -d --no-build --pull never api
+compose_thick exec -T api python /app/doctor.py diagnose --root /app --check oracle
+```
+
+**验收与排错**
+
+- 确认 `oracle.login` 显示 `mode=thick`，且 `oracle.table` 通过。再用 `--policy-file` 和授权保单验证目标 PDF 查询，然后续跑原失败批次。完整步骤见 [内网验收清单](INTRANET_ACCEPTANCE_1.0.0.md)。
+- `DPI-1047` 表示客户端动态库加载失败。检查架构、目录权限、加载路径和依赖。Docker 场景在 API 容器内运行 `ldd /opt/oracle/instantclient/libclntsh.so.19.1` 排查。
+- 使用自定义 `ORACLE_DSN` 时，Thick 由 Oracle Net 解析连接串。需要控制连接超时时，在连接描述符或 TNS 别名中配置 `TRANSPORT_CONNECT_TIMEOUT`。应用生成的连接串会使用 `ORACLE_CONNECT_TIMEOUT_SECONDS`。
 
 ---
 
@@ -299,7 +368,7 @@ cd /civs
 mysql -h 127.0.0.1 -P 3306 -u root -p ppf < docs/mysql-migration-v2.sql
 ```
 
-3. **升级后启动应用**，让 `ensure_schema()` 完成 round 链纠错并写入 `pp_schema_meta.schema_release`。
+3. **启动前复核架构**。使用发布包的 `doctor.py diagnose --check mysql` 检查登录和架构版本。默认 `DATABASE_AUTO_MIGRATE=false` 时启动会校验已部署的 MySQL 架构，迁移由 DBA 按该版本的 SQL 完成。
 
 4. **如需回滚**：仅支持用升级前 `mysqldump` 全量恢复。`docs/mysql-migration-v2-rollback.sql` **故意不执行 DROP COLUMN**；执行该文件只会输出备份恢复指引。
 ### 场景 C：无 MySQL 的纯离线单机验证（SQLite）
@@ -353,56 +422,18 @@ OFFLINE_MODE=1 SKIP_BUILD=1 HOST_ADDRESS=0.0.0.0 PORT=8011 ./start.sh
 
 ### 3. 注册为 systemd 后台常驻服务 `civs`（生产推荐）
 
-> **执行用户**：`root` 或 `sudo` 用户
-
-**步骤 1：停止可能残留的前台进程**（避免占用 `8011` 端口导致后台服务启动失败）
+完成 `/civs/.env` 配置和数据库准备后，以 root 执行：
 
 ```bash
-pkill -f "uvicorn app.main:app" || true
-# 验证 8011 端口已释放（无输出即表示已释放）
-ss -ltnp | grep 8011
+cd /civs
+bash deploy/offline-service.sh start
 ```
 
-**步骤 2：复制并注册为 `civs.service`**
+首次运行会按当前部署路径注册 `civs.service`。已有单元和 drop-in 会保留；若生效的 `WorkingDirectory` 或 `ExecStart` 指向其他安装目录，脚本会中止并提示核对。确认旧目录和旧服务后再按第九节切换。
 
-```bash
-sudo cp /civs/deploy/print-platform.service /etc/systemd/system/civs.service
-```
+重复执行 `start` 会复用健康的、已由 `civs.service` 管理的实例。把已经解压并配置好的目录安装或升级到同一实例时，可执行 `./deploy/offline-install.sh --deploy`，将停止、释放端口、离线依赖安装、启动和健康检查串起来。该命令不会解压应用整包或执行数据库迁移。只改 `.env` 时使用 `bash deploy/offline-service.sh restart`。
 
-> **注意**：仅执行 `cp` 命令只是将配置文件复制到了系统目录，**不会**自动加载配置或启动后台服务，必须继续完成后续的核对与 `systemctl` 启动步骤。
-
-**步骤 3：核对 `/etc/systemd/system/civs.service` 配置**
-
-编辑 `/etc/systemd/system/civs.service`，确认 `[Service]` 段中的 `User`、`Group`、`WorkingDirectory`、`EnvironmentFile` 与 `ExecStart` 均指向 `root` 与 `/civs`：
-
-```ini
-[Unit]
-Description=CIVS (Print Platform)
-After=network.target
-
-[Service]
-Type=simple
-User=root
-Group=root
-WorkingDirectory=/civs
-EnvironmentFile=-/civs/.env
-ExecStart=/civs/start.sh
-Restart=on-failure
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
-```
-
-**步骤 4：重载 systemd 配置、设置开机自启并立即启动 `civs` 服务**
-
-```bash
-sudo systemctl daemon-reload
-sudo systemctl enable --now civs
-sudo systemctl status civs --no-pager
-```
-
-*验证标准*：`systemctl status civs` 输出中显示 **`active (running)`**，即表示 `civs` 服务已成功在后台常驻运行，此时关闭 SSH 窗口或断开连接，服务均不会中断。
+所有命令都以监听进程归属明确且 `/api/v1/health` 返回 `data.ok=true` 为启动成功标准。`systemctl status` 显示 `active (running)` 时，应用可能仍在初始化。应用就绪后继续执行第八节的全量离线验收。
 
 ### 4. 前置 Nginx 反向代理（可选，宿主机配置）
 
@@ -487,6 +518,8 @@ cd /civs
 # ./deploy/offline-verify.sh http://127.0.0.1:80
 ```
 
+如果健康检查遇到连接被拒绝，验收脚本最多等待 120 秒。持续被拒绝时，核对监听地址和端口，并查看 `journalctl -u civs -b -n 80 --no-pager` 与 `/civs/.data/diagnostics/server.log`。健康接口返回 HTTP 错误时，验收直接失败并显示状态码。
+
 验收通过标准：末尾输出 `OFFLINE_VERIFY_ALL_PASSED`，确认：
 - `/api/v1/health` 返回 `200`（数据库连接正常）；
 - 首页 `/` 返回 `200` 且零 `http://` / `https://` 外网引用；
@@ -546,10 +579,12 @@ sudo systemctl status civs --no-pager
 sudo systemctl stop civs
 
 # 启动服务
-sudo systemctl start civs
+cd /civs
+bash deploy/offline-service.sh start
 
 # 重启服务（修改 .env 或升级后执行）
-sudo systemctl restart civs
+cd /civs
+bash deploy/offline-service.sh restart
 
 # 实时查看 systemd 日志
 sudo journalctl -u civs -f -n 100
@@ -561,7 +596,9 @@ sudo journalctl -u civs -f -n 100
 - 若后台启动需查找并停止进程：
 
 ```bash
-pkill -f "uvicorn app.main:app" || true
+cd /civs
+# 仅用于明确要停当前安装目录的前台实例，生产服务使用 systemctl stop civs
+bash start.sh --release-port
 ```
 
 ### 3. 应用诊断与运行日志位置
@@ -574,38 +611,165 @@ tail -n 100 /civs/.data/diagnostics/latest.txt
 tail -f /civs/.data/diagnostics/server.log
 ```
 
-### 4. 离线平滑升级与回滚
+### 4. 现有实例整包升级与回滚
 
-> **执行用户**：`root` / `sudo` + 应用运行账号
+以下示例适用于由 systemd 托管、安装在普通目录 `/civs`、监听 `8011` 的 Linux x86_64 实例。维护命令在目标机的同一个 root Bash 会话中执行，任何一步失败先处理故障或按下文回滚。若现场使用其他路径、端口或运行账号，以实际 unit 为准。若应用目录本身是挂载点或软链接，保留现有存储布局，并按现场的挂载或版本切换方式替换应用。容器部署走第三节的镜像构建、导出和加载流程，切换已核验的新镜像并保留现有卷，勿使用下面的宿主机目录切换命令。
+
+#### 4.1 准备机锁定版本并构建整包
+
+1. 确认本次要部署的完整提交 SHA，在干净的发布检出中构建。若目标改动仍在开发机工作区，先将拟发布改动整理成经审核的提交。拉取远程 `main` 只能得到已经推送的内容。用 `git log -1 --oneline` 和 `git status --short` 核对源码。
+2. 按第三节补齐本次源码对应的 npm 依赖、Linux x86_64 Python 归档、wheel、OCR 模型和系统库。准备机运行 `npm run check` 和本次改动涉及的后端回归，再运行 `python3 scripts/build_offline_bundle.py`。如果使用 `--skip-build`，应先确认 `dist/` 刚由同一提交构建。用于本流程的包必须有 `RELEASE.json` 和 `SHA256SUMS`。旧脚本产物缺少这两份文件时，改用包含新版打包流程的候选源码重新构建。
+3. 核对输出的部署包版本和 SHA-256，记录源码提交 SHA、`bundleVersion` 和归档 SHA-256。将 `dist-offline/print-platform-linux-x86_64-offline.tar.gz` 及同名 `.sha256` 一起传入目标机的 `/home/ruiapp/`。随变更单交接本手册和[内网验收清单](INTRANET_ACCEPTANCE_1.0.0.md)。目标机的 `.env`、数据库备份及真实保单留在受控环境。
+
+#### 4.2 目标机预检和暂存
+
+在停服前完成传输校验和解压。先用 `sudo -i` 进入 root Bash，再执行代码块。确认磁盘空间足以容纳旧目录、新包、新运行时和本地数据副本。核对 unit 路径及覆盖项，确认系统服务实际指向 `/civs`。以下变量用于本次升级和回滚，将 `STAMP` 记入变更单。
 
 ```bash
-# 1) 停止服务并备份当前版本目录（保留 .env 与 .data）
-sudo systemctl stop civs
-sudo cp -a /civs /civs.bak.$(date +%Y%m%d_%H%M%S)
+set -euo pipefail
+umask 077
 
-# 2) 若涉及数据库变更，先按第六节备份 MySQL 并执行 docs/mysql-migration-v2.sql
+APP=/civs
+SERVICE=civs
+API=http://127.0.0.1:8011
+UPLOAD=/home/ruiapp
+PACKAGE=print-platform-linux-x86_64-offline.tar.gz
+STAMP=$(date +%Y%m%d_%H%M%S)
+STAGE="${APP}.incoming.${STAMP}"
+PREVIOUS="${APP}.previous.${STAMP}"
+BACKUP="/var/backups/civs/${STAMP}"
 
-# 3) 覆盖解压新版 tar 包至 /civs（按需加 --strip-components=1 剥掉外层目录；若包内未带 .env/.data 则不会覆盖现有配置与数据）
-tar -xf /home/ruiapp/ContractIntelligenceVerificationSystem.tar -C /civs --strip-components=1
-sed -i 's/\r$//' /civs/start.sh /civs/deploy/*.sh
-chmod +x /civs/start.sh /civs/deploy/*.sh
+systemctl show "$SERVICE" -p FragmentPath -p DropInPaths -p WorkingDirectory -p ExecStart
+test -d "$APP"
+test ! -L "$APP"
+if mountpoint -q "$APP"; then
+  echo "$APP 是挂载点，请使用现场的版本切换方式。" >&2
+  exit 1
+fi
+df -h "$APP" "$(dirname "$APP")" /var
+test ! -e "$STAGE"
+test ! -e "$PREVIOUS"
 
-# 4) 重新执行离线安装（更新增量依赖并复验 OCR 冒烟；如大版本升级建议加 REBUILD_VENV=1）
-cd /civs
-./deploy/offline-install.sh
-
-# 5) 启动并验证
-sudo systemctl start civs
-./deploy/offline-verify.sh http://127.0.0.1:8011
+cd "$UPLOAD"
+sha256sum --check --strict "${PACKAGE}.sha256"
+mkdir -m 0700 -- "$STAGE"
+tar --no-same-owner -xzf "$PACKAGE" -C "$STAGE" --strip-components=1
+cd "$STAGE"
+sha256sum --check --strict --quiet SHA256SUMS
+cat RELEASE.json
+test ! -e .env
+test ! -L .env
+test ! -e .data
+test ! -L .data
 ```
+
+若现场应用以非 root 账号运行，在切换前核对目录和文件属主，确保运行账号可以读取应用、执行脚本并写入工作目录。保留现场 systemd unit 和 Nginx 配置。若本版确需修改它们，先把 unit、drop-in 和站点配置备份到受控目录，并在切换前检查改动。
+
+#### 4.3 暂停业务、备份状态与切换
+
+1. 在工作台系统设置中暂停跑批定时，等现有比较和跑批到达终态，并暂停外部提交。定时设置可保存在主库，仅修改 `.env` 中的计划默认值无法关闭已保存的计划。
+2. 停服后保留旧应用树，含原 `.env`、旧 Python 环境、`.data` 及 SQLite 文件。若配置指向目录外的 SQLite、下载目录或其他可写数据，或 `.data` 内含软链接或挂载，另外备份这些真实目标。SQLite 需要在所有写入进程停止后备份数据库，并保留同目录存在的 WAL/SHM 文件。
+3. 使用 MySQL 主库时，切换前在备份目录保存已验证可恢复的数据库快照或逻辑备份。数据库地址和库名以现场 `DATABASE_URL` 为准。下面的 `civs-backup` 是 DBA 预先配置的登录路径，`ppf` 替换为现场确认的主库名。共享主库的其他写入者由 DBA 协调。Oracle 业务源只用于查询，主库备份和迁移命令不在 Oracle 上执行。
+
+```bash
+cd /
+systemctl stop "$SERVICE"
+test "$(systemctl show "$SERVICE" -p ActiveState --value)" = inactive
+install -d -m 0700 -- "$BACKUP"
+test -f "$APP/.env"
+
+# MySQL 实例取消以下三行注释并填写已确认的登录路径和库名。SQLite 实例按上文备份本地数据库。
+# mysqldump --login-path=civs-backup --single-transaction --routines --triggers --events \
+#   --databases ppf > "$BACKUP/mysql-before.sql"
+# test -s "$BACKUP/mysql-before.sql"
+```
+
+执行完对应备份并确认可恢复后，切换应用目录。在最终路径重新安装会正确生成 venv 脚本和可编辑安装的绝对路径。
+
+```bash
+cd /
+mv -T -- "$APP" "$PREVIOUS"
+mv -T -- "$STAGE" "$APP"
+cp -a -- "$PREVIOUS/.env" "$APP/.env"
+if [ -d "$PREVIOUS/.data" ] && [ ! -L "$PREVIOUS/.data" ]; then
+  cp -a -- "$PREVIOUS/.data" "$APP/.data"
+fi
+cd "$APP"
+./deploy/offline-install.sh
+```
+
+对于配置在目录外或使用软链接的状态，按备份计划恢复原有映射后再启动。核对 `.env` 中的绝对路径、监听端口、`OFFLINE_MODE=1`、`SKIP_BUILD=1`，逐项合并新版需要的变量。既有实例保留管理员、主库、青云、Oracle 和 AI 凭据。同一实例的 `DATABASE_URL` 负责持久化，`ORACLE_*` 负责电子保单查询。安装脚本可能给已有 `.env` 补入 OCR 适配项，核对其值及目录权限。
+
+#### 4.4 数据库升级、起服务和验收
+
+- 使用目标发布的只读检查验证主库登录及版本兼容。若主库架构已经兼容，可直接启动。若目标版本要求迁移，由 DBA 核对当前架构、目标 SQL 和已验证备份，再按第六节存量库流程执行批准的增量迁移。对于本手册对应的新版本，`DATABASE_AUTO_MIGRATE=false` 时应用启动只校验 MySQL 架构。磁盘回滚无法撤销数据库迁移。
+- 核对升级前后业务记录、历史任务和台账可访问。通过离线验收后，再验证本实例实际启用的业务依赖。Oracle 模式执行 MySQL 与 Oracle 的独立只读探测，按[内网验收清单](INTRANET_ACCEPTANCE_1.0.0.md)使用授权保单验证 `BUSINESS_NO → EDOR_URL → PDF`。报告需分别记录离线验收和内网验收状态。
+
+```bash
+cd "$APP"
+# 使用 MySQL 时验证主库，迁移后重跑，成功后才继续启动。
+# backend/.venv/bin/python scripts/doctor.py diagnose --env-file .env --check mysql
+./start.sh --check
+# 仅修改 systemd unit 或 drop-in 时执行 systemctl daemon-reload。
+bash deploy/offline-service.sh start
+systemctl status "$SERVICE" --no-pager
+./deploy/offline-verify.sh "$API"
+curl -fsS "$API/api/v1/health"
+journalctl -u "$SERVICE" -b -n 80 --no-pager
+```
+
+从正式入口登录，确认「更新日志」及静态页面可用，抽检历史任务和台账，并按第八节执行受控 PDF 比对。若使用 Nginx，再从代理入口验证一次，只有修改代理配置时才执行 `nginx -t` 后重载。相关验证通过后，恢复此前启用的定时与外部提交，并在约定的观察期内保留旧目录和备份。
+
+#### 4.5 验收不通过时回滚
+
+继续暂停外部写入并停止新服务。从变更单找回同一次升级的 `STAMP`，记录日志和失败原因。若已执行数据库迁移，或新应用已产生业务写入，先由 DBA 与业务负责人确认旧代码兼容性与数据保全方案。确需恢复数据库时，使用已验证的升级前备份，先保全切换后的新增数据。旧目录包含升级前的本地状态，若切换后已经有新写入，也须核对 SQLite 和 PDF 文件是否需要保全。
+
+确认数据兼容或已完成恢复后，执行目录回切。以下命令假设此前已生成 `$PREVIOUS`，并使用第 4.2 节中的变量。换会话时按变更单重新设置变量。
+
+```bash
+cd /
+systemctl stop "$SERVICE"
+test "$(systemctl show "$SERVICE" -p ActiveState --value)" = inactive
+test -d "$PREVIOUS"
+FAILED="${APP}.failed.${STAMP}"
+test ! -e "$FAILED"
+if [ -d "$APP" ]; then
+  mv -T -- "$APP" "$FAILED"
+fi
+mv -T -- "$PREVIOUS" "$APP"
+cd "$APP"
+# 若本次曾修改 unit 或 Nginx，先恢复备份配置并重载对应服务。
+systemctl start "$SERVICE"
+./deploy/offline-verify.sh "$API"
+curl -fsS "$API/api/v1/health"
+```
+
+回滚后复核旧版入口、主库和历史记录，确认可正常使用后再恢复定时及外部提交。保留失败目录、数据库备份和验收记录，供故障复盘。
 
 ---
 
 ## 十、常见离线故障排查
 
+### 端口冲突与旧进程排查
+
+启动脚本先尝试绑定配置的地址和端口，再根据 Linux `/proc` 的监听套接字识别进程。自动接管只处理本安装目录中可核实的 CIVS 进程。已识别且配置匹配的历史 `civs.service` / `print-platform.service` 通过 systemd 停止。无托管的残留仅在进程归属明确、运行用户相同且内核支持 pidfd 时发送 SIGTERM，再等待端口释放。新版前台启动器退出时会通知其 API 子进程退出。
+
+端口由其他服务占用、监听 PID 不可见、工作目录或解释器身份不符、旧内核不支持安全锁定残留 PID、或者等待释放超时时，脚本会退出并显示地址、端口和可判定的归属信息。配置的端口保持原值。旧内核上的无托管旧进程，可从原启动终端按 Ctrl+C 停止；若属于历史 systemd 单元，核实后停止该单元，再运行部署命令。
+
+```bash
+# 若自定义了 PORT，把 8011 替换为已配置的端口
+ss -ltnp 'sport = :8011'
+systemctl show civs -p WorkingDirectory -p ExecStart -p EnvironmentFiles -p ActiveState
+journalctl -u civs -b -n 80 --no-pager
+tail -n 60 /civs/.data/diagnostics/server.log
+```
+
+`[Errno 98] address already in use` 说明 Uvicorn 绑端口时遇到竞争，即使启动前刚检查为空也可能发生。检查当前监听者，确认旧实例已停止后重试。`200/CHDIR` 则应核对工作目录是否存在以及服务账号能否进入目录。
+
+
 | 现象 / 报错 | 原因 | 离线排查与处理 |
 |---|---|---|
-| **关闭 SSH 终端后服务自动停止**（即使已执行 `cp` 复制 `.service` 文件） | 仅复制配置文件不会让系统加载或启动后台服务；实际运行的仍是当前 SSH 终端里用 `./start.sh` 启动的前台进程，SSH 断开后前台进程会被系统终止 | 按顺序切换为 `systemd` 托管：<br>1. 停止残留前台进程：`pkill -f "uvicorn app.main:app" \|\| true`，并用 `ss -ltnp \| grep 8011` 确认端口已释放；<br>2. 核对 `/etc/systemd/system/civs.service` 中 `User/Group` 为 `root` 且路径均为 `/civs`；<br>3. 重载并启动：`sudo systemctl daemon-reload && sudo systemctl enable --now civs`；<br>4. 执行 `sudo systemctl status civs --no-pager`，确认状态为 **`active (running)`** 后即可安全关闭 SSH |
+| 关闭 SSH 后服务停止 | 应用仍由前台会话启动 | 在部署目录运行 `bash deploy/offline-service.sh start`，脚本会注册或启动 systemd 单元并等待 API 健康检查。 |
 | `tar` 解压提示 `ignoring unknown extended header keyword 'SCHILY.fflags'` | Windows `bsdtar` 打包带入了 BSD 文件标志扩展头，Linux `GNU tar` 不识别并自动跳过 | **无任何影响**，可安全忽略；若想消除提示，可在 Linux 解压时加 `--warning=no-unknown-keyword` |
 | `offline-install.sh` 报 `PaddleOCR ...失败` 且出现 `Illegal instruction` / `SIGILL` / `SelfAttentionFusePass` | 部分麒麟或虚拟机 CPU 在 PaddleOCR 的 IR 融合阶段触发非法指令 | 使用第八节的 PaddleOCR 复验命令。安装脚本在独立进程内关闭 MKLDNN 和 IR 图优化，失败后验证 RapidOCR。 |
 | `offline-install.sh` 报 `PaddleOCR 离线栈安装或冒烟测试失败`（无 SIGILL） | 常见原因：CPU 无 AVX、缺少/损坏 `backend/vendor/paddleocr` 模型、wheel 版本不匹配、或系统缺 `libgomp.so.1` 且未触发预加载 | 执行带安全环境变量的 `ocr_smoke_test.py` 查看 `[ocr-smoke] FAIL ...`；若确无 AVX，可在 `.env` 配置 `OCR_ENGINE_PREFERENCE=rapidocr` 回退至 RapidOCR |
@@ -614,7 +778,7 @@ sudo systemctl start civs
 | 报错 `libgomp.so.1: cannot open shared object file` | 最小化系统未装 `libgomp` 且包内文件丢失或权限不可读 | 确认 `/civs/backend/vendor/syslibs/x86_64/libgomp.so.1` 存在且可读；检查 `latest.txt` 中 `doctor.py` 对 `libgomp` 的输出 |
 | 报错 `libGL.so.1` 或 `libglib-2.0.so.0` 缺失 | 个别极简镜像缺少基础 glib | 本包使用 `opencv-python-headless`，一般不需 OpenGL/X11；如提示缺 `glib2`，通过内网 yum/apt 源安装 `glib2` / `libglib2.0-0` |
 | `/api/v1/health` 返回 `503 database_unavailable` | MySQL 未启动、网络不通、账号密码或库名错误 | 检查 `.env` 中 `DATABASE_URL`，执行 `mysql -h <host> -P 3306 -u <user> -p -e "SELECT 1"` 验证连通性；临时单机排障可切 SQLite |
-| 启动提示端口 `8011` 被其他进程占用 | 非本项目进程占用端口 | `ss -ltnp \| grep 8011` 定位占用进程并停止，或在 `.env` 中修改 `PORT=8002`（同步更新 Nginx `proxy_pass`） |
+| 启动提示端口被占用 | 监听归属无法核实，或旧实例未退出 | 按上文检查监听 PID 和所属服务。确认属于旧 CIVS 后按其托管方式停止，再运行离线服务脚本。 |
 | 页面字体未生效或 PDF 预览报错 `Failed to fetch dynamically imported module` | 前置 Nginx 未配置 `.woff2`/`.mjs` MIME 类型或 `root` 路径错误 | 核对第七节 Nginx 配置中的 `/fonts/`、`\.mjs$`、`/tesseract/` 块，并在浏览器 Network 面板确认 `Content-Type` |
 | 大体积 PDF 上传报 `413` 或长合同比对报 `504 Gateway Time-out` | Nginx 上传上限或代理超时小于后端设置 | 确认 Nginx 中 `client_max_body_size 100m;`、`proxy_read_timeout 540s;`、`proxy_send_timeout 540s;` 与后端 `COMPARE_TASK_TIMEOUT_SECONDS=480` 对齐 |
 | 打开 `/docs`（Swagger UI）白屏 | FastAPI 默认 Swagger UI 引用公网 CDN（`cdn.jsdelivr.net`） | 属于开发接口文档页，**完全不影响**业务前端与 `/api/v1/*` 接口离线运行；离线环境无需访问 `/docs` |

@@ -29,6 +29,10 @@ chmod +x start.sh
 
 默认批量模式 `qingcloud_oracle` 按北京时间从青云桶 `dispatchdiffservice` 累计扫描当日回传件。配置 `S3_QINGCLOUD_DATE_LAYOUT=day` 时，扫描 `ppf/new/YYYY/MM/DD/` 和 `ppf/new/MM/DD/`，覆盖当前时点前的小时子目录。实际布局为 `ppf/new/YYYY/MM/HH/` 时，设置 `year_month_hour`，系统按对象的 `LastModified` 划分日期。跑批按文件名中的保单号查询 Oracle `PUBDATA.PUB_EMAIL_SEND.EDOR_URL`，下载打印平台原件，结果写入 MySQL。两个来源原件均只读。
 
+主库连接由 `DATABASE_URL` 配置，Oracle 查询使用独立的 `ORACLE_*` 配置。兼容模式 `qingcloud_mysql` 默认需要专用 `PUB_EMAIL_MYSQL_*` 配置，仅在显式设置 `PUB_EMAIL_USE_APP_DB=true` 时允许复用主库。管理员可通过 `POST /api/v1/batch/connections/check` 实测当前业务数据源，应用健康检查只验证主库。
+
+Oracle 默认使用 Thin。连接兼容的 Oracle 11.2 实例时，在后端运行环境部署 **Oracle Instant Client 19c Basic**，然后启用 Thick 并重启后端。Linux 和 Docker 的步骤见 [Oracle Thick 部署与验证](docs/DEPLOY_OFFLINE_LINUX.md#oracle-thick-部署与验证)。
+
 `BATCH_SCHEDULE_ENABLED`、`BATCH_CRON` 和 `BATCH_SCHEDULE_INTERVAL_MINUTES` 初始化工作台调度设置。已有数据库以已保存的工作台设置为准。默认调度时区为 `Asia/Shanghai`。
 
 用 systemd 常驻时，单元文件见 `deploy/print-platform.service`。把 `WorkingDirectory` 改成实际目录后：
@@ -79,6 +83,21 @@ start.bat
 
 ```powershell
 powershell -File .\start.ps1 -CheckOnly
+```
+
+Oracle Thick 部署使用与后端 Python 架构一致的 [Instant Client 19c Basic](https://www.oracle.com/cn/database/technologies/instant-client/winx64-64-downloads.html)。安装下载页列出的 Visual C++ Redistributable，把客户端解压到固定目录，并确认 `oci.dll` 位于该目录。手工管理虚拟环境时，安装后端的 `[oracle]` 扩展。
+
+在根目录 `.env` 配置以下两项，然后重启后端。
+
+```dotenv
+ORACLE_CLIENT_MODE=thick
+ORACLE_LIB_DIR=C:/oracle/instantclient_19
+```
+
+用后端虚拟环境执行只读诊断，确认 `oracle.login` 显示 `mode=thick`，并且 `oracle.table` 通过。
+
+```powershell
+.\backend\.venv\Scripts\python.exe scripts\doctor.py diagnose --check oracle --env-file .env
 ```
 
 ## 开发模式（热更新）

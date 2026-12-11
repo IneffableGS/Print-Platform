@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import date, datetime, time as dt_time, timedelta, timezone
 import hashlib
 from pathlib import Path
 import re
 import threading
-from typing import Protocol
+from typing import Any, Protocol
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.core.config import Settings
 from app.services.s3_layout import (
@@ -985,6 +986,189 @@ def resolve_qingcloud_date_scan_prefix(
     return eff, yyyy, mm, dd
 
 
+_BUSINESS_DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
+_CLOCK_TIME_RE = re.compile(r"^(\d{2}):(\d{2})$")
+_EXPLICIT_HOUR_DIR_RE = re.compile(r"(?:^|/)([01]\d|2[0-3])/[^/]+$")
+
+
+@dataclass(frozen=True)
+class BatchTimeWindow:
+    """Validated half-open business-timezone scan window ``[window_start, window_end)``."""
+
+    business_date: str  # YYYY-MM-DD
+    start_time: str  # HH:MM (00:00..23:59)
+    end_time: str  # HH:MM (00:01..24:00)
+    timezone_name: str
+    window_start: datetime
+    window_end: datetime
+
+    @property
+    def yyyy(self) -> str:
+        return self.business_date[0:4]
+
+    @property
+    def mm(self) -> str:
+        return self.business_date[5:7]
+
+    @property
+    def dd(self) -> str:
+        return self.business_date[8:10]
+
+    @property
+    def scan_date(self) -> str:
+        return f"{self.yyyy}/{self.mm}/{self.dd}"
+
+    @property
+    def label(self) -> str:
+        return f"{self.business_date} {self.start_time}-{self.end_time}"
+
+    @property
+    def is_full_day(self) -> bool:
+        return self.start_time == "00:00" and self.end_time == "24:00"
+
+
+def _resolve_batch_zone(tz_name: str | None) -> tuple[str, ZoneInfo]:
+    name = (tz_name or "").strip() or "Asia/Shanghai"
+    try:
+        return name, ZoneInfo(name)
+    except ZoneInfoNotFoundError:
+        return "Asia/Shanghai", ZoneInfo("Asia/Shanghai")
+
+
+def _parse_clock_minutes(raw: str, *, allow_24: bool, field_label: str) -> tuple[str, int]:
+    cleaned = raw.strip()
+    m = _CLOCK_TIME_RE.fullmatch(cleaned)
+    if not m:
+        raise ValueError(f"{field_label}格式须为 HH:MM（例如 09:00）")
+    hh, mm = int(m.group(1)), int(m.group(2))
+    if hh == 24 and mm == 0 and allow_24:
+        return "24:00", 24 * 60
+    if not (0 <= hh <= 23 and 0 <= mm <= 59):
+        max_desc = "24:00" if allow_24 else "23:59"
+        raise ValueError(f"{field_label}超出有效时间范围（00:00–{max_desc}）")
+    return f"{hh:02d}:{mm:02d}", hh * 60 + mm
+
+
+def resolve_batch_time_window(
+    business_date: str | None,
+    start_time: str | None = None,
+    end_time: str | None = None,
+    *,
+    tz_name: str = "Asia/Shanghai",
+) -> BatchTimeWindow:
+    """Validate and resolve a manual batch scan time window in the configured business timezone.
+
+    Rules:
+    - ``business_date``: required, valid calendar date ``YYYY-MM-DD`` (historical dates supported).
+    - ``start_time``: optional, ``HH:MM`` (``00:00``–``23:59``); defaults to ``00:00``.
+    - ``end_time``: required, ``HH:MM`` (``00:01``–``24:00``), strictly later than ``start_time``.
+    - Boundary semantics: half-open ``[window_start, window_end)``. ``24:00`` maps to
+      ``(business_date + 1 day) 00:00:00`` in ``tz_name``.
+    """
+    raw_date = (business_date or "").strip()
+    if not raw_date:
+        raise ValueError("业务日期为必填项，请选择有效日期（YYYY-MM-DD）")
+    m_date = _BUSINESS_DATE_RE.fullmatch(raw_date)
+    if not m_date:
+        raise ValueError("业务日期格式须为 YYYY-MM-DD")
+    try:
+        parsed_date = date(int(m_date.group(1)), int(m_date.group(2)), int(m_date.group(3)))
+    except ValueError as exc:
+        raise ValueError(f"业务日期不是合法公历日期：{raw_date}") from exc
+
+    raw_start = (start_time or "").strip()
+    if raw_start:
+        norm_start, start_mins = _parse_clock_minutes(raw_start, allow_24=False, field_label="起始时间")
+    else:
+        norm_start, start_mins = "00:00", 0
+
+    raw_end = (end_time or "").strip()
+    if not raw_end:
+        raise ValueError("结束时间为必填项，请填写晚于起始时间的 HH:MM")
+    norm_end, end_mins = _parse_clock_minutes(raw_end, allow_24=True, field_label="结束时间")
+
+    if end_mins <= start_mins:
+        raise ValueError(f"结束时间（{norm_end}）必须晚于起始时间（{norm_start}）")
+
+    resolved_tz_name, zone = _resolve_batch_zone(tz_name)
+    start_dt = datetime.combine(
+        parsed_date,
+        dt_time(hour=start_mins // 60, minute=start_mins % 60),
+        tzinfo=zone,
+    )
+    if end_mins == 24 * 60:
+        end_dt = datetime.combine(parsed_date + timedelta(days=1), dt_time(0, 0), tzinfo=zone)
+    else:
+        end_dt = datetime.combine(
+            parsed_date,
+            dt_time(hour=end_mins // 60, minute=end_mins % 60),
+            tzinfo=zone,
+        )
+
+    return BatchTimeWindow(
+        business_date=parsed_date.isoformat(),
+        start_time=norm_start,
+        end_time=norm_end,
+        timezone_name=resolved_tz_name,
+        window_start=start_dt,
+        window_end=end_dt,
+    )
+
+
+def parse_batch_time_window_from_config(
+    cfg: dict[str, Any] | None,
+    *,
+    default_tz: str = "Asia/Shanghai",
+) -> BatchTimeWindow | None:
+    """Reconstruct a persisted ``BatchTimeWindow`` from ``BatchJobRow.config_json`` (used by scan & resume)."""
+    if not isinstance(cfg, dict):
+        return None
+    biz_date = str(cfg.get("businessDate") or "").strip()
+    end_t = str(cfg.get("endTime") or "").strip()
+    if not biz_date or not end_t:
+        return None
+    start_t = str(cfg.get("startTime") or "").strip() or "00:00"
+    tz_name = str(cfg.get("batchTimezone") or default_tz or "Asia/Shanghai").strip()
+    return resolve_batch_time_window(biz_date, start_t, end_t, tz_name=tz_name)
+
+
+def _year_month_hour_scan_prefixes(
+    root_n: str,
+    window_start: datetime,
+    window_end: datetime,
+) -> list[str]:
+    """Build exact candidate ``{root}{yyyy}/{mm}/{hh}/`` prefixes covering ``[window_start, window_end)``.
+
+    Includes a ±1 hour boundary safety cushion within the same calendar month(s) intersected by
+    the window so objects whose S3 ``LastModified`` crosses an hour boundary due to upload lag
+    are never missed, while strict ``window_start <= LastModified < window_end`` filtering
+    guarantees zero out-of-range leakage.
+    """
+    last_sec = window_end - timedelta(seconds=1)
+    prefixes: list[str] = []
+    seen: set[str] = set()
+
+    # Collect (year, month) pairs actually covered by [window_start, last_sec]
+    cur_day = window_start.date()
+    end_day = last_sec.date()
+    covered_months: set[tuple[int, int]] = set()
+    while cur_day <= end_day:
+        covered_months.add((cur_day.year, cur_day.month))
+        cur_day += timedelta(days=1)
+
+    # Walk hourly from (window_start - 1h) through (last_sec + 1h), clamped to covered months
+    cursor = window_start.replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
+    limit = last_sec.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+    while cursor <= limit:
+        if (cursor.year, cursor.month) in covered_months:
+            pref = f"{root_n}{cursor.year:04d}/{cursor.month:02d}/{cursor.hour:02d}/"
+            if pref not in seen:
+                seen.add(pref)
+                prefixes.append(pref)
+        cursor += timedelta(hours=1)
+    return prefixes
+
+
 def collect_qingcloud_date_pdfs(
     storage: S3Storage,
     root: str,
@@ -995,12 +1179,36 @@ def collect_qingcloud_date_pdfs(
     explicit_prefix: str | None = None,
     exclude_prefixes: list[str] | None = None,
     cutoff: datetime | None = None,
+    window_start: datetime | None = None,
+    window_end: datetime | None = None,
     date_layout: str = "day",
 ) -> tuple[list[HourlyArtifact], list[str], dict[str, list[HourlyArtifact]], str]:
-    """Recursively scan QingCloud ppf/new/{mm}/{dd}/ and ALL its subfolders for PDFs.
+    """Recursively scan QingCloud PDFs for a business date and optional time window.
+
+    Supports two directory layouts configured via ``date_layout``:
+    - ``"day"``: ``{root}{mm}/{dd}/[hh/]*.pdf`` and ``{root}{yyyy}/{mm}/{dd}/[hh/]*.pdf``
+    - ``"year_month_hour"``: ``{root}{yyyy}/{mm}/{hh}/*.pdf`` (requires object ``LastModified``)
+
+    When ``window_start`` and ``window_end`` are provided (both tz-aware, ``window_start < window_end``),
+    files are filtered strictly against the half-open interval ``[window_start, window_end)`` in
+    ``window_start.tzinfo``. When omitted, falls back cleanly to legacy ``cutoff`` upper-bound mode.
 
     Returns ``(latest_artifacts, unreadable_keys, duplicates_by_policy, effective_scan_prefix)``.
     """
+    if (window_start is None) != (window_end is None):
+        raise ValueError("window_start 与 window_end 必须同时指定")
+    has_window = window_start is not None and window_end is not None
+    if has_window:
+        assert window_start is not None and window_end is not None
+        if window_start.tzinfo is None or window_end.tzinfo is None:
+            raise ValueError("window_start 与 window_end 必须包含时区信息")
+        win_tz = window_start.tzinfo
+        window_end = window_end.astimezone(win_tz)
+        if window_end <= window_start:
+            raise ValueError("扫描时间窗口结束时间必须晚于起始时间")
+    else:
+        win_tz = None
+
     root_n = _normalize_prefix(root) or "ppf/new/"
     scan_prefix, eff_yyyy, eff_mm, eff_dd = resolve_qingcloud_date_scan_prefix(
         root_n,
@@ -1011,8 +1219,21 @@ def collect_qingcloud_date_pdfs(
     )
     full_date = f"{eff_yyyy}/{eff_mm}/{eff_dd}"
     today = cutoff is not None and full_date == cutoff.strftime("%Y/%m/%d")
+    is_default_date_prefix = scan_prefix == f"{root_n}{eff_mm}/{eff_dd}/"
     scan_prefixes = [scan_prefix]
-    if cutoff is not None and scan_prefix == f"{root_n}{eff_mm}/{eff_dd}/":
+
+    if has_window:
+        assert window_start is not None and window_end is not None
+        if is_default_date_prefix:
+            if date_layout == "year_month_hour":
+                scan_prefix = f"{root_n}{eff_yyyy}/{eff_mm}/"
+                scan_prefixes = _year_month_hour_scan_prefixes(root_n, window_start, window_end)
+            else:
+                scan_prefixes = [f"{root_n}{eff_mm}/{eff_dd}/", f"{root_n}{full_date}/"]
+        elif date_layout == "year_month_hour":
+            # Ensure scan_prefix ends with / and matches yyyy/mm/ when explicit prefix is yyyy/mm
+            scan_prefixes = [scan_prefix]
+    elif cutoff is not None and is_default_date_prefix:
         if date_layout == "year_month_hour":
             scan_prefix = f"{root_n}{eff_yyyy}/{eff_mm}/"
             scan_prefixes = [scan_prefix]
@@ -1030,7 +1251,15 @@ def collect_qingcloud_date_pdfs(
         norm_k = k.lstrip("/")
         return any(norm_k.startswith(b) for b in blocked)
 
-    objects = (obj for prefix in scan_prefixes for obj in _prefix_objects(storage, prefix))
+    seen_keys: set[str] = set()
+    objects: list[S3ObjectMeta] = []
+    for prefix in scan_prefixes:
+        for obj in _prefix_objects(storage, prefix):
+            if obj.key in seen_keys:
+                continue
+            seen_keys.add(obj.key)
+            objects.append(obj)
+
     unreadable_keys: list[str] = []
     grouped: dict[str, list[HourlyArtifact]] = {}
 
@@ -1061,26 +1290,91 @@ def collect_qingcloud_date_pdfs(
             ):
                 unreadable_keys.append(obj.key)
             continue
-        if cutoff is not None:
+
+        if has_window:
+            assert window_start is not None and window_end is not None and win_tz is not None
             policy_no = obj.key.rsplit("/", 1)[-1][:-4]
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}", policy_no):
                 unreadable_keys.append(obj.key)
                 continue
+
+            modified_local: datetime | None = None
             if obj.last_modified:
                 modified = datetime.fromisoformat(obj.last_modified.replace("Z", "+00:00"))
+                if modified.tzinfo is None:
+                    modified = modified.replace(tzinfo=timezone.utc)
+                modified_local = modified.astimezone(win_tz)
+
+            if date_layout == "year_month_hour":
+                ym_prefix = f"{root_n}{eff_yyyy}/{eff_mm}/"
+                rel_after_ym = obj.key[len(ym_prefix) :] if obj.key.startswith(ym_prefix) else ""
+                hour_dir, _, remainder = rel_after_ym.partition("/")
+                if not re.fullmatch(r"[01]\d|2[0-3]", hour_dir) or not remainder:
+                    continue
+                if modified_local is None:
+                    raise ValueError("按月/小时保存的青云对象缺少 LastModified，无法确定所属日期与时间范围")
+                if not (window_start <= modified_local < window_end):
+                    continue
+                parsed = replace(
+                    parsed,
+                    yyyy=f"{modified_local.year:04d}",
+                    mm=f"{modified_local.month:02d}",
+                    dd=f"{modified_local.day:02d}",
+                    hh=hour_dir,
+                    policy_no=policy_no,
+                )
+            else:
+                if "/".join(parsed.date_parts) != full_date:
+                    continue
+                if modified_local is not None:
+                    if not (window_start <= modified_local < window_end):
+                        continue
+                else:
+                    # Fail-Closed fallback when storage omits LastModified: use explicit hour dir if present
+                    relative_key = obj.key.removeprefix(parse_root)
+                    m_hr = _EXPLICIT_HOUR_DIR_RE.search(relative_key)
+                    if m_hr:
+                        hr_int = int(m_hr.group(1))
+                        bucket_start = datetime(
+                            int(eff_yyyy), int(eff_mm), int(eff_dd), hr_int, 0, tzinfo=win_tz
+                        )
+                        bucket_end = bucket_start + timedelta(hours=1)
+                        if not (bucket_start < window_end and bucket_end > window_start):
+                            continue
+                        if not (window_start <= bucket_start and bucket_end <= window_end):
+                            raise ValueError("对象缺少 LastModified，无法确定其是否处于部分小时的时间范围内")
+                    else:
+                        full_day_start = datetime(
+                            int(eff_yyyy), int(eff_mm), int(eff_dd), 0, 0, tzinfo=win_tz
+                        )
+                        full_day_end = full_day_start + timedelta(days=1)
+                        if not (window_start <= full_day_start and window_end >= full_day_end):
+                            raise ValueError("对象缺少 LastModified，无法确定其是否处于指定时间范围内")
+                parsed = replace(parsed, policy_no=policy_no)
+
+        elif cutoff is not None:
+            policy_no = obj.key.rsplit("/", 1)[-1][:-4]
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}", policy_no):
+                unreadable_keys.append(obj.key)
+                continue
+            modified_local_cutoff: datetime | None = None
+            if obj.last_modified:
+                modified = datetime.fromisoformat(obj.last_modified.replace("Z", "+00:00"))
+                if modified.tzinfo is None:
+                    modified = modified.replace(tzinfo=timezone.utc)
                 if modified > cutoff:
                     continue
-                modified_local = modified.astimezone(cutoff.tzinfo)
+                modified_local_cutoff = modified.astimezone(cutoff.tzinfo)
                 relative_key = obj.key.removeprefix(parse_root)
-                if not re.match(r"\d{4}/", relative_key) and modified_local.year != int(eff_yyyy):
+                if not re.match(r"\d{4}/", relative_key) and modified_local_cutoff.year != int(eff_yyyy):
                     continue
             if date_layout == "year_month_hour":
                 hour_dir, _, remainder = obj.key[len(scan_prefix):].partition("/")
                 if not re.fullmatch(r"[01]\d|2[0-3]", hour_dir) or not remainder:
                     continue
-                if not obj.last_modified:
+                if modified_local_cutoff is None:
                     raise ValueError("按月/小时保存的青云对象缺少 LastModified，无法确定所属日期")
-                if modified_local.strftime("%Y/%m/%d") != full_date:
+                if modified_local_cutoff.strftime("%Y/%m/%d") != full_date:
                     continue
                 parsed = replace(parsed, yyyy=eff_yyyy, mm=eff_mm, dd=eff_dd, hh=hour_dir)
             if "/".join(parsed.date_parts) != full_date or full_date > cutoff.strftime("%Y/%m/%d"):

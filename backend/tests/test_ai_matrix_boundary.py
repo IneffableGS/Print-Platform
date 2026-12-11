@@ -58,6 +58,7 @@ def test_repository_has_only_the_audited_ai_transport():
     other_http_clients = {
         "backend/app/services/pdf_downloader.py",
         "backend/scripts/perf_e2e.py",
+        "deploy/service-port.py",  # Deployment health endpoint probe.
         "scripts/doctor_diagnose.py",
     }
     http_modules = {"aiohttp", "http.client", "httpx", "requests", "urllib.request", "urllib3"}

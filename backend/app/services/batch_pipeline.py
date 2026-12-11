@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import secrets
 import shutil
 import threading
@@ -12,7 +13,7 @@ import traceback
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterator
+from typing import Any, Iterator
 
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError, OperationalError
@@ -258,6 +259,93 @@ def _tmp_root(settings: Settings) -> Path:
     return Path(".data") / "batch-tmp"
 
 
+_SAFE_PROGRESS_TOKEN_RE = re.compile(r"[^A-Za-z0-9_.-]+")
+
+
+def batch_item_progress_path(settings: Settings, job_id: str, item_id: str) -> Path:
+    safe_job = _SAFE_PROGRESS_TOKEN_RE.sub("_", str(job_id or "job"))[:64]
+    safe_item = _SAFE_PROGRESS_TOKEN_RE.sub("_", str(item_id or "item"))[:64]
+    return _tmp_root(settings) / "progress" / f"{safe_job}_{safe_item}.json"
+
+
+def _safe_rss_mb() -> float:
+    try:
+        from app.services.pdf_compare_store import _current_rss_mb
+
+        return round(float(_current_rss_mb()), 1)
+    except Exception:
+        return 0.0
+
+
+def write_batch_item_progress(
+    progress_path: Path | None,
+    *,
+    stage: str,
+    message: str,
+    percent: int,
+    old_page_count: int = 0,
+    new_page_count: int = 0,
+    elapsed_sec: float | None = None,
+    rss_mb: float | None = None,
+) -> None:
+    if progress_path is None:
+        return
+    try:
+        progress_path.parent.mkdir(parents=True, exist_ok=True)
+        payload: dict[str, Any] = {
+            "stage": str(stage or ""),
+            "message": str(message or "")[:240],
+            "percent": int(percent),
+            "oldPageCount": max(0, int(old_page_count or 0)),
+            "newPageCount": max(0, int(new_page_count or 0)),
+            "updatedAt": _now().isoformat(),
+            "pid": os.getpid(),
+        }
+        if elapsed_sec is not None:
+            payload["elapsedSec"] = round(max(0.0, float(elapsed_sec)), 2)
+        if rss_mb is not None:
+            payload["rssMb"] = round(max(0.0, float(rss_mb)), 1)
+        tmp_path = progress_path.with_name(f".{progress_path.name}.{os.getpid()}.tmp")
+        tmp_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp_path, progress_path)
+    except Exception:
+        pass
+
+
+def read_batch_item_progress(progress_path: Path | None) -> dict[str, Any] | None:
+    if progress_path is None or not progress_path.is_file():
+        return None
+    try:
+        raw = json.loads(progress_path.read_text(encoding="utf-8"))
+        return raw if isinstance(raw, dict) else None
+    except Exception:
+        return None
+
+
+def cleanup_batch_item_progress(progress_path: Path | None) -> None:
+    if progress_path is None:
+        return
+    try:
+        progress_path.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+def _probe_pdf_page_count(path: Path) -> int:
+    try:
+        import pymupdf
+
+        if not path.is_file():
+            return 0
+        doc = pymupdf.open(str(path))
+        try:
+            return max(0, int(doc.page_count))
+        finally:
+            doc.close()
+    except Exception:
+        return 0
+
+
 def _persist_compare_task(
     session: Session,
     *,
@@ -305,8 +393,26 @@ def process_policy_bundle(
     job_id: str,
     item_id: str,
     bundle: PolicyBundle,
+    progress_path: Path | None = None,
 ) -> str:
     """Process one ready policy bundle. Returns SUCCESS, FAILED, or SKIPPED."""
+    t_item_start = time.monotonic()
+    observed_old_pages = 0
+    observed_new_pages = 0
+
+    def _emit_progress(stage: str, message: str, percent: int, *, include_rss: bool = False) -> None:
+        write_batch_item_progress(
+            progress_path,
+            stage=stage,
+            message=message,
+            percent=percent,
+            old_page_count=observed_old_pages,
+            new_page_count=observed_new_pages,
+            elapsed_sec=time.monotonic() - t_item_start,
+            rss_mb=_safe_rss_mb() if include_rss else None,
+        )
+
+    _emit_progress("init", "准备开始单份合同比对...", 1)
     with _sqlite_write_guard(session):
         item = session.get(BatchJobItemRow, item_id)
         if item is None:
@@ -384,6 +490,7 @@ def process_policy_bundle(
                         shutil.copyfile(cached_candidate, old_path)
                         qc_reused = True
                         qc_saved_path = cached_candidate
+                        observed_old_pages = max(observed_old_pages, int(cached_val.page_count or 0))
                         _upsert_qingcloud_download_record(
                             session,
                             job_id=job_id,
@@ -417,6 +524,7 @@ def process_policy_bundle(
                 _download_s3_with_retry(storage, bundle.old_pdf_key, old_path)
                 if qc_obj_id:
                     old_val = require_valid_pdf_file(old_path, label="基准文档")
+                    observed_old_pages = max(observed_old_pages, int(old_val.page_count or 0))
                     qc_dest = build_qingcloud_pdf_storage_path(
                         Path(settings.downloaded_qingcloud_pdf_dir),
                         yyyy=yyyy,
@@ -465,6 +573,7 @@ def process_policy_bundle(
         if new_is_url:
             if not qc_obj_id:
                 old_val = require_valid_pdf_file(old_path, label="基准文档")
+                observed_old_pages = max(observed_old_pages, int(old_val.page_count or 0))
                 with _sqlite_write_guard(session):
                     add_event(
                         session,
@@ -516,6 +625,7 @@ def process_policy_bundle(
                 raise
 
             actual_new_path = dl_res.saved_path
+            observed_new_pages = max(observed_new_pages, int(dl_res.page_count or 0))
             with _sqlite_write_guard(session):
                 item = session.get(BatchJobItemRow, item_id)
                 if item is not None:
@@ -538,6 +648,17 @@ def process_policy_bundle(
             storage.download(bundle.new_pdf_key, new_path)
             actual_new_path = new_path
 
+        if observed_old_pages <= 0:
+            observed_old_pages = _probe_pdf_page_count(old_path)
+        if observed_new_pages <= 0:
+            observed_new_pages = _probe_pdf_page_count(actual_new_path)
+        _emit_progress(
+            "compare_start",
+            f"准备送入 PDF 比对引擎（基准 {observed_old_pages} 页 / 目标 {observed_new_pages} 页）",
+            4,
+            include_rss=True,
+        )
+
         # Release DB write lock BEFORE long CPU/PDF comparison.
         with _sqlite_write_guard(session):
             live_status = _job_status_fresh(session, job_id)
@@ -549,6 +670,10 @@ def process_policy_bundle(
                 item.pairing_state = "PAIRED"
                 item.old_pdf_key = bundle.old_pdf_key
                 item.new_pdf_key = str(actual_new_path) if new_is_url else bundle.new_pdf_key
+                if observed_old_pages > 0:
+                    item.old_page_count = observed_old_pages
+                if observed_new_pages > 0:
+                    item.new_page_count = observed_new_pages
                 item.error_message = "任务已取消，比对未完成"
                 item.finished_at = _now()
                 item.updated_at = item.finished_at
@@ -566,6 +691,10 @@ def process_policy_bundle(
             item.s3_uri = result_prefix
             item.old_pdf_key = bundle.old_pdf_key
             item.new_pdf_key = str(actual_new_path) if new_is_url else bundle.new_pdf_key
+            if observed_old_pages > 0:
+                item.old_page_count = observed_old_pages
+            if observed_new_pages > 0:
+                item.new_page_count = observed_new_pages
             old_pdf_name_snap = item.old_pdf_name or Path(bundle.old_pdf_key).name or ARCHIVE_OLD_PDF
             new_pdf_name_snap = (
                 actual_new_path.name
@@ -598,7 +727,13 @@ def process_policy_bundle(
             heatmap_root=heatmap_root,
             ignore_rules=active_rules,
             llm_assist_config=llm_assist_cfg,
+            progress_callback=(
+                lambda stage, msg, pct: _emit_progress(stage, msg, pct, include_rss=True)
+            )
+            if progress_path is not None
+            else None,
         )
+        _emit_progress("persist", "比对完成，正在裁剪缺陷截图并写入结果...", 98, include_rss=True)
         compare_result_for_hash = payload.get("compareResult") if isinstance(payload.get("compareResult"), dict) else {}
         old_sha256 = (
             str((compare_result_for_hash.get("oldFile") or {}).get("sha256") or "")
@@ -711,6 +846,7 @@ def process_policy_bundle(
                         item_id=item_id, level="warning",
                     )
                     _commit_with_retry(session)
+        _emit_progress("done", "单份合同比对与入库已完成", 100, include_rss=True)
         return "SUCCESS"
     except Exception as exc:  # noqa: BLE001 - per-item isolation
         detail_tb = traceback.format_exc()

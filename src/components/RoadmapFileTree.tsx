@@ -80,6 +80,10 @@ export const RoadmapFileTree: React.FC<RoadmapFileTreeProps> = ({
               )}
             </h3>
 
+            {group.totalCount === 0 && (
+              <p className="wb-filetree-item-summary">资料待补，现有归档尚无法确认当日工作。</p>
+            )}
+
             {/* L2: Development Categories (32px) */}
             <ul className="wb-filetree-level" data-level="2">
               {group.categories.map((catBranch) => (

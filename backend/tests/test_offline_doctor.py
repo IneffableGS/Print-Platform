@@ -6,15 +6,66 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pymupdf
+import pytest
 
+from app.core.config import Settings
+from app.services.oracle_client import OracleDBPolicyProvider
 from app.services.s3_client import FakeS3Storage
 
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import doctor  # noqa: E402
+
+
+def test_diagnose_oracle_login_reports_thick_mode_hint(monkeypatch, capsys):
+    import doctor_diagnose
+
+    oracledb = pytest.importorskip("oracledb")
+    settings = Settings(oracle_user="reader", oracle_password="test-password")
+    provider = OracleDBPolicyProvider(settings)
+
+    def connect(**kwargs):
+        raise oracledb.OperationalError("DPY-6005: test-connection-id\nDPY-3010: unsupported")
+
+    monkeypatch.setattr(oracledb, "connect", connect)
+    monkeypatch.setattr(oracledb, "is_thin_mode", lambda: True)
+    monkeypatch.setattr(doctor_diagnose, "_network", lambda *args, **kwargs: None)
+
+    report = doctor_diagnose.Report()
+    doctor_diagnose._oracle(report, provider, settings, None, None)
+
+    output = capsys.readouterr().out
+    assert report.failed
+    assert "FAIL oracle.login DPY-3010" in output
+    assert "ORACLE_CLIENT_MODE=thick" in output
+    assert "test-connection-id" not in output
+    assert "test-password" not in output
+
+
+def test_diagnose_oracle_login_reports_actual_connection_mode(monkeypatch, capsys):
+    import doctor_diagnose
+
+    oracledb = pytest.importorskip("oracledb")
+    settings = Settings(
+        oracle_user="reader", oracle_password="test-password", oracle_client_mode="thick",
+    )
+    provider = OracleDBPolicyProvider(settings)
+    connection = Mock(thin=False)
+    monkeypatch.setattr(oracledb, "connect", Mock(return_value=connection))
+    monkeypatch.setattr(oracledb, "is_thin_mode", lambda: False)
+    monkeypatch.setattr(doctor_diagnose, "_network", lambda *args, **kwargs: None)
+
+    report = doctor_diagnose.Report()
+    doctor_diagnose._oracle(report, provider, settings, None, None)
+
+    output = capsys.readouterr().out
+    assert not report.failed
+    assert "PASS oracle.login read-only SELECT succeeded (mode=thick)" in output
+    assert "PASS oracle.table" in output
 
 
 def test_diagnose_service_is_read_only_and_reports_scheduler(monkeypatch, capsys):
@@ -70,6 +121,36 @@ def test_diagnose_local_subprocess_has_no_network_probes(tmp_path):
     assert "SKIP mysql" in completed.stdout
     assert "private-secret" not in completed.stdout + completed.stderr
     assert list(tmp_path.iterdir()) == [env_file]
+
+
+def test_diagnose_qingcloud_runs_signed_list(monkeypatch, tmp_path, capsys):
+    import doctor_diagnose
+    from app.services import s3_client
+
+    storage = FakeS3Storage()
+    prefixes = []
+
+    def test_connection(prefix):
+        prefixes.append(prefix)
+        return {"ok": True}
+
+    monkeypatch.setattr(storage, "test_connection", test_connection, raising=False)
+    monkeypatch.setattr(s3_client, "build_s3_storage", lambda _: storage)
+    monkeypatch.setattr(doctor_diagnose, "_network", lambda *args, **kwargs: None)
+    monkeypatch.setenv("S3_ENDPOINT_URL", "https://s3.example.invalid")
+    monkeypatch.setenv("S3_BUCKET", "test-bucket")
+    monkeypatch.setenv("S3_ACCESS_KEY_ID", "test-key")
+    monkeypatch.setenv("S3_SECRET_ACCESS_KEY", "test-secret")
+    monkeypatch.setenv("S3_QINGCLOUD_SCAN_ROOT", "test/new/")
+    env_file = tmp_path / "offline.env"
+    env_file.touch()
+
+    status = doctor.main(["diagnose", "--check", "qingcloud", "--env-file", str(env_file)])
+
+    report = capsys.readouterr().out
+    assert status == 0, report
+    assert prefixes == ["test/new/"]
+    assert "PASS qingcloud.signed-list" in report
 
 
 def test_diagnose_policy_uses_anonymous_files_and_real_engine(monkeypatch, tmp_path, capsys):

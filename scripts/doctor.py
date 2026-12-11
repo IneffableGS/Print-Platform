@@ -248,6 +248,8 @@ def classify_import_lines(lines: list[str]) -> list[Finding]:
 def port_blocker(host: str, port: int) -> Finding | None:
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
+        if sys.platform == "linux":
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind((host, port))
     except OSError as exc:
         return Finding("blocker", f"端口 {host}:{port} 不可用：{exc.strerror or exc}")

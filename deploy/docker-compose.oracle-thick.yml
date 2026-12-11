@@ -1,0 +1,16 @@
+services:
+  api:
+    image: print-platform-api:oracle-thick
+    build:
+      args:
+        INSTALL_ORACLE_RUNTIME: "1"
+    environment:
+      ORACLE_CLIENT_MODE: thick
+      LD_LIBRARY_PATH: /opt/oracle/instantclient
+    volumes:
+      - type: bind
+        source: ${ORACLE_INSTANT_CLIENT_HOST_DIR:?Set ORACLE_INSTANT_CLIENT_HOST_DIR in .env}
+        target: /opt/oracle/instantclient
+        read_only: true
+        bind:
+          create_host_path: false

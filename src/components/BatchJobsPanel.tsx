@@ -24,6 +24,12 @@ import {
   filterBatchReportPolicies,
   formatBatchReportJson,
 } from '../utils/batchReport';
+import {
+  extractJobTimeWindowLabel,
+  getDefaultEndTimeInTimezone,
+  getTodayInTimezone,
+  validateBatchTimeRange,
+} from '../utils/batchTimeRange';
 import { LiveStatusChip } from './DirectoryPrimitives';
 import { GlassRadioGroup } from './GlassRadioGroup';
 import { CtaArrowButton } from './CtaArrowButton';
@@ -303,6 +309,16 @@ export function BatchJobsPanel({
   const [resumingId, setResumingId] = useState<string | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // Manual batch trigger time-range configuration (unified with backend Asia/Shanghai half-open rules)
+  const [manualBusinessDate, setManualBusinessDate] = useState<string>(() =>
+    getTodayInTimezone('Asia/Shanghai')
+  );
+  const [manualStartTime, setManualStartTime] = useState<string>('');
+  const [manualEndTime, setManualEndTime] = useState<string>(() =>
+    getDefaultEndTimeInTimezone('Asia/Shanghai')
+  );
+  const [manualEndIs24, setManualEndIs24] = useState<boolean>(false);
 
 
   const load = useCallback(async () => {
@@ -597,7 +613,24 @@ export function BatchJobsPanel({
     return () => window.clearInterval(timer);
   }, [live, load, loadDetail, loadJobReport, reportOpen, selectedId]);
 
+  const batchTimezone = health?.batchTimezone || 'Asia/Shanghai';
+  const effectiveManualEndTime = manualEndIs24 ? '24:00' : manualEndTime;
+  const manualTimeValidation = useMemo(
+    () =>
+      validateBatchTimeRange({
+        businessDate: manualBusinessDate,
+        startTime: manualStartTime,
+        endTime: effectiveManualEndTime,
+        timezone: batchTimezone,
+      }),
+    [batchTimezone, effectiveManualEndTime, manualBusinessDate, manualStartTime]
+  );
+
   const runBatch = async () => {
+    if (!manualTimeValidation.valid) {
+      setError(manualTimeValidation.error);
+      return;
+    }
     setRunning(true);
     setError(null);
     const idempotencyKey = `ui-manual-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -608,7 +641,12 @@ export function BatchJobsPanel({
       }>('/api/v1/batch/jobs', {
         method: 'POST',
         headers: { ...jsonHeaders(), 'Idempotency-Key': idempotencyKey },
-        body: JSON.stringify({ async: true }),
+        body: JSON.stringify({
+          async: true,
+          businessDate: manualTimeValidation.businessDate,
+          startTime: manualTimeValidation.startTime,
+          endTime: manualTimeValidation.endTime,
+        }),
       });
       if (!response.ok || !data?.data?.job) {
         throw new Error(data?.error?.message || '触发批量任务失败');
@@ -822,13 +860,15 @@ export function BatchJobsPanel({
             type="button"
             className="wb-btn-primary"
             onClick={() => void runBatch()}
-            disabled={running || !batchReady}
+            disabled={running || !batchReady || !manualTimeValidation.valid}
             title={
               !batchReady
                 ? health?.pipelineMode === 'QINGCLOUD_ORACLE'
                   ? '青云对象存储或 Oracle 数据库未配置完整，点击不会产生任务'
                   : '青云对象存储未配置，点击不会产生任务'
-                : '立即触发一批自动化比对'
+                : !manualTimeValidation.valid
+                  ? manualTimeValidation.error
+                  : `立即触发手动跑批：${manualTimeValidation.summary}`
             }
           >
             {running ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
@@ -836,6 +876,166 @@ export function BatchJobsPanel({
           </button>
         </div>
       </header>
+
+      {/* Manual Batch Scan Time-Range Configuration Bar */}
+      <section aria-label="手动跑批时间范围配置" className="glass-panel p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-1">
+            <h3 className="wb-card-title">手动跑批扫描时间范围</h3>
+            <p className="wb-meta text-ink-600">
+              按业务日期与左闭右开时间窗口精准扫描青云对象存储文件，不影响现有定时跑批任务。
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="wb-badge wb-num">时区：{batchTimezone}</span>
+            {health?.s3QingcloudDateLayout && (
+              <span className="wb-badge wb-mono">
+                目录：{health.s3QingcloudScanRoot || 'ppf/new/'}
+                {health.s3QingcloudDateLayout === 'year_month_hour' ? 'YYYY/MM/HH/' : 'YYYY/MM/DD/'}
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <label className="space-y-1.5 block">
+            <span className="wb-meta font-medium text-ink-800 flex items-center gap-1">
+              业务日期
+              <span className="text-danger" aria-hidden="true">*</span>
+            </span>
+            <input
+              type="date"
+              className="wb-input w-full"
+              value={manualBusinessDate}
+              onChange={(e) => setManualBusinessDate(e.target.value)}
+              aria-label="业务日期"
+              required
+            />
+          </label>
+
+          <label className="space-y-1.5 block">
+            <span className="wb-meta font-medium text-ink-800 flex items-center justify-between gap-2">
+              <span>起始时间（选填，默认 00:00）</span>
+              {manualStartTime && (
+                <button
+                  type="button"
+                  className="text-xs text-brand-700 hover:underline"
+                  onClick={() => setManualStartTime('')}
+                >
+                  重置为 00:00
+                </button>
+              )}
+            </span>
+            <input
+              type="time"
+              className="wb-input w-full"
+              value={manualStartTime}
+              onChange={(e) => setManualStartTime(e.target.value)}
+              aria-label="起始时间"
+            />
+          </label>
+
+          <div className="space-y-1.5">
+            <span className="wb-meta font-medium text-ink-800 flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1">
+                结束时间
+                <span className="text-danger" aria-hidden="true">*</span>
+              </span>
+              <button
+                type="button"
+                className={`text-xs ${manualEndIs24 ? 'text-brand-700 font-medium' : 'text-ink-600 hover:text-brand-700'}`}
+                onClick={() => {
+                  setManualEndIs24((prev) => {
+                    const next = !prev;
+                    if (!next && !manualEndTime) {
+                      setManualEndTime('09:00');
+                    }
+                    return next;
+                  });
+                }}
+              >
+                {manualEndIs24 ? '已选 24:00（点击自定义）' : '设为当日 24:00'}
+              </button>
+            </span>
+            {manualEndIs24 ? (
+              <div className="wb-input w-full flex items-center justify-between text-ink-800 wb-num">
+                <span>24:00（当日截止，含至 23:59:59）</span>
+                <button
+                  type="button"
+                  className="text-xs text-brand-700 hover:underline"
+                  onClick={() => setManualEndIs24(false)}
+                >
+                  修改
+                </button>
+              </div>
+            ) : (
+              <input
+                type="time"
+                className="wb-input w-full"
+                value={manualEndTime}
+                onChange={(e) => setManualEndTime(e.target.value)}
+                aria-label="结束时间"
+                required
+              />
+            )}
+          </div>
+        </div>
+
+        <div className="wb-glass-well px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            {manualTimeValidation.valid ? (
+              <>
+                <span className="wb-badge wb-badge-brand wb-num">
+                  扫描窗口：{manualTimeValidation.summary}
+                </span>
+                <span className="wb-meta text-ink-600">
+                  仅扫描对象修改时间落入 [{manualTimeValidation.startTime}, {manualTimeValidation.endTime}) 区间的文件
+                </span>
+              </>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 text-sm font-medium text-danger" role="alert">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                {manualTimeValidation.error}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <button
+              type="button"
+              className="wb-btn-ghost text-xs"
+              onClick={() => {
+                setManualStartTime('');
+                setManualEndIs24(false);
+                setManualEndTime('09:00');
+              }}
+            >
+              00:00–09:00
+            </button>
+            <button
+              type="button"
+              className="wb-btn-ghost text-xs"
+              onClick={() => {
+                setManualStartTime('');
+                setManualEndIs24(true);
+              }}
+            >
+              全天 00:00–24:00
+            </button>
+            <button
+              type="button"
+              className="wb-btn-ghost text-xs"
+              onClick={() => {
+                setManualBusinessDate(getTodayInTimezone(batchTimezone));
+                setManualStartTime('');
+                setManualEndIs24(false);
+                setManualEndTime(getDefaultEndTimeInTimezone(batchTimezone));
+              }}
+            >
+              今日截至当前
+            </button>
+          </div>
+        </div>
+      </section>
 
       {/* Module 2: 4-Cell Running KPI Strip + 1.75fr / 1fr Trend & Distribution Row */}
       <section aria-label="批量运行指标与趋势" className="space-y-5">
@@ -1285,6 +1485,11 @@ export function BatchJobsPanel({
                 <span className="wb-badge">{detail.trigger === 'SCHEDULE' ? '定时调度' : '手动触发'}</span>
                 <span className="wb-badge">{detail.source || '—'}</span>
                 <span className="wb-badge">发起人：{detail.actor || '—'}</span>
+                {extractJobTimeWindowLabel(detail.configJson) && (
+                  <span className="wb-badge wb-badge-brand wb-num">
+                    扫描窗口：{extractJobTimeWindowLabel(detail.configJson)}
+                  </span>
+                )}
               </div>
               <div className="flex items-center gap-2 flex-wrap">
                 <button

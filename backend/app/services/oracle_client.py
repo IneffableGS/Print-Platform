@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 import logging
 import re
+import sys
 import threading
 import time
 from dataclasses import dataclass, field
@@ -14,6 +15,11 @@ logger = logging.getLogger(__name__)
 
 _SQL_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$#]{0,127}$")
 _ORACLE_IN_MAX = 900
+_ORACLE_CLIENT_INIT_LOCK = threading.Lock()
+
+
+class OracleClientModeError(RuntimeError):
+    """Safe Oracle client configuration message for batch summaries and diagnostics."""
 
 
 def _validate_sql_identifier(value: str, *, field_name: str) -> str:
@@ -108,6 +114,7 @@ def resolve_duplicate_records(
     records: list[OracleEmailSendRecord],
     *,
     duplicate_strategy: str = "latest",
+    require_business_order: bool = False,
 ) -> OraclePolicyLookupResult:
     """Resolve zero, one, or multiple Oracle PUB_EMAIL_SEND rows for a single policy."""
     total_rows = len(records)
@@ -146,7 +153,18 @@ def resolve_duplicate_records(
             distinct_ordered.append(rec.edor_url)
 
     strategy = (duplicate_strategy or "latest").strip().lower()
-    if strategy == "fail_on_conflict" and len(distinct_ordered) > 1:
+    selected = valid[0]
+    ambiguous_order = require_business_order and any(
+        rec.edor_url != selected.edor_url
+        and (not rec.order_value or rec.order_value == selected.order_value)
+        for rec in valid[1:]
+    )
+    if len(distinct_ordered) > 1 and (strategy == "fail_on_conflict" or ambiguous_order):
+        reason = (
+            "策略设置为 fail_on_conflict"
+            if strategy == "fail_on_conflict"
+            else "业务排序值缺失或并列"
+        )
         return OraclePolicyLookupResult(
             policy_no=policy_no,
             status="DUPLICATE_CONFLICT",
@@ -155,11 +173,10 @@ def resolve_duplicate_records(
             distinct_urls=tuple(distinct_ordered),
             warning=(
                 f"Oracle 存在 {total_rows} 条重复记录且包含 {len(distinct_ordered)} 个不同 EDOR_URL，"
-                "策略设置为 fail_on_conflict，已阻断该保单"
+                f"{reason}，已阻断该保单"
             ),
         )
 
-    selected = valid[0]
     duplicate_resolved = total_rows > 1
     warning = ""
     if duplicate_resolved:
@@ -169,7 +186,7 @@ def resolve_duplicate_records(
                 f"已按最新顺序选取 ROWID={selected.row_id or '—'}"
             )
         else:
-            warning = f"Oracle 命中 {total_rows} 条重复记录（EDOR_URL 一致），已去重选取最新记录"
+            warning = f"Oracle 命中 {total_rows} 条重复记录（EDOR_URL 一致），已去重"
 
     return OraclePolicyLookupResult(
         policy_no=policy_no,
@@ -196,7 +213,7 @@ class OraclePolicyProvider(Protocol):
 
 
 class OracleDBPolicyProvider:
-    """Thin-mode python-oracledb client querying PUBDATA.PUB_EMAIL_SEND."""
+    """python-oracledb client querying PUBDATA.PUB_EMAIL_SEND."""
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
@@ -222,17 +239,54 @@ class OracleDBPolicyProvider:
     def driver_available(self) -> bool:
         return oracle_driver_available()
 
+    def _init_thick_client(self) -> None:
+        import oracledb
+
+        with _ORACLE_CLIENT_INIT_LOCK:
+            if not oracledb.is_thin_mode():
+                return
+            lib_dir = self.settings.oracle_lib_dir.strip()
+            try:
+                if sys.platform == "win32" and lib_dir:
+                    oracledb.init_oracle_client(lib_dir=lib_dir)
+                else:
+                    oracledb.init_oracle_client()
+            except oracledb.Error as exc:
+                if "DPI-1047:" in str(exc):
+                    raise OracleClientModeError(
+                        "DPI-1047: 无法加载 Oracle Thick 客户端。请检查 Instant Client "
+                        "与 Python 的架构及系统依赖。Windows 检查 ORACLE_LIB_DIR 或 PATH，"
+                        "Linux / Docker 检查 ldconfig 或进程启动前的 LD_LIBRARY_PATH。"
+                    ) from exc
+                raise
+
     def _connect(self):
         import oracledb
 
         dsn = resolve_oracle_dsn(self.settings)
         timeout = max(1, int(self.settings.oracle_connect_timeout_seconds or 10))
-        connection = oracledb.connect(
-            user=self.settings.oracle_user,
-            password=self.settings.oracle_password,
-            dsn=dsn,
-            tcp_connect_timeout=timeout,
-        )
+        if self.settings.oracle_client_mode == "thick":
+            self._init_thick_client()
+            if not self.settings.oracle_dsn.strip():
+                # Oracle Net receives the DSN directly in Thick mode, so encode its timeout.
+                params = oracledb.ConnectParams(tcp_connect_timeout=timeout)
+                params.parse_connect_string(dsn)
+                dsn = params.get_connect_string()
+        try:
+            connection = oracledb.connect(
+                user=self.settings.oracle_user,
+                password=self.settings.oracle_password,
+                dsn=dsn,
+                tcp_connect_timeout=timeout,
+            )
+        except oracledb.Error as exc:
+            if "DPY-3010:" in str(exc) and oracledb.is_thin_mode():
+                raise OracleClientModeError(
+                    "DPY-3010: 当前 Oracle 服务端版本不支持 Thin 模式。请部署兼容的 Oracle "
+                    "Instant Client（Oracle 11.2 使用 19c），设置 ORACLE_CLIENT_MODE=thick "
+                    "后重启后端。Windows 配置 ORACLE_LIB_DIR，Linux / Docker 配置动态库搜索路径。"
+                ) from exc
+            raise
         connection.call_timeout = max(1, self.settings.oracle_query_timeout_seconds) * 1000
         return connection
 
@@ -362,7 +416,9 @@ class OracleDBPolicyProvider:
 
         strategy = self.settings.oracle_duplicate_strategy
         return {
-            pol: resolve_duplicate_records(pol, recs, duplicate_strategy=strategy)
+            pol: resolve_duplicate_records(
+                pol, recs, duplicate_strategy=strategy, require_business_order=True
+            )
             for pol, recs in grouped.items()
         }
 

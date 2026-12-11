@@ -235,7 +235,9 @@ def _as_table(rows: list[list[Any]], bbox: list[float], cell_boxes: list[list[li
         width0 = max(len(r0), len(r1))
         r0 += [""] * (width0 - len(r0))
         r1 += [""] * (width0 - len(r1))
-        has_span_none = any(c is None or not str(c).strip() for c in raw_rows[0])
+        has_span_none = any(c is None or not str(c).strip() for c in raw_rows[0]) or any(
+            c is None or not str(c).strip() for c in raw_rows[1]
+        )
         h0 = sum(1 for c in r0 if _HEADER_HINT.search(c))
         h1 = sum(1 for c in r1 if _HEADER_HINT.search(c))
         no_data_tokens = not any(year_key(c) or amount_key(c) for c in r0 + r1 if c)
@@ -1296,8 +1298,10 @@ def _can_stitch_fragment(
     if _table_has_following_body(prev_page, prev_tail_frag["bbox"]):
         return False
 
+    page_h = float(next_page.get("height") or 842.0)
+    top_band = max(160.0, 0.28 * page_h)
     if is_single_row:
-        if not frag.get("nearPageTop"):
+        if not frag.get("nearPageTop") and float(frag["bbox"][1]) > top_band:
             return False
         return not _table_has_preceding_body(next_page, frag["bbox"])
 
@@ -1317,8 +1321,7 @@ def _can_stitch_fragment(
             or any(year_key(r[kc]) for r in frag["rows"] if kc < len(r))
         ):
             return True
-        page_h = float(next_page.get("height") or 842.0)
-        return float(frag["bbox"][1]) <= max(160.0, 0.25 * page_h)
+        return float(frag["bbox"][1]) <= top_band
     return False
 
 

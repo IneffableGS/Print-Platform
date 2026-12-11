@@ -155,6 +155,7 @@ def build_verification_payload_from_files(
     llm_assist_config: dict[str, Any] | None = None,
     llm_enabled: bool | None = None,
     llm_client: Any = None,
+    progress_callback: Callable[[str, str, int], None] | None = None,
 ) -> dict:
     del xml_path
     mode = resolve_mode(old_pdf_path, new_pdf_path)
@@ -216,6 +217,7 @@ def build_verification_payload_from_files(
             llm_assist_config=llm_assist_config or DEFAULT_LLM_ASSIST_CONFIG,
             llm_enabled=llm_enabled,
             llm_client=llm_client,
+            progress_callback=progress_callback,
         )
         preflight = compare_result.get("preflight") or {}
         old_pre = preflight.get("old") or {}
@@ -310,6 +312,11 @@ def build_verification_payload_from_files(
             base_verdict = "PASS"
         notes = f"批量双版本全链路比对（{compare_verdict}）：{compare_result.get('statement') or ''}".strip()
 
+    if progress_callback is not None:
+        try:
+            progress_callback("final_verify", "正在执行核心字段与终验裁决...", 97)
+        except Exception:
+            pass
     focus = parse_core_fields(focus_fields)
     final = final_verify_with_ai(
         checks_snapshot=checks,

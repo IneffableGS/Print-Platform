@@ -476,9 +476,19 @@ def test_qingcloud_mysql_e2e_dedup_cache_healing_and_resume(tmp_path: Path, monk
         dl_list = client.get("/api/v1/batch/downloads").json()["data"]
         assert dl_list["total"] == 2
 
-        # 3. Resume job1 after printer HTTP recovers -> P3 MUST reuse QingCloud cache (0 new S3 downloads!)
+        # A historical job without pipelineMode must resume from its original source.
+        from app.models.batch import BatchJobRow
+
+        with app.state.session_factory() as session:
+            stored = session.get(BatchJobRow, job1["id"])
+            stored.config_json = {k: v for k, v in stored.config_json.items() if k != "pipelineMode"}
+            session.commit()
+
+        # Resume after printer HTTP recovers and verify P3 reuses the QingCloud cache.
         vendor_fail_p3 = False
-        resumed = client.post(f"/api/v1/batch/jobs/{job1['id']}/runs", json={})
+        with monkeypatch.context() as ctx:
+            ctx.setattr(settings, "batch_pipeline_mode", "qingcloud_oracle")
+            resumed = client.post(f"/api/v1/batch/jobs/{job1['id']}/runs", json={})
         assert resumed.status_code == 200, resumed.text
         rjob = resumed.json()["data"]["job"]
         assert rjob["status"] == "COMPLETED"

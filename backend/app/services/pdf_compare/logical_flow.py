@@ -16,11 +16,15 @@ from typing import Any
 
 from app.services.pdf_compare.logical_doc import LogicalDocument, LogicalUnit, PhysicalSegment, build_logical_document
 from app.services.pdf_compare.normalize import are_semantically_equivalent_text, normalize_text_with_pua
-from app.services.pdf_compare.reflow import _ends_hard_terminator, _starts_new_structure
+from app.services.pdf_compare.reflow import (
+    _ends_hard_terminator,
+    _has_unclosed_quote_or_paren,
+    _starts_new_structure,
+)
 
 
 def _stitch_logical_units(units: list[LogicalUnit]) -> tuple[list[LogicalUnit], int]:
-    """Seamlessly stitch unterminated prose paragraphs across consecutive physical pages."""
+    """Seamlessly stitch unterminated soft-wrapped prose paragraphs across lines and consecutive physical pages."""
     if len(units) < 2:
         return units, 0
     out: list[LogicalUnit] = []
@@ -38,14 +42,40 @@ def _stitch_logical_units(units: list[LogicalUnit]) -> tuple[list[LogicalUnit], 
 
         while idx + 1 < len(units):
             nxt = units[idx + 1]
-            if nxt.first_page != cur_segs[-1].page_number + 1:
+            last_seg = cur_segs[-1]
+            is_same_page = nxt.first_page == last_seg.page_number
+            is_next_page = nxt.first_page == last_seg.page_number + 1
+            if not (is_same_page or is_next_page):
                 break
             if _ends_hard_terminator(cur_text) or _starts_new_structure(nxt.text):
                 break
-            if len(cur_norm) < 12:
-                break
             if cur.size > 0 and nxt.size > 0 and abs(cur.size - nxt.size) > 1.5:
                 break
+            if is_same_page:
+                if cur_bold != nxt.bold:
+                    break
+                cur_box = last_seg.bbox_pdf
+                nxt_box = nxt.segments[0].bbox_pdf if nxt.segments else None
+                if cur_box and nxt_box:
+                    base_sz = max(cur.size, nxt.size, 10.0)
+                    v_gap = float(nxt_box[1]) - float(cur_box[3])
+                    if v_gap < -2.5 or v_gap > max(24.0, 2.4 * base_sz):
+                        break
+                    if float(cur_box[2]) < float(nxt_box[0]) - 8.0 or float(nxt_box[2]) < float(cur_box[0]) - 8.0:
+                        break
+                    page_w = float(last_seg.page_size[0] or 595.0)
+                    cur_w = float(cur_box[2]) - float(cur_box[0])
+                    if (
+                        cur_w < 0.52 * page_w
+                        and not _has_unclosed_quote_or_paren(cur_text)
+                        and not cur_text.rstrip().endswith(("，", ",", "、", "：", ":"))
+                    ):
+                        break
+                if len(cur_norm) < 12 and not _has_unclosed_quote_or_paren(cur_text):
+                    break
+            else:
+                if len(cur_norm) < 12 and not _has_unclosed_quote_or_paren(cur_text):
+                    break
 
             need_space = (
                 bool(cur_text)

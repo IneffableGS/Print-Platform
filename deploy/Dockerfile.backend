@@ -6,10 +6,26 @@ ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 
 ARG USE_OFFLINE_WHEELS=0
+ARG INSTALL_ORACLE_RUNTIME=0
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends libgomp1 libglib2.0-0 \
-    && rm -rf /var/lib/apt/lists/*
+RUN set -eu; \
+    apt-get update; \
+    glib=libglib2.0-0; \
+    if apt-cache show libglib2.0-0t64 >/dev/null 2>&1; then \
+        glib=libglib2.0-0t64; \
+    fi; \
+    apt-get install -y --no-install-recommends libgomp1 "$glib"; \
+    if [ "$INSTALL_ORACLE_RUNTIME" = "1" ]; then \
+        if apt-cache show libaio1t64 >/dev/null 2>&1; then \
+            apt-get install -y --no-install-recommends libaio1t64; \
+            aio="$(dpkg-query -L libaio1t64 | sed -n '/\/libaio\.so\.1t64$/p')"; \
+            test -f "$aio"; \
+            test -e "${aio%t64}" || ln -s "$aio" "${aio%t64}"; \
+        else \
+            apt-get install -y --no-install-recommends libaio1; \
+        fi; \
+    fi; \
+    rm -rf /var/lib/apt/lists/*
 
 COPY backend/pyproject.toml ./
 COPY backend/app ./app
